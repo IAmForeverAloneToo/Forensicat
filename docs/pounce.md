@@ -168,9 +168,15 @@ What the tests show, and on what:
 - `tests/collection.rs` (wlp): a collection gives the same outputs as the
   folder it unpacks to; recorded problems and damage are reported.
 
-What has not run yet: a live collection on Windows. The CI workflow
-`collector.yml` runs one on GitHub's Windows Server runner; the two field
-tests below need a real Windows 10 or 11 machine and Falcon RTR.
+On Windows, the CI workflow `collector.yml` runs on GitHub's Windows Server
+2025 runner: `selftest-vss`, a live `standard` collection with a shadow copy
+(the first one took 674 files and read 5.7 GB, all complete, verified, with
+the snapshot removed afterwards), `wlp.exe` on that collection, and a
+detached run. What has not run: the two field tests below, which need a real
+Windows 10 or 11 machine and Falcon RTR.
+
+During a long read, such as a large `$MFT` under xz, the status file names
+the file being read (`file`) and moves `bytes_read` every two seconds or so.
 
 ## Field tests
 
@@ -211,9 +217,12 @@ get "C:\Windows\Temp\pounce\pounce_<HOST>_<time>.log"
 
 and run `wlp verify` on the collection. If the status says interrupted,
 the detach does not survive RTR, and the log shows how far it got. If the
-launcher could not break away from RTR's job object, the log has a line
-saying it retried without `CREATE_BREAKAWAY_FROM_JOB`; that line matters for
-the result either way.
+launcher could not break away from RTR's job object, the status file and the
+log have a line saying it retried without `CREATE_BREAKAWAY_FROM_JOB`; that
+line matters for the result either way. On GitHub's Windows runner the
+breakaway is refused ("Access is denied") and the run carries on inside the
+runner's job, so the same may happen under RTR; whether RTR then ends the
+job when the command returns is what this test finds out.
 
 The RTR commands follow UAC's published RTR instructions for `put`,
 `runscript -Raw` and `get`, and its note that RTR sessions time out after ten

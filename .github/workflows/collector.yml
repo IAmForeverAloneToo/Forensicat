@@ -6,6 +6,8 @@
 #            by wlp giving the same timeline as the folder it unpacks to.
 #   windows: a real live collection of the runner with a shadow copy, the
 #            snapshot self-test, a detached run, verify, and wlp on the result.
+#            GitHub's runner refuses CREATE_BREAKAWAY_FROM_JOB (access denied), so
+#            the detached run here takes the fallback that stays in the job.
 # Kept out of ci.yml so other threads' CI changes do not collide.
 name: collector
 
@@ -158,10 +160,12 @@ jobs:
           python -I -c "import json,sys; m=json.load(open(sys.argv[1],encoding='utf-8')); print(json.dumps(m['input']['verify'], indent=1)); \
             assert m['input']['verify']['intact'] is True; print('events', m['outputs']['timeline.jsonl']['lines'])" "$RUNNER_TEMP/wlp-live/manifest.json"
 
-      - name: Detached run (quick profile, xz) reported through its status file
+      # zstd here: xz -9e runs one thread at a few MB/s, so the runner's 1.4 GB $MFT
+      # alone takes longer than this step should (xz is covered by the Linux tests)
+      - name: Detached run (quick profile) reported through its status file
         run: |
           O="$(cygpath -w "$RUNNER_TEMP/detached")"
-          ./target/release/pounce.exe --profile quick --sensitive exclude --compression xz --out "$O"
+          ./target/release/pounce.exe --profile quick --sensitive exclude --out "$O"
           for i in $(seq 1 180); do
             set +e; ./target/release/pounce.exe status "$O" > "$RUNNER_TEMP/status.txt"; rc=$?; set -e
             if [ $rc -ne 5 ]; then break; fi
@@ -169,7 +173,7 @@ jobs:
           done
           cat "$RUNNER_TEMP/status.txt"
           test $rc -eq 0 -o $rc -eq 3
-          C=$(ls "$RUNNER_TEMP"/detached/pounce_*.tar.xz)
+          C=$(ls "$RUNNER_TEMP"/detached/pounce_*.tar.zst)
           ./target/release/pounce.exe verify "$(cygpath -w "$C")" > /dev/null || test $? -eq 3
 
       - uses: actions/upload-artifact@v4

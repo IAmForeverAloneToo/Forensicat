@@ -404,6 +404,7 @@ fn new_status(name: &str, p: &Paths, state: State) -> Status {
         started_utc: now.clone(),
         updated_utc: now,
         finished_utc: None,
+        file: None,
         files_stored: 0,
         files_partial: 0,
         files_failed: 0,

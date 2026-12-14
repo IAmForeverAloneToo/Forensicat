@@ -138,6 +138,35 @@ type Job<'t> = (
     Vec<&'t targets::CommandRun>,
 );
 
+/// A reader that keeps the status file moving while one large file (a
+/// multi-gigabyte `$MFT` under xz, say) is read, so a long read does not
+/// look like a stalled run.
+struct Progress<'r, 's> {
+    inner: &'r mut dyn Read,
+    n: u64,
+    base: u64,
+    file: &'r str,
+    status: &'s mut Option<(Status, PathBuf)>,
+    last: &'s mut Instant,
+}
+
+impl Read for Progress<'_, '_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let k = self.inner.read(buf)?;
+        self.n += k as u64;
+        if self.last.elapsed() >= Duration::from_secs(2) {
+            *self.last = Instant::now();
+            if let Some((st, path)) = self.status.as_mut() {
+                st.updated_utc = now_utc();
+                st.bytes_read = self.base + self.n;
+                st.file = Some(self.file.to_string());
+                let _ = write_status(st, path);
+            }
+        }
+        Ok(k)
+    }
+}
+
 /// A writer error: the run cannot go on.
 #[derive(Debug)]
 pub struct Fatal(pub io::Error);
@@ -186,6 +215,7 @@ impl<'a> Engine<'a> {
                 st.phase = Some(p.to_string());
             }
             st.target = target.map(str::to_string);
+            st.file = None;
             st.updated_utc = now_utc();
             st.files_stored = stored;
             st.files_partial = partial;
@@ -275,13 +305,23 @@ impl<'a> Engine<'a> {
         let mut fatal = None;
         let mut out = None;
         let w = &mut self.w;
+        let status = &mut self.status;
+        let last_status = &mut self.last_status;
+        let read_before = self.bytes_read;
         let res = src.read(
             path,
             &mut |r: &mut dyn Read, size: u64, meta: &Meta| match w.add(
                 &dest,
                 size,
                 meta.mtime_unix.unwrap_or(0).max(0) as u64,
-                r,
+                &mut Progress {
+                    inner: r,
+                    n: 0,
+                    base: read_before,
+                    file: &dest,
+                    status: &mut *status,
+                    last: &mut *last_status,
+                },
             ) {
                 Ok((stored, _)) => {
                     out = Some((stored, meta.clone()));
@@ -981,6 +1021,9 @@ impl<'a> Engine<'a> {
             let mut fatal = None;
             let mut out = None;
             let w = &mut self.w;
+            let status = &mut self.status;
+            let last_status = &mut self.last_status;
+            let read_before = self.bytes_read;
             let res = raw.read_metadata(
                 path,
                 *stream,
@@ -988,7 +1031,14 @@ impl<'a> Engine<'a> {
                     &dest_u,
                     size,
                     meta.mtime_unix.unwrap_or(0).max(0) as u64,
-                    r,
+                    &mut Progress {
+                        inner: r,
+                        n: 0,
+                        base: read_before,
+                        file: &dest_u,
+                        status: &mut *status,
+                        last: &mut *last_status,
+                    },
                 ) {
                     Ok((s, _)) => {
                         out = Some((s, meta.clone()));
@@ -1364,6 +1414,45 @@ pub fn csv(header: &[&str], rows: &[Vec<String>]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_moves_during_a_long_read() {
+        let dir = std::env::temp_dir().join(format!("pounce-progress-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("x.status.json");
+        let st: Status = serde_json::from_value(serde_json::json!({
+            "format": "forensicat.status/1", "collection": "x", "state": "running", "pid": 1,
+            "phase": "filesystem", "target": null, "started_utc": "t", "updated_utc": "t",
+            "finished_utc": null, "files_stored": 0, "files_partial": 0, "files_failed": 0,
+            "bytes_read": 7, "bytes_written": 0, "warnings": 0, "collection_file": "c",
+            "manifest_file": "m", "log_file": "l", "manifest_sha256": null, "verify": null,
+            "exit_code": null, "error": null, "segments": [], "notes": []
+        }))
+        .unwrap();
+        let mut status = Some((st, path.clone()));
+        let mut last = Instant::now() - Duration::from_secs(60);
+        let data = vec![1u8; 100_000];
+        let mut src = &data[..];
+        let mut p = Progress {
+            inner: &mut src,
+            n: 0,
+            base: 7,
+            file: "01_FileSystem/$MFT",
+            status: &mut status,
+            last: &mut last,
+        };
+        let mut buf = [0u8; 4096];
+        assert_eq!(p.read(&mut buf).unwrap(), 4096);
+        let got = Status::read(&path).unwrap();
+        assert_eq!(got.bytes_read, 7 + 4096);
+        assert_eq!(got.file.as_deref(), Some("01_FileSystem/$MFT"));
+        assert_ne!(got.updated_utc, "t");
+        // within two seconds, no rewrite
+        assert_eq!(p.read(&mut buf).unwrap(), 4096);
+        assert_eq!(Status::read(&path).unwrap().bytes_read, 7 + 4096);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn attributes_like_dotnet() {

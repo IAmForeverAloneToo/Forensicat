@@ -39,6 +39,10 @@ pub struct Status {
     pub pid: Option<u32>,
     pub phase: Option<String>,
     pub target: Option<String>,
+    /// The file being read now, by its path in the collection, while a
+    /// large one is in progress (`bytes_read` advances with it).
+    #[serde(default)]
+    pub file: Option<String>,
     pub started_utc: String,
     pub updated_utc: String,
     pub finished_utc: Option<String>,

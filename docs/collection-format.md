@@ -162,7 +162,8 @@ the recorded partial and failed files, a flipped byte and a missing manifest.
 atomically (a temporary file, then a rename) when the run starts, every two
 seconds or so while it works, and at the end. It holds the state
 (`starting`, `running`, `complete`, `complete_with_problems`, `failed`), the
-collector's process ID, the current phase and target, counts, the segments
+collector's process ID, the current phase and target, the file being read
+during a long read, counts, the segments
 closed so far (so the part written before an interruption can still be
 checked), the snapshot ID while one exists, and at the end the manifest's
 SHA-256, the verify result and the exit code. `pounce status` reports a run

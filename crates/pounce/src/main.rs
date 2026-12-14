@@ -422,9 +422,12 @@ fn new_status(name: &str, p: &Paths, state: State) -> Status {
     }
 }
 
+/// How the launcher detached the collector, passed to it in its environment.
+const DETACH_NOTE_ENV: &str = "POUNCE_DETACH_NOTE";
+
 /// Start a detached copy of this program and report where to look.
 fn launch(args: &[String], name: &str, p: &Paths) -> i32 {
-    let mut st = new_status(name, p, State::Starting);
+    let st = new_status(name, p, State::Starting);
     if let Err(e) = write_status(&st, &p.status) {
         eprintln!("pounce: cannot write {}: {e}", p.status.display());
         return 1;
@@ -442,9 +445,13 @@ fn launch(args: &[String], name: &str, p: &Paths) -> i32 {
     }
     child_args.push("--run-id".into());
     child_args.push(name.into());
-    let spawn = |flags: u32| {
+    // The child owns the status file from its first write, so how it was
+    // detached reaches it in its environment rather than through the file
+    // (a launcher write after the spawn would race the child's).
+    let spawn = |flags: u32, note: &str| {
         let mut c = std::process::Command::new(&exe);
         c.args(&child_args)
+            .env(DETACH_NOTE_ENV, note)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -465,21 +472,23 @@ fn launch(args: &[String], name: &str, p: &Paths) -> i32 {
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
     let base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
-    let child = match spawn(base | CREATE_BREAKAWAY_FROM_JOB) {
-        Ok(c) => {
-            st.notes.push(
-                "detached: own process group, no console, broken away from any job object".into(),
-            );
-            c
-        }
-        Err(e1) if cfg!(windows) => match spawn(base) {
-            Ok(c) => {
-                st.notes.push(format!(
-                    "detached without leaving the launcher's job object (breakaway refused: {e1}); if the \
-                     live response tool ends its job when the command returns, this run ends with it"
-                ));
-                c
-            }
+    let child = match spawn(
+        base | CREATE_BREAKAWAY_FROM_JOB,
+        if cfg!(windows) {
+            "detached: own process group, no console, broken away from any job object"
+        } else {
+            "detached: own process group, no terminal"
+        },
+    ) {
+        Ok(c) => c,
+        Err(e1) if cfg!(windows) => match spawn(
+            base,
+            &format!(
+                "detached without leaving the launcher's job object (breakaway refused: {e1}); if the \
+                 live response tool ends its job when the command returns, this run ends with it"
+            ),
+        ) {
+            Ok(c) => c,
             Err(e) => {
                 eprintln!("pounce: cannot start the detached collector: {e}");
                 return 1;
@@ -490,8 +499,6 @@ fn launch(args: &[String], name: &str, p: &Paths) -> i32 {
             return 1;
         }
     };
-    st.pid = Some(child.id());
-    let _ = write_status(&st, &p.status);
     println!("run      {name}");
     println!("pid      {}", child.id());
     println!("status   {}", p.status.display());
@@ -531,6 +538,11 @@ fn collect(
     st.state = State::Running;
     st.pid = Some(std::process::id());
     st.started_utc = started.clone();
+    if o.run_id.is_some() {
+        if let Some(n) = std::env::var_os(DETACH_NOTE_ENV) {
+            st.notes.push(n.to_string_lossy().into_owned());
+        }
+    }
     let _ = write_status(&st, &p.status);
     let mut log = match Log::create(&p.log) {
         Ok(l) => l,

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test tooling: compare pounce's live lists with PowerShell's.
 
-usage: compare.py <folder with *.jsonl> <planted.json> <before.json> <after.json>
+usage: compare.py <folder with *.jsonl> <planted.json, or - for none> <before.json> <after.json>
 
 PowerShell's lists were taken before and after pounce's. What both have, pounce
 must have with the same values. What only pounce has must be in one of the two
@@ -58,7 +58,8 @@ def load(p):
 
 
 folder, planted_file, before_file, after_file = sys.argv[1:]
-planted, before, after = load(planted_file), load(before_file), load(after_file)
+planted = None if planted_file == "-" else load(planted_file)
+before, after = load(before_file), load(after_file)
 
 
 def same(a, b):
@@ -111,7 +112,7 @@ def compare(name, key, ours, first, last, fields, explained=lambda r: None):
 with section("processes"):
     h, procs, _ = read(folder, "processes")
     assert h["platform"] == "windows" and h["collected_as"]["elevated"] is True
-    assert h["collected_as"]["user"]["sid"] == planted["sid"], h["collected_as"]
+    assert not planted or h["collected_as"]["user"]["sid"] == planted["sid"], h["collected_as"]
 
     def short(r):
         """A process that began after the first PowerShell list."""
@@ -156,17 +157,18 @@ with section("processes"):
                 fails.append("%s %s could not be read: %s" % (r["name"], f, why))
     report("processes", fails)
 
-    us = [r for r in procs if r["pid"] == planted["pid"]]
-    assert len(us) == 1, us
-    us = us[0]
-    print("  planted:", json.dumps(us, ensure_ascii=False))
-    assert us["command_line"].endswith(planted["arguments"]) and "caf\u00e9" in us["command_line"]
-    assert us["parent"]["pid"] == planted["parent"] and us["parent"]["status"] == "exited"
-    assert low(us["image_path"]) == low(planted["exe"])
-    assert us["user"]["sid"] == planted["sid"] and us["architecture"] == "x64" and us["elevated"] is True
-    assert re.fullmatch("[0-9a-f]{64}", us["image_sha256"])
-    x86 = [r for r in procs if r["pid"] == planted["x86_pid"]][0]
-    assert x86["architecture"] == "x86" and "syswow64" in low(x86["image_path"]), x86
+    if planted:
+        us = [r for r in procs if r["pid"] == planted["pid"]]
+        assert len(us) == 1, us
+        us = us[0]
+        print("  planted:", json.dumps(us, ensure_ascii=False))
+        assert us["command_line"].endswith(planted["arguments"]) and "caf\u00e9" in us["command_line"]
+        assert us["parent"]["pid"] == planted["parent"] and us["parent"]["status"] == "exited"
+        assert low(us["image_path"]) == low(planted["exe"])
+        assert us["user"]["sid"] == planted["sid"] and us["architecture"] == "x64" and us["elevated"] is True
+        assert re.fullmatch("[0-9a-f]{64}", us["image_sha256"])
+        x86 = [r for r in procs if r["pid"] == planted["x86_pid"]][0]
+        assert x86["architecture"] == "x86" and "syswow64" in low(x86["image_path"]), x86
     collector = [r for r in procs if r["pid"] == h["collector"]["pid"]][0]
     assert low(collector["name"]) == "pounce.exe"
 
@@ -232,21 +234,23 @@ with section("sockets"):
     compare("udp", (lambda r: (addr(r["local_address"]), r["local_port"], r.get("pid")), lambda r: (addr(r["la"]), r["lp"], r["pid"])),
             [r for r in socks if r["protocol"] == "udp"], before["udp"], after["udp"],
             {"created_utc": fields["created_utc"]}, lambda r: "short-lived")
-    P = planted["ports"]
-    for proto, a, port, st in (("tcp", "127.0.0.1", P["tcp4"], "listen"), ("tcp", "::1", P["tcp6"], "listen"),
-                               ("udp", "127.0.0.1", P["udp4"], None), ("tcp", "127.0.0.1", P["client"], "established")):
-        m = [r for r in socks if (r["protocol"], r["local_address"], r["local_port"], r.get("state")) == (proto, a, port, st)]
-        assert len(m) == 1 and m[0]["pid"] == planted["pid"] and m[0]["process_start_utc"] == us["start_utc"], (proto, a, port, m)
-        if st == "established":
-            assert m[0]["remote_port"] == P["tcp4"], m
-    print("  planted sockets: all four found, with the planted process")
+    if planted:
+        P = planted["ports"]
+        for proto, a, port, st in (("tcp", "127.0.0.1", P["tcp4"], "listen"), ("tcp", "::1", P["tcp6"], "listen"),
+                                   ("udp", "127.0.0.1", P["udp4"], None), ("tcp", "127.0.0.1", P["client"], "established")):
+            m = [r for r in socks if (r["protocol"], r["local_address"], r["local_port"], r.get("state")) == (proto, a, port, st)]
+            assert len(m) == 1 and m[0]["pid"] == planted["pid"] and m[0]["process_start_utc"] == us["start_utc"], (proto, a, port, m)
+            if st == "established":
+                assert m[0]["remote_port"] == P["tcp4"], m
+        print("  planted sockets: all four found, with the planted process")
 
 # ------------------------------------------------------------------- pipes
 with section("pipes"):
     _, pipes, _ = read(folder, "named_pipes")
     one = (lambda r: r["name"], lambda r: r)
     compare("named_pipes", one, pipes, before["pipes"], after["pipes"], {}, lambda r: "short-lived")
-    assert any(r["name"] == "fcat-planted-pipe" for r in pipes)
+    if planted:
+        assert any(r["name"] == "fcat-planted-pipe" for r in pipes)
 
 # ---------------------------------------------------------------- services
 with section("services"):
@@ -286,15 +290,16 @@ with section("services"):
     have = {low(r["name"]) for r in svcs}
     print("  registry keys of services:", len(keys))
     report("services", ["the registry has %s, pounce does not" % k for k in sorted(keys.keys() & {low(k["name"]) for k in after["service_keys"]} - have)])
-    s = [r for r in svcs if r["name"] == "fcat-planted"][0]
-    print("  planted:", json.dumps(s))
-    assert s["command"] == planted["service_command"] and s["state"] == "stopped" and s["start_type"] == "manual"
-    assert low(s["image_path"]).endswith("\\system32\\svchost.exe") and s["description"] == "Planted by CI"
-    assert s["failure_command"] == "C:\\fcat\\failed.exe -x" and s["account"] == "LocalSystem"
-    assert not any(low(r["name"]) == "fcat-hidden" for r in before["services"]), "the hidden service is not hidden"
-    s = [r for r in svcs if r["name"] == "fcat-hidden"][0]
-    print("  hidden:", json.dumps(s))
-    assert s["state"] == "not_listed" and s["command"].endswith("-k fcat-hidden")
+    if planted:
+        s = [r for r in svcs if r["name"] == "fcat-planted"][0]
+        print("  planted:", json.dumps(s))
+        assert s["command"] == planted["service_command"] and s["state"] == "stopped" and s["start_type"] == "manual"
+        assert low(s["image_path"]).endswith("\\system32\\svchost.exe") and s["description"] == "Planted by CI"
+        assert s["failure_command"] == "C:\\fcat\\failed.exe -x" and s["account"] == "LocalSystem"
+        assert not any(low(r["name"]) == "fcat-hidden" for r in before["services"]), "the hidden service is not hidden"
+        s = [r for r in svcs if r["name"] == "fcat-hidden"][0]
+        print("  hidden:", json.dumps(s))
+        assert s["state"] == "not_listed" and s["command"].endswith("-k fcat-hidden")
 
 # --------------------------------------------------------- kernel, modules
 with section("kernel, modules"):
@@ -332,7 +337,8 @@ with section("kernel, modules"):
     if only > n // 50 or not n:
         fail("modules: %d of PowerShell's are missing" % only)
     report("modules", fails)
-    assert any(m["pid"] == planted["pid"] and low(m["path"]).endswith("\\ntdll.dll") for m in mods)
+    if planted:
+        assert any(m["pid"] == planted["pid"] and low(m["path"]).endswith("\\ntdll.dll") for m in mods)
 
 # --------------------------------------------------------------------- WMI
 with section("WMI"):
@@ -350,13 +356,14 @@ with section("WMI"):
         "consumer": (lambda r: ref(r["properties"].get("Consumer")), lambda r: r["consumer"]),
         "creator": (lambda r: (r.get("creator") or {}).get("sid"), lambda r: r["sid"]),
     }, lambda r: "in a namespace PowerShell was not asked for" if low(r["namespace"]) not in ("root\\subscription", "root\\default") else None)
-    ours = {r["part"]: r for r in wmi if "fcat-planted" in json.dumps(r)}
-    assert set(ours) == {"filter", "consumer", "binding"}, ours
-    print("  planted:", json.dumps(ours["consumer"]))
-    assert ours["filter"]["properties"]["Query"] == planted["query"]
-    assert ours["consumer"]["properties"]["CommandLineTemplate"] == planted["consumer"]
-    assert ours["consumer"]["creator"]["sid"] == planted["sid"]
-    assert ours["filter"]["object_path"] in ours["binding"]["properties"]["Filter"]
+    if planted:
+        ours = {r["part"]: r for r in wmi if "fcat-planted" in json.dumps(r)}
+        assert set(ours) == {"filter", "consumer", "binding"}, ours
+        print("  planted:", json.dumps(ours["consumer"]))
+        assert ours["filter"]["properties"]["Query"] == planted["query"]
+        assert ours["consumer"]["properties"]["CommandLineTemplate"] == planted["consumer"]
+        assert ours["consumer"]["creator"]["sid"] == planted["sid"]
+        assert ours["filter"]["object_path"] in ours["binding"]["properties"]["Filter"]
 
 # ---------------------------------------------------------------- Defender
 with section("Defender"):
@@ -381,7 +388,7 @@ with section("Defender"):
 with section("software and hotfixes"):
     _, soft, problems = read(folder, "software")
     assert not problems
-    sid = planted["sid"]
+    sid = h["collected_as"]["user"]["sid"]
 
 
     def root(k):
@@ -397,8 +404,9 @@ with section("software and hotfixes"):
         "install_date": (lambda r: r.get("install_date"), lambda r: r["date"]),
         "uninstall_command": (lambda r: r.get("uninstall_command"), lambda r: r["uninstall"]),
     })
-    s = [r for r in soft if r["key"].endswith("fcat-planted")][0]
-    assert s["name"] == "Forensicat planted caf\u00e9" and s["hidden"] is True and s["scope"] == "user", s
+    if planted:
+        s = [r for r in soft if r["key"].endswith("fcat-planted")][0]
+        assert s["name"] == "Forensicat planted caf\u00e9" and s["hidden"] is True and s["scope"] == "user", s
     _, hot, _ = read(folder, "hotfixes")
     compare("hotfixes", (lambda r: r["id"], lambda r: r["id"]), hot, before["hotfixes"], before["hotfixes"], {
         "description": (lambda r: r.get("description"), lambda r: r["description"]),
@@ -427,8 +435,9 @@ with section("files"):
     report("files", fails)
     if n < 100:
         fail("only %d files compared" % n)
-    if us["image_sha256"] != mine[low(us["image_path"])]["sha256"]:
-        fail("the planted process and the file list disagree on its hash")
+    if planted:
+        if us["image_sha256"] != mine[low(us["image_path"])]["sha256"]:
+            fail("the planted process and the file list disagree on its hash")
 
 print()
 if bad:

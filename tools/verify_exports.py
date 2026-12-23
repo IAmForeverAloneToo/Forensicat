@@ -126,6 +126,8 @@ def expected_macb(o):
         # M...; "Sent Time", "Scheduled to start/end" and the delivery time
         # have no letter under Plaso's mediator rules
         return {"created": "...B", "modified": "M..."}.get(o["outlook_pst"]["kind"], "....")
+    if a == "systemd_journal":
+        return "M..."  # Plaso's written_time: Content Modification Time
     if a in BROWSER_KIND_MACB_ARTIFACTS:
         # by the time description Plaso's browser plugins give each time
         # (docs/browser.md), under the mediator rules above; "Last Visited

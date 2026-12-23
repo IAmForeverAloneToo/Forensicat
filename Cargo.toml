@@ -81,8 +81,10 @@ zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate
 # features off, which drops encoding_rs (Forensicat reads rule files as UTF-8 itself).
 yaml-rust2 = { version = "=0.13.2", default-features = false }
 # Rotated Linux logs (.gz, .xz, .zst) read without writing them out
-# (src/linux/source.rs). All three are already in the tree: flate2 through
-# zip, the other two in forensicat-core, at the versions it names.
+# (src/linux/source.rs), and compressed systemd journal fields (see
+# docs/journal.md; LZ4, a few dozen lines, is read by src/journal/payload.rs
+# itself). All three are already in the tree: flate2 through zip, the other
+# two in forensicat-core, at the versions it names.
 flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
 liblzma = { version = "=0.4.9", default-features = false, features = ["static"] }
 zstd = { version = "=0.14.5", default-features = false }
@@ -104,6 +106,9 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Syst
 [dev-dependencies]
 winlogs = { package = "sootmark-winlogs", version = "=0.4.1" }
 defender = { package = "sootmark-defender", version = "=0.2.0" }
+# Test-only second reference for systemd journals (tests/journal_samples.rs);
+# the library name is `journal`.
+journal = { package = "sootmark-journal", version = "=0.1.0" }
 
 [profile.release]
 opt-level = 3

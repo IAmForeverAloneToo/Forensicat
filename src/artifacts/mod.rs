@@ -549,6 +549,10 @@ pub struct Stats {
     /// (`crate::linux`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub linux: Option<Box<serde_json::Value>>,
+    /// systemd journals: the header, the boots and what the hash checks
+    /// found (`crate::journal`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub journal: Option<Box<serde_json::Value>>,
     #[serde(skip)]
     pub first_time: Option<i64>,
     #[serde(skip)]

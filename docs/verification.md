@@ -415,6 +415,17 @@ with Plaso (all 27,433 Plaso events, every value), each difference in a counted 
 CI only: the native Windows runs and the comparison with SrumECmd (all 41,239 of its rows, every
 compared value equal), which needs Windows' ESE.
 
+## Scheduled tasks and BITS
+
+The checks and their results on the 220 pinned files are in
+[tasks-bits.md](tasks-bits.md#verification). Run locally on Linux and in the `tasks-bits` workflow: the
+synthetic tests (`tests/task_bits.rs`), the sample and damage tests (`tests/task_bits_samples.rs`), the
+independent output check (`tools/verify_output.py`, all 854 events), the pivot and export checks, and
+the comparisons with Python's XML parser (205 task files), Plaso (3 `.job` files), and BitsParser and
+bits_parser (31 live and 342 carved jobs). Run by hand: the comparison with dissect.target. Run in CI
+only: the native Windows run, and the comparison with Task Scheduler and BITS on tasks and transfers
+made on the runner.
+
 ## Windows Timeline, push notifications and WebCache
 
 The checks and their results on the 28 pinned files are in
@@ -495,8 +506,8 @@ and a short last job compares their outputs:
 | `package`, `release-smoke` | `windows-build`; `linux-checks` | the release zip, and a run of the program in it on clean machines |
 | `ez-reference` | `windows-build` | Eric Zimmerman's tools |
 
-The collector, ETL and disk image checks have workflows of their own (`collector.yml`, `etl.yml`,
-`disk-image.yml`).
+The collector, ETL, disk image and scheduled task and BITS checks have workflows of their own
+(`collector.yml`, `etl.yml`, `disk-image.yml`, `tasks-bits.yml`).
 
 To add a check, write it as a shell function in the script of its artifact and start it with
 `par "name" function` next to the others. `scripts/ci/par.sh` runs as many at once as the runner has

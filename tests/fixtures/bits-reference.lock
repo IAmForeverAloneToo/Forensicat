@@ -1,0 +1,18 @@
+# The two BITS parsers tools/task-bits-eval/compare_bits.py checks Forensicat against, pinned by commit and
+# SHA-256 like the samples: FireEye's BitsParser (Apache-2.0; its ESE reader is adapted from Impacket)
+# with ANSSI's bits module (MIT) beside it. Test references only, downloaded by CI, never shipped.
+# scripts/fetch-samples.sh DEST tests/fixtures/bits-reference.lock
+BitsParser.py	fireeye/BitsParser	0a2b51eeec79c5e181d8fc526d5715552299c45f	BitsParser.py	21886	d401ce1110c7164f775e9811335d24a36034c90ab389ccee200b52f345c5d08f
+advapi32.py	fireeye/BitsParser	0a2b51eeec79c5e181d8fc526d5715552299c45f	advapi32.py	2358	87868eaf4beb314299513ed103a0140411e3cbb7037122873afb7243b4a18b99
+ese/ese.py	fireeye/BitsParser	0a2b51eeec79c5e181d8fc526d5715552299c45f	ese/ese.py	32593	400a8543817b685c7eb6a63d553cbbd5ad0074bbb80e5af810953b85e45c8604
+ese/structure.py	fireeye/BitsParser	0a2b51eeec79c5e181d8fc526d5715552299c45f	ese/structure.py	20251	2a992dcf054d304485984cf66f0105d5094d976ad8bd9dfe3ebed7a59b53b2da
+bits/__init__.py	ANSSI-FR/bits_parser	bd3c79b0ccc9191ecc8209e9f0b836a2b16e0357	bits/__init__.py	375	7e204e03567bb5b1d233e21aa250ba125fb6a1145185e2890701ebfa66a3529c
+bits/bits.py	ANSSI-FR/bits_parser	bd3c79b0ccc9191ecc8209e9f0b836a2b16e0357	bits/bits.py	5674	18ddf332148590bba7cd0d06544f166f4d7378e31201325e9c10060d78457b85
+bits/carver.py	ANSSI-FR/bits_parser	bd3c79b0ccc9191ecc8209e9f0b836a2b16e0357	bits/carver.py	7117	17bc59e63d1676ee23a6bb801a20302d94e8ff985bcc576b728c0fa034d70a85
+bits/const.py	ANSSI-FR/bits_parser	bd3c79b0ccc9191ecc8209e9f0b836a2b16e0357	bits/const.py	976	3b4f7dae2efe2dc0c54d351e2bc2684898609459d30edd8154e2405cc5ab15e5
+bits/helpers/__init__.py	ANSSI-FR/bits_parser	bd3c79b0ccc9191ecc8209e9f0b836a2b16e0357	bits/helpers/__init__.py	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+bits/helpers/fields.py	ANSSI-FR/bits_parser	bd3c79b0ccc9191ecc8209e9f0b836a2b16e0357	bits/helpers/fields.py	1929	3bdbf3544b33766498ff4040c1dbcf4a1e5a5105769dc21000992494604ec90b
+bits/helpers/tools.py	ANSSI-FR/bits_parser	bd3c79b0ccc9191ecc8209e9f0b836a2b16e0357	bits/helpers/tools.py	503	10c6fe16f8e2344dd55f5dcb15ed288afcdbcfa3331dc0d699d741f0c2bab76c
+bits/sampler.py	ANSSI-FR/bits_parser	bd3c79b0ccc9191ecc8209e9f0b836a2b16e0357	bits/sampler.py	2704	ee5e07d58303a1ed0cd33ad983dd56175d22d1952efb55ff6f491441074df3b2
+bits/structs.py	ANSSI-FR/bits_parser	bd3c79b0ccc9191ecc8209e9f0b836a2b16e0357	bits/structs.py	5243	5c0c246cf2cc49ca7ac1ba0eb0879789b6cee571b2f45a723adc6109a2debe9a
+bits/writer.py	ANSSI-FR/bits_parser	bd3c79b0ccc9191ecc8209e9f0b836a2b16e0357	bits/writer.py	1425	e6c8b435d54b912fb7e2e242d3edad23b077881abfd5ea87da8987d96d673406

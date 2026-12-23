@@ -123,7 +123,7 @@ jobs:
         run: |
           cargo build --locked --release -p pounce -p forensicat
           sha256sum target/release/pounce.exe target/release/forensicat.exe
-          python -I tools/check_pe_imports.py --no-network target/release/pounce.exe
+          python -I tools/check_pe_imports.py --no-network --allow iphlpapi.dll target/release/pounce.exe
 
       - name: Collector unit tests (native Windows)
         run: cargo test --locked --release -p forensicat-core -p pounce

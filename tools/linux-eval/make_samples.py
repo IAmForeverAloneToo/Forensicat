@@ -145,8 +145,10 @@ def rsyslog(work, logdir, name, tzname, messages):
         )
         for ext, tpl in files.items():
             f.write(f'action(type="omfile" file="{logdir}/{name}{ext}" template="{tpl}")\n')
+    # a copy: Ubuntu's AppArmor profile keeps /usr/sbin/rsyslogd to its own folders
+    exe = shutil.copy(shutil.which("rsyslogd"), work)
     p = subprocess.Popen(
-        ["rsyslogd", "-n", "-f", conf, "-i", os.path.join(work, "pid")],
+        [exe, "-n", "-f", conf, "-i", os.path.join(work, "pid")],
         env={**os.environ, "TZ": tzname},
     )
     try:

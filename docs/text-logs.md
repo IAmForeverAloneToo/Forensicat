@@ -109,7 +109,7 @@ antivirus detections.
 | Plaso 20261027's l2tcsv, every row on both sides accounted for | `tools/export-eval/plaso_compare.py` (`logs`), expectations in `tests/fixtures/plaso-l2tcsv-expected.json` | 618 rows equal; 259 rows only in Forensicat, all in the explained categories below; none only in Plaso |
 | The sootmark crates, item by item | `second_reference_sootmark_crates_agree` in `tests/logs_samples.rs`, expectations in `tests/fixtures/logs-reference-expected.json` | 667 items equal; 190 only in Forensicat, explained below; none only in the crates (SetupAPI boot sessions are not compared: the crate has no such item) |
 | Exports read back, and the body file by TSK `mactime` and Plaso's bodyfile parser | `tools/verify_exports.py`, `tools/export-eval/mactime_check.py`, `plaso_bodyfile_check.py` | every row and line accounted for |
-| Native Windows (MSVC and the Linux cross-build) equals Linux | `tools/compare_runs.py` in the Windows CI job | equal outputs, run metadata excluded |
+| Native Windows (MSVC and the Linux cross-build) equals Linux | `tools/compare_runs.py` in the `windows-checks` and `compare` CI jobs | equal outputs, run metadata excluded |
 
 Plaso runs once per parser with `--timezone America/New_York` (the zone of the SYSTEM hive in the
 samples) and `psort -a`, so no row is deduplicated away.

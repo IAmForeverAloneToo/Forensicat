@@ -129,11 +129,33 @@ All times are FILETIMEs in UTC. The names are those of
 | `event` | Time |
 |---|---|
 | `job_created` | when the job was created |
-| `job_modified` | when the job was last changed or bytes were last transferred |
+| `job_modified` | when the job was last changed or bytes were last transferred, as Windows reports it |
 | `job_completed` | when the transfer finished; absent from a job that has not finished |
-| `job_second_modified` | a second modification time that the file keeps and no Windows interface shows; on a finished job it equals the completion time. Written only when it differs from the other three |
+| `job_accessed` | when a program last read the job, a time the file keeps and Windows does not report (see below). Written only when it differs from the other three |
 | `file_source_modified` | the last write time of the file at its source, as the server or share reported it. It says nothing about when the transfer took place |
 | `job`, `file` | a job whose times could not be read, or a file with no time and no job: `missing` |
+
+#### Two times after creation
+
+A record holds four times: creation, two more, completion. BitsParser, bits_parser and dissect.target
+call the first of the two in the middle the modification time. Windows does not: the second is what
+`Get-BitsTransfer` gives as `ModificationTime`. Forensicat follows Windows, so for some jobs its
+modification time differs from theirs, and `job_accessed` is the time they call modification. Two
+things show it:
+
+- On the Windows Server 2025 runner, `compare_windows.py` compares every job. Two of
+  them had finished. `bitsadmin /list /verbose` was run 12 seconds later, and 3 seconds before BITS was
+  stopped to copy the file. In the file the first time is the moment of the `bitsadmin` run, to a tenth of
+  a second. The second is the completion time, which is what Windows reports, before and after.
+- BITS cancels a job after 90 days with no
+  [transfer progress or property change](https://learn.microsoft.com/en-us/windows/win32/bits/group-policies).
+  In the public samples the expiry date in the record is 90 days after the second time in 423 of 427
+  job records. The other 4 are failed jobs and fit neither. Of the 77 records where the two times are
+  clearly apart, none expires 90 days after the first.
+
+No Microsoft page describes the first time. "Last read" is what the runner shows for `bitsadmin`; other
+actions that leave a job unchanged may move it too. A list of all jobs moves it on every finished job, so
+several jobs that share one such time say when somebody, or a tool, listed the queue.
 
 ### The body
 
@@ -171,8 +193,8 @@ otherwise. The scripts are in `tools/task-bits-eval`.
 | `compare_job_plaso.py` | Plaso 20261027's `winjob` parser | 3 files, 13 events, no difference |
 | `compare_bits.py` | BitsParser and bits_parser: live records field by field, then every record their carvers find | 31 live jobs and 38 live files, 342 carved jobs and 310 carved files, no difference; 15 jobs and 19 files only Forensicat recovers |
 | `compare_dissect.py` | dissect.target's scheduled task and BITS plugins, the latter from [pull request 1476](https://github.com/fox-it/dissect.target/pull/1476), not yet released. Run by hand, not in CI | 5 databases, 30 live jobs, 37 files; 208 tasks with 233 triggers and 208 actions; no difference |
-| `compare_windows.py` | Task Scheduler, `Get-ScheduledTaskInfo`, `Get-BitsTransfer` and `bitsadmin` on a Windows Server 2025 runner | every task of the runner and the jobs made there |
-| `tools/verify_output.py` | the bytes of each file, re-read in Python | all 837 events |
+| `compare_windows.py` | Task Scheduler, `Get-ScheduledTaskInfo`, `Get-BitsTransfer` and `bitsadmin` on a Windows Server 2025 runner | 218 tasks and 5 jobs of one run, no difference |
+| `tools/verify_output.py` | the bytes of each file, re-read in Python | all 854 events |
 | `tests/task_bits.rs` | files made by the test: encodings, line ends, every trigger type, misnamed, cut off and altered files, worker counts, ZIP | |
 | `tests/task_bits_samples.rs` | exact counts for each sample, and 42 cut, altered and zeroed copies of three queues | |
 
@@ -199,9 +221,20 @@ The Linux and Windows output for the samples is compared byte for byte.
   ([`atsvc.c`](https://github.com/wine-mirror/wine/blob/master/dlls/schedsvc/atsvc.c) calls
   `GetLocalTime`). This could not be settled on Windows itself, because current Windows does not write the
   field (next point).
+- **BITS modification time.** See [Two times after creation](#two-times-after-creation). The scripts
+  compare each time with the one the other tool reads at the same place.
 - **Author.** Windows' own tasks often keep the author as a reference to a text in a program file, such as
   `$(@%SystemRoot%\system32\defragsvc.dll,-801)`, and Task Scheduler shows the text. Forensicat keeps the
   reference: the program file is not part of the task.
+- **BITS changes not saved yet.** BITS does not write every change to its file at once. Two suspended
+  jobs had a description that Windows listed before BITS was stopped and no longer listed once it had
+  started again, and their modification time went back by 2 to 4 ms. The file has what Windows lists after
+  the restart, so `compare_windows.py` compares with that and prints what changed.
+- **Files of no task.** The runner's image has two files under `System32\Tasks` that no task in the
+  registry belongs to, left from the accounts it was built with. Forensicat puts them on the timeline, and
+  Windows does not list them. `compare_windows.py` prints them (`files_of_no_task`).
+- **Precision.** `Get-BitsTransfer` gives milliseconds and the Task Scheduler service whole seconds for a
+  time it converts from another zone. The files hold more, and Forensicat keeps it.
 - **Once, at-startup, at-logon and when-idle triggers.** dissect.target yields none of these from a
   `.job` file; one sample has one.
 

@@ -1486,7 +1486,7 @@ fn bits(v: &Value, row: &mut Row) {
     };
     row.descriptions = vec![match b["event"].as_str().unwrap_or("") {
         "job_modified" | "file_source_modified" => DESC_MODIFICATION,
-        "job_second_modified" => "Second Modification Time",
+        "job_accessed" => DESC_ACCESS,
         "job_completed" => DESC_END,
         _ => DESC_CREATION,
     }

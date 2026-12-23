@@ -99,7 +99,7 @@ const MAX_DESCRIPTOR: usize = 64 << 10;
 
 const F_CREATED: &str = "BITS job creation time";
 const F_MODIFIED: &str = "BITS job modification time";
-const F_SECOND: &str = "BITS job second modification time";
+const F_ACCESSED: &str = "BITS job last access time";
 const F_COMPLETED: &str = "BITS job transfer completion time";
 const F_SOURCE: &str = "BITS file source last modified";
 
@@ -107,7 +107,7 @@ const F_SOURCE: &str = "BITS file source last modified";
 pub const EVENT_KINDS: [&str; 7] = [
     "job_created",
     "job_modified",
-    "job_second_modified",
+    "job_accessed",
     "job_completed",
     "job",
     "file_source_modified",
@@ -416,8 +416,10 @@ struct Times {
     retry_delay: u32,
     no_progress_timeout: u32,
     created: u64,
+    /// Moves on when a program reads the job; Windows does not report it.
+    accessed: u64,
+    /// BG_JOB_TIMES.ModificationTime (docs/tasks-bits.md, "Two modification times").
     modified: u64,
-    second: u64,
     completed: u64,
     expires: Option<u64>,
 }
@@ -442,7 +444,7 @@ impl Times {
             })
         };
         let (transient_errors, retry_delay, no_progress_timeout) = (c.u32()?, c.u32()?, c.u32()?);
-        let (created, modified, second, completed) = (c.u64()?, c.u64()?, c.u64()?, c.u64()?);
+        let (created, accessed, modified, completed) = (c.u64()?, c.u64()?, c.u64()?, c.u64()?);
         let end = c.at;
         // A byte, the outcome, then a timer: whether it is set, its start
         // and its end. The first one is when the job expires.
@@ -461,13 +463,13 @@ impl Times {
             retry_delay,
             no_progress_timeout,
             created,
+            accessed,
             modified,
-            second,
             completed,
             expires,
         };
         let ok = plausible_time(t.created)
-            && [t.modified, t.second, t.completed]
+            && [t.accessed, t.modified, t.completed]
                 .iter()
                 .all(|&x| x == 0 || plausible_time(x));
         ok.then_some((t, end))
@@ -825,7 +827,7 @@ fn job_body(f: &Found, files: &[Value]) -> Map<String, Value> {
     let time = |v: Option<u64>| json!(v.filter(|&x| x != 0).and_then(utc));
     b.insert("created".into(), time(t.map(|t| t.created)));
     b.insert("modified".into(), time(t.map(|t| t.modified)));
-    b.insert("second_modified".into(), time(t.map(|t| t.second)));
+    b.insert("accessed".into(), time(t.map(|t| t.accessed)));
     b.insert("completed".into(), time(t.map(|t| t.completed)));
     b.insert("expires".into(), time(t.and_then(|t| t.expires)));
     b.insert(
@@ -921,8 +923,8 @@ fn write<S: Sink>(q: &Queue, em: &mut Emitter<'_, S>) -> io::Result<Value> {
         if let Some(t) = &j.times {
             events.push(("job_created", F_CREATED, t.created));
             events.push(("job_modified", F_MODIFIED, t.modified));
-            if t.second != t.modified && t.second != t.completed && t.second != t.created {
-                events.push(("job_second_modified", F_SECOND, t.second));
+            if ![t.modified, t.completed, t.created].contains(&t.accessed) {
+                events.push(("job_accessed", F_ACCESSED, t.accessed));
             }
             events.push(("job_completed", F_COMPLETED, t.completed));
             events.retain(|e| e.2 != 0);

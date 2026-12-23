@@ -181,7 +181,8 @@ fn bits_job(id: u8, name: &str, command: &str, url: &str, state: u32, created: u
     for n in [2u32, 600, 1_209_600] {
         v.extend(n.to_le_bytes()); // transient errors, retry delay, timeout
     }
-    for t in [created, created + 100, created + 200, 0] {
+    // created, last read by a program, modified, completed
+    for t in [created, created + 200, created + 100, 0] {
         v.extend(t.to_le_bytes());
     }
     v.extend([0; 30]);
@@ -456,6 +457,16 @@ fn older_bits_queues_give_live_and_deleted_jobs() {
     assert_eq!(second["notify_command"], "C:\\Temp\\run.exe");
     assert_eq!(second["recovered"], false);
     assert_eq!(second["transient_error_count"], 2);
+    // the first time after creation is not the one Windows calls the modification time
+    let times: Vec<(&Value, &Value)> = t
+        .iter()
+        .filter(|e| e["bits"]["record"] == "job" && e["bits"]["name"] == "Second")
+        .map(|e| (&e["bits"]["event"], &e["time"]["filetime"]))
+        .collect();
+    assert_eq!(times.len(), 3, "{times:?}");
+    let ft = |k: &str| times.iter().find(|e| e.0 == k).unwrap().1.as_u64().unwrap();
+    assert_eq!(ft("job_modified") - ft("job_created"), 100);
+    assert_eq!(ft("job_accessed") - ft("job_created"), 200);
     let f = &second["files"][0];
     assert_eq!(f["remote_url"], "http://files.example.test/a.bin");
     assert_eq!(
@@ -478,7 +489,7 @@ fn older_bits_queues_give_live_and_deleted_jobs() {
             .count()
     };
     assert!(has("network", "network.bits_job") >= 6);
-    // created and modified (and its second change) of the one job with a command
+    // created, modified and last read: the one job with a command
     let notify = has("persistence", "persistence.bits_notify_command");
     assert_eq!(
         notify,

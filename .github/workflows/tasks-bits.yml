@@ -16,6 +16,11 @@ on:
 permissions:
   contents: read
 
+# A newer commit on a pull request replaces the run of the older one (as in ci.yml).
+concurrency:
+  group: tasks-bits-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: never
 
@@ -56,7 +61,7 @@ jobs:
 
       - name: Run forensicat on the samples (expect exit 0) and check the output independently
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q sleuthkit   # mactime reads the bodyfile
+          bash scripts/ci/apt.sh sleuthkit   # mactime reads the bodyfile
           cargo build --locked --release
           O="$RUNNER_TEMP/out-tasks-bits"
           ./target/release/forensicat timeline .samples-task-bits --out "$O" --evidence-instance task-bits-samples --bodyfile

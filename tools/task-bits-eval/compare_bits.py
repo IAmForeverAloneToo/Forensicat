@@ -63,6 +63,7 @@ def job_of(j):
     """A parsed BitsParser job as the fields both tools report."""
     f = j.get("flags")
     f = f if isinstance(f, int) else getattr(f, "intvalue", None)
+    # what BitsParser calls "mtime" is the time a program last read the job (docs/tasks-bits.md)
     return {
         "job_id": "{%s}" % str(j["job_id"]).upper(),
         "name": clean(j.get("name")), "description": clean(j.get("desc")),
@@ -70,7 +71,7 @@ def job_of(j):
         "owner_sid": clean(j.get("sid")),
         "command": clean(j.get("cmd")), "arguments": clean(j.get("args")),
         **({} if "ctime" not in j or j.get("error_count") else {
-            "created": ticks(j.get("ctime")), "modified": ticks(j.get("mtime")), "second": ticks(j.get("other_time0")),
+            "created": ticks(j.get("ctime")), "accessed": ticks(j.get("mtime")), "modified": ticks(j.get("other_time0")),
         }),
     }
 
@@ -80,7 +81,7 @@ def our_job(b):
         "job_id": b["job_id"], "name": b["name"] or None, "description": b["description"] or None,
         "priority": b["priority"], "state": {"acknowledged": "acknowleged"}.get(b["state"], b["state"]),
         "owner_sid": b["owner_sid"], "command": b["notify_command"], "arguments": b["notify_arguments"],
-        "created": ours_ticks(b["created"]), "modified": ours_ticks(b["modified"]), "second": ours_ticks(b["second_modified"]),
+        "created": ours_ticks(b["created"]), "accessed": ours_ticks(b["accessed"]), "modified": ours_ticks(b["modified"]),
     }
 
 
@@ -101,7 +102,7 @@ def our_file(f):
 
 
 def same(theirs, mine):
-    return all(near(v, mine[k]) if k in ("created", "modified", "second") else v == mine[k] for k, v in theirs.items() if k in mine)
+    return all(near(v, mine[k]) if k in ("created", "accessed", "modified") else v == mine[k] for k, v in theirs.items() if k in mine)
 
 
 def sensible_job(j):

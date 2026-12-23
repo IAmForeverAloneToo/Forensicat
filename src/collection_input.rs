@@ -115,6 +115,9 @@ pub fn open(input: &Path, dest: &Path) -> (Value, Vec<Discovered>, Vec<DiscoverE
             "started_utc": m.started_utc,
             "finished_utc": m.finished_utc,
             "compression": m.compression.method,
+            "sensitive_files": m.sensitive_files.len(),
+            "sensitive_files_without_contents":
+                m.sensitive_files.iter().filter(|f| f.stored_as.is_none()).count(),
         });
     }
     let mut errors = Vec::new();
@@ -227,6 +230,15 @@ pub fn report_section(input: &Value) -> String {
             s(&c["case"]),
             s(&c["operator"])
         ));
+        let (all, without) = (
+            c["sensitive_files"].as_u64().unwrap_or(0),
+            c["sensitive_files_without_contents"].as_u64().unwrap_or(0),
+        );
+        if all > 0 {
+            out.push_str(&format!(
+                "- Private keys, tokens and other secrets found on the host: {all}, {without} of them recorded without their contents (`sensitive_files` in the collection's manifest lists each with its owner, times and SHA-256)\n"
+            ));
+        }
     }
     out.push_str(&format!(
         "- Verify: {}; {} segment(s), {} entries, {} bytes checked; the collector recorded {} partial and {} failed file(s)\n",

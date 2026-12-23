@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""List which checks a pull request runs and, by name, which it leaves out.
+"""List which checks a pull request runs and, by name, which it skips.
 
-usage: python3 -I scripts/ci/scope.py <changed-files> [workflow.yml...]
+usage: python3 -I scripts/ci/scope.py <changed-files> [<skipped-names>]
+
+<skipped-names> gets the skipped checks, one "workflow / check" per line.
 
 GitHub decides from `on.pull_request.paths` of each workflow whether it runs. This reads
 the same lists, applies them to the changed files the way GitHub documents it (the last
@@ -50,10 +52,11 @@ def main():
     changed = [x for x in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines() if x]
     if not changed:
         raise SystemExit("no changed files given")
-    files = sys.argv[2:] or sorted(Path(".github/workflows").glob("*.yml"))
+    files = sorted(Path(".github/workflows").glob("*.yml"))
     unsure = []
+    skipped = []
     rows = []
-    for f in map(Path, files):
+    for f in files:
         flow = yaml.safe_load(f.read_text(encoding="utf-8"))
         on = flow[True]  # YAML reads the key `on` as true
         if "pull_request" not in on:
@@ -70,11 +73,16 @@ def main():
             unsure.append(flow["name"])
         for key, job in flow["jobs"].items():
             name = re.sub(r"\$\{\{ matrix\.(\w+) \}\}", r"[each \1]", job.get("name", key))
-            rows.append(f"| {flow['name']} | {name} | {f'runs ({hits[0]})' if hits else '**left out**'} |")
-    print(f"{len(changed)} changed files. A check that is left out reads nothing this change touches;")
-    print("every check runs on `main` after the merge and before a release.\n")
+            if not hits:
+                skipped.append(f"{flow['name']} / {name}")
+            rows.append(f"| {flow['name']} | {name} | {f'runs ({hits[0]})' if hits else '**skipped, not run**'} |")
+    print(f"{len(changed)} changed files, {len(rows)} checks, {len(skipped)} of them skipped. A skipped check has not passed: it")
+    print("did not run, because it reads nothing this change touches. Every check runs on `main`")
+    print("after the merge, and ci again before a release.\n")
     print("| Workflow | Check | This change |\n|---|---|---|")
     print("\n".join(rows))
+    if len(sys.argv) > 2:
+        Path(sys.argv[2]).write_text("".join(x + "\n" for x in skipped), encoding="utf-8")
     if unsure:
         raise SystemExit(f"GitHub reads 300 changed files only and may have left out: {', '.join(unsure)}")
 

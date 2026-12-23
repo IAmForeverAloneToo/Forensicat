@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks scope.py's reading of the path filters, and what the real workflows leave out."""
+"""Checks scope.py's reading of the path filters, and what the real workflows skip."""
 import re
 import subprocess
 import sys
@@ -10,11 +10,12 @@ HERE = Path(__file__).resolve().parent
 
 
 def table(*changed):
+    """The exit status, and which of the four regular workflows are skipped."""
     with tempfile.NamedTemporaryFile("w", suffix=".txt", encoding="utf-8") as f:
         f.write("\n".join(changed))
         f.flush()
         r = subprocess.run([sys.executable, "-I", HERE / "scope.py", f.name], capture_output=True, text=True, cwd=HERE.parents[1])
-    left = {m[1] for m in re.finditer(r"^\| ([\w-]+) \| .* \| \*\*left out\*\* \|$", r.stdout, re.M)}
+    left = {m[1] for m in re.finditer(r"^\| ([\w-]+) \| .* \| \*\*skipped, not run\*\* \|$", r.stdout, re.M)}
     runs = {m[1] for m in re.finditer(r"^\| ([\w-]+) \| .* \| runs \(.*\) \|$", r.stdout, re.M)}
     assert not left & runs and left | runs, r.stdout + r.stderr
     return r.returncode, left & {"ci", "etl", "disk-image", "collector"}

@@ -501,19 +501,6 @@ pub use imp::*;
 
 #[cfg(not(windows))]
 mod imp {
-    pub fn is_elevated() -> bool {
-        false
-    }
-    pub fn pid_alive(pid: u32) -> Option<bool> {
-        if cfg!(target_os = "linux") {
-            Some(std::path::Path::new(&format!("/proc/{pid}")).exists())
-        } else {
-            None
-        }
-    }
-    pub fn free_space(_: &std::path::Path) -> Option<u64> {
-        None
-    }
     pub fn enumerated_attributes(_: &std::path::Path) -> Option<u32> {
         None
     }

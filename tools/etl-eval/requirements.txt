@@ -1,5 +1,5 @@
 # Test-only references for ETL trace logs (tools/etl-eval/compare_dissect.py and
-# compare_etlparser.py). Never shipped or run by WLP. Pinned by version and SHA-256 (hashes from
+# compare_etlparser.py). Never shipped or run by Forensicat. Pinned by version and SHA-256 (hashes from
 # PyPI), so pip runs in hash-checking mode and refuses any other file.
 # dissect.etl (Fox-IT, AGPL-3.0-or-later) reads buffers and record headers; etl-parser (Airbus
 # CERT, Apache-2.0) decodes TraceLogging and the kernel Process and Image MOF classes.

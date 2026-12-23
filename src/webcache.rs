@@ -1,7 +1,7 @@
 //! Windows WebCache: `AppData\Local\Microsoft\Windows\WebCache\WebCacheV01.dat`
 //! (or `V24`), the ESE database where Internet Explorer, the legacy Edge and
 //! WinINet keep their history, cache, cookies and downloads. See
-//! docs/webcache.md for the tables, the times WLP places on the timeline and
+//! docs/webcache.md for the tables, the times Forensicat places on the timeline and
 //! how it was checked against Plaso and dissect.
 //!
 //! Read with `sootmark-ese` (as SRUM is, `crate::srum`): the database as
@@ -511,7 +511,7 @@ pub fn decode<S: Sink>(
             "read",
             "webcache.dirty_database",
             format!(
-                "database state {:?}: changes still only in its transaction logs are missing, because WLP reads the database as collected and does not replay ESE logs; {logs}",
+                "database state {:?}: changes still only in its transaction logs are missing, because Forensicat reads the database as collected and does not replay ESE logs; {logs}",
                 h.state
             ),
             None,
@@ -554,7 +554,7 @@ pub fn decode<S: Sink>(
             damaged += damage(em, &format!("table {}", t.name), rows.problems())?;
             tables.push(json!({
                 "name": t.name, "kind": null, "rows": n, "timelined": false,
-                "reason": "not a WebCache table WLP knows the times of",
+                "reason": "not a WebCache table Forensicat knows the times of",
             }));
             continue;
         };

@@ -27,7 +27,7 @@ use crate::discover::hex;
 use crate::output::{self, OutFile, Written};
 use rules::{field_label, field_values, EventView, RuleSet, Verdict, PIVOT_NAMES};
 
-pub const PIVOT_SCHEMA: &str = "wlp.pivot/1";
+pub const PIVOT_SCHEMA: &str = "forensicat.pivot/1";
 pub const DIR: &str = "pivots";
 
 /// Counts for one rule.
@@ -163,7 +163,7 @@ pub fn make_row(
     line: &Value,
 ) -> Value {
     let mut row = Map::new();
-    row.insert("wlp_schema".into(), PIVOT_SCHEMA.into());
+    row.insert("forensicat_schema".into(), PIVOT_SCHEMA.into());
     row.insert("pivot".into(), pivot.into());
     row.insert(
         "rules".into(),
@@ -378,7 +378,7 @@ pub fn reconcile(out: &Path, pv: &Pivots) -> Vec<String> {
                 return None;
             }
         };
-        if v["wlp_schema"] != PIVOT_SCHEMA || v["pivot"] != name {
+        if v["forensicat_schema"] != PIVOT_SCHEMA || v["pivot"] != name {
             fail[k] = bad("wrong schema or pivot name".into());
             return None;
         }
@@ -525,7 +525,7 @@ pub fn report_section(pv: &Pivots) -> String {
     let _ = writeln!(o, "## Analyst pivots\n");
     let _ = writeln!(
         o,
-        "Six filtered views of `timeline.jsonl`, one file each under `pivots/`. Rules are WLP's own, defined from public references (Microsoft documentation, JPCERT/CC's lateral-movement research, MITRE ATT&CK and public DFIR write-ups) and listed with their sources in `docs/pivots.md`; rule set version {}, SHA-256 `{}`. They are not, and do not claim to be, compatible with any other tool's filters.\n",
+        "Six filtered views of `timeline.jsonl`, one file each under `pivots/`. Rules are Forensicat's own, defined from public references (Microsoft documentation, JPCERT/CC's lateral-movement research, MITRE ATT&CK and public DFIR write-ups) and listed with their sources in `docs/pivots.md`; rule set version {}, SHA-256 `{}`. They are not, and do not claim to be, compatible with any other tool's filters.\n",
         pv.rules.version, pv.rules.sha256
     );
     let _ = writeln!(

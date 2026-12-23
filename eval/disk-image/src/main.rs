@@ -92,7 +92,7 @@ fn open_media(lib: &str, path: &Path) -> io::Result<(Box<dyn Disk>, u64)> {
     })
 }
 
-/// `ewf:path` and friends pick the container library WLP would use;
+/// `ewf:path` and friends pick the container library Forensicat would use;
 /// a bare path is raw.
 fn open_spec(spec: &str) -> io::Result<(Box<dyn Disk>, u64)> {
     let (lib, p) = match spec.split_once(':') {

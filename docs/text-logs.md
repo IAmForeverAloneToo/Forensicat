@@ -1,12 +1,12 @@
 # PCA, SetupAPI, Windows Firewall log, PowerShell transcripts and Defender detection history
 
-WLP reads five more Windows sources: the Program Compatibility Assistant's text databases,
+Forensicat reads five more Windows sources: the Program Compatibility Assistant's text databases,
 SetupAPI's device installation logs, the Windows Firewall log, PowerShell transcripts and
-Microsoft Defender's DetectionHistory files. Three of them record local time with no zone; WLP
+Microsoft Defender's DetectionHistory files. Three of them record local time with no zone; Forensicat
 converts those times with the collection's own time zone (below). The samples are listed in
 [samples.md](samples.md#pca-setupapi-firewall-log-transcript-and-defender-samples).
 
-## Why WLP has its own readers
+## Why Forensicat has its own readers
 
 Two public Rust crates cover these formats, and both were tested before any reader was written:
 
@@ -15,12 +15,12 @@ Two public Rust crates cover these formats, and both were tested before any read
 | sootmark-winlogs 0.4.1 | PCA, SetupAPI, W3C logs (the firewall log), PowerShell transcripts | It turns an impossible date into a real one: `2023-02-30` becomes 2 March (pinned by `sootmark_winlogs_rolls_an_impossible_date_over` in `tests/logs_samples.rs`), so a damaged or forged time would look genuine. It also reads none of the museum's PcaGeneralDb lines (UTF-16LE with no byte order mark; below). |
 | sootmark-defender 0.2.0 | Defender DetectionHistory | It reads a threat tracking value of type 7 as 5 bytes (as dtformats documents it), which is wrong for at least one public file (below), and loses that file's tracking data. |
 
-So the readers are WLP's own (`src/artifacts/pca.rs`, `setupapi.rs`, `firewall.rs`,
+So the readers are Forensicat's own (`src/artifacts/pca.rs`, `setupapi.rs`, `firewall.rs`,
 `transcript.rs`, `defender.rs`, with shared text handling in `text.rs`), and both crates are kept
 as a test-only second reference (`[dev-dependencies]`, pinned with `=`); they are not in
-`wlp.exe`.
+`forensicat.exe`.
 
-## What WLP recognises
+## What Forensicat recognises
 
 | Artifact | Recognised by | Time |
 |---|---|---|
@@ -61,7 +61,7 @@ text kept; it is never rolled over. The SetupAPI layout Microsoft documents on
 ["Format of a Text Log Section"](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/format-of-a-text-log-section)
 (`>>>  <time>: Section start`, `<<<  [<time>: Section end]`, `<<<  [Exit Status(0x00000000)]`,
 with an OS version 6.0 example header) differs from the one in every public sample
-(`>>>  Section start <time>`, `<<<  Section end <time>`, `<<<  [Exit status: SUCCESS]`); WLP reads
+(`>>>  Section start <time>`, `<<<  Section end <time>`, `<<<  [Exit status: SUCCESS]`); Forensicat reads
 both. A section with neither time gives a warning, not an event.
 
 The PowerShell transcript layout is PowerShell's own:
@@ -69,12 +69,12 @@ The PowerShell transcript layout is PowerShell's own:
 writes the prologue, the command header and the epilogue with `DateTime.Now` (local time), and
 [InternalHostUserInterfaceStrings.resx](https://github.com/PowerShell/PowerShell/blob/master/src/System.Management.Automation/resources/InternalHostUserInterfaceStrings.resx)
 holds the labels. Windows PowerShell 5.1 translates them (Plaso's German sample has `Startzeit`,
-`Benutzername`), so WLP reads the header by position, not by label.
+`Benutzername`), so Forensicat reads the header by position, not by label.
 
 ## Local times
 
 SetupAPI logs, the firewall log (`#Time Format: Local`, which is what Windows writes) and
-PowerShell transcripts record wall-clock time with no zone. As Brenda decided, WLP converts them
+PowerShell transcripts record wall-clock time with no zone. Forensicat converts them
 with the time zone in the same collection's SYSTEM hive (`src/localtime.rs`, using Microsoft's
 `TIME_ZONE_INFORMATION` rule: UTC = local time + bias), and keeps on each event the time as
 written, the wall clock, the UTC offset used, whether daylight saving time applied, and the zone
@@ -103,11 +103,11 @@ antivirus detections.
 | Check | Where | Result on the pinned samples |
 |---|---|---|
 | Inputs written here: impossible dates in all four text logs, a firewall log with a `pid` column, `#Time Format: UTC` and none, PowerShell 7 and minimal transcripts, Microsoft's documented SetupAPI form, a DetectionHistory file built value by value and a copy cut short, files named like PCA databases with other content | `tests/text_logs.rs` | events, times, dispositions and error codes as written |
-| Exact counts on the 30 public samples, times converted with the SYSTEM hive's zone (US Eastern), identical output on a second run, inputs unchanged | `tests/logs_samples.rs` (needs `WLP_LOGS_SAMPLES`) | 877 log events (238 PCA, 542 SetupAPI, 15 firewall, 5 transcript, 77 Defender), 0 errors, 0 warnings |
+| Exact counts on the 30 public samples, times converted with the SYSTEM hive's zone (US Eastern), identical output on a second run, inputs unchanged | `tests/logs_samples.rs` (needs `FORENSICAT_LOGS_SAMPLES`) | 877 log events (238 PCA, 542 SetupAPI, 15 firewall, 5 transcript, 77 Defender), 0 errors, 0 warnings |
 | The same samples without the SYSTEM hive | `tests/logs_samples.rs`, and in CI with `tools/verify_output.py` and `verify_exports.py` | 562 local times stay local and are in neither export; PCA and Defender (UTC) are unchanged |
-| Independent re-read (Python, no WLP code): each text event's line starts at its byte offset and holds the time as written, whose digits give the wall clock, which minus the stated UTC offset is the event's FILETIME; each Defender time is the FILETIME in its value | `tools/verify_output.py` | 0 problems; a time shifted by one second or a locator moved by one line is reported |
-| Plaso 20261027's l2tcsv, every row on both sides accounted for | `tools/export-eval/plaso_compare.py` (`logs`), expectations in `tests/fixtures/plaso-l2tcsv-expected.json` | 618 rows equal; 259 rows only in WLP, all in the explained categories below; none only in Plaso |
-| The sootmark crates, item by item | `second_reference_sootmark_crates_agree` in `tests/logs_samples.rs`, expectations in `tests/fixtures/logs-reference-expected.json` | 667 items equal; 190 only in WLP, explained below; none only in the crates (SetupAPI boot sessions are not compared: the crate has no such item) |
+| Independent re-read (Python, no Forensicat code): each text event's line starts at its byte offset and holds the time as written, whose digits give the wall clock, which minus the stated UTC offset is the event's FILETIME; each Defender time is the FILETIME in its value | `tools/verify_output.py` | 0 problems; a time shifted by one second or a locator moved by one line is reported |
+| Plaso 20261027's l2tcsv, every row on both sides accounted for | `tools/export-eval/plaso_compare.py` (`logs`), expectations in `tests/fixtures/plaso-l2tcsv-expected.json` | 618 rows equal; 259 rows only in Forensicat, all in the explained categories below; none only in Plaso |
+| The sootmark crates, item by item | `second_reference_sootmark_crates_agree` in `tests/logs_samples.rs`, expectations in `tests/fixtures/logs-reference-expected.json` | 667 items equal; 190 only in Forensicat, explained below; none only in the crates (SetupAPI boot sessions are not compared: the crate has no such item) |
 | Exports read back, and the body file by TSK `mactime` and Plaso's bodyfile parser | `tools/verify_exports.py`, `tools/export-eval/mactime_check.py`, `plaso_bodyfile_check.py` | every row and line accounted for |
 | Native Windows (MSVC and the Linux cross-build) equals Linux | `tools/compare_runs.py` in the Windows CI job | equal outputs, run metadata excluded |
 
@@ -120,7 +120,7 @@ samples) and `psort -a`, so no row is deduplicated away.
   literal `#Software: Microsoft Windows Firewall ` with a trailing space (`VERIFICATION_LITERALS`
   in `plaso/parsers/text_plugins/winfirewall.py`), and `test_data/windows_firewall.log` has no
   space there. CI runs Plaso on the file and requires no row, then on a copy with the space added,
-  whose 15 rows all equal WLP's.
+  whose 15 rows all equal Forensicat's.
 - **Plaso skips the museum's PcaGeneralDb files** (176 lines): they are UTF-16LE with no byte
   order mark, and Plaso's DSV parser picks UTF-16 only from a mark (`_CheckForByteOrderMark` in
   `dsv_parser.py`), without a warning.
@@ -129,7 +129,7 @@ samples) and `psort -a`, so no row is deduplicated away.
   reads type 7 as 5 bytes, misreads the next key size as 1,952,531,544 and stops ("Unable to map
   threat_tracking_value data at offset: 0x000002a7"), so it writes no row for the file.
 - **Plaso 20261027 writes one Defender time per detection**, `Recorded Time`, from the threat
-  tracking data, merging every resource's data so the last resource wins. WLP also writes the
+  tracking data, merging every resource's data so the last resource wins. Forensicat also writes the
   three resource times (47 rows; Plaso's main branch, commit `34d63daa`, has added them) and the
   tracking start of every earlier resource (13 rows).
 - **Transcript end times** (1 row): Plaso's source says `TODO: handle footer with end time`.
@@ -155,7 +155,7 @@ samples) and `psort -a`, so no row is deduplicated away.
   Plaso 20261027 wrote no row for the synthetic PowerShell 7 transcript, nor for a copy whose first
   line was changed to `Windows PowerShell transcript start`; the cause was not investigated.
 - **SetupAPI logs in Microsoft's documented form**: synthetic test only (no public sample).
-- **The meaning of Defender resource values 6, 18 and 20**: dtformats marks it unconfirmed; WLP
+- **The meaning of Defender resource values 6, 18 and 20**: dtformats marks it unconfirmed; Forensicat
   names them as Plaso does and says so on each event. Severity, status and the other threat-set
   integers are kept by index, not named.
 - **PCA**: the UTC reading rests on Plaso and one write-up; the PcaGeneralDb column names are

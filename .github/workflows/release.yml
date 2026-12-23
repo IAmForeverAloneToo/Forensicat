@@ -105,12 +105,12 @@ jobs:
       # The zip that the CI run above built from this commit and smoke-tested on Windows.
       - uses: actions/download-artifact@v4
         with:
-          name: wlp-windows-x64-release
+          name: forensicat-windows-x64-release
           path: dist
 
       - name: Check the zip
         run: |
-          ZIP="wlp-${TAG#v}-windows-x64.zip"
+          ZIP="forensicat-${TAG#v}-windows-x64.zip"
           test -f "dist/$ZIP" && test -f "dist/$ZIP.sha256"
           (cd dist && sha256sum -c "$ZIP.sha256")
           python3 -I tools/package_release.py check "dist/$ZIP" --extract "$RUNNER_TEMP/x"
@@ -119,7 +119,7 @@ jobs:
           test "$built" = "$GITHUB_SHA" || { echo "::error::zip was built from $built, not $GITHUB_SHA"; exit 1; }
           echo "ZIP=$ZIP" >> "$GITHUB_ENV"
           echo "ZIP_SHA=$(cut -d' ' -f1 "dist/$ZIP.sha256")" >> "$GITHUB_ENV"
-          echo "EXE_SHA=$(sha256sum "$dir/wlp.exe" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          echo "EXE_SHA=$(sha256sum "$dir/forensicat.exe" | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
       - name: Create the tag and the pre-release, then read the assets back
         env:
@@ -130,11 +130,11 @@ jobs:
             echo "**Build**"
             echo "- Commit \`$GITHUB_SHA\`, built and tested in CI run [$GITHUB_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
             echo "- \`$ZIP\`: SHA-256 \`$ZIP_SHA\`"
-            echo "- \`wlp.exe\` (inside): SHA-256 \`$EXE_SHA\`"
+            echo "- \`forensicat.exe\` (inside): SHA-256 \`$EXE_SHA\`"
           } > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" "dist/$ZIP" "dist/$ZIP.sha256" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --prerelease --title "WLP ${TAG#v} (pre-release)" --notes-file "$RUNNER_TEMP/notes.md"
+            --target "$GITHUB_SHA" --prerelease --title "Forensicat ${TAG#v} (pre-release)" --notes-file "$RUNNER_TEMP/notes.md"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
           mkdir -p "$RUNNER_TEMP/back" && cd "$RUNNER_TEMP/back"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY"

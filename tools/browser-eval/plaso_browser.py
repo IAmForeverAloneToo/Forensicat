@@ -1,7 +1,7 @@
-"""Compare WLP's browser database events with Plaso's for the same files (test
-tooling only; Plaso is a reference, never run or linked by WLP).
+"""Compare Forensicat's browser database events with Plaso's for the same files (test
+tooling only; Plaso is a reference, never run or linked by Forensicat).
 
-usage: python -I tools/browser-eval/plaso_browser.py <wlp out dir> <plaso json_line> <input root>
+usage: python -I tools/browser-eval/plaso_browser.py <forensicat out dir> <plaso json_line> <input root>
            [--expect expected.json --name NAME]
 
 <plaso json_line> is `psort -a -o json_line` output of a log2timeline run with
@@ -9,7 +9,7 @@ the SQLite browser plugins (chrome_8_history, chrome_27_history,
 chrome_17_cookies, chrome_66_cookies, chrome_autofill,
 chrome_extension_activity, firefox_history, firefox_downloads,
 firefox_118_downloads, firefox_2_cookies, firefox_10_cookies) over <input
-root>, the directory WLP read.
+root>, the directory Forensicat read.
 
 Events are joined per file and record on (record identity, time in
 microseconds, time meaning). Plaso attributes the events it read with a WAL
@@ -26,7 +26,7 @@ import sys
 
 DIFF_US = 11644473600 * 1000000  # 1601 to 1970 in microseconds
 
-# Plaso (data_type, timestamp_desc) -> (WLP artifact, WLP kind)
+# Plaso (data_type, timestamp_desc) -> (Forensicat artifact, Forensicat kind)
 KIND = {
     ("chrome:history:page_visited", "Last Visited Time"): ("chromium_history", "page_visited"),
     ("chrome:history:file_downloaded", "Start Time"): ("chromium_history", "download_started"),
@@ -52,8 +52,8 @@ KIND = {
 }
 
 
-def wlp_ident(a, b):
-    """The record identity both tools carry, from a WLP event body."""
+def forensicat_ident(a, b):
+    """The record identity both tools carry, from a Forensicat event body."""
     r = b["record"]
     if a == "chromium_history" and r == "visit":
         return ("url_id", b.get("url_id"))
@@ -89,7 +89,7 @@ def plaso_ident(e, art):
     if dt == "chrome:cookie:entry":
         # Plaso keeps host_key in hostname with its leading dot removed and
         # rebuilds the URL; the URL's scheme says whether a dot was there? No:
-        # compare on the dotless host and match WLP's host_key the same way.
+        # compare on the dotless host and match Forensicat's host_key the same way.
         return ("cookie", e.get("hostname"), e.get("cookie_name"), e.get("path"))
     if dt == "chrome:autofill:entry":
         return ("autofill", e.get("field_name"), e.get("value"))
@@ -118,7 +118,7 @@ def rel_of(path, root):
 
 
 def field_checks(art, rec, b, e):
-    """(name, wlp value, plaso value) for the values both carry."""
+    """(name, forensicat value, plaso value) for the values both carry."""
     out = []
     dt = e["data_type"]
     if dt == "chrome:history:page_visited":
@@ -173,7 +173,7 @@ def field_checks(art, rec, b, e):
             ("hidden", b.get("hidden"), e.get("hidden")),
             ("visit_type", b.get("visit_type"), e.get("visit_type")),
             ("host", b.get("host"), e.get("hostname")),
-            # Plaso writes "<url> (<host of that url>)"; WLP keeps the URL
+            # Plaso writes "<url> (<host of that url>)"; Forensicat keeps the URL
             ("from_visit", b.get("from_url") or "", (e.get("from_visit") or "").rsplit(" (", 1)[0]),
         ]
     elif dt == "firefox:places:bookmark":
@@ -214,8 +214,8 @@ def field_checks(art, rec, b, e):
     return out
 
 
-def why_wlp_only(a, b, kind, plaso_read_record_type):
-    """The reason Plaso has no event for this WLP event, where it can be told
+def why_forensicat_only(a, b, kind, plaso_read_record_type):
+    """The reason Plaso has no event for this Forensicat event, where it can be told
     from the record itself (Plaso 20261027 source, plaso/parsers/
     sqlite_plugins); the expected-differences file traces each to its line."""
     r = b["record"]
@@ -258,8 +258,8 @@ def main():
         if ex is not None and c not in examples:
             examples[c] = ex
 
-    # WLP events, by (rel, artifact, kind, ident, time_us)
-    wlp = collections.defaultdict(list)
+    # Forensicat events, by (rel, artifact, kind, ident, time_us)
+    forensicat = collections.defaultdict(list)
     arts = {}
     with open(os.path.join(out_dir, "timeline.jsonl"), encoding="utf-8") as f:
         for line in f:
@@ -270,14 +270,14 @@ def main():
             b = v[a]
             rel = v["source"]["relative_path"]
             arts[rel] = a
-            ident = wlp_ident(a, b)
+            ident = forensicat_ident(a, b)
             if ident == ("rowid",):
                 ident = ("rowid", v["locator"]["rowid"])
             if ident[0] == "cookie":
                 ident = ("cookie", norm_host(ident[1])) + ident[2:]
             ft = v["time"].get("filetime")
             t_us = None if ft is None else (ft // 10) - DIFF_US
-            wlp[(rel, a, b["kind"], ident, t_us)].append(v)
+            forensicat[(rel, a, b["kind"], ident, t_us)].append(v)
 
     plaso_rows = 0
     unmatched_plaso = []
@@ -286,7 +286,7 @@ def main():
             e = json.loads(line)
             k = (e["data_type"], e["timestamp_desc"])
             if e["data_type"].startswith("cookie:google:analytics"):
-                note("plaso_only: Google Analytics cookie plugin event (Plaso parses __utma/__utmb/__utmz values; WLP keeps the raw cookie)")
+                note("plaso_only: Google Analytics cookie plugin event (Plaso parses __utma/__utmb/__utmz values; Forensicat keeps the raw cookie)")
                 continue
             plaso_rows += 1
             rel = rel_of(e.get("display_name") or e.get("filename", ""), root)
@@ -299,17 +299,17 @@ def main():
             art, kind = KIND[k]
             art = art or arts.get(rel)
             if e.get("date_time", {}).get("__class_name__") == "NotSet":
-                note("plaso_only: Plaso event for a time that is not set (WLP writes no event for an unset time)")
+                note("plaso_only: Plaso event for a time that is not set (Forensicat writes no event for an unset time)")
                 continue
             ident = plaso_ident(e, art)
             if ident[0] == "cookie":
                 ident = ("cookie", norm_host(ident[1])) + ident[2:]
             key = (rel, art, kind, ident, e["timestamp"])
-            cands = wlp.get(key)
+            cands = forensicat.get(key)
             if not cands:
                 unmatched_plaso.append((key, e))
                 continue
-            # Prefer a WLP event from the same view family that is not yet
+            # Prefer a Forensicat event from the same view family that is not yet
             # paired. Plaso keeps urls.id but not visits.id, so two visits of
             # one URL in the same microsecond share a key: pair them by their
             # values, then by order.
@@ -325,11 +325,11 @@ def main():
             diffs = diffs_of(pick)
             if diffs:
                 for n, w, p in diffs:
-                    note(f"field_differs: {e['data_type']} {n}", {"wlp": w, "plaso": p, "file": rel})
+                    note(f"field_differs: {e['data_type']} {n}", {"forensicat": w, "plaso": p, "file": rel})
             elif pick.get("_matched"):
                 # firefox_2_cookies and firefox_10_cookies both accept the same
                 # moz_cookies table, so Plaso writes each cookie time twice
-                note("matched_again: second Plaso event for one WLP event (firefox_2_cookies and firefox_10_cookies both read the file)")
+                note("matched_again: second Plaso event for one Forensicat event (firefox_2_cookies and firefox_10_cookies both read the file)")
             else:
                 note("matched: every compared field equal")
             pick.setdefault("_matched", 0)
@@ -338,28 +338,28 @@ def main():
     for key, e in unmatched_plaso:
         rel, art, kind, ident, t = key
         # same record and meaning, another time: say what differs
-        near = [k for k in wlp if k[:4] == key[:4]]
+        near = [k for k in forensicat if k[:4] == key[:4]]
         if near:
-            note(f"time_differs: {e['data_type']} {e['timestamp_desc']}", {"plaso_us": t, "wlp_us": [k[4] for k in near], "file": rel})
+            note(f"time_differs: {e['data_type']} {e['timestamp_desc']}", {"plaso_us": t, "forensicat_us": [k[4] for k in near], "file": rel})
         else:
             note(f"plaso_only: {e['data_type']} {e['timestamp_desc']}", {"file": rel, "ident": list(ident), "t": t})
 
     # what Plaso wrote per file and record type, to say why it has no event
     plaso_has = collections.Counter()
-    for (rel, a, kind, ident, t), vs in wlp.items():
+    for (rel, a, kind, ident, t), vs in forensicat.items():
         for v in vs:
             if v.get("_matched"):
                 plaso_has[(rel, v[a]["record"])] += 1
-    for key, vs in wlp.items():
+    for key, vs in forensicat.items():
         for v in vs:
             if v.get("_matched"):
                 continue
             rel, a, kind, ident, t = key
             b = v[a]
-            why = why_wlp_only(a, b, kind, plaso_has[(rel, b["record"])] > 0)
+            why = why_forensicat_only(a, b, kind, plaso_has[(rel, b["record"])] > 0)
             if why.startswith("Plaso wrote no "):
                 why += f" ({rel})"
-            note(f"wlp_only: {a} {b['record']} {kind} ({b['sqlite_view']}): {why}", {"file": rel, "ident": list(ident), "t": t})
+            note(f"forensicat_only: {a} {b['record']} {kind} ({b['sqlite_view']}): {why}", {"file": rel, "ident": list(ident), "t": t})
 
     result = {"categories": dict(sorted(cats.items())), "plaso_events": plaso_rows, "examples": examples}
     rc = 0

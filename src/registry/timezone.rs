@@ -1,6 +1,6 @@
 //! Time-zone settings recorded in a collected SYSTEM hive
 //! (`ControlSetNNN\Control\TimeZoneInformation`, with the current control set
-//! taken from `Select\Current`). WLP keeps every timestamp in UTC; this is
+//! taken from `Select\Current`). Forensicat keeps every timestamp in UTC; this is
 //! recorded so an analyst (and later parsers of artifacts that store local
 //! time) can interpret the evidence. The analysis host's time zone is never
 //! consulted.
@@ -14,7 +14,7 @@
 //! (Year, Month, Day, Hour, Minute, Second, Milliseconds, Weekday: wdm.h),
 //! the layout of the kernel's RTL_TIME_ZONE_INFORMATION, not the SYSTEMTIME
 //! (Year, Month, DayOfWeek, Day, ...) of the Win32 TIME_ZONE_INFORMATION or of
-//! the `Time Zones\*\TZI` values. Every public SYSTEM hive WLP is tested on
+//! the `Time Zones\*\TZI` values. Every public SYSTEM hive Forensicat is tested on
 //! decodes to its zone's real rule only with the TIME_FIELDS layout (for
 //! example US Eastern: first Sunday of November and second Sunday of March at
 //! 02:00), and to nonsense with SYSTEMTIME (see docs/registry.md). With Year 0
@@ -437,7 +437,7 @@ pub struct EvidenceTimeZone {
     pub sources: Vec<HiveTimeZone>,
 }
 
-pub const NOTE: &str = "Derived only from collected SYSTEM hive(s) in the input. All WLP timestamps stay in UTC; these settings are recorded for interpretation and are never replaced by the analysis host's time zone.";
+pub const NOTE: &str = "Derived only from collected SYSTEM hive(s) in the input. All Forensicat timestamps stay in UTC; these settings are recorded for interpretation and are never replaced by the analysis host's time zone.";
 
 pub fn summarize(ev: &str, mut sources: Vec<HiveTimeZone>) -> EvidenceTimeZone {
     sources.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));

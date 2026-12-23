@@ -1,7 +1,7 @@
 # Registry values in the timeline
 
-Every key of every hive WLP reads is one `key_last_write` event ([registry.md](registry.md)).
-On top of that, WLP decodes the values of the keys analysts look at most and writes one event per
+Every key of every hive Forensicat reads is one `key_last_write` event ([registry.md](registry.md)).
+On top of that, Forensicat decodes the values of the keys analysts look at most and writes one event per
 time those values hold. These events have the same `source`, the same `registry` block (key path,
 `path_status`, root key name, hive file name, the key's last-write time) and a `locator` that
 points at the bytes the time came from, so every one of them can be checked against the hive.
@@ -56,25 +56,25 @@ offset 4, then entries of 552 bytes with a last update time), `0xbadc0ffe` Windo
 `10ts`). Sources: [winreg-kb, Application compatibility cache][wkb-acc]; Plaso's
 `appcompatcache` plugin; regipy's `ShimCacheParser` (from Mandiant's ShimCacheParser).
 
-Two things the sources disagree on, and what WLP does:
+Two things the sources disagree on, and what Forensicat does:
 
 - **The Windows 8.0 and 8.1 entry layout.** winreg-kb and Plaso put insertion flags and shim flags
   straight after the path, then (8.1 only) 2 unknown bytes. Mandiant's ShimCacheParser (in regipy)
   and Eric Zimmerman's [AppCompatCacheParser `Windows8x.cs`][ez-acc] put a 2 byte package data
   size and the package data straight after the path, then the flags. The public Windows 8.1 sample
   (regipy `SYSTEM_2`) has a packaged-app entry with an empty path and 196 bytes of package text,
-  which only the second layout reads. WLP tries the package layout first and takes a layout only
+  which only the second layout reads. Forensicat tries the package layout first and takes a layout only
   when the data size it finds ends exactly at the end of the entry; `parsed.entry_layout` says which
   (`package_size_after_path` or `flags_after_path`) and `parsed.package` holds the package text.
   No public Windows 8.0 sample was found, so the 8.0 case is checked only by a unit test.
 - **The header of that same sample** has `0` as its first field instead of `0x80`. Plaso detects the
   format by that field and reads nothing; regipy detects it by the entry signature at offset 128.
-  WLP does the same when the first field is not one it knows, and records
+  Forensicat does the same when the first field is not one it knows, and records
   `header_first_field` and `format_detected_by`. All 112 entries then equal regipy's.
 - **The Windows 10 entry count.** winreg-kb documents a number of cached entries at offset 36
   (`0x30` header) or 40 (`0x34` header). On all four public Windows 10 samples the field at 40
   (338, 45, 125 and 48) is smaller than the entries the value holds (1,024, 406, 612 and 535), and
-  the data ends exactly after the last entry. WLP reads entries to the end of the data and records
+  the data ends exactly after the last entry. Forensicat reads entries to the end of the data and records
   the field as `header_field_offset` and `header_field_value` without interpreting it. Plaso reads
   offset 36 (zero on these samples, so no limit); regipy ignores the field.
 
@@ -109,7 +109,7 @@ executables (`Version`, `SequenceNumber`) are skipped.
 ### UserAssist
 
 `UserAssist\{GUID}\Count`: value names are ROT-13, data is version 3 (16 bytes, Windows 2000 to
-Vista) or version 5 (72 bytes, Windows 7 and later) ([winreg-kb, User Assist key][wkb-ua]). WLP
+Vista) or version 5 (72 bytes, Windows 7 and later) ([winreg-kb, User Assist key][wkb-ua]). Forensicat
 writes the decoded name, the number of executions, for version 5 the two counters at offsets 8 and
 12 (`focus_count`, `focus_time_ms`: the names the community uses; winreg-kb marks both unknown),
 and the last execution FILETIME. A name that starts with a known folder GUID also gets
@@ -120,7 +120,7 @@ regenerates it from that commit and fails on a difference.
 
 Version 3 counts: Plaso subtracts 5 when the stored count is above 5 and regipy always subtracts 5.
 No Microsoft documentation exists for this data (Didier Stevens, [UserAssist][ds-ua]: "Microsoft
-doesn't publish official documentation for UserAssist data"), so WLP writes the stored value as
+doesn't publish official documentation for UserAssist data"), so Forensicat writes the stored value as
 `run_count_raw` and `run_count` as the stored value less 5, floored at 0.
 
 ### Autostarts
@@ -157,7 +157,7 @@ volume (`0x2*`), file entry (`0x3*`) with its `0xbeef0004` extension, network lo
 URI (`0x61`), control panel category (`0x01`) and item (`0x71`), users property view (any other class
 type whose data signature at offset 6 is one libfwsi lists),
 and delegate items (`0x74` with `CFSF`) that wrap a file entry. Anything else is kept as its class
-type and hex. The key's own last-write time is its `key_last_write` event; WLP does not say what it
+type and hex. The key's own last-write time is its `key_last_write` event; Forensicat does not say what it
 means for any one entry.
 
 ### Services
@@ -174,14 +174,14 @@ Each `Enum\USBSTOR` and `Enum\USB` instance key: one event at its last-write tim
 device property date. Properties are stored two ways: Windows 7 uses an 8 hex digit property key
 with a `00000000` subkey holding `Type` and `Data` (the layout Plaso reads); Windows 8 and later use
 a 4 hex digit key whose default value has registry type `0xFFFF0000` plus the DEVPROPTYPE (the
-layout regipy reads; seen as `0xFFFF0010` on regipy's SYSTEM_WIN_10_1709). WLP reads both.
+layout regipy reads; seen as `0xFFFF0010` on regipy's SYSTEM_WIN_10_1709). Forensicat reads both.
 Property ids: `{83da6326-97a6-4088-9453-a1923f573b29}` 100 `InstallDate`, 101
 `FirstInstallDate`, 102 `LastArrivalDate`, 103 `LastRemovalDate`; `{540b947e-...}` 4
 `BusReportedDeviceDesc`, 17 `FirmwareDate` ([Wine devpkey.h][wine-devpkey]; Microsoft documents
 [DEVPKEY_Device_InstallDate][ms-installdate] as the last install, which changes with each driver
 update, and [DEVPKEY_Device_FirstInstallDate][ms-firstinstall] as the first;
 [DEVPROP_TYPE_FILETIME][ms-filetime] is `0x10` in Wine's devpropdef.h). Plaso labels 100 "first
-installation" and 101 "last installation", the other way round from Microsoft's definitions; WLP
+installation" and 101 "last installation", the other way round from Microsoft's definitions; Forensicat
 follows Microsoft. A date property that is not a FILETIME is a warning.
 
 ## Verification
@@ -207,34 +207,34 @@ neither tool replays logs.
 
 | Family | Equal | Differences (all explained in the fixture) |
 |---|---|---|
-| ShimCache | 3,575 entries (path, position, modification time to the 100 ns) | WLP only: 112 Windows 8.1 entries Plaso does not recognise; 322 Windows 10 packaged-app entries with a zero time, which Plaso drops. Plaso's per-entry key-time rows equal WLP's key event (3,897) |
-| Amcache | 2,388 file and program times | WLP also places 3,039 entries at their key's last-write time, which Plaso does not |
+| ShimCache | 3,575 entries (path, position, modification time to the 100 ns) | Forensicat only: 112 Windows 8.1 entries Plaso does not recognise; 322 Windows 10 packaged-app entries with a zero time, which Plaso drops. Plaso's per-entry key-time rows equal Forensicat's key event (3,897) |
+| Amcache | 2,388 file and program times | Forensicat also places 3,039 entries at their key's last-write time, which Plaso does not |
 | BAM | 97 | none |
-| UserAssist | 327 entries (GUID, position, count, time); 174 of them also have the same name text | name text: Plaso's known-folder table has a stray `{` for CommonPrograms, `\Program Files` for ProgramFilesX64 and `%PROGRAMFILES% (%SYSTEMDRIVE%\Program Files)` for ProgramFilesX86, and different letter case elsewhere (WLP uses winshl-kb); 1 version 3 count of 2 that Plaso prints raw |
-| Autostarts | 34 | WLP only: 1 BootExecute in a hive Plaso reads nothing from |
-| Services | 4,467 | WLP only: 181 in that same hive |
-| Shellbags | 333 shell item times; 154 BagMRU key rows equal WLP's key events | 34 entries whose items carry no time (root folders, volumes, control panel, network, users property view) are WLP events without a time |
-| USB | 55 instance key times; 8 USBSTOR dates (4 install, 4 first install) | WLP only: property dates on the USB bus and the Windows 8 layout, USBSTOR key times. Plaso only: 3 USBSTOR "Not a time" events where the device uses the Windows 8 layout it does not read |
+| UserAssist | 327 entries (GUID, position, count, time); 174 of them also have the same name text | name text: Plaso's known-folder table has a stray `{` for CommonPrograms, `\Program Files` for ProgramFilesX64 and `%PROGRAMFILES% (%SYSTEMDRIVE%\Program Files)` for ProgramFilesX86, and different letter case elsewhere (Forensicat uses winshl-kb); 1 version 3 count of 2 that Plaso prints raw |
+| Autostarts | 34 | Forensicat only: 1 BootExecute in a hive Plaso reads nothing from |
+| Services | 4,467 | Forensicat only: 181 in that same hive |
+| Shellbags | 333 shell item times; 154 BagMRU key rows equal Forensicat's key events | 34 entries whose items carry no time (root folders, volumes, control panel, network, users property view) are Forensicat events without a time |
+| USB | 55 instance key times; 8 USBSTOR dates (4 install, 4 first install) | Forensicat only: property dates on the USB bus and the Windows 8 layout, USBSTOR key times. Plaso only: 3 USBSTOR "Not a time" events where the device uses the Windows 8 layout it does not read |
 
 ### Against regipy
 
 | Family | Equal | Differences (all explained in the fixture) |
 |---|---|---|
-| ShimCache | 3,687 (path, time to the second: regipy prints whole seconds) | WLP only: 322 zero-time entries regipy skips. regipy's plugin fails on `corrupted_system_hive` (1 error); WLP reads that value |
+| ShimCache | 3,687 (path, time to the second: regipy prints whole seconds) | Forensicat only: 322 zero-time entries regipy skips. regipy's plugin fails on `corrupted_system_hive` (1 error); Forensicat reads that value |
 | Amcache | 2,764 (path, key time, values 11, 12, 17, SHA-1) | none |
 | BAM | 97 | none |
 | UserAssist | 326 of 327, plus 327 second readings (regipy's GUID list names the XP and Windows 7 keys twice) | 1 version 3 count: regipy prints 2 less 5 as -3 |
-| Autostarts | 22 | Winlogon `Shell`, `Userinit`, `VmApplet` (3): regipy has no plugin for them; Plaso agrees with WLP |
-| Services | 4,648 | regipy lists every Services subkey (506 without `Type` and `Start`); 25 subkeys with binary or empty names that regipy reads from cells WLP rejects in `corrupted_system_hive` (WLP reports them as `registry.subkeys_unreadable`) |
-| Shellbags | 140 (key, value, three times) | 5 `ShellNoRoam\BagMRU` entries regipy does not read; Plaso agrees with WLP |
+| Autostarts | 22 | Winlogon `Shell`, `Userinit`, `VmApplet` (3): regipy has no plugin for them; Plaso agrees with Forensicat |
+| Services | 4,648 | regipy lists every Services subkey (506 without `Type` and `Start`); 25 subkeys with binary or empty names that regipy reads from cells Forensicat rejects in `corrupted_system_hive` (Forensicat reports them as `registry.subkeys_unreadable`) |
+| Shellbags | 140 (key, value, three times) | 5 `ShellNoRoam\BagMRU` entries regipy does not read; Plaso agrees with Forensicat |
 | USB | 55 instance keys; 3 USBSTOR instances with dates | 4 USBSTOR instances in the Windows 7 layout, whose dates regipy returns as null |
-| IFEO | n/a | regipy lists every IFEO subkey (32); WLP takes only `Debugger` values, and none has one |
+| IFEO | n/a | regipy lists every IFEO subkey (32); Forensicat takes only `Debugger` values, and none has one |
 
 ## Not verified
 
 - No public Windows 8.0 SYSTEM hive was found, so the 8.0 ShimCache layout choice is tested only
   on synthetic data.
-- Whether Windows writes Amcache `LinkDate` in UTC is not documented; WLP reads it as UTC, as Plaso
+- Whether Windows writes Amcache `LinkDate` in UTC is not documented; Forensicat reads it as UTC, as Plaso
   does.
 - The parsers were checked on public test hives, not on hives collected from current Windows 11
   builds. The collector's own output will be checked when the ZIP input lands.

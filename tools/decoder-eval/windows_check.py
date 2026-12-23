@@ -1,12 +1,12 @@
-"""Compare WLP's events with the XML Windows itself rendered (wevtapi EvtRender)
+"""Compare Forensicat's events with the XML Windows itself rendered (wevtapi EvtRender)
 for the same records, published with the pinned samples in samples/windows/.
 
 Test tooling only. usage:
-  python -I windows_check.py <wlp-output-dir> <samples-dir> <expected.json> [--write-expected]
+  python -I windows_check.py <forensicat-output-dir> <samples-dir> <expected.json> [--write-expected]
 
 Windows' XML is parsed with Python's XML parser, which turns CRLF into LF and
 tabs/newlines in attribute values into spaces, so values are compared with
-that normalisation applied to WLP's side too ('equiv:xml-normalised'). Every
+that normalisation applied to Forensicat's side too ('equiv:xml-normalised'). Every
 other difference is counted by category, and the counts must equal expected.json.
 """
 import collections
@@ -34,12 +34,12 @@ def _unrep(c):
 
 
 def windows_class(a, b):
-    """Known, explained differences between Windows' XML and WLP."""
+    """Known, explained differences between Windows' XML and Forensicat."""
     if a is None or b is None:
         return None
     if len(a) == len(b) and a != b and all(x == y or (x == "_" and _unrep(y)) for x, y in zip(a, b)):
-        # Windows' XML writes '_' for characters XML 1.0 cannot carry; WLP keeps them
-        return "wlp-keeps-chars-xml-cannot-carry"
+        # Windows' XML writes '_' for characters XML 1.0 cannot carry; Forensicat keeps them
+        return "forensicat-keeps-chars-xml-cannot-carry"
     if a in ("true", "false") and re.fullmatch(r"-?\d+", b) and (int(b) != 0) == (a == "true"):
         return "decoder-diff:bool-rendered-as-integer"
     if len(a) == len(b) and a != b:
@@ -66,13 +66,13 @@ def windows_class(a, b):
 def main():
     out, samples, expected_path = sys.argv[1:4]
     write = "--write-expected" in sys.argv
-    wlp = collections.defaultdict(list)
+    forensicat = collections.defaultdict(list)
     with open(os.path.join(out, "timeline.jsonl"), encoding="utf-8") as f:
         for line in f:
             o = json.loads(line)
             if o["source"].get("artifact") != "evtx":
                 continue
-            wlp[(o["source"]["relative_path"], o["locator"]["record_number"])].append(o)
+            forensicat[(o["source"]["relative_path"], o["locator"]["record_number"])].append(o)
     refs = []
     base = os.path.join(samples, "omerbenamram-evtx", "windows")
     for line in open(os.path.join(base, "samples.jsonl"), encoding="utf-8"):
@@ -96,14 +96,14 @@ def main():
         if "xml" not in o:
             note(rel, "windows-could-not-render", {"record_id": rid, "error": {k: v for k, v in o.items() if k.endswith("error")}})
             continue
-        cands = wlp.get((rel, rid), [])
+        cands = forensicat.get((rel, rid), [])
         try:
             wl = canon.leaves(o["xml"])
         except Exception as e:  # noqa: BLE001
             note(rel, "windows-xml-unparsable-here", {"record_id": rid, "error": str(e)})
             continue
         if not cands:
-            note(rel, "no-wlp-event", {"record_id": rid})
+            note(rel, "no-forensicat-event", {"record_id": rid})
             continue
         # pick the candidate whose System matches best (duplicate record numbers)
         best, best_bad = None, None
@@ -113,10 +113,10 @@ def main():
             wl_ = [x for x in wl if not x[0].startswith("Event/RenderingInfo")]
             cl_ = [x for x in cl if not x[0].startswith("Event/RenderingInfo")]
             if len(wl_) != len(cl_):
-                bad.append(("element-count", {"windows": len(wl_), "wlp": len(cl_)}))
+                bad.append(("element-count", {"windows": len(wl_), "forensicat": len(cl_)}))
             for i, (a, b) in enumerate(zip(wl_, cl_)):
                 if a[0] != b[0]:
-                    bad.append(("path", {"index": i, "windows": a[0], "wlp": b[0]}))
+                    bad.append(("path", {"index": i, "windows": a[0], "forensicat": b[0]}))
                     break
                 for k in set(a[1]) | set(b[1]):
                     va, vb = a[1].get(k), b[1].get(k)
@@ -125,12 +125,12 @@ def main():
                         continue
                     cls = "equiv:xml-normalised" if va == vb_n else compare.classify(va, vb_n)
                     if cls != "exact":
-                        bad.append(("attr:" + cls, {"path": a[0], "attr": k, "windows": va, "wlp": vb}))
+                        bad.append(("attr:" + cls, {"path": a[0], "attr": k, "windows": va, "forensicat": vb}))
                 if a[2] != b[2]:
                     cls = "equiv:xml-normalised" if a[2] == xml_norm_text(b[2]) else (
                         windows_class(a[2], xml_norm_text(b[2])) or compare.classify(a[2], xml_norm_text(b[2])))
                     if cls != "exact":
-                        bad.append(("text:" + cls, {"path": a[0], "windows": a[2], "wlp": b[2]}))
+                        bad.append(("text:" + cls, {"path": a[0], "windows": a[2], "forensicat": b[2]}))
             if best_bad is None or len(bad) < len(best_bad):
                 best, best_bad = c, bad
         if not best_bad:
@@ -139,7 +139,7 @@ def main():
             note(rel, "equivalent", None)
             for c, ex in best_bad:
                 note(rel, "detail:" + c, dict(ex, record_id=rid))
-        elif all(":equiv:" in c or ":wlp-keeps" in c or ":decoder-diff:" in c for c, _ in best_bad):
+        elif all(":equiv:" in c or ":forensicat-keeps" in c or ":decoder-diff:" in c for c, _ in best_bad):
             note(rel, "explained-difference", None)
             for c, ex in best_bad:
                 note(rel, "detail:" + c, dict(ex, record_id=rid))

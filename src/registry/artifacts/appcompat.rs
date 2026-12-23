@@ -150,7 +150,7 @@ pub fn parse(k: &KeyView, v: &ValueView, cs: u32, out: &mut Emitted) {
     // first field normally says 0x80. One public sample (regipy's SYSTEM_2,
     // Windows 8.1 entries) has 0 there and the entry signature at 0x80.
     // regipy's ShimCacheParser detects the format by that signature and Plaso
-    // by the first field; WLP takes the signature when the first field is not
+    // by the first field; Forensicat takes the signature when the first field is not
     // a known value, and records the field it found.
     let known = matches!(
         first,

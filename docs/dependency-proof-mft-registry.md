@@ -1,12 +1,12 @@
 # Dependency proof: $MFT parsing and registry transaction-log replay
 
 Status: evaluation, 2026-12-09. Not product code. The harnesses, scripts and the one committed
-synthetic sample are in `eval/dependency-proof/`. The decision this informs is whether WLP can
+synthetic sample are in `eval/dependency-proof/`. The decision this informs is whether Forensicat can
 stay in Go or needs Rust, before the language is locked in.
 
 ## Result
 
-**Decision (Brenda, 2026-12-09): WLP is written in Rust**, covering EVTX, `$MFT` and registry. She made it after the EVTX evaluation, where the Go decoder also failed.
+**Decision (project owner, 2026-12-09): Forensicat is written in Rust**, covering EVTX, `$MFT` and registry. It was made after the EVTX evaluation, where the Go decoder also failed.
 
 | Need | Go candidate | Rust candidate | Verdict |
 |---|---|---|---|
@@ -21,7 +21,7 @@ keys on a real SYSTEM hive. Keeping Go would mean writing and owning a new log-r
 implementation, which the brief rules out as a way to force a language choice. Rust's `notatin`
 passed every new-format case. Rust's `mft` passed every `$MFT` check without workarounds.
 
-The Rust stack still has gaps that WLP must handle itself (see "Gaps"). The largest are:
+The Rust stack still has gaps that Forensicat must handle itself (see "Gaps"). The largest are:
 - old-format logs are not replayed by any candidate, and `notatin` reports them as applied;
 - the `notatin` crates.io release does not build today, so the code has to be pinned to a git revision.
 
@@ -129,7 +129,7 @@ empty file and 100 bytes.
 | Bad attribute length or offset | **Silently returns a record with no attributes** | Returns the record with an attribute error |
 | `$FILE_NAME` length past the attribute | Accepts it silently | Drops the name and reports an error |
 | Zeros, random or empty input | Emits one error per record, or no records | Refuses to open with an error |
-| Trailing partial record | Ignored (the harness reports it) | Ignored silently (WLP must report it) |
+| Trailing partial record | Ignored (the harness reports it) | Ignored silently (Forensicat must report it) |
 
 ## Registry results
 
@@ -209,21 +209,21 @@ plain git (`git init --object-format=sha256`).
 
 1. **Old-format transaction logs (XP to Windows 8.0): no candidate replays them.** `notatin`
    reports "Applied transaction log(s)" and resets the sequence numbers while applying nothing.
-   WLP must detect the old format (log base block, `DIRT` vector) itself and mark the hive
+   Forensicat must detect the old format (log base block, `DIRT` vector) itself and mark the hive
    "replay not run: old-format log". Replaying them would need new code, which is a separate
    decision.
 2. **`notatin` 1.0.1 on crates.io does not compile today.** Its loose `nom` requirement now
-   resolves to nom 8. The git head builds but has no release since 2023, so WLP would pin a git
+   resolves to nom 8. The git head builds but has no release since 2023, so Forensicat would pin a git
    revision or vendor or fork it.
 3. `notatin` does not reject logs whose base-block checksum is bad (BadLogHive3). It does verify
-   entry hashes. WLP should check log base blocks itself and report what it applied.
+   entry hashes. Forensicat should check log base blocks itself and report what it applied.
 4. Structural inconsistencies are not reported by either registry library: duplicate subkeys,
-   invalid parent pointers, wrong order, truncated cells and truncated hives. WLP would need its
+   invalid parent pointers, wrong order, truncated cells and truncated hives. Forensicat would need its
    own consistency checks to put these in `errors.jsonl`.
 5. `notatin` memory is about 7 times the hive plus log size. That should be bounded or measured
    on large SOFTWARE hives (100 MB or more) before release. No such hive was tested.
 6. The `mft` crate returns sentinels instead of errors for FILETIME 0 and out-of-range values.
-   WLP must keep the raw value to distinguish "missing" from "real".
+   Forensicat must keep the raw value to distinguish "missing" from "real".
 7. Not tested:
    - deleted-key recovery (`recover_deleted`);
    - registry big data over about 1 MB;

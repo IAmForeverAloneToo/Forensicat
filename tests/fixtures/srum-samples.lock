@@ -3,7 +3,7 @@
 # scripts/fetch-samples.sh .samples-srum tests/fixtures/srum-samples.lock downloads them from the
 # pinned upstream commits and checks every SHA-256. Licences: log2timeline/plaso Apache-2.0
 # (test_data/SRUDB.dat); AndrewRathbun/DFIRArtifactMuseum MIT (Windows/SRUM, Windows/Registry).
-# The local layout places each database where WLP's SOFTWARE pairing rules look (docs/srum.md):
+# The local layout places each database where Forensicat's SOFTWARE pairing rules look (docs/srum.md):
 # an image's Windows/System32, a DFIR collector's 04_Execution and 02_Registry, a directory.
 # columns: local repo commit path bytes sha256 [7z:<member>|<sha256 of the member>]
 plaso/SRUDB.dat	log2timeline/plaso	34d63daad1beee52006f93de75ff17934700e3af	test_data/SRUDB.dat	7864320	6536ae6bb5b91f6f8f37a4af26f6cfaecc8a1f745370bfba83af7ebae6694e3e

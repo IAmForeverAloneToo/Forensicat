@@ -352,7 +352,7 @@ fn value(d: &mut Data, in_type: u8, out: u8) -> Result<String, String> {
                 hex_bytes(b)
             }
         }
-        other => return Err(format!("InType {other} is not one WLP decodes")),
+        other => return Err(format!("InType {other} is not one Forensicat decodes")),
     })
 }
 

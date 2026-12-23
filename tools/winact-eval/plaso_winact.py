@@ -1,23 +1,23 @@
-"""Compare WLP's Windows Timeline, push notification and WebCache events with
+"""Compare Forensicat's Windows Timeline, push notification and WebCache events with
 Plaso's sqlite/windows_timeline, sqlite/windows_push_notification and
 esedb/msie_webcache plugins on the same files (test tooling only; Plaso is a
-reference, never run or linked by WLP).
+reference, never run or linked by Forensicat).
 
-usage: python -I tools/winact-eval/plaso_winact.py <wlp out dir> <plaso json_line> <input root>
+usage: python -I tools/winact-eval/plaso_winact.py <forensicat out dir> <plaso json_line> <input root>
            [--expect expected.json] [--report out.json]
 
 <plaso json_line> is `psort -a -o json_line` output of `log2timeline --parsers
 sqlite/windows_timeline,sqlite/windows_push_notification,esedb/msie_webcache`
-over <input root>, the directory WLP read.
+over <input root>, the directory Forensicat read.
 
 Plaso reads a SQLite database twice when a `-wal` file is beside it: the file
 alone (events under the database's path) and the file with the WAL applied
 (events under the `-wal` path; plaso/parsers/sqlite.py ParseFileEntry). The
-first is joined to WLP's events in the views `file`, `file_and_wal` and
+first is joined to Forensicat's events in the views `file`, `file_and_wal` and
 `file_superseded_by_wal`, the second to `file_and_wal` and `wal` (or `file`
-when WLP found no committed WAL frame to apply).
+when Forensicat found no committed WAL frame to apply).
 
-Plaso writes no row id, so each Plaso event is joined to an unused WLP event
+Plaso writes no row id, so each Plaso event is joined to an unused Forensicat event
 of the same file, table kind and time, whose values all equal Plaso's; when
 there are candidates but none is equal, the pair is counted "value differs".
 WebCache events carry their ids (EntryId, ContainerId, LeakId, TableId,
@@ -35,7 +35,7 @@ DIFF_US = 11644473600 * 1000000  # 1601 to 1970 in microseconds
 OLD_VIEWS = {"file", "file_and_wal", "file_superseded_by_wal"}
 WAL_VIEWS = {"file_and_wal", "wal"}
 
-# Plaso time description -> WLP column, per Plaso data type
+# Plaso time description -> Forensicat column, per Plaso data type
 WEBCACHE_TIMES = {
     "msie:webcache:containers": {"Last Access Time": "LastAccessTime", "Last Scavenge Time": "LastScavengeTime"},
     "msie:webcache:container": {
@@ -67,7 +67,7 @@ def plaso_filetime(p):
 
 
 def plaso_package_identifier(appid_text):
-    """Plaso's windows_timeline ParseGenericRow, on WLP's AppId text."""
+    """Plaso's windows_timeline ParseGenericRow, on Forensicat's AppId text."""
     try:
         entries = json.loads(appid_text)
     except (TypeError, ValueError):
@@ -91,7 +91,7 @@ def payload(b):
 
 
 class Side:
-    """WLP events available to one Plaso pass over a file."""
+    """Forensicat events available to one Plaso pass over a file."""
 
     def __init__(self):
         self.events = collections.defaultdict(list)  # key -> [(id, event)]
@@ -106,27 +106,27 @@ def main(argv):
     files = {f["relative_path"]: f for f in manifest["files"]}
     cats = collections.Counter()
     problems = []
-    wlp = []
+    forensicat = []
     has_wal_view = set()
     for line in open(os.path.join(out, "timeline.jsonl"), encoding="utf-8"):
         v = json.loads(line)
         a = v["source"]["artifact"]
         if a in ("windows_timeline", "windows_push_notifications", "webcache"):
-            v["_id"] = len(wlp)
-            wlp.append(v)
+            v["_id"] = len(forensicat)
+            forensicat.append(v)
             if v["locator"].get("view") in ("wal", "file_and_wal"):
                 has_wal_view.add(v["source"]["relative_path"])
-    by_id = {v["_id"]: v for v in wlp}
+    by_id = {v["_id"]: v for v in forensicat}
 
     def views_for(rel, wal):
         if not wal:
             return OLD_VIEWS
         return WAL_VIEWS if rel in has_wal_view else {"file"}
 
-    # ---- index WLP events by join key, per pass ----
+    # ---- index Forensicat events by join key, per pass ----
     sqlite_key = {}  # (rel, wal pass) -> Side
     webcache_idx = collections.defaultdict(list)
-    for v in wlp:
+    for v in forensicat:
         a = v["source"]["artifact"]
         rel = v["source"]["relative_path"]
         if a == "webcache":
@@ -151,7 +151,7 @@ def main(argv):
                 s = sqlite_key.setdefault((rel, wal), Side())
                 s.events[(b["record"], v["time"]["filetime"], b["kind"])].append(v["_id"])
 
-    plaso_seen = set()  # WLP ids joined, per pass: (id, rel, wal)
+    plaso_seen = set()  # Forensicat ids joined, per pass: (id, rel, wal)
     for line in open(plaso_path, encoding="utf-8"):
         p = json.loads(line)
         loc = os.path.relpath(p["pathspec"]["location"], root).replace(os.sep, "/")
@@ -164,8 +164,8 @@ def main(argv):
         side = sqlite_key.get((rel, wal))
         tag = "with WAL" if wal else "file alone"
         if side is None:
-            cats[f"outcome: plaso only ({dtype}, {tag}, WLP has no event for that pass)"] += 1
-            problems.append(f"Plaso event with no WLP pass: {loc} {dtype}")
+            cats[f"outcome: plaso only ({dtype}, {tag}, Forensicat has no event for that pass)"] += 1
+            problems.append(f"Plaso event with no Forensicat pass: {loc} {dtype}")
             continue
         if dtype.startswith("windows:timeline"):
             join_timeline(p, rel, wal, side, by_id, cats, problems, plaso_seen)
@@ -179,7 +179,7 @@ def main(argv):
     # row its callback cannot parse (sqlite_plugins/interface.py, "TODO:
     # consider removing return"), so no later row of that query is reported
     bad_pass = set()
-    for v in wlp:
+    for v in forensicat:
         b = v.get("windows_timeline")
         if b and b["kind"] == "activity_started" and payload(b) is None \
                 and "UserEngaged" not in (b.get("Payload") or ""):
@@ -189,17 +189,17 @@ def main(argv):
 
     # wpndatabase files whose NotificationHandler has no ContainerSid (an
     # older schema): Plaso's plugin requires the column, so it reads none
-    old_wpn = {v["source"]["relative_path"] for v in wlp
+    old_wpn = {v["source"]["relative_path"] for v in forensicat
                if v.get("windows_push_notifications", {}).get("record") == "notification_handler"
                and "ContainerSid" not in v["windows_push_notifications"]}
 
-    # ---- WLP events no Plaso event was joined to ----
-    for v in wlp:
+    # ---- Forensicat events no Plaso event was joined to ----
+    for v in forensicat:
         a = v["source"]["artifact"]
         rel = v["source"]["relative_path"]
         if a == "webcache":
             if (v["_id"], rel, False) not in plaso_seen:
-                cats["outcome: WLP only (webcache): " + webcache_reason(v, files)] += 1
+                cats["outcome: Forensicat only (webcache): " + webcache_reason(v, files)] += 1
             continue
         b = v[a]
         view = v["locator"]["view"]
@@ -211,7 +211,7 @@ def main(argv):
             if (v["_id"], rel, wal) in plaso_seen:
                 continue
             tag = "with WAL" if wal else "file alone"
-            cats[f"outcome: WLP only ({a}, {tag}): " + sqlite_reason(a, v, b, rel, wal, bad_pass, old_wpn)] += 1
+            cats[f"outcome: Forensicat only ({a}, {tag}): " + sqlite_reason(a, v, b, rel, wal, bad_pass, old_wpn)] += 1
 
     result = {"categories": dict(sorted(cats.items())), "problems": problems[:200]}
     if report:
@@ -279,13 +279,13 @@ def join_timeline(p, rel, wal, side, by_id, cats, problems, seen):
             problems.append(f"Timeline {rel} {tag} {dt['timestamp']}: {diffs}")
         else:
             cats[f"outcome: plaso only (timeline, {tag})"] += 1
-            problems.append(f"Timeline Plaso event with no WLP event: {rel} {tag} {dt['timestamp']}")
+            problems.append(f"Timeline Plaso event with no Forensicat event: {rel} {tag} {dt['timestamp']}")
         return
     seen.add((best, rel, wal))
     cats[f"outcome: joined, every value equal (timeline {p['data_type'].split(':')[-1]}, {tag})"] += 1
     b = by_id[best]["windows_timeline"]
     if p["data_type"] == "windows:timeline:generic" and p.get("package_identifier") != b.get("application"):
-        cats["note: Plaso's package_identifier differs from WLP's application (Plaso's location loop stops after packageId only when it is absent; WxTCmd's rule is WLP's)"] += 1
+        cats["note: Plaso's package_identifier differs from Forensicat's application (Plaso's location loop stops after packageId only when it is absent; WxTCmd's rule is Forensicat's)"] += 1
 
 
 def sqlite_reason(a, v, b, rel, wal, bad_pass, old_wpn):
@@ -327,7 +327,7 @@ def join_notification(p, rel, wal, side, by_id, cats, problems, seen):
     cls = dt.get("__class_name__")
     if cls == "NotSet":
         # Plaso's dfdatetime reads a FILETIME of 0 as "Not set" and still
-        # writes the event; WLP writes no event for it, and the row's other
+        # writes the event; Forensicat writes no event for it, and the row's other
         # event (already joined) carries the 0
         col = {"Arrival Time": "ArrivalTime", "Expiration Time": "ExpiryTime"}.get(desc)
         for k, ids in side.events.items():
@@ -337,10 +337,10 @@ def join_notification(p, rel, wal, side, by_id, cats, problems, seen):
                 b = by_id[i]["windows_push_notifications"]
                 if b.get(col) == 0 and p.get("handler_identifier") == b.get("HandlerPrimaryId") \
                         and p.get("payload") == (b.get("Payload") if (b.get("PayloadType") or "").lower() == "xml" else None):
-                    cats[f"outcome: plaso 'Not set' for a {col} of 0 (WLP: no event; the row's other event carries the 0)"] += 1
+                    cats[f"outcome: plaso 'Not set' for a {col} of 0 (Forensicat: no event; the row's other event carries the 0)"] += 1
                     return
         cats[f"outcome: plaso only (notifications {record} 'Not set', {tag})"] += 1
-        problems.append(f"Notification 'Not set' with no WLP row of {col} 0: {rel} {tag}")
+        problems.append(f"Notification 'Not set' with no Forensicat row of {col} 0: {rel} {tag}")
         return
     elif cls == "Filetime":
         keys = [(record, dt["timestamp"], kind)]
@@ -385,14 +385,14 @@ def join_notification(p, rel, wal, side, by_id, cats, problems, seen):
             problems.append(f"Notification {rel} {tag} {desc}: {diffs}")
         else:
             cats[f"outcome: plaso only (notifications {record} {desc}, {tag})"] += 1
-            problems.append(f"Notification Plaso event with no WLP event: {rel} {tag} {desc} {dt}")
+            problems.append(f"Notification Plaso event with no Forensicat event: {rel} {tag} {desc} {dt}")
         return
     seen.add((best, rel, wal))
     cats[f"outcome: joined, every value equal (notifications {record}, {tag})"] += 1
     if cls == "TimeElements":
         cats["note: handler time is SQLite text, both read it as UTC"] += 1
     if cls == "NotSet":
-        cats["note: no time set (Plaso 'Not set', WLP a missing time)"] += 1
+        cats["note: no time set (Plaso 'Not set', Forensicat a missing time)"] += 1
 
 
 # ------------------------------------------------------------- webcache --
@@ -420,20 +420,20 @@ def join_webcache(p, rel, dtype, idx, cats, problems, seen):
         pick = []
     pick = [v for v in pick if (v["_id"], rel, False) not in seen]
     if cls == "SemanticTime":
-        # WLP writes no event for "never": the row's other events carry it
+        # Forensicat writes no event for "never": the row's other events carry it
         if pick:
-            cats[f"outcome: plaso 'Infinite' (WLP: no event, {col} recorded as never in the row's body)"] += 1
+            cats[f"outcome: plaso 'Infinite' (Forensicat: no event, {col} recorded as never in the row's body)"] += 1
         else:
-            cats["outcome: plaso only (webcache Infinite, no WLP row says never)"] += 1
-            problems.append(f"WebCache Infinite with no WLP row: {rel} {rec} {ident} {col}")
+            cats["outcome: plaso only (webcache Infinite, no Forensicat row says never)"] += 1
+            problems.append(f"WebCache Infinite with no Forensicat row: {rel} {rec} {ident} {col}")
         return
     if not pick:
         if cands:
             cats[f"outcome: joined, value differs (webcache {rec})"] += 1
-            problems.append(f"WebCache {rel} {rec} {ident} {p.get('timestamp_desc')} {dt}: no WLP event at that time")
+            problems.append(f"WebCache {rel} {rec} {ident} {p.get('timestamp_desc')} {dt}: no Forensicat event at that time")
         else:
             cats[f"outcome: plaso only (webcache {rec})"] += 1
-            problems.append(f"WebCache Plaso event with no WLP row: {rel} {rec} {ident}")
+            problems.append(f"WebCache Plaso event with no Forensicat row: {rel} {rec} {ident}")
         return
     v = pick[0]
     b = v["webcache"]
@@ -461,7 +461,7 @@ def join_webcache(p, rel, dtype, idx, cats, problems, seen):
         url = c.get("Url")
         if url and (ord(url[0]) < 0x20 or ord(url[0]) == 0x7F):
             url = None
-            cats["note: URL starting with a control character (Plaso drops it, WLP keeps it)"] += 1
+            cats["note: URL starting with a control character (Plaso drops it, Forensicat keeps it)"] += 1
         if p.get("url") != url:
             d.append("url")
         for h in ("request_headers", "response_headers"):
@@ -482,7 +482,7 @@ def join_webcache(p, rel, dtype, idx, cats, problems, seen):
                 # long value (esedb_plugins/interface.py _GetRecordValues)
                 if b.get("container_name") == "Content" and want and len(raw) > 8 and (
                         pv is None or (isinstance(pv, str) and len(pv) == 6)):
-                    cats["note: Plaso's headers are the long value's in-record reference, not its data (dissect.database and pyesedb's long value read WLP's bytes)"] += 1
+                    cats["note: Plaso's headers are the long value's in-record reference, not its data (dissect.database and pyesedb's long value read Forensicat's bytes)"] += 1
                     continue
                 if b.get("container_name") != "Content" and p.get(h) is None and want is not None:
                     cats["note: headers Plaso converts only for Content containers (raw bytes otherwise)"] += 1
@@ -500,7 +500,7 @@ def join_webcache(p, rel, dtype, idx, cats, problems, seen):
         cats[f"outcome: joined, every value equal (webcache {rec})"] += 1
     seen.add((v["_id"], rel, False))
     if cls == "NotSet":
-        cats["note: no time set (Plaso 'Not set', WLP a missing time)"] += 1
+        cats["note: no time set (Plaso 'Not set', Forensicat a missing time)"] += 1
 
 
 def webcache_reason(v, files):

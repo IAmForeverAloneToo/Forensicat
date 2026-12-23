@@ -103,7 +103,7 @@ struct KeyBody {
 
 #[derive(Serialize)]
 struct KeyEventLine<'a> {
-    wlp_schema: &'static str,
+    forensicat_schema: &'static str,
     time: TimeField,
     source: &'a SourceRef,
     locator: KeyLocator,
@@ -146,7 +146,7 @@ struct ArtifactBody<'a> {
 
 #[derive(Serialize)]
 struct ArtifactLine<'a> {
-    wlp_schema: &'static str,
+    forensicat_schema: &'static str,
     time: &'a TimeField,
     source: &'a SourceRef,
     locator: ArtifactLocator,
@@ -365,7 +365,7 @@ impl<S: crate::evtx_source::Sink> WalkCtx<'_, '_, S> {
 
     fn artifact_line(&mut self, e: &ArtifactEvent) -> io::Result<()> {
         let line = ArtifactLine {
-            wlp_schema: EVENT_SCHEMA,
+            forensicat_schema: EVENT_SCHEMA,
             time: &e.time,
             source: self.out.src,
             locator: ArtifactLocator {
@@ -640,7 +640,7 @@ impl<S: crate::evtx_source::Sink> WalkCtx<'_, '_, S> {
             "valid"
         };
         let line = KeyEventLine {
-            wlp_schema: EVENT_SCHEMA,
+            forensicat_schema: EVENT_SCHEMA,
             source: self.out.src,
             locator: KeyLocator {
                 file_offset: off,

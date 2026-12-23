@@ -1,4 +1,4 @@
-# Pinned public USN journal ($UsnJrnl:$J) and $MFT samples used by WLP's tests. Not redistributed
+# Pinned public USN journal ($UsnJrnl:$J) and $MFT samples used by Forensicat's tests. Not redistributed
 # in this repository (see docs/samples.md): scripts/fetch-samples.sh downloads them from the pinned
 # upstream commit and checks SHA-256; scripts/prepare-usn-samples.sh builds the evidence tree.
 # columns: local_path<TAB>upstream_repo<TAB>commit<TAB>upstream_path<TAB>bytes<TAB>sha256

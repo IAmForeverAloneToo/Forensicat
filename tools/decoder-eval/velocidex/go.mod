@@ -1,4 +1,4 @@
-module wlp-decoder-eval-velocidex
+module forensicat-decoder-eval-velocidex
 
 go 1.25.0
 

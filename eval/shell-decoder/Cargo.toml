@@ -17,6 +17,6 @@ lnk_parser = "=0.4.3"
 jumplist_parser = "=0.1.0"
 serde_json = "1"
 
-# Evaluate the vendored copy WLP builds with (published 0.3.0 plus one fix).
+# Evaluate the vendored copy Forensicat builds with (published 0.3.0 plus one fix).
 [patch.crates-io]
 sootmark-shell = { path = "../../vendor/sootmark-shell" }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Put a folder laid out like a Windows system volume (scripts/fetch-samples.sh
 # with tests/fixtures/image-tree.lock) inside a GPT disk image, then write the
-# same disk in every container format WLP reads. Test tooling only: WLP never
+# same disk in every container format Forensicat reads. Test tooling only: Forensicat never
 # runs this.
 #
 # usage: make-disk.sh <tree> <out-dir>
@@ -32,7 +32,7 @@ mib=$((1024 * 1024))
 tree_bytes=$(du -sb "$tree" | cut -f1)
 ntfs_mib=$(( tree_bytes * 13 / 10 / mib + 32 ))
 truncate -s $((ntfs_mib * mib)) ntfs.raw
-mkntfs -q -F -Q -L WLPTEST -s 512 -c 4096 ntfs.raw >/dev/null 2>&1
+mkntfs -q -F -Q -L FCATTEST -s 512 -c 4096 ntfs.raw >/dev/null 2>&1
 mkdir m
 ntfs-3g -o streams_interface=windows ntfs.raw m
 trap 'fusermount -u "$out/m" 2>/dev/null || true' EXIT
@@ -45,7 +45,7 @@ trap - EXIT
 rmdir m
 
 truncate -s $((32 * mib)) fat.raw
-mkfs.vfat -F 16 -n WLPUSB fat.raw >/dev/null
+mkfs.vfat -F 16 -n FCATUSB fat.raw >/dev/null
 MTOOLS_SKIP_CHECK=1 mmd -i fat.raw ::/Collected
 MTOOLS_SKIP_CHECK=1 mcopy -i fat.raw "$tree/Windows/System32/winevt/Logs/System.evtx" ::/Collected/System.evtx
 
@@ -66,7 +66,7 @@ size=$(stat -c %s disk.raw)
 echo "disk.raw $size bytes, SHA-256 $want"
 
 seg=$((64 * mib))
-ewfacquire -u -q -t disk -f encase6 -c deflate:fast -S $((16 * mib)) -C wlp-test -E 1 -e wlp -D "WLP disk image test" disk.raw >/dev/null
+ewfacquire -u -q -t disk -f encase6 -c deflate:fast -S $((16 * mib)) -C forensicat-test -E 1 -e forensicat -D "Forensicat disk image test" disk.raw >/dev/null
 split -b $seg -d -a 3 --numeric-suffixes=1 disk.raw disk.
 qemu-img convert -q -f raw -O vpc -o subformat=fixed,force_size=on disk.raw fixed.vhd
 qemu-img convert -q -f raw -O vpc -o subformat=dynamic,force_size=on disk.raw dyn.vhd
@@ -75,7 +75,7 @@ qemu-img convert -q -f raw -O vmdk -o subformat=monolithicSparse disk.raw sparse
 qemu-img convert -q -f raw -O vmdk -o subformat=streamOptimized disk.raw stream.vmdk
 qemu-img convert -q -f raw -O vmdk -o subformat=twoGbMaxExtentSparse disk.raw split.vmdk
 
-# Every container must read back as the raw disk, by a reader other than WLP's.
+# Every container must read back as the raw disk, by a reader other than Forensicat's.
 fail=0
 check() { # name, sha256 of what the other reader returned
   if [[ "$2" == "$want" ]]; then echo "ok   $1"; else echo "FAIL $1: $2" >&2; fail=1; fi

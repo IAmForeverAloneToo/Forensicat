@@ -1,8 +1,8 @@
-"""Independent check of a WLP output directory (test tooling, not used by WLP).
+"""Independent check of a Forensicat output directory (test tooling, not used by Forensicat).
 
 usage: python -I tools/verify_output.py <output-dir> <input-dir>
 
-Written separately from WLP's own read-back. It re-reads every export and the
+Written separately from Forensicat's own read-back. It re-reads every export and the
 input files and checks:
   - every file listed in manifest.json still has the recorded SHA-256 (inputs unchanged)
   - per-file event / error / warning counts in the exports equal the manifest's
@@ -10,7 +10,7 @@ input files and checks:
   - every event and error carries source_id, relative_path, evidence_instance
   - every EVTX event's record locator points at a whole record in the input file
     (header magic, and the trailing copy of its size unless the event carries
-    WLP's note that the copy does not match) whose record number and header
+    Forensicat's note that the copy does not match) whose record number and header
     FILETIME equal the event's
   - every $MFT event's locator points at a FILE record whose sequence number
     and base reference equal the event's, which holds the event's attribute
@@ -30,7 +30,7 @@ input files and checks:
     data (read here, big-data cells included): the 8 FILETIME bytes, the FAT
     or POSIX integer in time.raw, or the date text in time.raw as UTF-16;
     a time placed at the key's last-write time must equal the nk's
-  - Prefetch, LNK, jump list and Recycle Bin events (artifacts/ in WLP), read here
+  - Prefetch, LNK, jump list and Recycle Bin events (artifacts/ in Forensicat), read here
     from the bytes: an uncompressed Prefetch file's run time or volume creation
     time at the event's offset; a shortcut's header times ([MS-SHLLINK] 2.1),
     the time inside its tracker UUID (RFC 9562 5.1, the UUID found in the file's
@@ -420,7 +420,7 @@ def check_link(data, at, o, body, probs, counts=None):
                 # The item's last two bytes give the offset of its first extension
                 # block (libyal libfwsi); a 0xbeef0004 block of version 3 or later
                 # holds the creation and access times at 8 and 12. When no such
-                # block is where the item says (damaged items), WLP keeps the
+                # block is where the item says (damaged items), Forensicat keeps the
                 # decoder's reading, which this check cannot repeat: it then checks
                 # the modification time only and counts the item.
                 ext = struct.unpack_from("<H", item, n - 2)[0]
@@ -514,7 +514,7 @@ _text_cache = {}
 
 
 def _decode_lines(data):
-    """[(byte offset, text)] per line, written here without WLP's reader."""
+    """[(byte offset, text)] per line, written here without Forensicat's reader."""
     if data[:3] == b"\xef\xbb\xbf":
         enc, start, unit = "utf-8", 3, 1
     elif data[:2] == b"\xff\xfe":
@@ -541,7 +541,7 @@ def _civil_filetime(y, mo, d, h, mi, sec, ticks):
 
 
 def _wall(text):
-    """'2005-04-11T08:05:57.0000000' (WLP's wall clock or UTC text) as FILETIME ticks."""
+    """'2005-04-11T08:05:57.0000000' (Forensicat's wall clock or UTC text) as FILETIME ticks."""
     m = re.fullmatch(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)\.(\d{7})Z?", text)
     if not m:
         return None
@@ -569,7 +569,7 @@ def _raw_wall(raw):
 # Layouts: Microsoft's TRACE_LOGFILE_HEADER, EVENT_TRACE_HEADER and EVENT_HEADER
 # pages, the buffer and compact headers as dissect.etl and etl-parser read them;
 # compressed buffers with [MS-XCA] 2.4 (Plain LZ77), written here from the
-# specification's pseudocode, not from WLP's Rust.
+# specification's pseudocode, not from Forensicat's Rust.
 
 def xca_plain_lz77(src, out_len):
     out = bytearray()
@@ -1143,7 +1143,7 @@ def main(out, inp):
     webcache_counts = collections.Counter()
     browser_counts = collections.Counter()
     import tempfile
-    browser_tmp = tempfile.mkdtemp(prefix="wlp-verify-sqlite-")
+    browser_tmp = tempfile.mkdtemp(prefix="forensicat-verify-sqlite-")
     browser_dbs = {}
     handles = {}
     prev = None

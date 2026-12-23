@@ -734,7 +734,7 @@ where
 
         f.seek(SeekFrom::Start(block.block().index().index().into()))?;
 
-        // wlp: a damaged BBT entry can carry any size; refuse one block_size would assert on.
+        // forensicat: a damaged BBT entry can carry any size; refuse one block_size would assert on.
         if block.size() > MAX_BLOCK_SIZE - <<Pst as PstFile>::BlockTrailer as BlockTrailerReadWrite>::SIZE {
             return Err(NdbError::InvalidBlockSize(block.size()).into());
         }
@@ -1497,7 +1497,7 @@ where
 
         f.seek(SeekFrom::Start(block.block().index().index().into()))?;
 
-        // wlp: a damaged BBT entry can carry any size; refuse one block_size would assert on.
+        // forensicat: a damaged BBT entry can carry any size; refuse one block_size would assert on.
         if block.size() > MAX_BLOCK_SIZE - <<Pst as PstFile>::BlockTrailer as BlockTrailerReadWrite>::SIZE {
             return Err(NdbError::InvalidBlockSize(block.size()).into());
         }

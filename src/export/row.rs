@@ -2,7 +2,7 @@
 //! format. Built from the event as it was written to disk (a JSON object), so
 //! the exports never see anything the JSONL timeline does not hold.
 //!
-//! The mapping of WLP artifacts onto Plaso's vocabulary (source, source type,
+//! The mapping of Forensicat artifacts onto Plaso's vocabulary (source, source type,
 //! timestamp descriptions and MACB) follows Plaso's own definitions for the
 //! equivalent Plaso data types; see docs/exports.md for the table and the
 //! Plaso revision it was taken from.
@@ -86,7 +86,7 @@ pub struct Row {
     pub relative_path: String,
     pub evidence_instance: String,
     pub artifact: String,
-    /// `locator` as `key=value` pairs, in the order WLP wrote them.
+    /// `locator` as `key=value` pairs, in the order Forensicat wrote them.
     pub locator: Vec<(String, String)>,
     pub time: RowTime,
     /// Which of Modified, Accessed, Changed (metadata), Born this time is.
@@ -220,7 +220,7 @@ fn time_from(v: &Value) -> RowTime {
 
 /// Plaso's MACB letters for a row. A row of one description takes the
 /// letters Plaso gives that single description (`GetMACBRepresentation` in
-/// plaso/output/mediator.py, among the descriptions WLP writes: "Last Access
+/// plaso/output/mediator.py, among the descriptions Forensicat writes: "Last Access
 /// Time", "Last Time Executed" and "Last Connection Time" are `.A..`,
 /// "Content Modification Time" and "Content Deletion Time" `M...`); a row
 /// grouping several takes them from the four file-system descriptions only
@@ -282,7 +282,7 @@ pub fn from_event(v: &Value) -> Result<Row, String> {
         time,
         macb: [false; 4],
         descriptions: Vec::new(),
-        source_short: "WLP",
+        source_short: "FORENSICAT",
         source_long: artifact.clone(),
         user: None,
         host: None,
@@ -332,7 +332,7 @@ pub fn from_event(v: &Value) -> Result<Row, String> {
 }
 
 /// EVTX: Plaso data type `windows:evtx:record`. Plaso's `creation_time` is the
-/// record's `TimeCreated`, which is WLP's event time.
+/// record's `TimeCreated`, which is Forensicat's event time.
 fn evtx(v: &Value, row: &mut Row) {
     let e = &v["event"];
     row.source_short = "EVT";
@@ -387,7 +387,7 @@ fn evtx(v: &Value, row: &mut Row) {
     if let Some(w) = v.get("written_time") {
         let w = time_from(w);
         // Plaso writes the written time as its own event and, when it equals
-        // the creation time, groups both into one row ("M..B"). WLP does the
+        // the creation time, groups both into one row ("M..B"). Forensicat does the
         // same when the two are equal to the 100 ns; otherwise the written
         // time stays on this row as an attribute.
         if w.is_valid() && w.filetime == row.time.filetime && row.time.is_valid() {
@@ -405,7 +405,7 @@ fn evtx(v: &Value, row: &mut Row) {
     }
 }
 
-/// $MFT: Plaso data type `fs:stat:ntfs`. One WLP event already groups the
+/// $MFT: Plaso data type `fs:stat:ntfs`. One Forensicat event already groups the
 /// attribute's times that share a value; `event.macb` says which.
 fn mft(v: &Value, row: &mut Row) {
     let e = &v["event"];
@@ -1080,7 +1080,7 @@ fn defender_detection(v: &Value, row: &mut Row) {
 /// Monitor", short source LOG). The row's TimeStamp is Plaso's "Recorded
 /// Time" and the network connectivity table's ConnectStartTime its "Last
 /// Connection Time". Plaso reads no other SRUM table; for the other FILETIME
-/// columns WLP uses Plaso's "Start Time" and "End Time" where the column says
+/// columns Forensicat uses Plaso's "Start Time" and "End Time" where the column says
 /// so, and the column's own field name (no MACB letter) for EventTimestamp.
 fn srum(v: &Value, row: &mut Row) {
     let p = &v["srum"];
@@ -1194,7 +1194,7 @@ fn etl(v: &Value, row: &mut Row) {
 /// submit time, "Creation Time", "Content Modification Time", "Scheduled to
 /// start" and "Scheduled to end" for an appointment) and the property name
 /// for the delivery time, which has none. Source "Outlook PST/OST", short
-/// source EMAIL (WLP's choice; Plaso has none for mail stores).
+/// source EMAIL (Forensicat's choice; Plaso has none for mail stores).
 fn outlook_pst(v: &Value, row: &mut Row) {
     let p = &v["outlook_pst"];
     row.source_short = "EMAIL";
@@ -1253,13 +1253,13 @@ fn outlook_pst(v: &Value, row: &mut Row) {
 /// An artifact this export does not know yet: written generically, so every
 /// event is still exported and the counts still reconcile.
 fn generic(v: &Value, row: &mut Row) {
-    row.source_short = "WLP";
+    row.source_short = "FORENSICAT";
     row.descriptions = vec![row.time.field.clone()];
     if let Some(o) = v.as_object() {
         for (k, x) in o {
             if matches!(
                 k.as_str(),
-                "wlp_schema" | "time" | "source" | "locator" | "notes"
+                "forensicat_schema" | "time" | "source" | "locator" | "notes"
             ) {
                 continue;
             }
@@ -1282,13 +1282,13 @@ fn generic(v: &Value, row: &mut Row) {
 
 /// Browser databases: Plaso's `WEBHIST` rows (sourcetype and time meaning as
 /// Plaso's Chrome and Firefox SQLite plugins write them, docs/browser.md).
-/// One row per WLP event: psort groups a record's times that fall in the
-/// same second into one row ("Creation Time; Last Access Time"), WLP does not.
+/// One row per Forensicat event: psort groups a record's times that fall in the
+/// same second into one row ("Creation Time; Last Access Time"), Forensicat does not.
 /// Windows Timeline (ActivitiesCache.db): Plaso's `windows:timeline:generic`
 /// and `windows:timeline:user_engaged` (formatters/windows.yaml: source
 /// "Windows Timeline", sourcetype "Windows Timeline" or "User Engaged Windows
 /// Timeline", which Plaso picks by "UserEngaged" in the Payload). Plaso places
-/// an activity only at its StartTime; WLP's other times keep their own
+/// an activity only at its StartTime; Forensicat's other times keep their own
 /// field names as the type.
 fn windows_timeline(v: &Value, row: &mut Row) {
     let b = &v[crate::browser::WINDOWS_TIMELINE];
@@ -1305,7 +1305,7 @@ fn windows_timeline(v: &Value, row: &mut Row) {
     .into();
     row.descriptions = vec![match b["kind"].as_str().unwrap_or("") {
         // Plaso's descriptions for the Activity table (it reads no
-        // ActivityOperation rows; WLP gives them the same descriptions)
+        // ActivityOperation rows; Forensicat gives them the same descriptions)
         "activity_started" | "operation_activity_started" => DESC_START.into(),
         "activity_ended" | "operation_activity_ended" => DESC_END.into(),
         "activity_expires" | "operation_activity_expires" | "operation_expires" => {
@@ -1721,9 +1721,9 @@ mod tests {
 
     fn ev(time: Value, extra: Value) -> Value {
         let mut v = serde_json::json!({
-            "wlp_schema": "wlp.timeline.event/1",
+            "forensicat_schema": "forensicat.timeline.event/1",
             "time": time,
-            "source": {"source_id": "wlp-src-0123456789abcdef", "relative_path": "a/b.evtx",
+            "source": {"source_id": "forensicat-src-0123456789abcdef", "relative_path": "a/b.evtx",
                        "evidence_instance": "case", "artifact": "evtx"},
             "locator": {"chunk_number": 0, "file_offset": 4608, "record_number": 1},
         });

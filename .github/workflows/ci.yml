@@ -13,14 +13,14 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: never
-  # python-evtx is a test reference only; WLP never runs it.
+  # python-evtx is a test reference only; Forensicat never runs it.
   PYTHON_EVTX: "git+https://github.com/williballenthin/python-evtx@5427ea2321a452bae7ec51bd9eeb5de1e276ed3c"
   # libfsntfs (pyfsntfs) is the independent $MFT reference; test-only, never linked.
   LIBFSNTFS_PYTHON: "libfsntfs-python==20260827 --hash=sha256:1603c9c842157ea963e149312c93f4fe011f840a8edb3f7446f03ee5fef21eca"
-  # yarp (GPL-3.0) is a registry test reference only; WLP never runs or links it.
+  # yarp (GPL-3.0) is a registry test reference only; Forensicat never runs or links it.
   YARP: "git+https://github.com/msuhanov/yarp@125729d78cc1a72cda47e8e5d8ead260ee46a46c"
-  # Plaso (Apache-2.0) is the l2tcsv and bodyfile reference only; WLP never runs or links it.
-  # libpff (pypff, LGPL-3.0) is the Outlook PST/OST reference only; WLP never runs or links it.
+  # Plaso (Apache-2.0) is the l2tcsv and bodyfile reference only; Forensicat never runs or links it.
+  # libpff (pypff, LGPL-3.0) is the Outlook PST/OST reference only; Forensicat never runs or links it.
   LIBPFF_PYTHON: "libpff-python==20261030 --hash=sha256:4c8ac02a2df557feddb367a1e06086ea1e206520a69c95559aeefd6d02a6a059"
   # Every package is pinned in tools/export-eval/requirements-plaso.txt.
 
@@ -111,41 +111,41 @@ jobs:
 
       - name: Sample tests (EVTX mixed tree, determinism, write failure; USN sample journals and damage; registry Windows-recovered hive, mixed tree, determinism; analyst pivots on attack and benign samples; Prefetch, LNK, jump lists, Recycle Bin; PCA, SetupAPI, firewall log, PowerShell transcripts, Defender DetectionHistory; Chromium and Firefox databases; SRUM databases, their ZIP and damaged copies; Windows Timeline, push notification and WebCache databases, their ZIP and damaged WebCache copies; dfVFS disk images and shadow copies; Outlook PST and OST stores and damaged copies)
         env:
-          WLP_SAMPLES: ${{ github.workspace }}/.samples
-          WLP_BROWSER_SAMPLES: ${{ github.workspace }}/.samples-browser
-          WLP_SRUM_SAMPLES: ${{ github.workspace }}/.samples-srum
-          WLP_WINACT_SAMPLES: ${{ github.workspace }}/.samples-winact
-          WLP_PST_SAMPLES: ${{ github.workspace }}/.samples-pst
-          WLP_PST_MUTATED: ${{ github.workspace }}/.samples-pst-mutated
-          WLP_SHELL_SAMPLES: ${{ github.workspace }}/.samples-shell
-          WLP_LOGS_SAMPLES: ${{ github.workspace }}/.samples-logs
-          WLP_PIVOT_SAMPLES: ${{ github.workspace }}/.samples-pivots
-          WLP_USN_SAMPLES: ${{ github.workspace }}/.usn-samples/tree
-          WLP_REGISTRY_SAMPLES: ${{ github.workspace }}/.samples-registry
-          WLP_REGISTRY_ARTIFACT_SAMPLES: ${{ github.workspace }}/.samples-registry-artifacts
-          WLP_IMAGE_SAMPLES: ${{ github.workspace }}/.samples-image
+          FORENSICAT_SAMPLES: ${{ github.workspace }}/.samples
+          FORENSICAT_BROWSER_SAMPLES: ${{ github.workspace }}/.samples-browser
+          FORENSICAT_SRUM_SAMPLES: ${{ github.workspace }}/.samples-srum
+          FORENSICAT_WINACT_SAMPLES: ${{ github.workspace }}/.samples-winact
+          FORENSICAT_PST_SAMPLES: ${{ github.workspace }}/.samples-pst
+          FORENSICAT_PST_MUTATED: ${{ github.workspace }}/.samples-pst-mutated
+          FORENSICAT_SHELL_SAMPLES: ${{ github.workspace }}/.samples-shell
+          FORENSICAT_LOGS_SAMPLES: ${{ github.workspace }}/.samples-logs
+          FORENSICAT_PIVOT_SAMPLES: ${{ github.workspace }}/.samples-pivots
+          FORENSICAT_USN_SAMPLES: ${{ github.workspace }}/.usn-samples/tree
+          FORENSICAT_REGISTRY_SAMPLES: ${{ github.workspace }}/.samples-registry
+          FORENSICAT_REGISTRY_ARTIFACT_SAMPLES: ${{ github.workspace }}/.samples-registry-artifacts
+          FORENSICAT_IMAGE_SAMPLES: ${{ github.workspace }}/.samples-image
         run: cargo test --locked --release -- --include-ignored --skip disk_full_in_every_write_phase_is_surfaced
 
       - name: Disk full in every write phase (64 MiB tmpfs, real ENOSPC)
         env:
-          WLP_PIVOT_SAMPLES: ${{ github.workspace }}/.samples-pivots
-          WLP_SMALL_VOLUME: /mnt/wlp-small
+          FORENSICAT_PIVOT_SAMPLES: ${{ github.workspace }}/.samples-pivots
+          FORENSICAT_SMALL_VOLUME: /mnt/forensicat-small
         run: |
-          sudo mkdir -p /mnt/wlp-small
-          sudo mount -t tmpfs -o size=64m,mode=1777 tmpfs /mnt/wlp-small
-          df -h /mnt/wlp-small
+          sudo mkdir -p /mnt/forensicat-small
+          sudo mount -t tmpfs -o size=64m,mode=1777 tmpfs /mnt/forensicat-small
+          df -h /mnt/forensicat-small
           cargo test --locked --release --test disk_full -- --include-ignored --nocapture
 
       - name: Build release binary
         run: cargo build --locked --release
 
-      - name: Run wlp on every sample (expect exit 3, complete with input problems)
+      - name: Run forensicat on every sample (expect exit 3, complete with input problems)
         run: |
           set +e
-          ./target/release/wlp timeline .samples --out "$RUNNER_TEMP/out-linux" --evidence-instance samples --bodyfile
+          ./target/release/forensicat timeline .samples --out "$RUNNER_TEMP/out-linux" --evidence-instance samples --bodyfile
           rc=$?
           set -e
-          echo "wlp exit status: $rc"
+          echo "forensicat exit status: $rc"
           test "$rc" -eq 3
           cat "$RUNNER_TEMP/out-linux/report.md"
 
@@ -163,10 +163,10 @@ jobs:
           python3 -I tools/zip_tree.py .samples "$Z/samples-py64.zip" --zip64
           for n in samples-infozip samples-py64; do
             set +e
-            ./target/release/wlp timeline "$Z/$n.zip" --out "$RUNNER_TEMP/out-$n" --evidence-instance samples --bodyfile
+            ./target/release/forensicat timeline "$Z/$n.zip" --out "$RUNNER_TEMP/out-$n" --evidence-instance samples --bodyfile
             rc=$?
             set -e
-            echo "wlp exit status ($n): $rc"
+            echo "forensicat exit status ($n): $rc"
             test "$rc" -eq 3
             python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-linux" "$RUNNER_TEMP/out-$n"
             python3 -I tools/verify_output.py "$RUNNER_TEMP/out-$n" .samples > /dev/null
@@ -178,9 +178,9 @@ jobs:
           python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-linux" src/pivots/rules.json
           python3 -I tools/verify_pivots.py --cases tests/fixtures/pivots/cases.jsonl src/pivots/rules.json
 
-      - name: Run wlp on the pinned attack samples (expect exit 0) and check output and pivots independently
+      - name: Run forensicat on the pinned attack samples (expect exit 0) and check output and pivots independently
         run: |
-          ./target/release/wlp timeline .samples-pivots --out "$RUNNER_TEMP/out-pivots-linux" --evidence-instance pivot-samples
+          ./target/release/forensicat timeline .samples-pivots --out "$RUNNER_TEMP/out-pivots-linux" --evidence-instance pivot-samples
           sed -n '/^## Analyst pivots/,$p' "$RUNNER_TEMP/out-pivots-linux/report.md"
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-pivots-linux" .samples-pivots
           python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-pivots-linux" src/pivots/rules.json
@@ -214,13 +214,13 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/synth/C"
           cp tests/fixtures/mft/synth.MFT "$RUNNER_TEMP/synth/C/\$MFT"
-          ./target/release/wlp timeline "$RUNNER_TEMP/synth" --out "$RUNNER_TEMP/out-synth" --bodyfile
+          ./target/release/forensicat timeline "$RUNNER_TEMP/synth" --out "$RUNNER_TEMP/out-synth" --bodyfile
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-synth" "$RUNNER_TEMP/synth"
           "$RUNNER_TEMP/venv/bin/python" -I tools/mft_check.py "$RUNNER_TEMP/out-synth" "$RUNNER_TEMP/synth" \
             --truth 'C/$MFT=tests/fixtures/mft/synth-truth.json'
-      - name: Run wlp on the USN sample tree (expect exit 0) and check it independently
+      - name: Run forensicat on the USN sample tree (expect exit 0) and check it independently
         run: |
-          ./target/release/wlp timeline .usn-samples/tree --out "$RUNNER_TEMP/out-usn-linux" --evidence-instance usn-samples --bodyfile
+          ./target/release/forensicat timeline .usn-samples/tree --out "$RUNNER_TEMP/out-usn-linux" --evidence-instance usn-samples --bodyfile
           cat "$RUNNER_TEMP/out-usn-linux/report.md"
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-usn-linux" .usn-samples/tree
           python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-usn-linux" src/pivots/rules.json
@@ -245,61 +245,61 @@ jobs:
         run: |
           for d in a b c d e f g h; do mkdir -p "$RUNNER_TEMP/usnbig/$d/\$Extend"; cp ".usn-samples/tree/SZECHUAN/C/\$Extend/\$J" "$RUNNER_TEMP/usnbig/$d/\$Extend/"; done
           cp ".usn-samples/tree/SZECHUAN/C/\$MFT" "$RUNNER_TEMP/usnbig/"
-          python3 -I tools/peak_rss.py 64 -- ./target/release/wlp timeline "$RUNNER_TEMP/usnbig" --out "$RUNNER_TEMP/out-usnbig" --sort-memory-mb 8
+          python3 -I tools/peak_rss.py 64 -- ./target/release/forensicat timeline "$RUNNER_TEMP/usnbig" --out "$RUNNER_TEMP/out-usnbig" --sort-memory-mb 8
           wc -l "$RUNNER_TEMP/out-usnbig/timeline.jsonl"
 
-      - name: Run wlp on every registry sample (expect exit 3) and check the output independently
+      - name: Run forensicat on every registry sample (expect exit 3) and check the output independently
         run: |
           set +e
-          ./target/release/wlp timeline .samples-registry/input --out "$RUNNER_TEMP/out-reg-linux" --evidence-instance registry-samples --bodyfile
+          ./target/release/forensicat timeline .samples-registry/input --out "$RUNNER_TEMP/out-reg-linux" --evidence-instance registry-samples --bodyfile
           rc=$?
           set -e
-          echo "wlp exit status: $rc"
+          echo "forensicat exit status: $rc"
           test "$rc" -eq 3
           cat "$RUNNER_TEMP/out-reg-linux/report.md"
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-reg-linux" .samples-registry/input
           python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-reg-linux" src/pivots/rules.json
 
-      - name: Run wlp on the Prefetch, LNK, jump list and Recycle Bin samples (expect exit 0) and check the output independently
+      - name: Run forensicat on the Prefetch, LNK, jump list and Recycle Bin samples (expect exit 0) and check the output independently
         run: |
-          ./target/release/wlp timeline .samples-shell --out "$RUNNER_TEMP/out-shell-linux" --evidence-instance shell-samples --bodyfile
+          ./target/release/forensicat timeline .samples-shell --out "$RUNNER_TEMP/out-shell-linux" --evidence-instance shell-samples --bodyfile
           cat "$RUNNER_TEMP/out-shell-linux/report.md"
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-shell-linux" .samples-shell
           python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-shell-linux" src/pivots/rules.json
 
-      - name: Run wlp on the text log and Defender samples (expect exit 0) and check the output independently; again without the SYSTEM hive (times stay local)
+      - name: Run forensicat on the text log and Defender samples (expect exit 0) and check the output independently; again without the SYSTEM hive (times stay local)
         run: |
-          ./target/release/wlp timeline .samples-logs --out "$RUNNER_TEMP/out-logs-linux" --evidence-instance logs-samples --bodyfile
+          ./target/release/forensicat timeline .samples-logs --out "$RUNNER_TEMP/out-logs-linux" --evidence-instance logs-samples --bodyfile
           cat "$RUNNER_TEMP/out-logs-linux/report.md"
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-logs-linux" .samples-logs
           python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-logs-linux" src/pivots/rules.json
           cp -r .samples-logs "$RUNNER_TEMP/logs-nozone" && rm -r "$RUNNER_TEMP/logs-nozone/zone"
-          ./target/release/wlp timeline "$RUNNER_TEMP/logs-nozone" --out "$RUNNER_TEMP/out-logs-nozone" --evidence-instance logs-samples --bodyfile
+          ./target/release/forensicat timeline "$RUNNER_TEMP/logs-nozone" --out "$RUNNER_TEMP/out-logs-nozone" --evidence-instance logs-samples --bodyfile
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-logs-nozone" "$RUNNER_TEMP/logs-nozone"
           python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-logs-nozone" src/pivots/rules.json
 
       # The synthetic tree is built from Chromium's own schema files (pinned by SHA-256),
       # with every value written by the generator recorded in truth.json and checked back.
-      - name: Run wlp on the browser samples and a synthetic tree built from Chromium's current schemas (expect exit 0), and check the output independently
+      - name: Run forensicat on the browser samples and a synthetic tree built from Chromium's current schemas (expect exit 0), and check the output independently
         run: |
-          ./target/release/wlp timeline .samples-browser --out "$RUNNER_TEMP/out-br-linux" --evidence-instance browser-samples --bodyfile
+          ./target/release/forensicat timeline .samples-browser --out "$RUNNER_TEMP/out-br-linux" --evidence-instance browser-samples --bodyfile
           cat "$RUNNER_TEMP/out-br-linux/report.md"
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-br-linux" .samples-browser
           python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-br-linux" src/pivots/rules.json
           python3 -I tools/browser-eval/make_synthetic.py make "$RUNNER_TEMP/brsyn" .samples-browser-schema/history.70.sql .samples-browser-schema/version_163.sql
-          ./target/release/wlp timeline "$RUNNER_TEMP/brsyn/input" --out "$RUNNER_TEMP/out-brsyn-linux" --evidence-instance browser-synthetic --bodyfile
+          ./target/release/forensicat timeline "$RUNNER_TEMP/brsyn/input" --out "$RUNNER_TEMP/out-brsyn-linux" --evidence-instance browser-synthetic --bodyfile
           cat "$RUNNER_TEMP/out-brsyn-linux/report.md"
           python3 -I tools/browser-eval/make_synthetic.py check "$RUNNER_TEMP/brsyn" "$RUNNER_TEMP/out-brsyn-linux"
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-brsyn-linux" "$RUNNER_TEMP/brsyn/input"
           python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-brsyn-linux" src/pivots/rules.json
 
-      - name: Run wlp on the SRUM samples (expect exit 3), check the output independently, and compare every value with dissect.esedb
+      - name: Run forensicat on the SRUM samples (expect exit 3), check the output independently, and compare every value with dissect.esedb
         run: |
           set +e
-          ./target/release/wlp timeline .samples-srum --out "$RUNNER_TEMP/out-srum-linux" --evidence-instance srum-samples --bodyfile
+          ./target/release/forensicat timeline .samples-srum --out "$RUNNER_TEMP/out-srum-linux" --evidence-instance srum-samples --bodyfile
           rc=$?
           set -e
-          echo "wlp exit status: $rc"
+          echo "forensicat exit status: $rc"
           test "$rc" -eq 3
           cat "$RUNNER_TEMP/out-srum-linux/report.md"
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-srum-linux" .samples-srum
@@ -312,9 +312,9 @@ jobs:
       # The synthetic tree: Timeline and notification databases made by Python's
       # sqlite3 with the samples' own schemas, and damaged WebCache copies
       # (tools/winact-eval/make_synthetic.py, docs/windows-sqlite.md).
-      - name: Run wlp on the Windows Timeline, push notification and WebCache samples (expect exit 0) and a synthetic tree, check the output independently, and compare every value with dissect
+      - name: Run forensicat on the Windows Timeline, push notification and WebCache samples (expect exit 0) and a synthetic tree, check the output independently, and compare every value with dissect
         run: |
-          ./target/release/wlp timeline .samples-winact --out "$RUNNER_TEMP/out-winact-linux" --evidence-instance winact-samples --bodyfile
+          ./target/release/forensicat timeline .samples-winact --out "$RUNNER_TEMP/out-winact-linux" --evidence-instance winact-samples --bodyfile
           cat "$RUNNER_TEMP/out-winact-linux/report.md"
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-winact-linux" .samples-winact
           python3 -I tools/verify_exports.py "$RUNNER_TEMP/out-winact-linux" --require l2tcsv,bodyfile
@@ -324,10 +324,10 @@ jobs:
             "$W/museum/Windows/WindowsTimeline/Win10/RathbunVM/ActivitiesCache.db" \
             "$W/museum/Windows/WindowsNotificationDB/Win11/wpndatabase.db" "$W/plaso/WebCacheV01.dat"
           set +e
-          ./target/release/wlp timeline "$RUNNER_TEMP/winsyn/input" --out "$RUNNER_TEMP/out-winsyn-linux" --evidence-instance winact-synthetic --bodyfile
+          ./target/release/forensicat timeline "$RUNNER_TEMP/winsyn/input" --out "$RUNNER_TEMP/out-winsyn-linux" --evidence-instance winact-synthetic --bodyfile
           rc=$?
           set -e
-          echo "wlp exit status: $rc"
+          echo "forensicat exit status: $rc"
           test "$rc" -eq 3
           python3 -I tools/winact-eval/make_synthetic.py check "$RUNNER_TEMP/winsyn" "$RUNNER_TEMP/out-winsyn-linux"
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-winsyn-linux" "$RUNNER_TEMP/winsyn/input"
@@ -337,9 +337,9 @@ jobs:
           "$RUNNER_TEMP/dissect-winact-venv/bin/python" -I tools/winact-eval/dissect_winact.py "$RUNNER_TEMP/out-winact-linux" .samples-winact \
             --expect tests/fixtures/winact-dissect-expected.json
 
-      - name: Run wlp on the Outlook PST and OST samples (expect exit 0), check the output independently, and compare every value with libpff and the subjects with libpst
+      - name: Run forensicat on the Outlook PST and OST samples (expect exit 0), check the output independently, and compare every value with libpff and the subjects with libpst
         run: |
-          ./target/release/wlp timeline .samples-pst --out "$RUNNER_TEMP/out-pst-linux" --evidence-instance pst-samples --bodyfile
+          ./target/release/forensicat timeline .samples-pst --out "$RUNNER_TEMP/out-pst-linux" --evidence-instance pst-samples --bodyfile
           cat "$RUNNER_TEMP/out-pst-linux/report.md"
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-pst-linux" .samples-pst
           python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-pst-linux" src/pivots/rules.json
@@ -354,7 +354,7 @@ jobs:
             pairs+=("$b=$R/$b.jsonl")
           done
           python3 -I tools/pst-eval/compare.py "$RUNNER_TEMP/out-pst-linux" "${pairs[@]}" > "$R/compare.json" || { cat "$R/compare.json"; exit 1; }
-          python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); [print(k, v["wlp_messages"], v["values_compared"], v["differences"]) for k, v in d.items()]' "$R/compare.json"
+          python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); [print(k, v["forensicat_messages"], v["values_compared"], v["differences"]) for k, v in d.items()]' "$R/compare.json"
           # lspst lists every message of these four; it cannot read the wVer 36 OSTs
           # or passworded.pst, and lists dist-list.pst's contact by name, so those are not compared
           lspairs=()
@@ -367,22 +367,22 @@ jobs:
       - name: Damaged and edge-case PST/OST copies (CRC-valid damage included) end in bounded time and memory, with every event still matching its file
         run: |
           set +e
-          timeout 600 python3 -I tools/peak_rss.py 1024 -- ./target/release/wlp timeline .samples-pst-mutated --out "$RUNNER_TEMP/out-pst-mutated" --evidence-instance pst-damaged
+          timeout 600 python3 -I tools/peak_rss.py 1024 -- ./target/release/forensicat timeline .samples-pst-mutated --out "$RUNNER_TEMP/out-pst-mutated" --evidence-instance pst-damaged
           rc=$?
           set -e
           test "$rc" -eq 0
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-pst-mutated" .samples-pst-mutated > "$RUNNER_TEMP/out-pst-mutated-check.json" || { cat "$RUNNER_TEMP/out-pst-mutated-check.json"; exit 1; }
-          if grep -q '"wlp.decoder_panic"' "$RUNNER_TEMP/out-pst-mutated/errors.jsonl"; then echo "a decoder panicked"; exit 1; fi
+          if grep -q '"forensicat.decoder_panic"' "$RUNNER_TEMP/out-pst-mutated/errors.jsonl"; then echo "a decoder panicked"; exit 1; fi
           python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["status"], m["totals"])' "$RUNNER_TEMP/out-pst-mutated/manifest.json"
 
       - name: Damaged copies of the Prefetch, LNK, jump list and Recycle Bin samples end in bounded time, with every event still matching the bytes
         run: |
           python3 -I tools/shell-eval/mutate.py .samples-shell "$RUNNER_TEMP/shell-mutated" 12
           set +e
-          timeout 600 ./target/release/wlp timeline "$RUNNER_TEMP/shell-mutated" --out "$RUNNER_TEMP/out-shell-mutated" --evidence-instance mutated
+          timeout 600 ./target/release/forensicat timeline "$RUNNER_TEMP/shell-mutated" --out "$RUNNER_TEMP/out-shell-mutated" --evidence-instance mutated
           rc=$?
           set -e
-          echo "wlp exit status: $rc"
+          echo "forensicat exit status: $rc"
           test "$rc" -eq 3
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-shell-mutated" "$RUNNER_TEMP/shell-mutated" > "$RUNNER_TEMP/out-shell-mutated-check.json" || { cat "$RUNNER_TEMP/out-shell-mutated-check.json"; exit 1; }
           python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["status"], m["totals"])' "$RUNNER_TEMP/out-shell-mutated/manifest.json"
@@ -392,42 +392,42 @@ jobs:
           Z="$RUNNER_TEMP/zips"; mkdir -p "$Z"
           (cd .samples-registry/input && zip -qr -X "$Z/registry.zip" .)
           set +e
-          ./target/release/wlp timeline "$Z/registry.zip" --out "$RUNNER_TEMP/out-reg-zip" --evidence-instance registry-samples --bodyfile
+          ./target/release/forensicat timeline "$Z/registry.zip" --out "$RUNNER_TEMP/out-reg-zip" --evidence-instance registry-samples --bodyfile
           rc=$?
           set -e
           test "$rc" -eq 3
           python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-reg-linux" "$RUNNER_TEMP/out-reg-zip"
           (cd .usn-samples/tree && zip -qr -X "$Z/usn.zip" .)
-          ./target/release/wlp timeline "$Z/usn.zip" --out "$RUNNER_TEMP/out-usn-zip" --evidence-instance usn-samples --bodyfile
+          ./target/release/forensicat timeline "$Z/usn.zip" --out "$RUNNER_TEMP/out-usn-zip" --evidence-instance usn-samples --bodyfile
           python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-usn-linux" "$RUNNER_TEMP/out-usn-zip"
           # Python's zipfile marks non-ASCII names as UTF-8; Info-ZIP here leaves
-          # them unmarked, which WLP reads as code page 437 (with a warning).
+          # them unmarked, which Forensicat reads as code page 437 (with a warning).
           python3 -I -c 'import os, sys, zipfile
           z = zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED)
           for d, _, fs in os.walk(sys.argv[1]):
               for f in sorted(fs):
                   z.write(os.path.join(d, f), os.path.relpath(os.path.join(d, f), sys.argv[1]))
           z.close()' .samples-shell "$Z/shell.zip"
-          ./target/release/wlp timeline "$Z/shell.zip" --out "$RUNNER_TEMP/out-shell-zip" --evidence-instance shell-samples --bodyfile
+          ./target/release/forensicat timeline "$Z/shell.zip" --out "$RUNNER_TEMP/out-shell-zip" --evidence-instance shell-samples --bodyfile
           python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-shell-linux" "$RUNNER_TEMP/out-shell-zip"
           python3 -I tools/zip_tree.py .samples-browser "$Z/browser.zip"
-          ./target/release/wlp timeline "$Z/browser.zip" --out "$RUNNER_TEMP/out-br-zip" --evidence-instance browser-samples --bodyfile
+          ./target/release/forensicat timeline "$Z/browser.zip" --out "$RUNNER_TEMP/out-br-zip" --evidence-instance browser-samples --bodyfile
           python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-br-linux" "$RUNNER_TEMP/out-br-zip"
           python3 -I tools/zip_tree.py "$RUNNER_TEMP/brsyn/input" "$Z/brsyn.zip"
-          ./target/release/wlp timeline "$Z/brsyn.zip" --out "$RUNNER_TEMP/out-brsyn-zip" --evidence-instance browser-synthetic --bodyfile
+          ./target/release/forensicat timeline "$Z/brsyn.zip" --out "$RUNNER_TEMP/out-brsyn-zip" --evidence-instance browser-synthetic --bodyfile
           python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-brsyn-linux" "$RUNNER_TEMP/out-brsyn-zip"
           python3 -I tools/zip_tree.py .samples-srum "$Z/srum.zip"
           set +e
-          ./target/release/wlp timeline "$Z/srum.zip" --out "$RUNNER_TEMP/out-srum-zip" --evidence-instance srum-samples --bodyfile
+          ./target/release/forensicat timeline "$Z/srum.zip" --out "$RUNNER_TEMP/out-srum-zip" --evidence-instance srum-samples --bodyfile
           rc=$?
           set -e
           test "$rc" -eq 3
           python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-srum-linux" "$RUNNER_TEMP/out-srum-zip"
           python3 -I tools/zip_tree.py .samples-pst "$Z/pst.zip"
-          ./target/release/wlp timeline "$Z/pst.zip" --out "$RUNNER_TEMP/out-pst-zip" --evidence-instance pst-samples --bodyfile
+          ./target/release/forensicat timeline "$Z/pst.zip" --out "$RUNNER_TEMP/out-pst-zip" --evidence-instance pst-samples --bodyfile
           python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-pst-linux" "$RUNNER_TEMP/out-pst-zip"
           python3 -I tools/zip_tree.py .samples-winact "$Z/winact.zip"
-          ./target/release/wlp timeline "$Z/winact.zip" --out "$RUNNER_TEMP/out-winact-zip" --evidence-instance winact-samples --bodyfile
+          ./target/release/forensicat timeline "$Z/winact.zip" --out "$RUNNER_TEMP/out-winact-zip" --evidence-instance winact-samples --bodyfile
           python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-winact-linux" "$RUNNER_TEMP/out-winact-zip"
 
       - name: Compare with yarp key by key, Windows-recovered hives and published time-zone values
@@ -436,14 +436,14 @@ jobs:
           "$RUNNER_TEMP/yarp-venv/bin/python" -m pip install -q "$YARP"
           "$RUNNER_TEMP/yarp-venv/bin/python" -I tools/registry-eval/yarp_check.py .samples-registry "$RUNNER_TEMP/out-reg-linux" tests/fixtures/registry-expected-differences.json
 
-      - name: Run wlp on the registry value-parser samples (expect exit 3) and check the output independently
+      - name: Run forensicat on the registry value-parser samples (expect exit 3) and check the output independently
         run: |
           # Exit 3: three of these hives are dirty and their logs are not published with them.
           set +e
-          ./target/release/wlp timeline .samples-registry-artifacts/input --out "$RUNNER_TEMP/out-art-linux" --evidence-instance registry-artifact-samples --bodyfile
+          ./target/release/forensicat timeline .samples-registry-artifacts/input --out "$RUNNER_TEMP/out-art-linux" --evidence-instance registry-artifact-samples --bodyfile
           rc=$?
           set -e
-          echo "wlp exit status: $rc"
+          echo "forensicat exit status: $rc"
           test "$rc" -eq 3
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-art-linux" .samples-registry-artifacts/input
           python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-art-linux" src/pivots/rules.json
@@ -452,10 +452,10 @@ jobs:
           cp -r .samples-registry/input "$RUNNER_TEMP/reg-primary"
           find "$RUNNER_TEMP/reg-primary" -type f -iname '*.log[12]' -print -delete | wc -l
           set +e
-          ./target/release/wlp timeline "$RUNNER_TEMP/reg-primary" --out "$RUNNER_TEMP/out-regp-linux"
+          ./target/release/forensicat timeline "$RUNNER_TEMP/reg-primary" --out "$RUNNER_TEMP/out-regp-linux"
           rc=$?
           set -e
-          echo "wlp exit status (registry samples without logs): $rc"
+          echo "forensicat exit status (registry samples without logs): $rc"
           test "$rc" -eq 3
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-regp-linux" "$RUNNER_TEMP/reg-primary"
 
@@ -483,19 +483,19 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/bigreg"
           for i in 1 2 3 4; do cp .samples-registry/input/regipy/single/SOFTWARE "$RUNNER_TEMP/bigreg/SOFTWARE-$i"; done
-          python3 -I tools/peak_rss.py 400 -- ./target/release/wlp timeline "$RUNNER_TEMP/bigreg" --out "$RUNNER_TEMP/out-bigreg" --workers 4 --sort-memory-mb 8
+          python3 -I tools/peak_rss.py 400 -- ./target/release/forensicat timeline "$RUNNER_TEMP/bigreg" --out "$RUNNER_TEMP/out-bigreg" --workers 4 --sort-memory-mb 8
 
       - name: Bounded memory (3 copies of the 186k-record sample, 8 MiB sort budget)
         run: |
           mkdir -p "$RUNNER_TEMP/big/a" "$RUNNER_TEMP/big/b" "$RUNNER_TEMP/big/c"
           for d in a b c; do cp .samples/omerbenamram-evtx/security_big_sample.evtx "$RUNNER_TEMP/big/$d/"; done
-          python3 -I tools/peak_rss.py 64 -- ./target/release/wlp timeline "$RUNNER_TEMP/big" --out "$RUNNER_TEMP/out-big" --sort-memory-mb 8
+          python3 -I tools/peak_rss.py 64 -- ./target/release/forensicat timeline "$RUNNER_TEMP/big" --out "$RUNNER_TEMP/out-big" --sort-memory-mb 8
           wc -l "$RUNNER_TEMP/out-big/timeline.jsonl"
 
       - name: Bounded memory and disk from a ZIP (the same 3 copies, zipped; spool peak reported)
         run: |
           (cd "$RUNNER_TEMP/big" && zip -qr -X "$RUNNER_TEMP/big.zip" .)
-          python3 -I tools/peak_rss.py 64 -- ./target/release/wlp timeline "$RUNNER_TEMP/big.zip" --out "$RUNNER_TEMP/out-big-zip" --sort-memory-mb 8
+          python3 -I tools/peak_rss.py 64 -- ./target/release/forensicat timeline "$RUNNER_TEMP/big.zip" --out "$RUNNER_TEMP/out-big-zip" --sort-memory-mb 8
           python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-big" "$RUNNER_TEMP/out-big-zip"
           python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["run"]["zip_spool"])' "$RUNNER_TEMP/out-big-zip/manifest.json"
 
@@ -503,7 +503,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/bigmft"
           for i in 1 2 3 4 5 6 7 8 9 10; do cat .samples/omerbenamram-mft/samples/MFT; done > "$RUNNER_TEMP/bigmft/\$MFT"
-          python3 -I tools/peak_rss.py 64 -- ./target/release/wlp timeline "$RUNNER_TEMP/bigmft" --out "$RUNNER_TEMP/out-bigmft" --sort-memory-mb 8 --workers 1
+          python3 -I tools/peak_rss.py 64 -- ./target/release/forensicat timeline "$RUNNER_TEMP/bigmft" --out "$RUNNER_TEMP/out-bigmft" --sort-memory-mb 8 --workers 1
           wc -l "$RUNNER_TEMP/out-bigmft/timeline.jsonl"
 
       - uses: actions/setup-python@v5
@@ -518,7 +518,7 @@ jobs:
           "$RUNNER_TEMP/plaso-venv/bin/log2timeline" --version
           "$RUNNER_TEMP/plaso-venv/bin/psort" --version
 
-      - name: Read every WLP bodyfile with Plaso's bodyfile parser, every line accounted for
+      - name: Read every Forensicat bodyfile with Plaso's bodyfile parser, every line accounted for
         run: |
           P="$RUNNER_TEMP/plaso-venv/bin"; R="$RUNNER_TEMP/plaso-ref"; mkdir -p "$R"
           for o in out-linux out-synth out-usn-linux out-reg-linux out-art-linux out-shell-linux out-logs-linux out-br-linux out-brsyn-linux; do
@@ -529,7 +529,7 @@ jobs:
             rm -f "$R/body-$o.plaso" "$R/body-$o.l2t.csv"
           done
 
-      - name: Compare WLP's l2tcsv with Plaso's own l2tcsv (EVTX, $MFT, USN, registry, Prefetch, LNK, jump lists, Recycle Bin, PCA, SetupAPI, firewall log, PowerShell transcripts, Defender DetectionHistory, Chromium and Firefox databases, Windows Timeline, push notifications, WebCache), every row accounted for
+      - name: Compare Forensicat's l2tcsv with Plaso's own l2tcsv (EVTX, $MFT, USN, registry, Prefetch, LNK, jump lists, Recycle Bin, PCA, SetupAPI, firewall log, PowerShell transcripts, Defender DetectionHistory, Chromium and Firefox databases, Windows Timeline, push notifications, WebCache), every row accounted for
         run: |
           P="$RUNNER_TEMP/plaso-venv/bin"; R="$RUNNER_TEMP/plaso-ref"; mkdir -p "$R"
           l2t() { name=$1; shift; "$P/log2timeline" --quiet --status_view none --parsers "$1" --storage-file "$R/$name.plaso" "$2" > /dev/null
@@ -540,8 +540,8 @@ jobs:
                   return $rc; }
           l2t samples winevtx,mft "$PWD/.samples"
           compare samples "$RUNNER_TEMP/out-linux/timeline.l2t.csv" "$R/samples.l2t.csv" "$PWD/.samples"
-          # Plaso reads its own USN test image (the qcow2); WLP reads the files extracted from it.
-          ./target/release/wlp timeline .usn-samples/tree/PLASO --out "$RUNNER_TEMP/out-usn-plaso"
+          # Plaso reads its own USN test image (the qcow2); Forensicat reads the files extracted from it.
+          ./target/release/forensicat timeline .usn-samples/tree/PLASO --out "$RUNNER_TEMP/out-usn-plaso"
           l2t usn_plaso_image usnjrnl,mft "$PWD/.usn-samples/fetched/plaso/usnjrnl.qcow2"
           compare usn_plaso_image "$RUNNER_TEMP/out-usn-plaso/timeline.l2t.csv" "$R/usn_plaso_image.l2t.csv" "$PWD/.usn-samples/tree/PLASO" \
             --map 'NTFS:\$Extend\$UsnJrnl:$J=vol/$Extend/$J' --map 'NTFS:\$MFT=vol/$MFT'
@@ -557,7 +557,7 @@ jobs:
           { head -n1 "$R/shell-prefetch.l2t.csv"; for g in prefetch lnk olecf recycle; do tail -n +2 "$R/shell-$g.l2t.csv"; done; } > "$R/shell.l2t.csv"
           compare shell "$RUNNER_TEMP/out-shell-linux/timeline.l2t.csv" "$R/shell.l2t.csv" "$PWD/.samples-shell"
           # The text logs: one Plaso run per parser, with --timezone America/New_York
-          # (the zone of the SYSTEM hive in zone/, which WLP converts with), and
+          # (the zone of the SYSTEM hive in zone/, which Forensicat converts with), and
           # psort -a so no row is deduplicated away. Plaso 20261027 reads nothing
           # from its own windows_firewall.log, because it requires a space after
           # '#Software: Microsoft Windows Firewall' that the file lacks; it also
@@ -687,11 +687,11 @@ jobs:
         run: |
           cargo build --locked --release --target x86_64-pc-windows-gnu
           mkdir -p winbin
-          cp target/x86_64-pc-windows-gnu/release/wlp.exe winbin/wlp-gnu.exe
-          sha256sum winbin/wlp-gnu.exe
+          cp target/x86_64-pc-windows-gnu/release/forensicat.exe winbin/forensicat-gnu.exe
+          sha256sum winbin/forensicat-gnu.exe
 
-      - name: Check wlp-gnu.exe imports only Windows system DLLs
-        run: python3 -I tools/check_pe_imports.py winbin/wlp-gnu.exe
+      - name: Check forensicat-gnu.exe imports only Windows system DLLs
+        run: python3 -I tools/check_pe_imports.py winbin/forensicat-gnu.exe
 
       - uses: actions/upload-artifact@v4
         with:
@@ -886,8 +886,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wlp-windows-x64-gnu-cross
-          path: winbin/wlp-gnu.exe
+          name: forensicat-windows-x64-gnu-cross
+          path: winbin/forensicat-gnu.exe
           retention-days: 14
 
   sigma-reference:
@@ -925,16 +925,16 @@ jobs:
       # Zircolite with tools/sigma-eval/requirements-zircolite.txt, and the Chainsaw and
       # Hayabusa releases, every one pinned by commit or SHA-256, and fails on any difference
       # not listed in tests/fixtures/sigma-expected-differences.json (docs/sigma.md).
-      - name: WLP's Sigma hits against Zircolite, Chainsaw and Hayabusa
-        run: bash tools/sigma-eval/run-references.sh target/release/wlp "$RUNNER_TEMP/sigma-eval" "${{ steps.py313.outputs.python-path }}"
+      - name: Forensicat's Sigma hits against Zircolite, Chainsaw and Hayabusa
+        run: bash tools/sigma-eval/run-references.sh target/release/forensicat "$RUNNER_TEMP/sigma-eval" "${{ steps.py313.outputs.python-path }}"
 
       - name: Independent output check of the Sigma run's timeline
-        run: python3 -I tools/verify_output.py "$RUNNER_TEMP/sigma-eval/wlp-sigmahq" "$RUNNER_TEMP/sigma-eval/samples/eas"
+        run: python3 -I tools/verify_output.py "$RUNNER_TEMP/sigma-eval/forensicat-sigmahq" "$RUNNER_TEMP/sigma-eval/samples/eas"
 
       - uses: actions/upload-artifact@v4
         with:
           name: linux-sigma-outputs
-          path: ${{ runner.temp }}/sigma-eval/wlp-sigmahq
+          path: ${{ runner.temp }}/sigma-eval/forensicat-sigmahq
           retention-days: 14
 
   windows:
@@ -998,34 +998,34 @@ jobs:
 
       - name: Sample tests (native Windows)
         run: |
-          export WLP_SAMPLES="$(cygpath -w "$PWD/.samples")"
-          export WLP_USN_SAMPLES="$(cygpath -w "$PWD/.usn-samples/tree")"
-          export WLP_REGISTRY_SAMPLES="$(cygpath -w "$PWD/.samples-registry")"
-          export WLP_REGISTRY_ARTIFACT_SAMPLES="$(cygpath -w "$PWD/.samples-registry-artifacts")"
-          export WLP_PIVOT_SAMPLES="$(cygpath -w "$PWD/.samples-pivots")"
-          export WLP_SHELL_SAMPLES="$(cygpath -w "$PWD/.samples-shell")"
-          export WLP_IMAGE_SAMPLES="$(cygpath -w "$PWD/.samples-image")"
-          export WLP_LOGS_SAMPLES="$(cygpath -w "$PWD/.samples-logs")"
-          export WLP_BROWSER_SAMPLES="$(cygpath -w "$PWD/.samples-browser")"
-          export WLP_SRUM_SAMPLES="$(cygpath -w "$PWD/.samples-srum")"
-          export WLP_WINACT_SAMPLES="$(cygpath -w "$PWD/.samples-winact")"
-          export WLP_PST_SAMPLES="$(cygpath -w "$PWD/.samples-pst")"
-          export WLP_PST_MUTATED="$(cygpath -w "$PWD/.samples-pst-mutated")"
+          export FORENSICAT_SAMPLES="$(cygpath -w "$PWD/.samples")"
+          export FORENSICAT_USN_SAMPLES="$(cygpath -w "$PWD/.usn-samples/tree")"
+          export FORENSICAT_REGISTRY_SAMPLES="$(cygpath -w "$PWD/.samples-registry")"
+          export FORENSICAT_REGISTRY_ARTIFACT_SAMPLES="$(cygpath -w "$PWD/.samples-registry-artifacts")"
+          export FORENSICAT_PIVOT_SAMPLES="$(cygpath -w "$PWD/.samples-pivots")"
+          export FORENSICAT_SHELL_SAMPLES="$(cygpath -w "$PWD/.samples-shell")"
+          export FORENSICAT_IMAGE_SAMPLES="$(cygpath -w "$PWD/.samples-image")"
+          export FORENSICAT_LOGS_SAMPLES="$(cygpath -w "$PWD/.samples-logs")"
+          export FORENSICAT_BROWSER_SAMPLES="$(cygpath -w "$PWD/.samples-browser")"
+          export FORENSICAT_SRUM_SAMPLES="$(cygpath -w "$PWD/.samples-srum")"
+          export FORENSICAT_WINACT_SAMPLES="$(cygpath -w "$PWD/.samples-winact")"
+          export FORENSICAT_PST_SAMPLES="$(cygpath -w "$PWD/.samples-pst")"
+          export FORENSICAT_PST_MUTATED="$(cygpath -w "$PWD/.samples-pst-mutated")"
           cargo test --locked --release -- --include-ignored --skip disk_full_in_every_write_phase_is_surfaced
 
-      # A real NTFS volume of 64 MiB in a VHDX, so WLP runs out of disk space for
+      # A real NTFS volume of 64 MiB in a VHDX, so Forensicat runs out of disk space for
       # real (ERROR_DISK_FULL), with no fault injection.
       - name: Create a 64 MiB NTFS volume (W:) for the disk-full test
         shell: pwsh
         run: |
-          $vhd = Join-Path $env:RUNNER_TEMP 'wlp-small.vhdx'
+          $vhd = Join-Path $env:RUNNER_TEMP 'forensicat-small.vhdx'
           $script = Join-Path $env:RUNNER_TEMP 'diskpart.txt'
           @(
             "create vdisk file=`"$vhd`" maximum=64 type=fixed",
             "select vdisk file=`"$vhd`"",
             "attach vdisk",
             "create partition primary",
-            "format fs=ntfs quick label=WLPSMALL",
+            "format fs=ntfs quick label=FCATSMALL",
             "assign letter=W"
           ) | Set-Content -Encoding ascii $script
           diskpart /s $script
@@ -1034,29 +1034,29 @@ jobs:
 
       - name: Disk full in every write phase (native Windows, NTFS volume W:)
         run: |
-          export WLP_PIVOT_SAMPLES="$(cygpath -w "$PWD/.samples-pivots")"
-          export WLP_SMALL_VOLUME='W:\'
+          export FORENSICAT_PIVOT_SAMPLES="$(cygpath -w "$PWD/.samples-pivots")"
+          export FORENSICAT_SMALL_VOLUME='W:\'
           cargo test --locked --release --test disk_full -- --include-ignored --nocapture
 
       - name: Build release binary (MSVC, static CRT)
         run: cargo build --locked --release
 
-      - name: Check wlp.exe (MSVC) imports only Windows system DLLs, and no networking DLL
-        run: python -I tools/check_pe_imports.py --no-network target/release/wlp.exe
+      - name: Check forensicat.exe (MSVC) imports only Windows system DLLs, and no networking DLL
+        run: python -I tools/check_pe_imports.py --no-network target/release/forensicat.exe
 
       - name: Record how the release binary was built
         run: |
           {
-            echo "wlp.exe build information"
+            echo "forensicat.exe build information"
             echo
-            echo "version: $(./target/release/wlp.exe --version)"
+            echo "version: $(./target/release/forensicat.exe --version)"
             echo "commit: $GITHUB_SHA"
             echo "ref: $GITHUB_REF"
             echo "repository: https://github.com/$GITHUB_REPOSITORY"
             echo "workflow run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT)"
             echo "built on: GitHub-hosted runner $ImageOS $ImageVersion"
             echo "command: cargo build --locked --release (target x86_64-pc-windows-msvc, static CRT via .cargo/config.toml)"
-            echo "wlp.exe sha256: $(sha256sum target/release/wlp.exe | cut -d' ' -f1)"
+            echo "forensicat.exe sha256: $(sha256sum target/release/forensicat.exe | cut -d' ' -f1)"
             echo
             echo "rustc -vV:"
             rustc -vV
@@ -1065,14 +1065,14 @@ jobs:
           } > target/release/BUILD-INFO.txt
           cat target/release/BUILD-INFO.txt
 
-      - name: Smoke run of wlp.exe on every sample (expect exit 3)
+      - name: Smoke run of forensicat.exe on every sample (expect exit 3)
         run: |
-          ./target/release/wlp.exe --version
+          ./target/release/forensicat.exe --version
           set +e
-          ./target/release/wlp.exe timeline .samples --out "$RUNNER_TEMP/out-win" --evidence-instance samples --bodyfile
+          ./target/release/forensicat.exe timeline .samples --out "$RUNNER_TEMP/out-win" --evidence-instance samples --bodyfile
           rc=$?
           set -e
-          echo "wlp.exe exit status: $rc"
+          echo "forensicat.exe exit status: $rc"
           test "$rc" -eq 3
 
       # The collector writes its ZIP with 7-Zip when it is installed and with .NET's
@@ -1104,8 +1104,8 @@ jobs:
           $zip.Dispose(); $fs.Dispose()
           foreach ($n in 'samples-7z', 'samples-net', 'samples-ca') {
             $o = Join-Path $env:RUNNER_TEMP "out-$n"
-            & ./target/release/wlp.exe timeline (Join-Path $Z "$n.zip") --out $o --evidence-instance samples --bodyfile
-            if ($LASTEXITCODE -ne 3) { throw "$n`: wlp exit $LASTEXITCODE" }
+            & ./target/release/forensicat.exe timeline (Join-Path $Z "$n.zip") --out $o --evidence-instance samples --bodyfile
+            if ($LASTEXITCODE -ne 3) { throw "$n`: forensicat exit $LASTEXITCODE" }
             & python -I tools/compare_runs.py --input-may-differ (Join-Path $env:RUNNER_TEMP 'out-win') $o
             if ($LASTEXITCODE -ne 0) { throw "$n`: outputs differ from the directory run" }
             & python -I tools/verify_output.py $o .samples | Out-Null
@@ -1115,7 +1115,7 @@ jobs:
 
       # 7-Zip's default writes a name in the machine's OEM code page, without the UTF-8
       # flag, when every character fits that code page, and in UTF-8 with the flag
-      # otherwise. Record what WLP makes of both on this runner.
+      # otherwise. Record what Forensicat makes of both on this runner.
       - name: Non-ASCII member names from 7-Zip's default encoding (Windows)
         shell: pwsh
         run: |
@@ -1129,9 +1129,9 @@ jobs:
           if (-not $7z) { $7z = Join-Path $env:ProgramFiles '7-Zip\7z.exe' }
           $zp = Join-Path $env:RUNNER_TEMP 'names.zip'
           & $7z a -tzip $zp (Join-Path $t '*') | Out-Null
-          & ./target/release/wlp.exe timeline $zp --out (Join-Path $env:RUNNER_TEMP 'out-names-7z')
+          & ./target/release/forensicat.exe timeline $zp --out (Join-Path $env:RUNNER_TEMP 'out-names-7z')
           $dir = Join-Path $env:RUNNER_TEMP 'out-names-dir'
-          & ./target/release/wlp.exe timeline $t --out $dir --evidence-instance names
+          & ./target/release/forensicat.exe timeline $t --out $dir --evidence-instance names
           $m = Get-Content -Raw -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'out-names-7z/manifest.json') | ConvertFrom-Json
           $m.files | ForEach-Object { "$($_.relative_path) [$($_.disposition)]" }
           Get-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'out-names-7z/errors.jsonl')
@@ -1146,13 +1146,13 @@ jobs:
           python -I tools/verify_pivots.py --cases tests/fixtures/pivots/cases.jsonl src/pivots/rules.json
           python -I tools/verify_exports.py "$RUNNER_TEMP/out-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-win-exports.json" || { cat "$RUNNER_TEMP/out-win-exports.json"; exit 1; }
 
-      - name: Smoke run of wlp.exe on every registry sample (expect exit 3) and output check
+      - name: Smoke run of forensicat.exe on every registry sample (expect exit 3) and output check
         run: |
           set +e
-          ./target/release/wlp.exe timeline .samples-registry/input --out "$RUNNER_TEMP/out-reg-win" --evidence-instance registry-samples --bodyfile
+          ./target/release/forensicat.exe timeline .samples-registry/input --out "$RUNNER_TEMP/out-reg-win" --evidence-instance registry-samples --bodyfile
           rc=$?
           set -e
-          echo "wlp.exe exit status: $rc"
+          echo "forensicat.exe exit status: $rc"
           test "$rc" -eq 3
           python -I tools/verify_output.py "$RUNNER_TEMP/out-reg-win" .samples-registry/input
           python -I tools/verify_exports.py "$RUNNER_TEMP/out-reg-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-reg-win-exports.json" || { cat "$RUNNER_TEMP/out-reg-win-exports.json"; exit 1; }
@@ -1177,13 +1177,13 @@ jobs:
       - name: Windows registry output equals Linux registry output (run metadata excluded)
         run: python -I tools/compare_runs.py linux-registry-outputs "$RUNNER_TEMP/out-reg-win"
 
-      - name: Smoke run of wlp.exe on the registry value-parser samples (expect exit 3) and output check
+      - name: Smoke run of forensicat.exe on the registry value-parser samples (expect exit 3) and output check
         run: |
           set +e
-          ./target/release/wlp.exe timeline .samples-registry-artifacts/input --out "$RUNNER_TEMP/out-art-win" --evidence-instance registry-artifact-samples --bodyfile
+          ./target/release/forensicat.exe timeline .samples-registry-artifacts/input --out "$RUNNER_TEMP/out-art-win" --evidence-instance registry-artifact-samples --bodyfile
           rc=$?
           set -e
-          echo "wlp.exe exit status: $rc"
+          echo "forensicat.exe exit status: $rc"
           test "$rc" -eq 3
           python -I tools/verify_output.py "$RUNNER_TEMP/out-art-win" .samples-registry-artifacts/input
           python -I tools/verify_exports.py "$RUNNER_TEMP/out-art-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-art-win-exports.json" || { cat "$RUNNER_TEMP/out-art-win-exports.json"; exit 1; }
@@ -1199,24 +1199,24 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: wlp-windows-x64-gnu-cross
+          name: forensicat-windows-x64-gnu-cross
           path: winbin
 
-      - name: Run the Linux-cross-built wlp-gnu.exe natively and compare
+      - name: Run the Linux-cross-built forensicat-gnu.exe natively and compare
         run: |
-          ./winbin/wlp-gnu.exe --version
+          ./winbin/forensicat-gnu.exe --version
           set +e
-          ./winbin/wlp-gnu.exe timeline .samples --out "$RUNNER_TEMP/out-gnu" --evidence-instance samples --bodyfile
+          ./winbin/forensicat-gnu.exe timeline .samples --out "$RUNNER_TEMP/out-gnu" --evidence-instance samples --bodyfile
           rc=$?
           set -e
-          echo "wlp-gnu.exe exit status: $rc"
+          echo "forensicat-gnu.exe exit status: $rc"
           test "$rc" -eq 3
           python -I tools/compare_runs.py "$RUNNER_TEMP/out-win" "$RUNNER_TEMP/out-gnu"
           set +e
-          ./winbin/wlp-gnu.exe timeline .samples-registry/input --out "$RUNNER_TEMP/out-reg-gnu" --evidence-instance registry-samples --bodyfile
+          ./winbin/forensicat-gnu.exe timeline .samples-registry/input --out "$RUNNER_TEMP/out-reg-gnu" --evidence-instance registry-samples --bodyfile
           rc=$?
           set -e
-          echo "wlp-gnu.exe exit status (registry): $rc"
+          echo "forensicat-gnu.exe exit status (registry): $rc"
           test "$rc" -eq 3
           python -I tools/compare_runs.py "$RUNNER_TEMP/out-reg-win" "$RUNNER_TEMP/out-reg-gnu"
 
@@ -1224,10 +1224,10 @@ jobs:
         run: |
           out="$RUNNER_TEMP/out-live-reg"
           set +e
-          ./target/release/wlp.exe timeline 'C:\Windows\System32\config' --out "$out"
+          ./target/release/forensicat.exe timeline 'C:\Windows\System32\config' --out "$out"
           rc=$?
           set -e
-          echo "wlp.exe exit status: $rc"
+          echo "forensicat.exe exit status: $rc"
           test "$rc" -eq 64
           test ! -e "$out"
 
@@ -1238,12 +1238,12 @@ jobs:
 
       - name: USN journals natively on Windows (MSVC and cross-built exe), equal to Linux output
         run: |
-          ./target/release/wlp.exe timeline .usn-samples/tree --out "$RUNNER_TEMP/out-usn-win" --evidence-instance usn-samples --bodyfile
+          ./target/release/forensicat.exe timeline .usn-samples/tree --out "$RUNNER_TEMP/out-usn-win" --evidence-instance usn-samples --bodyfile
           python -I tools/verify_output.py "$RUNNER_TEMP/out-usn-win" .usn-samples/tree
           python -I tools/verify_exports.py "$RUNNER_TEMP/out-usn-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-usn-win-exports.json" || { cat "$RUNNER_TEMP/out-usn-win-exports.json"; exit 1; }
           python -I tools/verify_pivots.py "$RUNNER_TEMP/out-usn-win" src/pivots/rules.json
           python -I tools/compare_runs.py usn-linux-outputs "$RUNNER_TEMP/out-usn-win"
-          ./winbin/wlp-gnu.exe timeline .usn-samples/tree --out "$RUNNER_TEMP/out-usn-gnu" --evidence-instance usn-samples --bodyfile
+          ./winbin/forensicat-gnu.exe timeline .usn-samples/tree --out "$RUNNER_TEMP/out-usn-gnu" --evidence-instance usn-samples --bodyfile
           python -I tools/compare_runs.py "$RUNNER_TEMP/out-usn-win" "$RUNNER_TEMP/out-usn-gnu"
 
       - uses: actions/download-artifact@v4
@@ -1253,11 +1253,11 @@ jobs:
 
       - name: Analyst pivots natively on Windows (MSVC and cross-built exe) on the attack samples, equal to Linux output
         run: |
-          ./target/release/wlp.exe timeline .samples-pivots --out "$RUNNER_TEMP/out-pivots-win" --evidence-instance pivot-samples
+          ./target/release/forensicat.exe timeline .samples-pivots --out "$RUNNER_TEMP/out-pivots-win" --evidence-instance pivot-samples
           python -I tools/verify_output.py "$RUNNER_TEMP/out-pivots-win" .samples-pivots
           python -I tools/verify_pivots.py "$RUNNER_TEMP/out-pivots-win" src/pivots/rules.json
           python -I tools/compare_runs.py linux-pivot-sample-outputs "$RUNNER_TEMP/out-pivots-win"
-          ./winbin/wlp-gnu.exe timeline .samples-pivots --out "$RUNNER_TEMP/out-pivots-gnu" --evidence-instance pivot-samples
+          ./winbin/forensicat-gnu.exe timeline .samples-pivots --out "$RUNNER_TEMP/out-pivots-gnu" --evidence-instance pivot-samples
           python -I tools/compare_runs.py "$RUNNER_TEMP/out-pivots-win" "$RUNNER_TEMP/out-pivots-gnu"
 
       - uses: actions/download-artifact@v4
@@ -1267,12 +1267,12 @@ jobs:
 
       - name: Prefetch, LNK, jump lists and Recycle Bin natively on Windows (MSVC and cross-built exe), equal to Linux output
         run: |
-          ./target/release/wlp.exe timeline .samples-shell --out "$RUNNER_TEMP/out-shell-win" --evidence-instance shell-samples --bodyfile
+          ./target/release/forensicat.exe timeline .samples-shell --out "$RUNNER_TEMP/out-shell-win" --evidence-instance shell-samples --bodyfile
           python -I tools/verify_output.py "$RUNNER_TEMP/out-shell-win" .samples-shell
           python -I tools/verify_exports.py "$RUNNER_TEMP/out-shell-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-shell-win-exports.json" || { cat "$RUNNER_TEMP/out-shell-win-exports.json"; exit 1; }
           python -I tools/verify_pivots.py "$RUNNER_TEMP/out-shell-win" src/pivots/rules.json
           python -I tools/compare_runs.py linux-shell-outputs "$RUNNER_TEMP/out-shell-win"
-          ./winbin/wlp-gnu.exe timeline .samples-shell --out "$RUNNER_TEMP/out-shell-gnu" --evidence-instance shell-samples --bodyfile
+          ./winbin/forensicat-gnu.exe timeline .samples-shell --out "$RUNNER_TEMP/out-shell-gnu" --evidence-instance shell-samples --bodyfile
           python -I tools/compare_runs.py "$RUNNER_TEMP/out-shell-win" "$RUNNER_TEMP/out-shell-gnu"
 
       - uses: actions/download-artifact@v4
@@ -1282,12 +1282,12 @@ jobs:
 
       - name: PCA, SetupAPI, firewall log, PowerShell transcripts and Defender DetectionHistory natively on Windows (MSVC and cross-built exe), equal to Linux output
         run: |
-          ./target/release/wlp.exe timeline .samples-logs --out "$RUNNER_TEMP/out-logs-win" --evidence-instance logs-samples --bodyfile
+          ./target/release/forensicat.exe timeline .samples-logs --out "$RUNNER_TEMP/out-logs-win" --evidence-instance logs-samples --bodyfile
           python -I tools/verify_output.py "$RUNNER_TEMP/out-logs-win" .samples-logs
           python -I tools/verify_exports.py "$RUNNER_TEMP/out-logs-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-logs-win-exports.json" || { cat "$RUNNER_TEMP/out-logs-win-exports.json"; exit 1; }
           python -I tools/verify_pivots.py "$RUNNER_TEMP/out-logs-win" src/pivots/rules.json
           python -I tools/compare_runs.py linux-logs-outputs "$RUNNER_TEMP/out-logs-win"
-          ./winbin/wlp-gnu.exe timeline .samples-logs --out "$RUNNER_TEMP/out-logs-gnu" --evidence-instance logs-samples --bodyfile
+          ./winbin/forensicat-gnu.exe timeline .samples-logs --out "$RUNNER_TEMP/out-logs-gnu" --evidence-instance logs-samples --bodyfile
           python -I tools/compare_runs.py "$RUNNER_TEMP/out-logs-win" "$RUNNER_TEMP/out-logs-gnu"
 
       - uses: actions/download-artifact@v4
@@ -1307,21 +1307,21 @@ jobs:
 
       - name: Chromium and Firefox databases natively on Windows (MSVC and cross-built exe), public samples and the synthetic tree, equal to Linux output
         run: |
-          ./target/release/wlp.exe timeline .samples-browser --out "$RUNNER_TEMP/out-br-win" --evidence-instance browser-samples --bodyfile
+          ./target/release/forensicat.exe timeline .samples-browser --out "$RUNNER_TEMP/out-br-win" --evidence-instance browser-samples --bodyfile
           python -I tools/verify_output.py "$RUNNER_TEMP/out-br-win" .samples-browser
           python -I tools/verify_exports.py "$RUNNER_TEMP/out-br-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-br-win-exports.json" || { cat "$RUNNER_TEMP/out-br-win-exports.json"; exit 1; }
           python -I tools/verify_pivots.py "$RUNNER_TEMP/out-br-win" src/pivots/rules.json
           python -I tools/compare_runs.py linux-browser-outputs "$RUNNER_TEMP/out-br-win"
-          test ! -e "$RUNNER_TEMP/out-br-win/.wlp-work"
-          ./winbin/wlp-gnu.exe timeline .samples-browser --out "$RUNNER_TEMP/out-br-gnu" --evidence-instance browser-samples --bodyfile
+          test ! -e "$RUNNER_TEMP/out-br-win/.forensicat-work"
+          ./winbin/forensicat-gnu.exe timeline .samples-browser --out "$RUNNER_TEMP/out-br-gnu" --evidence-instance browser-samples --bodyfile
           python -I tools/compare_runs.py "$RUNNER_TEMP/out-br-win" "$RUNNER_TEMP/out-br-gnu"
-          ./target/release/wlp.exe timeline brsyn/input --out "$RUNNER_TEMP/out-brsyn-win" --evidence-instance browser-synthetic --bodyfile
+          ./target/release/forensicat.exe timeline brsyn/input --out "$RUNNER_TEMP/out-brsyn-win" --evidence-instance browser-synthetic --bodyfile
           python -I tools/browser-eval/make_synthetic.py check brsyn "$RUNNER_TEMP/out-brsyn-win"
           python -I tools/verify_output.py "$RUNNER_TEMP/out-brsyn-win" brsyn/input
           python -I tools/verify_exports.py "$RUNNER_TEMP/out-brsyn-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-brsyn-win-exports.json" || { cat "$RUNNER_TEMP/out-brsyn-win-exports.json"; exit 1; }
           python -I tools/verify_pivots.py "$RUNNER_TEMP/out-brsyn-win" src/pivots/rules.json
           python -I tools/compare_runs.py linux-browser-synthetic-outputs "$RUNNER_TEMP/out-brsyn-win"
-          ./winbin/wlp-gnu.exe timeline brsyn/input --out "$RUNNER_TEMP/out-brsyn-gnu" --evidence-instance browser-synthetic --bodyfile
+          ./winbin/forensicat-gnu.exe timeline brsyn/input --out "$RUNNER_TEMP/out-brsyn-gnu" --evidence-instance browser-synthetic --bodyfile
           python -I tools/compare_runs.py "$RUNNER_TEMP/out-brsyn-win" "$RUNNER_TEMP/out-brsyn-gnu"
 
       - uses: actions/download-artifact@v4
@@ -1332,7 +1332,7 @@ jobs:
       - name: SRUM databases natively on Windows (MSVC and cross-built exe), equal to Linux output
         run: |
           set +e
-          ./target/release/wlp.exe timeline .samples-srum --out "$RUNNER_TEMP/out-srum-win" --evidence-instance srum-samples --bodyfile
+          ./target/release/forensicat.exe timeline .samples-srum --out "$RUNNER_TEMP/out-srum-win" --evidence-instance srum-samples --bodyfile
           rc=$?
           set -e
           test "$rc" -eq 3
@@ -1340,9 +1340,9 @@ jobs:
           python -I tools/verify_exports.py "$RUNNER_TEMP/out-srum-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-srum-win-exports.json" || { cat "$RUNNER_TEMP/out-srum-win-exports.json"; exit 1; }
           python -I tools/verify_pivots.py "$RUNNER_TEMP/out-srum-win" src/pivots/rules.json
           python -I tools/compare_runs.py linux-srum-outputs "$RUNNER_TEMP/out-srum-win"
-          test ! -e "$RUNNER_TEMP/out-srum-win/.wlp-work"
+          test ! -e "$RUNNER_TEMP/out-srum-win/.forensicat-work"
           set +e
-          ./winbin/wlp-gnu.exe timeline .samples-srum --out "$RUNNER_TEMP/out-srum-gnu" --evidence-instance srum-samples --bodyfile
+          ./winbin/forensicat-gnu.exe timeline .samples-srum --out "$RUNNER_TEMP/out-srum-gnu" --evidence-instance srum-samples --bodyfile
           rc=$?
           set -e
           test "$rc" -eq 3
@@ -1365,16 +1365,16 @@ jobs:
 
       - name: Windows Timeline, push notification and WebCache databases natively on Windows (MSVC and cross-built exe), public samples and the synthetic tree, equal to Linux output
         run: |
-          ./target/release/wlp.exe timeline .samples-winact --out "$RUNNER_TEMP/out-winact-win" --evidence-instance winact-samples --bodyfile
+          ./target/release/forensicat.exe timeline .samples-winact --out "$RUNNER_TEMP/out-winact-win" --evidence-instance winact-samples --bodyfile
           python -I tools/verify_output.py "$RUNNER_TEMP/out-winact-win" .samples-winact
           python -I tools/verify_exports.py "$RUNNER_TEMP/out-winact-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-winact-win-exports.json" || { cat "$RUNNER_TEMP/out-winact-win-exports.json"; exit 1; }
           python -I tools/verify_pivots.py "$RUNNER_TEMP/out-winact-win" src/pivots/rules.json
           python -I tools/compare_runs.py linux-winact-outputs "$RUNNER_TEMP/out-winact-win"
-          test ! -e "$RUNNER_TEMP/out-winact-win/.wlp-work"
-          ./winbin/wlp-gnu.exe timeline .samples-winact --out "$RUNNER_TEMP/out-winact-gnu" --evidence-instance winact-samples --bodyfile
+          test ! -e "$RUNNER_TEMP/out-winact-win/.forensicat-work"
+          ./winbin/forensicat-gnu.exe timeline .samples-winact --out "$RUNNER_TEMP/out-winact-gnu" --evidence-instance winact-samples --bodyfile
           python -I tools/compare_runs.py "$RUNNER_TEMP/out-winact-win" "$RUNNER_TEMP/out-winact-gnu"
           set +e
-          ./target/release/wlp.exe timeline winsyn/input --out "$RUNNER_TEMP/out-winsyn-win" --evidence-instance winact-synthetic --bodyfile
+          ./target/release/forensicat.exe timeline winsyn/input --out "$RUNNER_TEMP/out-winsyn-win" --evidence-instance winact-synthetic --bodyfile
           rc=$?
           set -e
           test "$rc" -eq 3
@@ -1383,7 +1383,7 @@ jobs:
           python -I tools/verify_exports.py "$RUNNER_TEMP/out-winsyn-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-winsyn-win-exports.json" || { cat "$RUNNER_TEMP/out-winsyn-win-exports.json"; exit 1; }
           python -I tools/compare_runs.py linux-winact-synthetic-outputs "$RUNNER_TEMP/out-winsyn-win"
           set +e
-          ./winbin/wlp-gnu.exe timeline winsyn/input --out "$RUNNER_TEMP/out-winsyn-gnu" --evidence-instance winact-synthetic --bodyfile
+          ./winbin/forensicat-gnu.exe timeline winsyn/input --out "$RUNNER_TEMP/out-winsyn-gnu" --evidence-instance winact-synthetic --bodyfile
           rc=$?
           set -e
           test "$rc" -eq 3
@@ -1401,7 +1401,7 @@ jobs:
           git -c advice.detachedHead=false -c core.longpaths=true clone -q --depth 1 --branch r2026-07-01 https://github.com/SigmaHQ/sigma.git "$W/sigma"
           test "$(git -C "$W/sigma" rev-parse HEAD)" = 552f3fee420ef232a8e5790c4fae591847e32347
           args=(--sigma sigma/rules --sigma sigma/rules-threat-hunting --sigma sigma/rules-emerging-threats --sigma sigma/rules-dfir --sigma sigma/rules-compliance --sigma sigma/rules-placeholder)
-          exe="$PWD/target/release/wlp.exe"; gnu="$PWD/winbin/wlp-gnu.exe"
+          exe="$PWD/target/release/forensicat.exe"; gnu="$PWD/winbin/forensicat-gnu.exe"
           (cd "$W" && "$exe" timeline samples/eas --out out-msvc "${args[@]}")
           python -I tools/verify_output.py "$W/out-msvc" "$W/samples/eas"
           python -I tools/compare_runs.py linux-sigma-outputs "$W/out-msvc"
@@ -1416,31 +1416,31 @@ jobs:
 
       - name: Outlook PST and OST stores natively on Windows (MSVC and cross-built exe), equal to Linux output
         run: |
-          ./target/release/wlp.exe timeline .samples-pst --out "$RUNNER_TEMP/out-pst-win" --evidence-instance pst-samples --bodyfile
+          ./target/release/forensicat.exe timeline .samples-pst --out "$RUNNER_TEMP/out-pst-win" --evidence-instance pst-samples --bodyfile
           python -I tools/verify_output.py "$RUNNER_TEMP/out-pst-win" .samples-pst
           python -I tools/verify_exports.py "$RUNNER_TEMP/out-pst-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-pst-win-exports.json" || { cat "$RUNNER_TEMP/out-pst-win-exports.json"; exit 1; }
           python -I tools/verify_pivots.py "$RUNNER_TEMP/out-pst-win" src/pivots/rules.json
           python -I tools/compare_runs.py linux-pst-outputs "$RUNNER_TEMP/out-pst-win"
-          test ! -e "$RUNNER_TEMP/out-pst-win/.wlp-work"
-          ./winbin/wlp-gnu.exe timeline .samples-pst --out "$RUNNER_TEMP/out-pst-gnu" --evidence-instance pst-samples --bodyfile
+          test ! -e "$RUNNER_TEMP/out-pst-win/.forensicat-work"
+          ./winbin/forensicat-gnu.exe timeline .samples-pst --out "$RUNNER_TEMP/out-pst-gnu" --evidence-instance pst-samples --bodyfile
           python -I tools/compare_runs.py "$RUNNER_TEMP/out-pst-win" "$RUNNER_TEMP/out-pst-gnu"
 
       - name: Refuses the live event log directory without reading it
         run: |
           out="$RUNNER_TEMP/out-live"
           set +e
-          ./target/release/wlp.exe timeline 'C:\Windows\System32\winevt\Logs' --out "$out"
+          ./target/release/forensicat.exe timeline 'C:\Windows\System32\winevt\Logs' --out "$out"
           rc=$?
           set -e
-          echo "wlp.exe exit status: $rc"
+          echo "forensicat.exe exit status: $rc"
           test "$rc" -eq 64
           test ! -e "$out"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wlp-windows-x64-msvc
+          name: forensicat-windows-x64-msvc
           path: |
-            target/release/wlp.exe
+            target/release/forensicat.exe
             target/release/BUILD-INFO.txt
           retention-days: 14
 
@@ -1465,13 +1465,13 @@ jobs:
       - name: Install the pinned Rust toolchain (for cargo metadata only)
         run: rustup show active-toolchain || rustup toolchain install
 
-      # The exact wlp.exe that passed the native Windows tests above.
+      # The exact forensicat.exe that passed the native Windows tests above.
       - uses: actions/download-artifact@v4
         with:
-          name: wlp-windows-x64-msvc
+          name: forensicat-windows-x64-msvc
           path: built
 
-      - name: Third-party licenses of every crate linked into wlp.exe
+      - name: Third-party licenses of every crate linked into forensicat.exe
         run: |
           cargo metadata --format-version 1 --locked --filter-platform x86_64-pc-windows-msvc > "$RUNNER_TEMP/metadata.json"
           python3 -I tools/third_party_licenses.py "$RUNNER_TEMP/metadata.json" "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt"
@@ -1480,7 +1480,7 @@ jobs:
         run: |
           ts=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)
           for d in dist dist-again; do
-            python3 -I tools/package_release.py build --exe built/wlp.exe --licenses "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt" \
+            python3 -I tools/package_release.py build --exe built/forensicat.exe --licenses "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt" \
               --build-info built/BUILD-INFO.txt --timestamp "$ts" --out-dir "$d"
           done
           cmp dist/*.zip dist-again/*.zip
@@ -1488,7 +1488,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wlp-windows-x64-release
+          name: forensicat-windows-x64-release
           path: dist/
           retention-days: 90
 
@@ -1503,7 +1503,7 @@ jobs:
             expect: server
           - os: windows-2022
             expect: server
-          # Windows 11 desktop, but on ARM64: the x64 wlp.exe runs under Windows'
+          # Windows 11 desktop, but on ARM64: the x64 forensicat.exe runs under Windows'
           # x64 emulation. GitHub has no Windows 10 or 11 x64 runner image.
           - os: windows-11-arm
             expect: windows11-arm64
@@ -1545,7 +1545,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: wlp-windows-x64-release
+          name: forensicat-windows-x64-release
           path: rel
 
       - uses: actions/download-artifact@v4
@@ -1559,118 +1559,118 @@ jobs:
 
       - name: Check the zip (SHA-256 file, layout, SHA256SUMS.txt) and unpack it with Windows' own Expand-Archive
         run: |
-          $zip = Get-ChildItem rel\wlp-*-windows-x64.zip
+          $zip = Get-ChildItem rel\forensicat-*-windows-x64.zip
           python -I tools/package_release.py check $zip.FullName
           if ($LASTEXITCODE -ne 0) { throw "zip check failed" }
           # the way a user checks it: Get-FileHash against the .sha256 file
           $want = (Get-Content "$($zip.FullName).sha256").Split(' ')[0]
           $got = (Get-FileHash -Algorithm SHA256 $zip.FullName).Hash.ToLower()
           if ($got -ne $want) { throw "Get-FileHash $got != $want" }
-          New-Item -ItemType Directory C:\wlp-smoke | Out-Null
-          Expand-Archive -Path $zip.FullName -DestinationPath C:\wlp-smoke\app
-          $app = (Get-ChildItem C:\wlp-smoke\app -Directory)[0].FullName
+          New-Item -ItemType Directory C:\forensicat-smoke | Out-Null
+          Expand-Archive -Path $zip.FullName -DestinationPath C:\forensicat-smoke\app
+          $app = (Get-ChildItem C:\forensicat-smoke\app -Directory)[0].FullName
           python -I tools/package_release.py check-dir $app
           if ($LASTEXITCODE -ne 0) { throw "unpacked folder check failed" }
-          python -I tools/check_pe_imports.py --no-network "$app\wlp.exe"
+          python -I tools/check_pe_imports.py --no-network "$app\forensicat.exe"
           if ($LASTEXITCODE -ne 0) { throw "import check failed" }
           "APP=$app" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
-      - name: wlp.exe --version with only the Windows directories on PATH
+      - name: forensicat.exe --version with only the Windows directories on PATH
         run: |
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           Push-Location $env:TEMP
-          $v = & "$env:APP\wlp.exe" --version
+          $v = & "$env:APP\forensicat.exe" --version
           $rc = $LASTEXITCODE
           Pop-Location
           $v
           if ($rc -ne 0) { throw "exit $rc" }
-          $folderVersion = (Split-Path $env:APP -Leaf) -replace '^wlp-(.+)-windows-x64$', '$1'
-          if ($v -notmatch "^wlp $([regex]::Escape($folderVersion)) ") { throw "version $v does not match folder $folderVersion" }
+          $folderVersion = (Split-Path $env:APP -Leaf) -replace '^forensicat-(.+)-windows-x64$', '$1'
+          if ($v -notmatch "^forensicat $([regex]::Escape($folderVersion)) ") { throw "version $v does not match folder $folderVersion" }
 
-      # Outbound traffic of wlp.exe is blocked by Windows Firewall. A copy of
+      # Outbound traffic of forensicat.exe is blocked by Windows Firewall. A copy of
       # curl.exe under the same kind of rule is the control: it must fail to
       # reach github.com while the unblocked curl.exe succeeds, so the rule is
       # known to be in force.
-      - name: Block wlp.exe's outbound network (Windows Firewall), with a control
+      - name: Block forensicat.exe's outbound network (Windows Firewall), with a control
         run: |
           Set-NetFirewallProfile -Profile Domain, Public, Private -Enabled True
-          New-NetFirewallRule -DisplayName 'wlp-smoke: block wlp.exe outbound' -Direction Outbound -Action Block -Program "$env:APP\wlp.exe" | Out-Null
-          Copy-Item "$env:SystemRoot\System32\curl.exe" C:\wlp-smoke\blocked-curl.exe
-          New-NetFirewallRule -DisplayName 'wlp-smoke: block control curl outbound' -Direction Outbound -Action Block -Program C:\wlp-smoke\blocked-curl.exe | Out-Null
+          New-NetFirewallRule -DisplayName 'forensicat-smoke: block forensicat.exe outbound' -Direction Outbound -Action Block -Program "$env:APP\forensicat.exe" | Out-Null
+          Copy-Item "$env:SystemRoot\System32\curl.exe" C:\forensicat-smoke\blocked-curl.exe
+          New-NetFirewallRule -DisplayName 'forensicat-smoke: block control curl outbound' -Direction Outbound -Action Block -Program C:\forensicat-smoke\blocked-curl.exe | Out-Null
           & "$env:SystemRoot\System32\curl.exe" -sS -o NUL -m 30 https://github.com
           if ($LASTEXITCODE -ne 0) { throw "unblocked curl failed ($LASTEXITCODE): the control is not valid" }
-          & C:\wlp-smoke\blocked-curl.exe -sS -o NUL -m 30 https://github.com
+          & C:\forensicat-smoke\blocked-curl.exe -sS -o NUL -m 30 https://github.com
           if ($LASTEXITCODE -eq 0) { throw "the blocked curl reached github.com: the firewall rule is not in force" }
           "control: unblocked curl reached github.com; blocked curl failed ($LASTEXITCODE)"
           exit 0  # pwsh would otherwise end the step with the blocked curl's exit status
 
-      - name: Run wlp.exe from the zip as a new standard (non-administrator) user, offline, on every sample
+      - name: Run forensicat.exe from the zip as a new standard (non-administrator) user, offline, on every sample
         run: |
-          Copy-Item -Recurse .samples C:\wlp-smoke\samples
+          Copy-Item -Recurse .samples C:\forensicat-smoke\samples
           # 14 characters at most, or net user stops to ask about pre-Windows 2000 clients
           $pw = 'Wa1!' + [guid]::NewGuid().ToString('N').Substring(0, 10)
-          net user wlpsmoke $pw /add /comment:"WLP release smoke test" | Out-Null
+          net user forensicatsmoke $pw /add /comment:"Forensicat release smoke test" | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "net user failed" }
-          icacls C:\wlp-smoke /grant "wlpsmoke:(OI)(CI)M" | Out-Null
+          icacls C:\forensicat-smoke /grant "forensicatsmoke:(OI)(CI)M" | Out-Null
           @(
             '@echo off',
-            'whoami > C:\wlp-smoke\whoami.txt',
-            'whoami /groups >> C:\wlp-smoke\whoami.txt',
-            """$env:APP\wlp.exe"" timeline C:\wlp-smoke\samples --out C:\wlp-smoke\out --evidence-instance samples --bodyfile > C:\wlp-smoke\stdout.txt 2> C:\wlp-smoke\stderr.txt",
+            'whoami > C:\forensicat-smoke\whoami.txt',
+            'whoami /groups >> C:\forensicat-smoke\whoami.txt',
+            """$env:APP\forensicat.exe"" timeline C:\forensicat-smoke\samples --out C:\forensicat-smoke\out --evidence-instance samples --bodyfile > C:\forensicat-smoke\stdout.txt 2> C:\forensicat-smoke\stderr.txt",
             'exit /b %ERRORLEVEL%'
-          ) | Set-Content -Encoding ascii C:\wlp-smoke\run.cmd
-          $cred = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\wlpsmoke", (ConvertTo-SecureString $pw -AsPlainText -Force))
-          $p = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/c', 'C:\wlp-smoke\run.cmd' `
-            -Credential $cred -WorkingDirectory C:\wlp-smoke -Wait -PassThru
+          ) | Set-Content -Encoding ascii C:\forensicat-smoke\run.cmd
+          $cred = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\forensicatsmoke", (ConvertTo-SecureString $pw -AsPlainText -Force))
+          $p = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/c', 'C:\forensicat-smoke\run.cmd' `
+            -Credential $cred -WorkingDirectory C:\forensicat-smoke -Wait -PassThru
           $rc = $p.ExitCode
-          Get-Content C:\wlp-smoke\whoami.txt
-          Get-Content C:\wlp-smoke\stderr.txt
-          "wlp.exe exit status: $rc"
-          $who = Get-Content C:\wlp-smoke\whoami.txt
-          if ($who[0] -notmatch '\\wlpsmoke$') { throw "did not run as wlpsmoke: $($who[0])" }
+          Get-Content C:\forensicat-smoke\whoami.txt
+          Get-Content C:\forensicat-smoke\stderr.txt
+          "forensicat.exe exit status: $rc"
+          $who = Get-Content C:\forensicat-smoke\whoami.txt
+          if ($who[0] -notmatch '\\forensicatsmoke$') { throw "did not run as forensicatsmoke: $($who[0])" }
           $admin = $who | Select-String -SimpleMatch 'BUILTIN\Administrators'
           if ($admin -and $admin.Line -notmatch 'deny only') { throw "ran with administrator rights: $($admin.Line)" }
           if (-not ($who | Select-String -SimpleMatch 'Medium Mandatory Level')) { throw "not a medium-integrity (non-elevated) process" }
           if ($rc -ne 3) { throw "expected exit 3, got $rc" }
-          if ((Get-Item C:\wlp-smoke\stdout.txt).Length -ne 0) { throw "unexpected stdout" }
+          if ((Get-Item C:\forensicat-smoke\stdout.txt).Length -ne 0) { throw "unexpected stdout" }
 
       - name: Independent output check, and equality with the Linux run (run metadata excluded)
         run: |
-          python -I tools/verify_output.py C:\wlp-smoke\out C:\wlp-smoke\samples
+          python -I tools/verify_output.py C:\forensicat-smoke\out C:\forensicat-smoke\samples
           if ($LASTEXITCODE -ne 0) { throw "verify_output failed" }
-          python -I tools/verify_pivots.py C:\wlp-smoke\out src/pivots/rules.json
+          python -I tools/verify_pivots.py C:\forensicat-smoke\out src/pivots/rules.json
           if ($LASTEXITCODE -ne 0) { throw "verify_pivots failed" }
-          python -I tools/compare_runs.py linux-outputs C:\wlp-smoke\out
+          python -I tools/compare_runs.py linux-outputs C:\forensicat-smoke\out
           if ($LASTEXITCODE -ne 0) { throw "output differs from the Linux run" }
 
       - name: The release refuses the live event log directory without reading it
         run: |
-          & "$env:APP\wlp.exe" timeline "$env:SystemRoot\System32\winevt\Logs" --out C:\wlp-smoke\out-live
+          & "$env:APP\forensicat.exe" timeline "$env:SystemRoot\System32\winevt\Logs" --out C:\forensicat-smoke\out-live
           $rc = $LASTEXITCODE
-          "wlp.exe exit status: $rc"
+          "forensicat.exe exit status: $rc"
           if ($rc -ne 64) { throw "expected 64" }
-          if (Test-Path C:\wlp-smoke\out-live) { throw "wrote output" }
+          if (Test-Path C:\forensicat-smoke\out-live) { throw "wrote output" }
           exit 0  # the expected 64 would otherwise become the step's exit status
 
       # The same run docs/release.md asks for on a Windows 10 or 11 PC; its
       # expected hashes are written there.
       - name: The PC check from docs/release.md gives the documented result
         run: |
-          New-Item -ItemType Directory C:\wlp-smoke\pc-check\in | Out-Null
-          Copy-Item .samples\omerbenamram-evtx\security.evtx C:\wlp-smoke\pc-check\in\Security.evtx
-          & "$env:APP\wlp.exe" timeline C:\wlp-smoke\pc-check\in --out C:\wlp-smoke\pc-check\out --evidence-instance pc-check
+          New-Item -ItemType Directory C:\forensicat-smoke\pc-check\in | Out-Null
+          Copy-Item .samples\omerbenamram-evtx\security.evtx C:\forensicat-smoke\pc-check\in\Security.evtx
+          & "$env:APP\forensicat.exe" timeline C:\forensicat-smoke\pc-check\in --out C:\forensicat-smoke\pc-check\out --evidence-instance pc-check
           $rc = $LASTEXITCODE
-          "wlp.exe exit status: $rc"
+          "forensicat.exe exit status: $rc"
           if ($rc -ne 0) { throw "expected 0" }
-          $h = (Get-FileHash -Algorithm SHA256 C:\wlp-smoke\pc-check\out\timeline.jsonl).Hash.ToLower()
+          $h = (Get-FileHash -Algorithm SHA256 C:\forensicat-smoke\pc-check\out\timeline.jsonl).Hash.ToLower()
           "timeline.jsonl sha256 $h"
-          if ($h -ne '7d243d8fb73e3aa476479f8313aaff2a47be621eba1a93f9ca2017f015999844') { throw "timeline.jsonl differs from docs/release.md" }
-          $r = (Get-FileHash -Algorithm SHA256 C:\wlp-smoke\pc-check\out\report.md).Hash.ToLower()
-          if ($r -ne '12498065e5ee933aa54170dcb011ed7e30beb080860fb62abb5e038b4e364833') { throw "report.md differs from docs/release.md ($r)" }
+          if ($h -ne 'c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb') { throw "timeline.jsonl differs from docs/release.md" }
+          $r = (Get-FileHash -Algorithm SHA256 C:\forensicat-smoke\pc-check\out\report.md).Hash.ToLower()
+          if ($r -ne 'f188c7279d628139eb3dc8a74a54e850d118a7c9802c175b6fca62eb74b453fc') { throw "report.md differs from docs/release.md ($r)" }
 
   # Eric Zimmerman's PECmd, LECmd, JLECmd and RBCmd are the second public
   # reference for Prefetch, LNK, jump lists and the Recycle Bin (Plaso is the
-  # first, in the Linux job). They are test references only; WLP never runs or
+  # first, in the Linux job). They are test references only; Forensicat never runs or
   # links them. The download URLs are not versioned, so each zip is pinned by
   # SHA-256: a new release fails this job until the pin is updated and every
   # difference it brings is accounted for again.
@@ -1705,8 +1705,8 @@ jobs:
       - name: Fetch the pinned Prefetch, LNK, jump list and Recycle Bin samples (verified by SHA-256)
         run: bash scripts/fetch-samples.sh .samples-shell tests/fixtures/shell-samples.lock
 
-      - name: Run wlp.exe on the samples (expect exit 0)
-        run: ./target/release/wlp.exe timeline .samples-shell --out "$RUNNER_TEMP/out-shell" --evidence-instance shell-samples
+      - name: Run forensicat.exe on the samples (expect exit 0)
+        run: ./target/release/forensicat.exe timeline .samples-shell --out "$RUNNER_TEMP/out-shell" --evidence-instance shell-samples
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -1753,17 +1753,17 @@ jobs:
           python -I tools/shell-eval/ez_compare.py compare "$RUNNER_TEMP/out-shell" "$RUNNER_TEMP/ez-stage" "$RUNNER_TEMP/ez-csv" \
             --expect tests/fixtures/ez-expected.json --observed "$RUNNER_TEMP/ez-csv/observed.json"
 
-      - name: Fetch the pinned SRUM samples (verified by SHA-256) and run wlp.exe on them (expect exit 3)
+      - name: Fetch the pinned SRUM samples (verified by SHA-256) and run forensicat.exe on them (expect exit 3)
         run: |
           command -v 7z >/dev/null || export PATH="$PATH:/c/Program Files/7-Zip"
           bash scripts/fetch-samples.sh .samples-srum tests/fixtures/srum-samples.lock
           set +e
-          ./target/release/wlp.exe timeline .samples-srum --out "$RUNNER_TEMP/out-srum" --evidence-instance srum-samples
+          ./target/release/forensicat.exe timeline .samples-srum --out "$RUNNER_TEMP/out-srum" --evidence-instance srum-samples
           rc=$?
           set -e
           test "$rc" -eq 3
 
-      - name: Download SrumECmd (pinned by SHA-256) and run it on every database WLP read, with the SOFTWARE hive WLP paired
+      - name: Download SrumECmd (pinned by SHA-256) and run it on every database Forensicat read, with the SOFTWARE hive Forensicat paired
         run: |
           E="$RUNNER_TEMP/ez"; C="$RUNNER_TEMP/srumecmd-csv"; mkdir -p "$E" "$C"
           curl -sSfL --retry 4 -o "$E/SrumECmd.zip" "https://download.ericzimmermanstools.com/net/SrumECmd.zip"

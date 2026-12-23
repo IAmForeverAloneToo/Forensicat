@@ -1,6 +1,6 @@
 # Windows Timeline and push notifications
 
-WLP reads two databases Windows keeps in SQLite, with the same reader, views and record locators as
+Forensicat reads two databases Windows keeps in SQLite, with the same reader, views and record locators as
 the browser databases ([browser.md](browser.md)):
 
 - the **Windows Timeline**, `ActivitiesCache.db` under
@@ -15,7 +15,7 @@ The samples are listed in [samples.md](samples.md#windows-timeline-notification-
 The code is `src/browser/windows.rs` (identification, queries, parsed values) on top of
 `src/browser/mod.rs`.
 
-## What WLP recognises
+## What Forensicat recognises
 
 A SQLite file is identified by its tables and columns, whatever it is called, as Plaso's plugins
 check their `REQUIRED_STRUCTURE`:
@@ -27,12 +27,12 @@ check their `REQUIRED_STRUCTURE`:
 
 Plaso's `windows_push_notification` plugin also requires `NotificationHandler.ContainerSid`, which
 older databases do not have (dissect.target's test database among them), so Plaso reads nothing from
-those; WLP does not need it.
+those; Forensicat does not need it.
 
 The `-wal` and `-shm` files are read as for the browsers: the database alone (view `file`), and with
 the committed WAL frames applied on a copy (`file_and_wal`, `wal`). A Windows 11 Timeline database
 can hold its whole schema in the WAL and nothing in the main file (the DFIR Artifact Museum's
-Win11 RathbunVM copy is 4,096 bytes). WLP then identifies it from the WAL-applied copy and writes
+Win11 RathbunVM copy is 4,096 bytes). Forensicat then identifies it from the WAL-applied copy and writes
 every row in view `wal`; the database alone has no table to read.
 
 ## Events
@@ -74,13 +74,13 @@ reads them as UTC; dissect.target labels them with the target's local time zone
 databases a handler's `ModifiedTime` is within two seconds before its newest notification's
 `ArrivalTime`, which is a FILETIME and so UTC (Win11: `2022-02-05 21:03:52` and
 `2022-02-05T21:03:53.53Z`; Win10: `2022-02-07 05:25:16` and `05:25:17.42Z`, `05:21:09` and
-`05:21:09.82Z`). WLP reads them as UTC.
+`05:21:09.82Z`). Forensicat reads them as UTC.
 
 ## l2tcsv
 
 | Artifact | `source` | `sourcetype` | `type` (MACB) |
 |---|---|---|---|
-| `windows_timeline` | `Windows Timeline` | `User Engaged Windows Timeline` when the payload is a `UserEngaged` one, else `Windows Timeline` (Plaso's two data types) | `Start Time` (`.A..`), `End Time`, `Expiration Time`; `Creation Time` (`...B`) for `ActivityOperation.CreatedTime`; the other columns, which Plaso does not place, keep WLP's field name (`Timeline Activity LastModifiedTime`) and no letter |
+| `windows_timeline` | `Windows Timeline` | `User Engaged Windows Timeline` when the payload is a `UserEngaged` one, else `Windows Timeline` (Plaso's two data types) | `Start Time` (`.A..`), `End Time`, `Expiration Time`; `Creation Time` (`...B`) for `ActivityOperation.CreatedTime`; the other columns, which Plaso does not place, keep Forensicat's field name (`Timeline Activity LastModifiedTime`) and no letter |
 | `windows_push_notifications` | `Windows Push Notification Database` | the same | `Arrival Time`, `Expiration Time`, `Modification Time` (no letter), `Creation Time` (`...B`) |
 
 `short` and `desc` follow Plaso's formatters (`plaso/data/formatters/windows.yaml`): the package or
@@ -91,28 +91,28 @@ the handler and the type for a notification; identifier, type and service identi
 
 - **Plaso**, event by event (`tools/winact-eval/plaso_winact.py`, Plaso 20261027, counts pinned in
   `tests/fixtures/winact-plaso-expected.json`): every Plaso Timeline and notification event is joined
-  to a WLP event with every value equal (34 notification and 792 handler events; 66 and 33 generic
+  to a Forensicat event with every value equal (34 notification and 792 handler events; 66 and 33 generic
   and 184 and 104 UserEngaged Timeline events, file alone and with WAL). No Plaso event is missing
-  from WLP and no value differs. WLP-only events each have a named reason:
-  - Plaso places an Activity only at `StartTime`; WLP also writes its other times.
+  from Forensicat and no value differs. Forensicat-only events each have a named reason:
+  - Plaso places an Activity only at `StartTime`; Forensicat also writes its other times.
   - **Plaso stops a whole query at the first row its callback fails on.**
     `plaso/parsers/sqlite_plugins/interface.py` logs `unable to parse row` and `return`s (with the
     comment `TODO: consider removing return`). A generic activity whose `Payload` is not JSON makes
     `json.loads` raise, so Plaso drops that row and every later row of the query: 25 generic
-    activities (file alone) and 44 (with WAL) in the samples. WLP keeps the row and flags
+    activities (file alone) and 44 (with WAL) in the samples. Forensicat keeps the row and flags
     `Payload_not_json`.
   - The UserEngaged query inner-joins `Activity_PackageId` with `Platform = "packageid"`, so an
     activity with no such row is not reported by Plaso.
   - dissect.target's `wpndatabase.db` has no `ContainerSid` column, so Plaso reads none of its 250
     events.
-  - Plaso writes an `ExpiryTime` of 0 as a `Not set` event (10 here). WLP writes no event for an
+  - Plaso writes an `ExpiryTime` of 0 as a `Not set` event (10 here). Forensicat writes no event for an
     unset time.
 - **dissect**, every value (`tools/winact-eval/dissect_winact.py`, dissect.database 1.1, counts in
   `tests/fixtures/winact-dissect-expected.json`): dissect.database, a pure-Python SQLite reader, reads
-  each database alone; all 279 Timeline and 543 notification rows equal WLP's events in every
-  column, and every WLP event of the file alone is one of them. The WAL-applied state is read with
-  Python's `sqlite3` on a copy (44 rows equal). That is the same SQLite engine as WLP's, so it checks
-  WLP's reading of the rows, not SQLite's WAL replay.
+  each database alone; all 279 Timeline and 543 notification rows equal Forensicat's events in every
+  column, and every Forensicat event of the file alone is one of them. The WAL-applied state is read with
+  Python's `sqlite3` on a copy (44 rows equal). That is the same SQLite engine as Forensicat's, so it checks
+  Forensicat's reading of the rows, not SQLite's WAL replay.
 - **l2tcsv** against Plaso's own l2tcsv (`tools/export-eval/plaso_compare.py`, name `winact` in
   `tests/fixtures/plaso-l2tcsv-expected.json`): the MACB letters of every Plaso time description are
   equal; 66 Timeline, 197 UserEngaged and 826 notification rows have the same key on both sides.
@@ -129,7 +129,7 @@ the handler and the type for a notification; identifier, type and service identi
 
 ## Not read
 
-- `ActivityOperation` rows are written, but WLP does not join them to their `Activity` row.
+- `ActivityOperation` rows are written, but Forensicat does not join them to their `Activity` row.
 - `HandlerSettings`, `HandlerAssets`, `WNSPushChannel`, `TransientTable` and `TimedNotification`.
 - The `AppSettings`, `Metadata` and `ManualSequence` Timeline tables.
 - Deleted rows in free pages or the freelist (as for the browsers, nothing is carved).

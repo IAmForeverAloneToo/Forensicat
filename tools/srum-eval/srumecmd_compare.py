@@ -1,19 +1,19 @@
-"""Compare WLP's SRUM events with Eric Zimmerman's SrumECmd (test tooling
-only; SrumECmd is a reference, never run or linked by WLP). SrumECmd reads
+"""Compare Forensicat's SRUM events with Eric Zimmerman's SrumECmd (test tooling
+only; SrumECmd is a reference, never run or linked by Forensicat). SrumECmd reads
 the database with Windows' own ESE (esent.dll), so this runs on Windows.
 
 usage:
-  python -I tools/srum-eval/srumecmd_compare.py plan <wlp out dir>
-      one line per database WLP read as SRUM: index, its path and the SOFTWARE
-      hive WLP paired with it (empty when none), tab-separated
-  python -I tools/srum-eval/srumecmd_compare.py compare <wlp out dir> <csv root>
+  python -I tools/srum-eval/srumecmd_compare.py plan <forensicat out dir>
+      one line per database Forensicat read as SRUM: index, its path and the SOFTWARE
+      hive Forensicat paired with it (empty when none), tab-separated
+  python -I tools/srum-eval/srumecmd_compare.py compare <forensicat out dir> <csv root>
       [--expect expected.json] [--observed observed.json]
       <csv root>/<index>/ holds SrumECmd's CSVs for database <index> of the plan,
       written with --dt "yyyy-MM-dd HH:mm:ss.fffffff"
 
-Every SrumECmd row is joined to the WLP event of the same database, table and
-AutoIncId (SrumECmd's Id); every WLP event of a table SrumECmd writes is
-joined to one row. For each pair every column is compared with the value WLP
+Every SrumECmd row is joined to the Forensicat event of the same database, table and
+AutoIncId (SrumECmd's Id); every Forensicat event of a table SrumECmd writes is
+joined to one row. For each pair every column is compared with the value Forensicat
 wrote; each difference is counted under a named category (with --expect the
 counts must equal the recorded ones, and any unexplained difference fails).
 """
@@ -24,7 +24,7 @@ import json
 import os
 import sys
 
-# CSV name -> (WLP kind, {CSV time column: WLP event of that FILETIME})
+# CSV name -> (Forensicat kind, {CSV time column: Forensicat event of that FILETIME})
 CSVS = {
     "NetworkUsages": ("network_usage", {}),
     "AppResourceUseInfo": ("app_resource_usage", {}),
@@ -42,7 +42,7 @@ ALIAS = {"BytesReceived": "BytesRecvd", "DurationMs": "DurationMS", "PsmForegrou
 # SrumData's InterfaceType names (from Microsoft's ipifcons.h) of the values in the samples
 IFTYPE = {"IF_TYPE_ETHERNET_CSMACD": 6, "IF_TYPE_IEEE80211": 71, "IF_TYPE_TUNNEL": 131,
           "IF_TYPE_SOFTWARE_LOOPBACK": 24, "IF_TYPE_PPP": 23, "IF_TYPE_OTHER": 1}
-WLP_ONLY_KINDS = {"tagged_energy", "energy_estimation"}
+FORENSICAT_ONLY_KINDS = {"tagged_energy", "energy_estimation"}
 
 
 def plan(out):
@@ -60,7 +60,7 @@ def plan(out):
 
 
 def text_time(v):
-    """WLP's UTC text as SrumECmd's --dt format."""
+    """Forensicat's UTC text as SrumECmd's --dt format."""
     return v[:-1].replace("T", " ") if v else None
 
 
@@ -143,11 +143,11 @@ def compare(out, root, expect, observed):
         rel = f["relative_path"]
         mine = ev[rel]
         # SrumECmd reads a copy with the ESE logs beside it replayed, or
-        # repaired with esentutl /p when it stays dirty; WLP reads the database
+        # repaired with esentutl /p when it stays dirty; Forensicat reads the database
         # as collected. Differences on a dirty database are counted apart and
         # pinned by count, not reported as problems.
         dirty = f["details"]["srum"]["ese"]["state"] != "CleanShutdown"
-        DIRTY = "dirty database (SrumECmd replays its logs or repairs a copy; WLP reads it as collected): "
+        DIRTY = "dirty database (SrumECmd replays its logs or repairs a copy; Forensicat reads it as collected): "
         joined = set()
         tables = {t["kind"] if t["kind"] != "other_provider" else t["name"]: t["name"]
                   for t in f["details"]["srum"]["tables"] if t.get("timelined")}
@@ -175,7 +175,7 @@ def compare(out, root, expect, observed):
                     if dirty:
                         cats[DIRTY + f"{name}: SrumECmd only"] += 1
                     else:
-                        problems.append(f"{rel} {name}: SrumECmd row Id {r['Id']} has no WLP event")
+                        problems.append(f"{rel} {name}: SrumECmd row Id {r['Id']} has no Forensicat event")
                         cats[f"{name}: SrumECmd only"] += 1
                     continue
                 joined.add(key)
@@ -189,7 +189,7 @@ def compare(out, root, expect, observed):
                 if (r["ExeInfo"], r["ExeInfoDescription"], r["ExeTimestamp"]) != (exe, desc, stamp):
                     bad.append(f"ExeInfo {r['ExeInfo']!r}/{r['ExeInfoDescription']!r}/{r['ExeTimestamp']!r} vs {exe!r}/{desc!r}/{stamp!r}")
                 elif s["app"] and s["app"].startswith("!!") and exe != s["app"]:
-                    note.add("ExeInfo: SrumECmd splits '!!name!time!x!description' entries, WLP keeps the text whole")
+                    note.add("ExeInfo: SrumECmd splits '!!name!time!x!description' entries, Forensicat keeps the text whole")
                 if r["Sid"] != (s["user_sid"] or ""):
                     bad.append(f"Sid {r['Sid']!r} vs {s['user_sid']!r}")
                 if r["UserName"] != (s["user_name"] or ""):
@@ -202,11 +202,11 @@ def compare(out, root, expect, observed):
                              "UserId", "AppId", "IsLt"):
                         continue
                     if c == "SidType":
-                        note.add("SidType: SrumECmd's classification of the SID; WLP writes the SID only")
+                        note.add("SidType: SrumECmd's classification of the SID; Forensicat writes the SID only")
                         continue
                     if c == "ProfileName":
                         if val:
-                            bad.append(f"ProfileName {val!r}: WLP does not read WlanSvc profiles")
+                            bad.append(f"ProfileName {val!r}: Forensicat does not read WlanSvc profiles")
                         continue
                     if c == "InterfaceType":
                         num = IFTYPE.get(val, None)
@@ -227,7 +227,7 @@ def compare(out, root, expect, observed):
                             # GetEnergyUsages passes -1 for it, which EnergyUsage leaves null.
                             note.add(f"{c}: SrumECmd leaves it empty for a table that does not have it")
                         elif raw == 0 and fe is None and val == "1601-01-01 00:00:00.0000000":
-                            note.add(f"{c} is 0: SrumECmd prints 1601-01-01, WLP writes no event")
+                            note.add(f"{c} is 0: SrumECmd prints 1601-01-01, Forensicat writes no event")
                         elif fe is not None and val == text_time(fe["time"]["value"]):
                             pass
                         else:
@@ -246,7 +246,7 @@ def compare(out, root, expect, observed):
                         if val == "-1":
                             note.add(f"{c}: SrumECmd writes -1 for a column this table does not have")
                         else:
-                            bad.append(f"{c} {val!r}: no such WLP column")
+                            bad.append(f"{c} {val!r}: no such Forensicat column")
                         continue
                     wv = w[1]
                     want = "" if wv is None else ("True" if wv is True else "False" if wv is False else str(wv))
@@ -265,13 +265,13 @@ def compare(out, root, expect, observed):
             if key[2] != "recorded" or key in joined:
                 continue
             kind = e["srum"]["kind"]
-            if kind in WLP_ONLY_KINDS:
-                cats[f"WLP only: {kind} (SrumECmd does not read this table)"] += 1
+            if kind in FORENSICAT_ONLY_KINDS:
+                cats[f"Forensicat only: {kind} (SrumECmd does not read this table)"] += 1
             elif dirty:
-                cats[DIRTY + "WLP only: no SrumECmd row"] += 1
+                cats[DIRTY + "Forensicat only: no SrumECmd row"] += 1
             else:
-                cats["WLP only: no SrumECmd row"] += 1
-                problems.append(f"{rel}: WLP event {key} has no SrumECmd row")
+                cats["Forensicat only: no SrumECmd row"] += 1
+                problems.append(f"{rel}: Forensicat event {key} has no SrumECmd row")
     result = dict(sorted(cats.items()))
     print(json.dumps(result, indent=1))
     if observed:

@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn many_tiny_runs_merge_in_order() {
-        let dir = std::env::temp_dir().join(format!("wlp-sorter-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("forensicat-sorter-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let mut s = SpillSorter::new(&dir, "t", 1); // spill on every push
         let mut expect = Vec::new();

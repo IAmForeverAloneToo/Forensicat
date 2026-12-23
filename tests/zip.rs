@@ -48,7 +48,7 @@ const METADATA: &str = "\u{feff}{\r\n    \"ScriptVersion\":  \"1.31.1\",\r\n    
 
 const LOG: &str = "\u{feff}[2026-08-20 01:01:01] [INFO   ] DFIR collector starting\r\n[2026-08-20 01:01:02] [SUCCESS] Collected   : $MFT\r\n[2026-08-20 01:01:03] [WARN   ] Partial     : Security.evtx\r\n[2026-08-20 01:01:04] [ERROR  ] Failed      : SAM | access denied\r\n   at line 3\r\n[2026-08-20 01:01:05] [INFO   ] done\r\n";
 
-/// A collection directory with every kind of input WLP has: $MFT, a USN
+/// A collection directory with every kind of input Forensicat has: $MFT, a USN
 /// journal paired with it, a hive with a transaction log, a damaged EVTX, an
 /// unsupported file, an empty file, a failed copy, a non-ASCII path, and the
 /// collector's metadata and log.
@@ -209,12 +209,12 @@ fn zip_and_its_extracted_directory_give_the_same_outputs() {
         assert_eq!(m["input"]["kind"], "zip");
         assert_eq!(
             m["input"]["sha256"],
-            wlp::discover::sha256_file(&z).unwrap()
+            forensicat::discover::sha256_file(&z).unwrap()
         );
         assert_eq!(m["input"]["summary"]["files"], 11);
         // the $MFT is spooled for its own job and again for the journal
         assert_eq!(m["run"]["zip_spool"]["members_spooled"], 12);
-        assert!(!out.join(".wlp-work").exists());
+        assert!(!out.join(".forensicat-work").exists());
         let got = comparable(&out);
         assert_eq!(
             got.keys().collect::<Vec<_>>(),
@@ -436,7 +436,7 @@ fn unreadable_archives_and_other_files_are_handled() {
     assert_eq!(codes_of(&out), vec!["zip.unreadable".to_string()]);
     assert_eq!(
         m["input"]["sha256"],
-        wlp::discover::sha256_file(&z).unwrap()
+        forensicat::discover::sha256_file(&z).unwrap()
     );
     // a file that is neither a directory nor a ZIP: usage error, nothing written
     let f = base.join("Security.evtx");
@@ -493,7 +493,7 @@ fn damaged_deflate_data_fails_that_member_only() {
         file(&m, "02_Registry/SOFTWARE")["disposition"],
         "parsed_with_events"
     );
-    assert!(!out.join(".wlp-work").exists());
+    assert!(!out.join(".forensicat-work").exists());
     fs::remove_dir_all(&base).unwrap();
 }
 

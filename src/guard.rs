@@ -1,5 +1,5 @@
-//! Refuses input and output locations that would make WLP read live system
-//! state or write into the evidence. WLP processes collected copies only.
+//! Refuses input and output locations that would make Forensicat read live system
+//! state or write into the evidence. Forensicat processes collected copies only.
 
 use std::path::{Path, PathBuf};
 

@@ -152,14 +152,16 @@ pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// `wlp-src-` + 16 hex digits of SHA-256("wlp-source-v1\0" + rel + "\0" + content identity).
+/// `forensicat-src-` + 16 hex digits of SHA-256("wlp-source-v1\0" + rel + "\0" + content identity).
 pub fn source_id(rel: &str, content: &str) -> String {
     let mut h = Sha256::new();
+    // The program's earlier name stays in the hash input, so the 16 digits are the
+    // same as in output written before the rename to Forensicat.
     h.update(b"wlp-source-v1\0");
     h.update(rel.as_bytes());
     h.update(b"\0");
     h.update(content.as_bytes());
-    format!("wlp-src-{}", &hex(&h.finalize())[..16])
+    format!("forensicat-src-{}", &hex(&h.finalize())[..16])
 }
 
 /// Suffix a collector gives a copy that failed part-way, so that it is not
@@ -207,7 +209,7 @@ mod tests {
         assert_eq!(a, source_id("x/Security.evtx", "abc"));
         assert_ne!(a, source_id("y/Security.evtx", "abc"));
         assert_ne!(a, source_id("x/Security.evtx", "abd"));
-        assert!(a.starts_with("wlp-src-") && a.len() == 24);
+        assert!(a.starts_with("forensicat-src-") && a.len() == "forensicat-src-".len() + 16);
     }
 
     #[test]

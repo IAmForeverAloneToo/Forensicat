@@ -10,7 +10,7 @@
 //!
 //! The crate turns FILETIMEs into `jiff` timestamps, mapping 0 to 1601-01-01
 //! and clamping values past year 9999 (see docs/dependency-proof-mft-registry.md).
-//! WLP therefore reads the raw 64-bit FILETIMEs from the attribute value the
+//! Forensicat therefore reads the raw 64-bit FILETIMEs from the attribute value the
 //! crate located and bounds-checked, and checks that the crate's own decoding
 //! agrees wherever the value is in range.
 //!
@@ -181,7 +181,7 @@ impl<S: Sink> Ctx<'_, S> {
     ) -> io::Result<()> {
         let key = error_sort_key(Some(&self.src.relative_path), &locator, code, &message);
         let line = ErrorLine {
-            wlp_schema: ERROR_SCHEMA,
+            forensicat_schema: ERROR_SCHEMA,
             severity,
             stage: "decode",
             code,
@@ -263,7 +263,7 @@ fn macb_groups(t: [u64; 4]) -> Vec<(u64, String, Vec<&'static str>)> {
 }
 
 /// The crate's decoding of a FILETIME, as ticks. Only compared for values
-/// WLP shows as valid; the crate maps 0 and out-of-range values to sentinels.
+/// Forensicat shows as valid; the crate maps 0 and out-of-range values to sentinels.
 fn crate_ticks(ts: &jiff::Timestamp) -> i64 {
     ticks_from_timestamp(*ts)
 }
@@ -796,7 +796,7 @@ struct MftEventBody<'a> {
 
 #[derive(Serialize)]
 struct MftEventLine<'a> {
-    wlp_schema: &'static str,
+    forensicat_schema: &'static str,
     time: TimeField,
     source: &'a SourceRef,
     locator: Locator,
@@ -1245,7 +1245,7 @@ fn record<S: Sink, R: io::Read + io::Seek>(
                 n.push(format!("name as stored (UTF-16LE hex): {hx}"));
             }
             let line = MftEventLine {
-                wlp_schema: EVENT_SCHEMA,
+                forensicat_schema: EVENT_SCHEMA,
                 time,
                 source: ctx.src,
                 locator: Locator {
@@ -1325,7 +1325,7 @@ mod tests {
 
     fn decode(p: &Path, entries: usize, bytes: usize) -> VecSink {
         let src = SourceRef {
-            source_id: "wlp-src-test".into(),
+            source_id: "forensicat-src-test".into(),
             relative_path: "x".into(),
             evidence_instance: "t".into(),
             artifact: "mft",
@@ -1345,11 +1345,11 @@ mod tests {
         assert!(a.0 == b.0 && a.1 == b.1);
     }
 
-    /// The same on the 13,088-record public sample (WLP_SAMPLES).
+    /// The same on the 13,088-record public sample (FORENSICAT_SAMPLES).
     #[test]
     #[ignore = "needs the pinned samples (scripts/fetch-samples.sh)"]
     fn path_cache_bound_changes_nothing_on_public_sample() {
-        let dir = std::env::var_os("WLP_SAMPLES")
+        let dir = std::env::var_os("FORENSICAT_SAMPLES")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".samples"));
         let p = dir.join("omerbenamram-mft/samples/MFT");

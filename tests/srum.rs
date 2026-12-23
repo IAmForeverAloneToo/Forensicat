@@ -1,5 +1,5 @@
 //! SRUM database handling that needs no sample: files named like the SRUM
-//! database or its ESE sidecars that WLP cannot read are reported, never
+//! database or its ESE sidecars that Forensicat cannot read are reported, never
 //! skipped silently. The decoding itself is tested on the pinned public
 //! databases in tests/srum_samples.rs.
 

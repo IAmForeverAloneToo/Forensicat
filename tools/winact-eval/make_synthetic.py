@@ -1,11 +1,11 @@
 """Write synthetic Windows Timeline and push notification databases, and
-damaged copies of a public WebCache database, plus what WLP must write for
+damaged copies of a public WebCache database, plus what Forensicat must write for
 them (test tooling; the SQLite databases are made here with Python's own
-sqlite3 module, not by WLP).
+sqlite3 module, not by Forensicat).
 
 usage:
   python -I tools/winact-eval/make_synthetic.py make <out dir> <ActivitiesCache.db> <wpndatabase.db> <WebCacheV01.dat>
-  python -I tools/winact-eval/make_synthetic.py check <out dir> <wlp out dir>
+  python -I tools/winact-eval/make_synthetic.py check <out dir> <forensicat out dir>
 
 The three inputs are pinned public samples (tests/fixtures/winact-samples.lock):
 the Windows 10 ActivitiesCache.db and the Windows 11 wpndatabase.db of
@@ -24,10 +24,10 @@ and a file named WebCacheV01.dat that is not an ESE database; a lone V01.log
 with no database beside it completes the set.
 
 `make` writes the tree under <out dir>/input and the expected events to
-<out dir>/truth.json. `check` compares WLP's output with it:
+<out dir>/truth.json. `check` compares Forensicat's output with it:
   - every expected Timeline and notification event is there once, with the
     same time (status, FILETIME or raw text) and the body values listed, and
-    WLP writes no other event for these files;
+    Forensicat writes no other event for these files;
   - the unchanged WebCache copy, the damaged one and the cut one are read: the
     damaged copy is partial with a webcache.damaged error naming page 379, its
     events equal the unchanged copy's one for one, and exactly the events read
@@ -233,14 +233,14 @@ def make(out_dir, timeline_sample, wpn_sample, webcache_sample):
     print("wrote %d expected events and 5 WebCache cases under %s" % (len(truth.events), inp))
 
 
-def check(out_dir, wlp_out):
+def check(out_dir, forensicat_out):
     truth = json.load(open(os.path.join(out_dir, "truth.json"), encoding="utf-8"))
-    m = json.load(open(os.path.join(wlp_out, "manifest.json"), encoding="utf-8"))
+    m = json.load(open(os.path.join(forensicat_out, "manifest.json"), encoding="utf-8"))
     files = {f["relative_path"]: f for f in m["files"]}
     problems = []
     got = {}
     wc = {}
-    for line in open(os.path.join(wlp_out, "timeline.jsonl"), encoding="utf-8"):
+    for line in open(os.path.join(forensicat_out, "timeline.jsonl"), encoding="utf-8"):
         o = json.loads(line)
         a, rel = o["source"]["artifact"], o["source"]["relative_path"]
         if a in ("windows_timeline", "windows_push_notifications"):
@@ -287,7 +287,7 @@ def check(out_dir, wlp_out):
 
     # WebCache: the damaged and cut copies against the unchanged one
     errs = {}
-    for line in open(os.path.join(wlp_out, "errors.jsonl"), encoding="utf-8"):
+    for line in open(os.path.join(forensicat_out, "errors.jsonl"), encoding="utf-8"):
         o = json.loads(line)
         if o.get("source"):
             errs.setdefault(o["source"]["relative_path"], []).append(o)

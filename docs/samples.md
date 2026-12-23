@@ -35,7 +35,7 @@ project. If a sample is later found to carry clear terms, it can be committed th
 
 45 files: 39 from omerbenamram/evtx (28 top-level logs, 8 under `mta/`, and `windows/types.evtx`
 with `windows/types.evtx.jsonl` and `windows/samples.jsonl`, Windows' own wevtapi rendering of
-records) and 6 from python-evtx. The two `.jsonl` files are deliberately not EVTX: WLP must report
+records) and 6 from python-evtx. The two `.jsonl` files are deliberately not EVTX: Forensicat must report
 them as `unsupported`.
 
 | Local path | Upstream repository | Bytes | SHA-256 |
@@ -96,7 +96,7 @@ Apache-2.0). Like the EVTX samples they are fetched by hash and **not committed*
 |---|---|---|
 | `samples/MFT` (13,088 records) and the 9 single records `samples/entry_*` | None. The repository does not say where they came from. | Not committed. Fetched by hash. |
 | `samples/ntfs1-gen2.MFT` and `testdata/ntfs/ntfs1-gen2.xml` (fiwalk DFXML of the same image) | NPS 2009 NTFS1 image from Digital Corpora / CFReDS (`testdata/ntfs/README.md`). Digital Corpora's terms were not verified here. | Not committed. Fetched by hash. |
-| `testdata/win11/system.MFT` and the 7 records `testdata/win11/entry_*` | Cut from the "Bart" Windows 11 image (Mourinho, Candeias and Bravo, Instituto Politécnico de Beja, Zenodo record 10070982), **CC-BY-4.0**, per `testdata/win11/NOTICE.md`. | Redistributable with attribution, but not needed in the repository: fetched by hash with its `NOTICE.md`, which WLP lists as `unsupported`. |
+| `testdata/win11/system.MFT` and the 7 records `testdata/win11/entry_*` | Cut from the "Bart" Windows 11 image (Mourinho, Candeias and Bravo, Instituto Politécnico de Beja, Zenodo record 10070982), **CC-BY-4.0**, per `testdata/win11/NOTICE.md`. | Redistributable with attribution, but not needed in the repository: fetched by hash with its `NOTICE.md`, which Forensicat lists as `unsupported`. |
 | `testdata/entry_long_name_and_res_ads_002`, `testdata/entry_super_long_name_001` | None. | Not committed. Fetched by hash. |
 
 The only `$MFT` committed is `tests/fixtures/mft/synth.MFT` (405 records, SHA-256
@@ -255,7 +255,7 @@ The checks also use the 65 registry samples above. None is committed:
 | [mkorman90/regipy](https://github.com/mkorman90/regipy) `regipy_tests/data/` | `c6de929abc37d8315d1c31aba5e937db636f3303` | MIT | None (as above) | Not committed. Fetched by hash. |
 
 `regipy/amcache.hve` decompresses to the same bytes as Plaso's `winreg/Amcache.hve`. The last
-column is what WLP reads from each file (value events by `registry.event_type`).
+column is what Forensicat reads from each file (value events by `registry.event_type`).
 
 | Local path | Upstream path | Bytes upstream | SHA-256 (as used) | Value events |
 |---|---|---:|---|---|
@@ -307,7 +307,7 @@ by `tools/sigma-eval/run-references.sh` and are not committed either. The rules 
 | `ez-rbcmd/` | [EricZimmerman/RBCmd](https://github.com/EricZimmerman/RBCmd) `404cd319d7d8760c5601be6873551b2aa4bbd6ad`, `RecycleBin.Test/TestFiles/` | 13 | MIT | `$I` files version 1 (Vista to 8.1) and 2 (Windows 10) and `INFO2` (XP) |
 
 As with the other sets, a code licence does not state terms for the sample files, so none is
-committed. What WLP reads from them and how the output is checked is in
+committed. What Forensicat reads from them and how the output is checked is in
 [shell-artifacts.md](shell-artifacts.md).
 
 ## PCA, SetupAPI, firewall log, transcript and Defender samples
@@ -327,7 +327,7 @@ member's, and keeps only the member.
 No public firewall log with a `pid` column, PowerShell 7 transcript or SetupAPI log in the form
 Microsoft's documentation shows was found; those are covered by inputs written in
 `tests/text_logs.rs`. As with the other sets, a code licence does not state terms for the sample
-files, so none is committed. What WLP reads from them and how the output is checked is in
+files, so none is committed. What Forensicat reads from them and how the output is checked is in
 [text-logs.md](text-logs.md).
 
 ## Browser samples
@@ -341,7 +341,7 @@ file whose SHA-256 differs:
 | `plaso/chrome/` | [log2timeline/plaso](https://github.com/log2timeline/plaso) `34d63daad1beee52006f93de75ff17934700e3af`, `test_data/chrome/` | 9 | Apache-2.0 | History at schemas 20 (downloads in seconds, before schema 27), 32, 33 and 36 (Chrome 57 to 59, one with an extra column added), Cookies at schemas 5 and 10 (Chrome 68), Web Data at schema 77 (autofill), Extension Activity |
 | `plaso/firefox/` | the same, `test_data/firefox/` | 6 | Apache-2.0 | places.sqlite at Places schemas 10, 23 (download annotations; the file is named for Firefox 25) and 75 (named for Firefox 118), cookies.sqlite at cookies schemas 5 and 12 (named for Firefox 2 and 10), and downloads.sqlite at schema 8 |
 | `hindsight/chrome/` | [obsidianforensics/hindsight](https://github.com/obsidianforensics/hindsight) `36beb3b929c23f202279c03dbc0ef264a7292a3b`, `tests/fixtures/profiles/{01,10,20,30,60}/History` | 5 | Apache-2.0 | History at schemas 16 (no `visit_source` table), 20, 22 (the downloads table from before schema 27), 28 and 36 |
-| `hindsight/firefox/` | the same, `tests/fixtures/firefox/` | 4 | Apache-2.0 | a synthetic profile made by its `make_fixtures.py`: places.sqlite (Places schema 80, a download annotation, no `moz_items_annos`), cookies.sqlite, and formhistory.sqlite and permissions.sqlite, which WLP does not read and must report as `unsupported` |
+| `hindsight/firefox/` | the same, `tests/fixtures/firefox/` | 4 | Apache-2.0 | a synthetic profile made by its `make_fixtures.py`: places.sqlite (Places schema 80, a download annotation, no `moz_items_annos`), cookies.sqlite, and formhistory.sqlite and permissions.sqlite, which Forensicat does not read and must report as `unsupported` |
 
 `tests/fixtures/browser-schema.lock` pins Chromium's own schema dumps of the current History
 (version 70) and Web Data (version 163) databases from
@@ -354,7 +354,7 @@ journal and current-schema samples from them at test time; nothing it writes is 
 No public browser database with a `-wal` or a hot journal was found, so those cases are built:
 by `make_synthetic.py` for the comparisons with Plaso and Hindsight, and by `tests/browser.rs` with
 the bundled SQLite. As with the other sets, a code licence does not state terms for the sample
-files, so none is committed. What WLP reads from them and how the output is checked is in
+files, so none is committed. What Forensicat reads from them and how the output is checked is in
 [browser.md](browser.md).
 
 ## SRUM samples
@@ -363,7 +363,7 @@ files, so none is committed. What WLP reads from them and how the output is chec
 .samples-srum tests/fixtures/srum-samples.lock`. Some are members of 7-Zip archives upstream: the
 lock pins the archive's SHA-256 and the member's, and the script extracts the member with the `7z`
 command (7-Zip or p7zip) and refuses either hash if it differs. The local layout puts each database
-where WLP's SOFTWARE pairing rules look ([srum.md](srum.md#applications-and-users)).
+where Forensicat's SOFTWARE pairing rules look ([srum.md](srum.md#applications-and-users)).
 
 | Local path | Upstream repository and commit, path | Files | Code licence | What it covers |
 |---|---|---:|---|---|
@@ -373,10 +373,10 @@ where WLP's SOFTWARE pairing rules look ([srum.md](srum.md#applications-and-user
 | `w10-rathbun/` | the same, `Windows/SRUM/Win10/RathbunVM/{Clean,Dirty}/SRUDB.dat` | 2 | MIT | Windows 10 (10.0.19043); the museum's "Dirty" copy has a clean header (`CleanShutdown`), so both are read as clean |
 | `w11-rathbun/Clean/SRUDB.dat` | the same, `Windows/SRUM/Win11/RathbunVM/Clean/SRUDB.dat` | 1 | MIT | Windows 11 (10.0.22000), clean |
 | `DFIR_W11RATHBUN/` | the same, `Windows/SRUM/Win11/RathbunVM/Dirty/` (`SRUDB.dat` and its 8 ESE files) and `SOFTWARE`, `.LOG1`, `.LOG2` from `Windows/Registry/Win11/RathbunVM/RathbunVM_W11RegistryHives.7z` | 13 | MIT | the DFIR collector's layout: the dirty Windows 11 database in `04_Execution` and again, byte-identical, in `04_Execution/SRU_Dir` with its transaction logs, checkpoint, reserved logs and flush map; the SOFTWARE hive in `02_Registry` (60 log entries replayed) |
-| `server2022-aptsimulator/sru/` | the same, `SRU/` from `Windows/SRUM/Server2022/APTSimulatorVM/APTSimulatorVM_SRUM_Clean_Server2022_1DayLater.7z` | 9 | MIT | Windows Server 2022 (10.0.20348): four provider tables WLP does not know by GUID (written as `other_provider`), id map entries of `IdType` 4, two reserved logs |
+| `server2022-aptsimulator/sru/` | the same, `SRU/` from `Windows/SRUM/Server2022/APTSimulatorVM/APTSimulatorVM_SRUM_Clean_Server2022_1DayLater.7z` | 9 | MIT | Windows Server 2022 (10.0.20348): four provider tables Forensicat does not know by GUID (written as `other_provider`), id map entries of `IdType` 4, two reserved logs |
 
 The header versions are what each database's own header records. As with the other sets, a code
-licence does not state terms for the sample files, so none is committed. What WLP reads from them
+licence does not state terms for the sample files, so none is committed. What Forensicat reads from them
 and how the output is checked is in [srum.md](srum.md).
 
 ## Windows Timeline, notification and WebCache samples
@@ -399,14 +399,14 @@ decompressed with Python's `gzip` module and checked again.
 The licences are those of the repositories' code (Apache-2.0 for Plaso, MIT for the museum, AGPL-3.0
 for dissect.target); none states separate terms for its test data, so, as with the other sets, no
 file is committed. dissect.target's files are downloaded at test time and only read: nothing from
-dissect.target is copied into WLP or linked by it. What WLP reads from them and how the output is
+dissect.target is copied into Forensicat or linked by it. What Forensicat reads from them and how the output is
 checked is in [windows-sqlite.md](windows-sqlite.md) and [webcache.md](webcache.md).
 
 ## ETL samples
 
 `tests/fixtures/etl-samples.lock` pins 8 ETL files, fetched with `bash scripts/fetch-samples.sh
 .samples-etl tests/fixtures/etl-samples.lock`. `primitive-types.etl` is a member of a ZIP upstream:
-the lock pins the archive's SHA-256 and the member's. The counts are what WLP reads; dissect.etl
+the lock pins the archive's SHA-256 and the member's. The counts are what Forensicat reads; dissect.etl
 reads the same number of records from every file ([etl.md](etl.md#verification)).
 
 | Local path | Upstream repository and commit, path | Code licence | What it covers |
@@ -417,7 +417,7 @@ reads the same number of records from every file ([etl.md](etl.md#verification))
 | `etl-parser/NetTrace.etl` | the same | Apache-2.0 | 18362, a relogged `netsh trace` capture (55 MB): 43,290 Microsoft-Windows-NDIS-PacketCapture records and classic events, none decodable without their manifests |
 | `etl-parser/lxcore_kernel.etl` | the same | Apache-2.0 | 10.0.19041, WSL's `lxcore_kernel` logger: TraceLogging from Microsoft.Windows.Subsystem.LxCore |
 | `perfview/SelfDescribingSingleEvent.etl` | [microsoft/perfview](https://github.com/microsoft/perfview) `60db56b23ebf8995fcd202012c5ff070f1fb52ef`, `src/TraceEvent/TraceEvent.Tests/inputs/Regression/` | MIT | 10.0.22000, relogged: 2 of its 3 buffers compressed (MS-XCA Plain LZ77); one TraceLogging event with nested struct fields |
-| `perfview/primitive-types.etl` | the same, member of `src/TraceEvent/TraceEvent.Tests/inputs/primitive-types.etl.zip` | MIT | 10.0.19043: 5 TraceLogging events with an ANSI string, a boolean, a char, 16, 32 and 64-bit integers, a GUID, a FILETIME and a SYSTEMTIME each (the generator declares `int64_type` as UInt64, and WLP shows it as the file declares it) |
+| `perfview/primitive-types.etl` | the same, member of `src/TraceEvent/TraceEvent.Tests/inputs/primitive-types.etl.zip` | MIT | 10.0.19043: 5 TraceLogging events with an ANSI string, a boolean, a char, 16, 32 and 64-bit integers, a GUID, a FILETIME and a SYSTEMTIME each (the generator declares `int64_type` as UInt64, and Forensicat shows it as the file declares it) |
 | `krabsetw/powershell.etl` | [microsoft/krabsetw](https://github.com/microsoft/krabsetw) `d71d74e12ae7df09f6353e664bade9328fe09031`, `examples/NativeExamples/` | MIT | 10.0.22623, logger `usermode_trace`: 112 Microsoft-Windows-PowerShell (manifest) events, kept as hex |
 
 As with the other sets, a code licence does not state terms for the sample files, so none is
@@ -455,7 +455,7 @@ scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock`.
 | `dfvfs/vss.raw` | [log2timeline/dfvfs](https://github.com/log2timeline/dfvfs) `4699b0cb7b5804e4176530b88b66af2e12b5f07f`, `test_data/vss.raw` | 1 | Apache-2.0 | an 80 MB NTFS volume with two Volume Shadow Copies, made on Windows by dfVFS's `utils/generate_test_data_windows.bat` (diskpart, then twice `vshadow.exe -p` and `echo VSS<n> > x:\vss<n>`; added in dfVFS commit `0778d3fb`) |
 | `dfvfs/ntfs-{fixed,dynamic,differential,parent}.vhd`, `.vhdx` | the same, `test_data/` | 8 | Apache-2.0 | NTFS in fixed, dynamic and differencing VHD and VHDX, from the same script (diskpart) |
 | `dfvfs/ntfs.raw`, `image.vhd` | the same | 2 | Apache-2.0 | a raw NTFS volume; a VHD whose footer checksum does not match its bytes |
-| `dfvfs/ext2.E01`, `ext2.split.E01`, `ext2.split.E02`, `ext2.vmdk`, `ext2-differential.vmdk` | the same | 5 | Apache-2.0 | E01 in one and two segments, a VMDK and a delta VMDK on it (ext2, which WLP lists and does not read) |
+| `dfvfs/ext2.E01`, `ext2.split.E01`, `ext2.split.E02`, `ext2.vmdk`, `ext2-differential.vmdk` | the same | 5 | Apache-2.0 | E01 in one and two segments, a VMDK and a delta VMDK on it (ext2, which Forensicat lists and does not read) |
 
 `tests/fixtures/image-tree.lock` pins 35 files that are already pinned by the other lock files
 (EVTX, registry, shell, logs, browser, SRUM, Outlook and ETL samples), each row copied with only its local path
@@ -465,5 +465,5 @@ changed to where Windows keeps that file (`Windows/System32/winevt/Logs/System.e
 committed. Each file's terms are those of its own section above.
 
 dfVFS's repository is Apache-2.0 and states no separate terms for `test_data/`; as with the other
-sets, none of these files is committed. What WLP reads from them and how the output is checked is
+sets, none of these files is committed. What Forensicat reads from them and how the output is checked is
 in [disk-images.md](disk-images.md).

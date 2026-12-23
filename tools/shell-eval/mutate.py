@@ -2,11 +2,11 @@
 
 usage: python -I tools/shell-eval/mutate.py <sample tree> <out dir> <N>
 
-Copy i of each file goes to <out>/m<i>/<same relative path>, so WLP still
+Copy i of each file goes to <out>/m<i>/<same relative path>, so Forensicat still
 recognises it by name. Copies cycle through three kinds of damage: a
 truncation at a random length, four random bytes replaced, and a run of four
 0xFF bytes. The random generator is seeded, so the tree is the same on every
-run and every platform. CI runs WLP on it to show that damaged Prefetch, LNK,
+run and every platform. CI runs Forensicat on it to show that damaged Prefetch, LNK,
 jump list and Recycle Bin files end as errors in bounded time, never a hang or
 a crash, and that every event still matches the bytes (tools/verify_output.py).
 """

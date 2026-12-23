@@ -449,6 +449,39 @@ fn changed_bytes_are_noticed() {
     }
 }
 
+/// journalctl leaves out a field when the links between its object and others
+/// cannot be right, and says nothing. The value is kept here, with a note.
+#[test]
+fn fields_that_damaged_links_hide_are_kept() {
+    let clean = seven(FORMATS[0]).finish();
+    let message = b"MESSAGE=message 3";
+    let object = clean
+        .windows(message.len())
+        .position(|w| w == message)
+        .unwrap()
+        - 64;
+    // next object of the hash chain and of the field, first entry, entry
+    // array, number of entries
+    for (what, at, value) in [
+        ("chain", 24, 8u64),
+        ("field", 32, u64::MAX - 7),
+        ("entry", 40, 0x1000),
+        ("array", 48, 3),
+        ("count", 56, 1),
+    ] {
+        let mut b = clean.clone();
+        b[object + at..object + at + 8].copy_from_slice(&value.to_le_bytes());
+        let r = read(&format!("links-{what}"), &b);
+        assert_eq!((r.exit, r.events.len()), (0, 7), "{what}");
+        assert_eq!(r.codes(), ["journal.field_links_damaged"], "{what}");
+        assert_eq!(r.messages()[3], "message 3");
+        for (i, e) in r.events.iter().enumerate() {
+            let notes = e["notes"].as_array().map_or(0, Vec::len);
+            assert_eq!(notes, usize::from(i == 3), "{what}");
+        }
+    }
+}
+
 #[test]
 fn an_entrys_own_numbers_are_held_against_the_rest() {
     let mut b = Builder::new(FORMATS[4]);
@@ -499,6 +532,21 @@ fn a_broken_chain_does_not_lose_entries() {
             if first == at || at == 176 { 7 } else { 4 },
             "{what}"
         );
+    }
+    // and an entry whose size now covers all the following ones
+    let mut b = clean.clone();
+    b[176..184].fill(0);
+    let at = entries[3] as usize;
+    let size = (b.len() - at) as u64 / 4 * 4;
+    b[at + 8..at + 16].copy_from_slice(&size.to_le_bytes());
+    let r = read("chain-size", &b);
+    assert_eq!(r.exit, 3);
+    let read_at = |e: &Value| e["locator"]["file_offset"].as_u64().unwrap();
+    for i in [0, 1, 2, 4, 5, 6] {
+        let e = r.events.iter().find(|e| read_at(e) == entries[i]).unwrap();
+        let p = &e["systemd_journal"];
+        assert_eq!(p["fields"]["MESSAGE"], format!("message {i}"));
+        assert_eq!(p["linked"], false);
     }
     // a destroyed entry is named, the others stay
     let mut b = clean.clone();

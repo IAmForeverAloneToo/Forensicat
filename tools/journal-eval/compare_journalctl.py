@@ -32,10 +32,13 @@ INLINE_MAX = 64 << 10
 
 
 def parse_export(b):
-    """Yields each entry as a list of (name, value) byte pairs."""
+    """Yields each entry as a list of (name, value) byte pairs. The last one is
+    left out when journalctl stopped in the middle of it, at damage."""
     at, entry = 0, []
     while at < len(b):
-        nl = b.index(b"\n", at)
+        nl = b.find(b"\n", at)
+        if nl < 0:
+            return
         line = b[at:nl]
         at = nl + 1
         if not line:
@@ -46,14 +49,16 @@ def parse_export(b):
             n, v = line.split(b"=", 1)
             entry.append((n, v))
         else:
+            if at + 8 > len(b):
+                return
             (size,) = struct.unpack_from("<Q", b, at)
             v = b[at + 8 : at + 8 + size]
-            if len(v) != size or b[at + 8 + size : at + 9 + size] != b"\n":
+            if len(v) != size:
+                return
+            if b[at + 8 + size : at + 9 + size] not in (b"\n", b""):
                 raise ValueError(f"export field {line!r} is cut off")
             entry.append((line, v))
             at += 9 + size
-    if entry:
-        yield entry
 
 
 def key_of(v):

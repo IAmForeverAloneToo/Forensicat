@@ -182,7 +182,12 @@ fn scalar_text(v: &Value) -> String {
 /// Every field of an artifact's body as `dotted.key: value`, skipping `skip`.
 /// Nested objects are flattened, arrays of scalars joined with spaces, other
 /// arrays written as compact JSON. Nulls are left out.
-fn flatten(prefix: &str, obj: &Map<String, Value>, skip: &[&str], out: &mut Vec<(String, String)>) {
+pub(crate) fn flatten(
+    prefix: &str,
+    obj: &Map<String, Value>,
+    skip: &[&str],
+    out: &mut Vec<(String, String)>,
+) {
     for (k, v) in obj {
         if prefix.is_empty() && skip.contains(&k.as_str()) {
             continue;
@@ -317,6 +322,13 @@ pub fn from_event(v: &Value) -> Result<Row, String> {
         crate::browser::WINDOWS_TIMELINE => windows_timeline(v, &mut row),
         crate::browser::PUSH_NOTIFICATIONS => push_notification(v, &mut row),
         crate::webcache::ARTIFACT => webcache(v, &mut row),
+        a @ (crate::linux::LOGIN_RECORDS | crate::linux::LOGIN_DATABASE) => {
+            crate::linux::rows::logins(&v[a], &mut row)
+        }
+        a @ crate::linux::SYSLOG => crate::linux::rows::syslog(&v[a], &mut row),
+        a @ crate::linux::AUDIT => crate::linux::rows::audit(&v[a], &mut row),
+        a @ crate::linux::SHELL_HISTORY => crate::linux::rows::history(&v[a], &mut row),
+        a @ crate::linux::PACKAGE_LOG => crate::linux::rows::packages(&v[a], &mut row),
         a if crate::browser::ARTIFACTS.contains(&a) => webhist(v, a, &mut row),
         _ => generic(v, &mut row),
     }
@@ -871,7 +883,7 @@ fn recycle_bin(v: &Value, row: &mut Row) {
     }
 }
 
-fn text_of(v: &Value) -> Option<String> {
+pub(crate) fn text_of(v: &Value) -> Option<String> {
     match v {
         Value::Null => None,
         Value::String(t) if t.is_empty() => None,

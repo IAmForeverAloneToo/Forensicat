@@ -630,6 +630,80 @@ case("SRUM application resource usage record", srum("app_resource_usage", "recor
 case("SRUDB.dat in USN", usn("\\Windows\\System32\\sru\\SRUDB.dat", ("DATA_EXTEND",)), [],
      ["network.srum_network_usage", "network.srum_network_connectivity"], "a file-system record of the database is not its content")
 
+
+def linux(artifact, kind, rel, **body):
+    """An event of a Linux log or login record (docs/linux-logs.md)."""
+    N[0] += 1
+    return {"forensicat_schema": "forensicat.timeline.event/1", "time": dict(TIME, field=artifact),
+            "source": {"source_id": "forensicat-src-lnx", "relative_path": rel, "evidence_instance": "synthetic", "artifact": artifact},
+            "locator": {"line": N[0], "file_offset": N[0] * 100, "item": N[0]}, artifact: {"kind": kind, **body}}
+
+
+def syslog(action, program, message, rel="var/log/auth.log", **parsed):
+    b = {"host": "web1", "program": program, "format": "traditional"}
+    if action != "message":
+        b["parsed"] = {"action": action, **parsed}
+    return linux("linux_syslog", action, rel, **b, message=message)
+
+
+AUDIT_LOG = "var/log/audit/audit.log"
+case("Linux execve in the audit log", linux("linux_audit", "program_executed", AUDIT_LOG, serial=7, types=["SYSCALL", "EXECVE"],
+     command="curl http://198.51.100.7/x", exe="/usr/bin/curl", uid=0, user="root", login_user="al", pid=300, ppid=299, success="yes", keys=["exec"]),
+     ["execution.linux_audit_program"])
+case("Linux system call without execve", linux("linux_audit", "system_call", AUDIT_LOG, serial=8, types=["SYSCALL"], exe="/usr/bin/curl",
+     syscall=257, syscall_name="openat"), [], ["execution.linux_audit_program"], "a program that was running opened a file; nothing was started")
+case("Linux sudo in the audit log", linux("linux_audit", "sudo_command", AUDIT_LOG, serial=9, types=["USER_CMD"], command="cat /etc/shadow",
+     exe="/usr/bin/sudo", user="al", result="success"), ["execution.linux_audit_sudo"])
+case("Linux sudo account check in the audit log", linux("linux_audit", "account_check", AUDIT_LOG, serial=10, types=["USER_ACCT"], account="al",
+     exe="/usr/bin/sudo", result="success"), [], ["execution.linux_audit_sudo", "logon.linux_audit"],
+     "sudo checking the account: neither the command nor a login")
+case("sudo command", syslog("sudo_command", "sudo", "al : TTY=pts/0 ; PWD=/home/al ; USER=root ; COMMAND=/usr/bin/id", user="al",
+     terminal="pts/0", cwd="/home/al", target_user="root", command="/usr/bin/id"), ["execution.linux_sudo_command"])
+case("sudo command continued", syslog("sudo_command_continued", "sudo", "al : (command continued) more", user="al", command="more"), [],
+     ["execution.linux_sudo_command"], "the rest of a long command, on a line of its own")
+case("cron command", syslog("cron_command", "CRON", "(root) CMD (/usr/local/bin/job)", "var/log/syslog", user="root", command="/usr/local/bin/job"),
+     ["execution.linux_cron_command"])
+case("cron reload", syslog("message", "cron", "(*system*) RELOAD (/etc/crontab)", "var/log/syslog"), [],
+     ["execution.linux_cron_command", "persistence.linux_crontab_change"], "cron saying it reads its files again, with no command")
+case("shell history command", linux("shell_history", "command", "home/al/.bash_history", shell="bash", user="al", number=3, command="id"),
+     ["execution.shell_history"])
+case("the word history in syslog", syslog("message", "bash", "HISTORY: PID=3 UID=0 id", "var/log/syslog"), [], ["execution.shell_history"],
+     "a line in another log, not the history file")
+for kind, file in (("login", "wtmp"), ("logout", "wtmp"), ("failed_login", "btmp"), ("last_login", "lastlog")):
+    case(f"Linux {file} {kind}", linux("linux_login_records", kind, f"var/log/{file}", file=file, user="al", terminal="pts/0", host="198.51.100.7"),
+         ["logon.linux_login_record"])
+case("Linux wtmp boot", linux("linux_login_records", "boot", "var/log/wtmp", file="wtmp", user="reboot", terminal="~"), [],
+     ["logon.linux_login_record"], "the system starting, under the name reboot; nobody logged in")
+case("wtmpdb login", linux("linux_login_database", "login", "var/lib/wtmpdb/wtmp.db", file="wtmp.db", user="al", terminal="pts/0", service="sshd"),
+     ["logon.linux_login_database"])
+case("wtmpdb boot", linux("linux_login_database", "boot", "var/lib/wtmpdb/wtmp.db", file="wtmp.db", user="reboot"), [],
+     ["logon.linux_login_database"], "the system starting")
+case("SSH login accepted", syslog("ssh_login_accepted", "sshd", "Accepted publickey for al from 198.51.100.7 port 4022 ssh2: ED25519 SHA256:x",
+     user="al", source_ip="198.51.100.7", source_port=4022, method="publickey"), ["logon.linux_auth_log", "lateral_movement.linux_ssh_login"])
+case("SSH login failed", syslog("ssh_login_failed", "sshd", "Failed password for root from 198.51.100.7 port 4022 ssh2", user="root",
+     source_ip="198.51.100.7", source_port=4022, method="password"), ["logon.linux_auth_log"], ["lateral_movement.linux_ssh_login"],
+     "a refused login is not a way in")
+case("SSH connection closed", syslog("ssh_connection_closed", "sshd", "Connection closed by 198.51.100.7 port 4022", source_ip="198.51.100.7",
+     source_port=4022), [], ["logon.linux_auth_log", "lateral_movement.linux_ssh_login"], "a connection that ended, not a login or logout")
+case("Linux login in the audit log", linux("linux_audit", "login", AUDIT_LOG, serial=11, types=["USER_LOGIN"], account="al", result="failed",
+     address="198.51.100.7"), ["logon.linux_audit"])
+case("Linux account added", syslog("user_added", "useradd", "new user: name=eve, UID=1005, GID=1005, home=/home/eve, shell=/bin/bash, from=none",
+     user="eve", uid=1005), ["persistence.linux_account_change"])
+case("Linux useradd without a new account", syslog("message", "useradd", "failed adding user 'eve', exit code: 9"), [],
+     ["persistence.linux_account_change"], "no account was made")
+case("Linux account change in the audit log", linux("linux_audit", "account_change", AUDIT_LOG, serial=12, types=["ADD_USER"], account="eve",
+     operation="add-user", result="success"), ["persistence.linux_account_change_audit"])
+case("Linux service start in the audit log", linux("linux_audit", "service_started", AUDIT_LOG, serial=13, types=["SERVICE_START"], unit="cron",
+     result="success"), [], ["persistence.linux_account_change_audit"], "a unit starting, not an account")
+case("crontab replaced", syslog("crontab_replaced", "crontab", "(al) REPLACE (al)", "var/log/syslog", user="al", crontab_of="al"),
+     ["persistence.linux_crontab_change"])
+case("crontab listed", syslog("crontab_listed", "crontab", "(al) LIST (al)", "var/log/syslog", user="al", crontab_of="al"), [],
+     ["persistence.linux_crontab_change"], "read, not changed")
+case("Linux firewall packet", syslog("firewall_packet", "kernel", "[UFW BLOCK] IN=eth0 OUT= SRC=198.51.100.7 DST=192.0.2.1 PROTO=TCP SPT=4 DPT=22",
+     "var/log/kern.log", rule="[UFW BLOCK]", source_ip="198.51.100.7", dest_ip="192.0.2.1", dest_port=22), ["network.linux_firewall_packet"])
+case("Linux kernel network message", syslog("promiscuous_mode", "kernel", "device eth0 entered promiscuous mode", "var/log/kern.log",
+     interface="eth0"), [], ["network.linux_firewall_packet"], "an interface listening to all traffic; no packet is named")
+
 if __name__ == "__main__":
     # bytes, so the output is UTF-8 with \n line ends on every platform
     import sys

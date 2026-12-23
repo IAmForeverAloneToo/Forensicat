@@ -20,3 +20,4 @@ image_export-*.log.gz
 .samples-pst-mutated/
 .samples-winact/
 .samples-srum/
+.samples-linux/

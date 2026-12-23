@@ -3,7 +3,7 @@
 Portable, offline command-line tools for incident responders, in two programs:
 
 - **`forensicat`**, the parser (this page). It reads a directory of already-collected Windows
-  artifacts and produces one forensic timeline, structured errors and a coverage report. It never
+  or Linux artifacts and produces one forensic timeline, structured errors and a coverage report. It never
   collects evidence and never reads live host logs, hives, profiles, disks or shadow copies. It is
   one Windows x64 file, `forensicat.exe`: no installation, admin rights, Python, Docker or WSL.
 - **`pounce`**, the collector, which copies a Windows host's artifacts into one hashed collection
@@ -44,6 +44,10 @@ Outlook PST and OST files (ANSI and Unicode PSTs, OSTs with 4 KiB pages): every 
 appointment, contact and other item with its folder, sender, recipients, attachment names and its
 submit, delivery, creation, modification and appointment times, never bodies or attachment data
 ([docs/pst.md](docs/pst.md)).
+From a Linux host it reads login records (`wtmp`, `btmp`, `utmp`, `lastlog` and the databases that
+replace them), syslog files, the audit log, shell histories and package manager logs, compressed ones
+included, each with its own system's time zone; a log that writes no year or no zone gets one only
+from evidence, and is marked when there is none ([docs/linux-logs.md](docs/linux-logs.md)).
 It records the time zone that the collected SYSTEM hive was set to, and uses it for one thing
 only: converting the times that SetupAPI, the firewall log and transcripts write in local time,
 which keep the time as written beside the UTC value. The analysis host's zone is never used.
@@ -282,6 +286,9 @@ scripts/fetch-samples.sh .samples-winact tests/fixtures/winact-samples.lock
 FORENSICAT_WINACT_SAMPLES=.samples-winact cargo test --test winact_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
 FORENSICAT_ETL_SAMPLES=.samples-etl cargo test --test etl_samples -- --include-ignored
+scripts/fetch-samples.sh .samples-linux tests/fixtures/linux-samples.lock
+FORENSICAT_LINUX_SAMPLES=.samples-linux cargo test --test linux_samples -- --include-ignored
+sudo tools/linux-eval/run.sh target/release/forensicat .samples-linux /tmp/linux-eval   # last, ausearch, bash, ... (Linux)
 scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
 FORENSICAT_IMAGE_SAMPLES=.samples-image cargo test --test image_samples -- --include-ignored
 tools/sigma-eval/run-references.sh target/release/forensicat .sigma-eval   # Sigma vs Zircolite, Chainsaw, Hayabusa (Linux x64)
@@ -317,6 +324,7 @@ FORENSICAT_SMALL_VOLUME=/mnt/forensicat-small FORENSICAT_PIVOT_SAMPLES=.samples-
 - [docs/text-logs.md](docs/text-logs.md): PCA, SetupAPI, the Windows Firewall log, PowerShell transcripts and Defender detection history: why Forensicat reads them itself, local time conversion, and their verification against Plaso and a second reference.
 - [docs/browser.md](docs/browser.md): Chromium-family and Firefox databases: what is read, time encodings, write-ahead logs and hot journals, and their verification against Plaso and Hindsight.
 - [docs/srum.md](docs/srum.md): the SRUM database: why the ESE reader is `sootmark-ese`, what is read, times, names from the SOFTWARE hive, ESE logs, and the verification against Plaso, dissect.esedb and SrumECmd.
+- [docs/linux-logs.md](docs/linux-logs.md): Linux login records, syslog, audit logs, shell histories and package logs: whose time zone, which year, what is read, damage, and the verification against `last`, `ausearch`, the shells and Plaso.
 - [docs/windows-sqlite.md](docs/windows-sqlite.md): the Windows Timeline and push notification databases: what is read, times (handler times are UTC), write-ahead logs, Plaso's quirks, and the verification against Plaso and dissect.
 - [docs/webcache.md](docs/webcache.md): `WebCacheV01.dat`: tables and times, dirty and damaged databases, and the verification against Plaso, dissect.esedb and libesedb.
 - [docs/etl.md](docs/etl.md): ETL trace logs: why Forensicat has its own reader, the source of every structure, times, what is decoded and what is not and why, damage, and the verification against dissect.etl, etl-parser and Windows' tracerpt.

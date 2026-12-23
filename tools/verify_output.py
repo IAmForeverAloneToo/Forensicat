@@ -50,6 +50,13 @@ input files and checks:
   - Defender DetectionHistory events: the locator's value (32-bit size, 32-bit
     type, data) holds the event's FILETIME: as its whole 8-byte data for the
     resource times, and inside the ThreatTracking value for its start time
+  - scheduled task events: a task XML's time as written (time.raw) is in the file's
+    text; a .job file's last run is the SYSTEMTIME, and a trigger's start or end the
+    date words, at the event's offset. The digits give the wall clock, checked as for
+    the text logs
+  - BITS events: the locator is a leaf page of an ESE database, or the offset of a
+    job or file record's GUID; the event's FILETIME bytes, the job's id, its URLs
+    and its file names are in the file, for a recovered record right after its offset
   - every valid time's text equals its FILETIME computed here with integer arithmetic
   - the timeline is in order
   - output SHA-256s and line counts equal the manifest's
@@ -63,6 +70,7 @@ import os
 import re
 import struct
 import sys
+import uuid
 
 EPOCH = datetime.datetime(1601, 1, 1)
 
@@ -563,6 +571,123 @@ def _raw_wall(raw):
         return _civil_filetime(*g, int((frac + "0000000")[:7]))
     except ValueError:
         return None
+
+
+JOB_GUIDS = [bytes.fromhex(g) for g in (
+    "a15609e143afc94292e66f9856eba7f6", "9f95d44c6470f24b84d7476a7e62699f", "f11926a93203bf4c9427898818958831",
+    "5067419457031d46a4cc5dd9990706e4", "385c71031f28ca4098139de91a5a84d1", "93362035a00c104a84f3b17e7b499cd7",
+    "101370c83653b34183e581557f361b87", "8c93ea64030f6840b46ff97fe51d4dcd", "b346ed3d3b10f944bc2fe8378bd31986",
+    "74e70c81d2bbcc489e47862e8d58f3c6", "c133bcddfb5aaf4db8a12268b39d01ad", "d057568f2c013e4ead2cf4a5d7656faf",
+    "d81ed368d534e14f892394abcbf4c1cf")]
+BITS_FILE_GUID = bytes.fromhex("e4cf9e5146d99743b73e268513051ab2")
+BITS_XFER_GUID = bytes.fromhex("36da56776f515a43acac44a248fff34d")
+_whole_file = {}
+
+
+def _whole(h, rel):
+    """The file's bytes; the last one read is kept."""
+    if rel not in _whole_file:
+        _whole_file.clear()
+        h.seek(0)
+        _whole_file[rel] = h.read()
+    return _whole_file[rel]
+
+
+def _check_wall(o, wall):
+    """The event's time against the wall clock read from the file, in FILETIME ticks."""
+    t = o["time"]
+    if t["status"] == "local":
+        return [] if _wall(t["local"]["wall_clock"]) == wall else ["wall clock differs from the file"]
+    if t["status"] != "valid":
+        return ["time status %s for a time the file holds" % t["status"]]
+    if "local" not in t:
+        return [] if t["filetime"] == wall else ["time differs from the file"]
+    m = re.fullmatch(r"([+-])(\d\d):(\d\d)", t["local"]["utc_offset"])
+    off = (1 if m[1] == "+" else -1) * (int(m[2]) * 60 + int(m[3])) * 600_000_000
+    if _wall(t["local"]["wall_clock"]) != wall or wall - off != t["filetime"]:
+        return ["wall clock minus the stated UTC offset is not the event time"]
+    return []
+
+
+def check_task_event(h, o, f):
+    """A scheduled task event against the task file's bytes."""
+    b, t, loc = o["scheduled_task"], o["time"], o["locator"]
+    data = _whole(h, f["relative_path"])
+    if b["format"] == "job":
+        at = loc["file_offset"]
+        if b["kind"] == "last_run":
+            y, mo, _, d, hh, mi, sec, ms = struct.unpack_from("<8H", data, 52)
+            if (y, mo, d) == (0, 0, 0):
+                return [] if t["status"] == "missing" else ["the file holds no last run time"]
+            wall = (y, mo, d, hh, mi, sec, ms * 10_000)
+        else:
+            # an end is located at its own date words, 10 bytes into the trigger
+            w = struct.unpack_from("<10H", data, at - 10 if b["kind"] == "trigger_end" else at)
+            wall = (w[2], w[3], w[4], w[8], w[9], 0, 0) if b["kind"] == "trigger_start" else (w[5], w[6], w[7], 0, 0, 0, 0)
+            if w[0] != 48:
+                return ["no trigger at offset %d" % at]
+        try:
+            wall = _civil_filetime(*wall)
+        except ValueError:
+            return [] if t["status"] == "invalid" else ["the file's date does not exist"]
+        return _check_wall(o, wall)
+    if t["status"] == "missing":
+        return []
+    # a registration date in the file and a missing time are compared by tools/task-bits-eval
+    enc = "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-16-le" if data[1:2] == b"\0" else "utf-8-sig"
+    if t["raw"] not in data.decode(enc, "replace"):
+        return ["the time as written is not in the file"]
+    if t["status"] == "invalid":
+        return []
+    m = re.fullmatch(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)?", t["raw"])
+    if not m:
+        return ["%r is not an XML date and time" % t["raw"]]
+    wall = _civil_filetime(*(int(x) for x in m.groups()[:6]), int(((m[7] or "") + "0000000")[:7]))
+    if m[8] and m[8] != "Z":
+        wall -= (1 if m[8][0] == "+" else -1) * (int(m[8][1:3]) * 60 + int(m[8][4:6])) * 600_000_000
+    if m[8] and "local" in t:
+        return ["the time has a zone and is reported as local"]
+    return _check_wall(o, wall)
+
+
+def check_bits_event(h, o, f):
+    """A BITS event against the queue file's bytes."""
+    b, t, loc = o["bits"], o["time"], o["locator"]
+    data = _whole(h, f["relative_path"])
+    probs = []
+    ese = data[4:8] == b"\xef\xcd\xab\x89"
+    if "page" in loc:
+        ps = struct.unpack_from("<I", data, 236)[0]
+        fl = data[(loc["page"] + 1) * ps + 36:][:4]
+        if not ese or len(fl) < 4 or not struct.unpack("<I", fl)[0] & 2:
+            probs.append("locator page %d is not a leaf page" % loc["page"])
+        area = data
+    else:
+        at = loc["file_offset"]
+        area = data[at:at + (1 << 20 if b["record"] == "job" else 1 << 16)]
+        # a job, a job whose start is gone (its file list), a file record,
+        # or a file inside a job of an older queue file
+        inline = b["record"] == "file" and not ese
+        if not inline and area[:16] not in JOB_GUIDS + [BITS_FILE_GUID, BITS_XFER_GUID]:
+            probs.append("no job or file record at offset %d" % at)
+    if t["status"] == "valid":
+        if struct.pack("<Q", t["filetime"]) not in area:
+            probs.append("the event's FILETIME is not in the record")
+        key = {"job_created": "created", "job_modified": "modified", "job_second_modified": "second_modified",
+               "job_completed": "completed", "file_source_modified": "source_modified"}.get(b["event"])
+        if key is None or b[key] != t["value"]:
+            probs.append("the event time is not the record's %s" % key)
+    elif t["status"] != "missing":
+        probs.append("time status %s" % t["status"])
+    if b["record"] == "job" and b["job_id"] and uuid.UUID(b["job_id"]).bytes_le not in area:
+        probs.append("the job's id is not in the record")
+    names = [b[k] for k in ("local_file", "remote_url", "temp_file") if b.get(k)]
+    for x in b.get("files") or []:
+        names += [x["local_file"], x["remote_url"]]
+    # a job's files are records of their own in a database
+    where = data if b["record"] == "job" else area
+    probs += ["%r is not in the file" % x[:80] for x in names if "\ufffd" not in x and x.encode("utf-16-le") not in where]
+    return probs
 
 
 # --- ETL (src/etl): an independent re-read of each record ---------------------
@@ -1141,6 +1266,7 @@ def main(out, inp):
     etl_cache = EtlCache()
     pst_counts = collections.Counter()
     webcache_counts = collections.Counter()
+    task_bits_counts = collections.Counter()
     browser_counts = collections.Counter()
     import tempfile
     browser_tmp = tempfile.mkdtemp(prefix="forensicat-verify-sqlite-")
@@ -1195,6 +1321,12 @@ def main(out, inp):
             elif s.get("artifact") == "webcache":
                 problems.extend("event line %d: %s" % (n, p) for p in check_webcache_event(h, o, f))
                 webcache_counts[o["webcache"]["record"]] += 1
+            elif s.get("artifact") == "scheduled_task":
+                problems.extend("event line %d: %s" % (n, p) for p in check_task_event(h, o, f))
+                task_bits_counts["%s %s" % (o["scheduled_task"]["format"], o["scheduled_task"]["kind"])] += 1
+            elif s.get("artifact") == "bits":
+                problems.extend("event line %d: %s" % (n, p) for p in check_bits_event(h, o, f))
+                task_bits_counts["bits " + o["bits"]["event"]] += 1
             elif s.get("artifact") == "outlook_pst":
                 problems.extend("event line %d: %s" % (n, p) for p in check_pst_event(h, o, f))
                 pst_counts[o["outlook_pst"]["kind"]] += 1
@@ -1217,7 +1349,7 @@ def main(out, inp):
                     if ft != o["written_time"].get("filetime") and o["written_time"]["status"] == "valid":
                         problems.append("event line %d: header FILETIME %d, event says %s" % (n, ft, o["written_time"].get("filetime")))
             for tk in ("time", "written_time"):
-                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache") + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS:
+                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache", "scheduled_task", "bits") + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS:
                     continue
                 t = o[tk]
                 if t["status"] == "valid":
@@ -1230,7 +1362,7 @@ def main(out, inp):
                     problems.append("event line %d: bad time status" % n)
             key = (0, o["time"]["filetime"]) if o["time"]["status"] == "valid" else (1, 0)
             # the new artifacts break ties by the event's index in its file
-            tie = loc["item"] if s.get("artifact") in SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + ("srum", "outlook_pst", "etl", "webcache") else loc["file_offset"]
+            tie = loc["item"] if s.get("artifact") in SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + ("srum", "outlook_pst", "etl", "webcache", "scheduled_task", "bits") else loc["file_offset"]
             key = key + (s["relative_path"].encode("utf-8"), tie)
             if prev is not None and key < prev:
                 problems.append("event line %d: out of order" % n)
@@ -1297,6 +1429,7 @@ def main(out, inp):
         "browser_events_read_back": dict(sorted(browser_counts.items())),
         "outlook_pst_events_read_back": dict(sorted(pst_counts.items())),
         "webcache_events_read_back": dict(sorted(webcache_counts.items())),
+        "task_and_bits_events_read_back": dict(sorted(task_bits_counts.items())),
         "problems": problems[:50],
         "problem_count": len(problems),
     }

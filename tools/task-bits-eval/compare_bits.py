@@ -13,7 +13,7 @@ Every live job and file must match field by field. Every job and file the carver
 sensible job time and path must be in Forensicat's output, live or recovered, with the same values.
 Records only Forensicat finds are counted. Exits 1 on any difference.
 
-Two things these tools cannot check, which compare_bits_dissect.py does: the job type (they take the
+Two things these tools cannot check, which compare_dissect.py does: the job type (they take the
 constant 0 before the priority for it, so an upload reads "download") and the times of a job with an
 error, whose error block they give one fixed length. Jobs whose times were not compared are counted.
 """

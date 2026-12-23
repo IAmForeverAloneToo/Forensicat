@@ -1,0 +1,217 @@
+name: tasks-bits
+
+# Scheduled task files and BITS databases (docs/tasks-bits.md). Kept apart from ci.yml so these checks
+# can be read on their own: the Linux job compares every task XML file with Python's XML parser, the
+# .job files with Plaso and the BITS databases with BitsParser and ANSSI's bits_parser; the Windows job
+# creates tasks and BITS jobs and compares Forensicat with what Windows reports for them; the last job
+# compares the two systems' output byte for byte.
+
+on:
+  pull_request:
+  push:
+    branches: [main, claude/project-thread-ii22sa]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  linux:
+    name: Tasks and BITS on Linux, compared with Plaso, BitsParser and bits_parser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # actions/checkout cannot fetch from this SHA-256 repository (see ci.yml).
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --format='checked out %H %s'
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version
+
+      - name: Unit tests and synthetic task, .job, queue and damaged-file tests
+        run: |
+          cargo test --locked --release --lib -- task bits
+          cargo test --locked --release --test task_bits
+
+      - name: Fetch the pinned samples (verified by SHA-256)
+        run: bash scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
+
+      - name: Sample tests (exact counts, one worker equals many, damaged databases; inputs unchanged)
+        env:
+          FORENSICAT_TASK_BITS_SAMPLES: ${{ github.workspace }}/.samples-task-bits
+        run: cargo test --locked --release --test task_bits_samples -- --include-ignored --nocapture
+
+      - name: Run forensicat on the samples (expect exit 0) and check the output independently
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q sleuthkit   # mactime reads the bodyfile
+          cargo build --locked --release
+          O="$RUNNER_TEMP/out-tasks-bits"
+          ./target/release/forensicat timeline .samples-task-bits --out "$O" --evidence-instance task-bits-samples --bodyfile
+          cat "$O/report.md"
+          python3 -I tools/verify_output.py "$O" .samples-task-bits
+          python3 -I tools/verify_pivots.py "$O" src/pivots/rules.json
+          python3 -I tools/verify_exports.py "$O" --require l2tcsv,bodyfile > "$RUNNER_TEMP/exports.json" || { cat "$RUNNER_TEMP/exports.json"; exit 1; }
+          python3 -I tools/export-eval/mactime_check.py "$O/timeline.body"
+
+      - name: The same samples as one ZIP give the same output
+        run: |
+          python3 -I tools/zip_tree.py .samples-task-bits "$RUNNER_TEMP/tasks-bits.zip"
+          ./target/release/forensicat timeline "$RUNNER_TEMP/tasks-bits.zip" --out "$RUNNER_TEMP/out-zip" --evidence-instance task-bits-samples --bodyfile
+          python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-tasks-bits" "$RUNNER_TEMP/out-zip"
+
+      - name: Compare every element of every task XML file with Python's XML parser (expat)
+        run: python3 -I tools/task-bits-eval/compare_task_xml.py "$RUNNER_TEMP/out-tasks-bits" .samples-task-bits --min-files 205
+
+      - name: Compare BITS jobs and files, live and deleted, with BitsParser and bits_parser (pinned by SHA-256)
+        run: |
+          bash scripts/fetch-samples.sh "$RUNNER_TEMP/bits-reference" tests/fixtures/bits-reference.lock
+          python3 -m venv "$RUNNER_TEMP/bits-venv"
+          "$RUNNER_TEMP/bits-venv/bin/python" -m pip install -q --require-hashes -r tools/task-bits-eval/requirements.txt
+          args=()
+          for f in $(cd .samples-task-bits && ls */Downloader/qmgr.db */Downloader/qmgr0.dat); do args+=("$f=.samples-task-bits/$f"); done
+          test "${#args[@]}" = 6
+          "$RUNNER_TEMP/bits-venv/bin/python" -I tools/task-bits-eval/compare_bits.py "$RUNNER_TEMP/bits-reference" "$RUNNER_TEMP/out-tasks-bits" "${args[@]}"
+
+      - uses: actions/setup-python@v5
+        id: py313
+        with:
+          python-version: "3.13"
+
+      - name: Compare the .job files with Plaso's winjob parser
+        run: |
+          "${{ steps.py313.outputs.python-path }}" -m venv "$RUNNER_TEMP/plaso-venv"
+          P="$RUNNER_TEMP/plaso-venv/bin"; R="$RUNNER_TEMP/plaso-ref"; mkdir -p "$R"
+          "$P/python" -m pip install -q -r tools/export-eval/requirements-plaso.txt
+          args=()
+          for n in wintask At1 AtTask; do
+            # log2timeline adds to a storage file that exists, so each file gets its own
+            "$P/log2timeline" --quiet --status_view none --parsers winjob --storage-file "$R/$n.plaso" "$PWD/.samples-task-bits/jobs/$n.job" > /dev/null
+            "$P/psort" --status_view none -a -o json_line -w "$R/$n.jsonl" "$R/$n.plaso" > /dev/null
+            args+=("jobs/$n.job=$R/$n.jsonl")
+          done
+          python3 -I tools/task-bits-eval/compare_job_plaso.py "$RUNNER_TEMP/out-tasks-bits" "${args[@]}"
+
+      - name: Keep the output for the comparison with Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: tasks-bits-linux
+          path: ${{ runner.temp }}/out-tasks-bits
+          if-no-files-found: error
+
+  windows:
+    name: Tasks and BITS on Windows, compared with Task Scheduler and BITS themselves
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Create tasks and BITS jobs, and record what Windows says about them
+        shell: powershell
+        run: |
+          & tools/task-bits-eval/make_windows_data.ps1 -Out "$env:RUNNER_TEMP\fresh"
+          if (-not $?) { exit 1 }
+          [System.Environment]::OSVersion.VersionString
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Build release binary and run the synthetic tests (native Windows)
+        run: |
+          cargo build --locked --release
+          cargo test --locked --release --lib -- task bits
+          cargo test --locked --release --test task_bits
+
+      - name: Run forensicat on the fresh files and compare with Windows
+        run: |
+          F="$RUNNER_TEMP/fresh"; O="$RUNNER_TEMP/out-fresh"
+          ./target/release/forensicat.exe timeline "$F/input" --out "$O" --evidence-instance fresh-windows --bodyfile
+          cat "$O/report.md"
+          rc=0
+          python -I tools/verify_output.py "$O" "$F/input" || rc=1
+          python -I tools/verify_pivots.py "$O" src/pivots/rules.json || rc=1
+          python -I tools/task-bits-eval/compare_windows.py "$O" "$F/truth" --min-tasks 100 --min-jobs 5 || rc=1
+          exit $rc
+
+      - name: Fetch the pinned samples (verified by SHA-256) and run the sample tests
+        run: |
+          bash scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
+          export FORENSICAT_TASK_BITS_SAMPLES="$(cygpath -w "$PWD/.samples-task-bits")"
+          cargo test --locked --release --test task_bits_samples -- --include-ignored
+
+      - name: Run forensicat on the pinned samples and check the output independently
+        run: |
+          O="$RUNNER_TEMP/out-tasks-bits"
+          ./target/release/forensicat.exe timeline .samples-task-bits --out "$O" --evidence-instance task-bits-samples --bodyfile
+          python -I tools/verify_output.py "$O" .samples-task-bits
+
+      - name: Keep the output for the comparison with Linux
+        uses: actions/upload-artifact@v4
+        with:
+          name: tasks-bits-windows
+          path: ${{ runner.temp }}/out-tasks-bits
+          if-no-files-found: error
+
+      # the SYSTEM hive and the timeline made with it stay on the runner
+      - name: Keep what Windows reported, the BITS database and the .job files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tasks-bits-fresh
+          path: |
+            ${{ runner.temp }}/fresh/truth
+            ${{ runner.temp }}/fresh/input/ProgramData
+            ${{ runner.temp }}/fresh/input/Windows/Tasks
+            ${{ runner.temp }}/fresh/input/Windows/System32/Tasks/Forensicat
+            ${{ runner.temp }}/out-fresh/report.md
+            ${{ runner.temp }}/out-fresh/errors.jsonl
+          if-no-files-found: warn
+
+  same:
+    name: Windows and Linux give the same output
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: outputs
+
+      - run: python3 -I tools/compare_runs.py outputs/tasks-bits-linux outputs/tasks-bits-windows

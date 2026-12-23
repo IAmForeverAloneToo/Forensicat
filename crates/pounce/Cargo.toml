@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
 description = "Forensicat collector: copies a Windows host's artifacts into one hashed, verifiable collection"
+license = "AGPL-3.0-only"
 publish = false
 
 [[bin]]

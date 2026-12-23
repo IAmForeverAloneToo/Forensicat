@@ -17,6 +17,10 @@
 //!   `windows-audit` pipeline of pySigma-pipeline-windows 3.0.0, including
 //!   its field renames and the fields it refuses.
 //!
+//! The tables come from those three projects, by Thomas Patzke, frack113 and
+//! contributors. They are published under LGPL-2.1-only and used here under
+//! GPL-3.0-only, as section 3 of that license allows (docs/licensing.md).
+//!
 //! A rule can have several branches (a `process_creation` rule runs on Sysmon
 //! event 1 and on Security event 4688); an event is evaluated on the branch
 //! whose channel and event ID it carries.

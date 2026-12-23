@@ -2,6 +2,7 @@
 name = "shell-decoder-eval"
 version = "0.0.0"
 edition = "2024"
+license = "AGPL-3.0-only"
 publish = false
 description = "Evaluation only: dumps Prefetch, LNK, jump list and Recycle Bin files with each candidate decoder, and mutates them"
 

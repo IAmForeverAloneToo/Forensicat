@@ -137,8 +137,8 @@ jobs:
         shell: pwsh
         run: |
           $d = "$env:USERPROFILE\.ssh"; New-Item -ItemType Directory -Force $d | Out-Null
-          Set-Content -NoNewline "$d\id_citest" "not a real key: a CI marker"
-          Set-Content -NoNewline "$d\id_citest.pub" "ssh-ed25519 AAAA ci-marker"
+          [IO.File]::WriteAllText("$d\id_citest", "not a real key: a CI marker")
+          [IO.File]::WriteAllText("$d\id_citest.pub", "ssh-ed25519 AAAA ci-marker")
           @{ sid = (Get-Acl "$d\id_citest").GetOwner([Security.Principal.SecurityIdentifier]).Value
              sha256 = (Get-FileHash "$d\id_citest").Hash.ToLower() } | ConvertTo-Json |
             Set-Content "$env:RUNNER_TEMP\planted.json"

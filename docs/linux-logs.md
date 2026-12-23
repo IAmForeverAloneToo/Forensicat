@@ -96,7 +96,9 @@ wrote itself.
 
 - `utmp.zeroed_records`: records of zero bytes. A cleaned-up `wtmp` looks like this, so they are
   counted and placed; the records after them are read.
-- `utmp.partial_record`, `lastlog.partial_record`, `utmp.unknown_type`: the file is `partial`.
+- `utmp.partial_record`, `lastlog.partial_record`, `utmp.unknown_type`: the file is `partial`. The
+  last is also for a record of type 0 that is not blank and has no real time, which is what records
+  look like after bytes went missing before them.
 - `linux.read_stopped`: a cut or damaged compressed file. What was read before that stands. A gzip
   checksum is only seen to be wrong at the end, so lines already read can be wrong too, and the error
   says so.

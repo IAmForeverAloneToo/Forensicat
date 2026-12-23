@@ -212,10 +212,17 @@ impl Record {
         (0..=9).contains(&r.ut_type)
             && (0..1_000_000).contains(&r.microseconds)
             && (0..=253_402_300_799).contains(&r.seconds)
+            && !r.is_debris()
             && [&b[8..40], &b[40..44], &b[44..76], &b[76..332]]
                 .iter()
                 .all(|s| plain(s))
             && b[l.record_size() - 20..].iter().all(|&x| x == 0)
+    }
+
+    /// Type 0 with bytes in it and a time before 1980: not a record anyone
+    /// wrote, but what is left when records are out of step.
+    fn is_debris(&self) -> bool {
+        self.ut_type == 0 && self.seconds < 315_532_800
     }
 
     /// The type `last` works with: old programs leave `ut_type` wrong
@@ -483,17 +490,21 @@ pub fn decode<S: Sink>(
             zeroed.0 += c;
         }
         let rec = Record::parse(layout, &buf);
-        if !(0..=9).contains(&rec.ut_type) {
+        if !(0..=9).contains(&rec.ut_type) || rec.is_debris() {
             unknown += 1;
             if unknown <= super::MAX_LINE_ERRORS {
                 em.error(
                     Severity::Error,
                     "decode",
                     "utmp.unknown_type",
-                    format!(
-                        "record {index}: ut_type {} is not one glibc defines (0 to 9); no event",
-                        rec.ut_type
-                    ),
+                    if rec.ut_type == 0 {
+                        format!("record {index}: ut_type 0 (empty) but not blank, and no real time: damage, or bytes missing or added before it; no event")
+                    } else {
+                        format!(
+                            "record {index}: ut_type {} is not one glibc defines (0 to 9); no event",
+                            rec.ut_type
+                        )
+                    },
                     Some(offset),
                 )?;
             }
@@ -565,7 +576,7 @@ pub fn decode<S: Sink>(
             "decode",
             "utmp.unknown_type",
             format!(
-                "{} more records with an unknown ut_type; no events for them",
+                "{} more records with an unknown ut_type or with no real type and time; no events for them",
                 unknown - super::MAX_LINE_ERRORS
             ),
             None,

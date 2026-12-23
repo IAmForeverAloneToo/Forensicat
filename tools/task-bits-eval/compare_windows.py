@@ -45,7 +45,7 @@ def command(a):
     if kind == "Exec":
         return " ".join(x for x in (text(a, "Command"), text(a, "Arguments")) if x)
     if kind == "ComHandler":
-        return "COM handler " + (text(a, "ClassId") or "")
+        return " ".join(x for x in ("COM handler", text(a, "ClassId"), text(a, "Data")) if x)
     return None
 
 

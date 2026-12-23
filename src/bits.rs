@@ -1070,6 +1070,12 @@ fn places(data: &[u8], guids: &BTreeSet<[u8; 16]>) -> Vec<usize> {
     v
 }
 
+/// Whether `at` lies in one of `ranges`, which are sorted and do not overlap.
+fn inside(ranges: &[(usize, usize)], at: usize) -> bool {
+    let i = ranges.partition_point(|&(a, _)| a <= at);
+    i > 0 && at < ranges[i - 1].1
+}
+
 /// The deleted jobs in `data`: every job start outside `skip` that passes
 /// [`Job::plausible`], one of each with the same bytes.
 fn recover_jobs(
@@ -1082,7 +1088,7 @@ fn recover_jobs(
     let mut out: Vec<Job> = Vec::new();
     let mut past = 0usize;
     for at in places(data, guids) {
-        if at < past || skip.iter().any(|&(a, b)| (a..b).contains(&at)) {
+        if at < past || inside(skip, at) {
             continue;
         }
         let Some(j) = Job::read(data, at).filter(Job::plausible) else {
@@ -1248,7 +1254,12 @@ pub fn decode<S: Sink>(
     );
     // A live record too long for its page is stored in pieces, so what
     // stands at its start in the file is the start of the live one.
-    let is_live = |b: &[u8]| live.iter().any(|l| l.starts_with(b));
+    // Sorted, the first one not before `b` is the one that starts with it.
+    live.sort_unstable();
+    let is_live = |b: &[u8]| {
+        let i = live.partition_point(|l| l.as_slice() < b);
+        live.get(i).is_some_and(|l| l.starts_with(b))
+    };
     let jobs = recover_jobs(
         data,
         &starts,
@@ -1412,14 +1423,10 @@ pub fn decode_legacy<S: Sink>(data: &[u8], em: &mut Emitter<'_, S>) -> io::Resul
     let mut taken: Vec<(usize, usize)> = read;
     taken.extend(old.iter().map(|j| (j.offset, j.end)));
     taken.sort_unstable();
-    let inside = |at: usize| {
-        let i = taken.partition_point(|&(a, _)| a <= at);
-        i > 0 && at < taken[i - 1].1
-    };
     let mut seen: BTreeSet<Vec<u8>> = BTreeSet::new();
     let mut past = 0usize;
     for at in memchr::memmem::find_iter(data, &XFER) {
-        if at < past || inside(at) {
+        if at < past || inside(&taken, at) {
             continue;
         }
         if !u32_at(data, at + 16).is_some_and(|n| (1..=MAX_FILES as u32).contains(&n)) {

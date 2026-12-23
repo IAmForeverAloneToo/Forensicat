@@ -19,7 +19,7 @@ No existing reader could be used:
 |---|---|
 | Plaso 20261027 | No ETL parser (none in `plaso/parsers`), so there is no Plaso output to match |
 | `etw-reader` 0.1.0, `ferrisetw` 1.2.0, `ferrisetw2` 2.0.0, `etw-rs` 0.1.0 (crates.io, 2026-12-11) | Not usable: all of them consume traces through Windows' own consumer API and TDH, so they run only on Windows, read a file through the event schemas installed on the machine running Forensicat rather than the one that wrote it, and cannot report damage per buffer. The other crates found for "ETW" write events rather than read files |
-| [dissect.etl](https://github.com/fox-it/dissect.etl) 3.14 (Python, AGPL-3.0-or-later) | Test reference only: Python, and its licence is not one Forensicat can ship in `forensicat.exe` |
+| [dissect.etl](https://github.com/fox-it/dissect.etl) 3.14 (Python, AGPL-3.0-or-later) | Test reference only: Python |
 | [etl-parser](https://github.com/airbus-cert/etl-parser) 1.0.1 (Python, Apache-2.0, Airbus CERT) | Test reference only: Python |
 
 So the reader is Forensicat's own (`src/etl/`), written from Microsoft's documentation where a structure

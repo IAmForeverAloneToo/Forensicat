@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""List which checks a pull request runs and, by name, which it leaves out.
+
+usage: python3 -I scripts/ci/scope.py <changed-files> [workflow.yml...]
+
+GitHub decides from `on.pull_request.paths` of each workflow whether it runs. This reads
+the same lists, applies them to the changed files the way GitHub documents it (the last
+pattern that matches a file decides, and one file left in is enough), and prints a table
+of every workflow with its jobs. <changed-files> has one path per line.
+
+A workflow whose list does not start with ** is not one of the regular checks (the release,
+the dependency evaluation); it is listed only when it runs.
+
+GitHub looks at the first 300 changed files only. Exit status 1 when 300 or more of the
+changed files do not count for a workflow that should run, as GitHub may then leave it out.
+"""
+import re
+import sys
+from pathlib import Path
+
+import yaml
+
+
+def regex(pattern):
+    """A GitHub path filter as a regular expression (* stops at a slash, ** does not)."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] in "?+[]":
+            raise SystemExit(f"scope.py does not know {pattern[i]!r} in {pattern!r}")
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out)
+
+
+def included(path, patterns):
+    keep = False
+    for p in patterns:
+        if regex(p.lstrip("!")).fullmatch(path):
+            keep = not p.startswith("!")
+    return keep
+
+
+def main():
+    changed = [x for x in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines() if x]
+    if not changed:
+        raise SystemExit("no changed files given")
+    files = sys.argv[2:] or sorted(Path(".github/workflows").glob("*.yml"))
+    unsure = []
+    rows = []
+    for f in map(Path, files):
+        flow = yaml.safe_load(f.read_text(encoding="utf-8"))
+        on = flow[True]  # YAML reads the key `on` as true
+        if "pull_request" not in on:
+            continue
+        how = on["pull_request"] or {}
+        unknown = set(how) - {"paths"}
+        if unknown:
+            raise SystemExit(f"{f}: scope.py does not know {sorted(unknown)}")
+        paths = how.get("paths", ["**"])
+        hits = [c for c in changed if included(c, paths)]
+        if not hits and paths[0] != "**":
+            continue
+        if hits and len(changed) - len(hits) >= 300:
+            unsure.append(flow["name"])
+        for key, job in flow["jobs"].items():
+            name = re.sub(r"\$\{\{ matrix\.(\w+) \}\}", r"[each \1]", job.get("name", key))
+            rows.append(f"| {flow['name']} | {name} | {f'runs ({hits[0]})' if hits else '**left out**'} |")
+    print(f"{len(changed)} changed files. A check that is left out reads nothing this change touches;")
+    print("every check runs on `main` after the merge and before a release.\n")
+    print("| Workflow | Check | This change |\n|---|---|---|")
+    print("\n".join(rows))
+    if unsure:
+        raise SystemExit(f"GitHub reads 300 changed files only and may have left out: {', '.join(unsure)}")
+
+
+main()

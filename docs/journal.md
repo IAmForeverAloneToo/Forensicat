@@ -18,15 +18,15 @@ its source. The crates that exist were compared on 2026-12-23:
 | Candidate | Verdict |
 |---|---|
 | [`sootmark-journal`](https://crates.io/crates/sootmark-journal) 0.1.0 (MIT OR Apache-2.0) | Reads every version of the format, but no XZ payloads, does not check the stored hashes, reports problems as text only, and keeps every decoded entry in memory with no overall limit. Used as a second reference in the tests (a development dependency, not in `forensicat.exe`) |
-| [`systemd-journal-sdk`](https://crates.io/crates/systemd-journal-sdk) 0.11.0 | GPL-3.0, not a licence Forensicat can ship |
-| [`qjournal`](https://crates.io/crates/qjournal) 0.3.1 | LGPL-2.1, and statically linked it would put its terms on the whole program |
+| [`systemd-journal-sdk`](https://crates.io/crates/systemd-journal-sdk) 0.11.0 | GPL-3.0-or-later. Forensicat had no license yet when this was decided, and the GPL would have settled it; under AGPL-3.0 it could be used. It checks the stored hashes in a separate pass over the file, which ends at the first one that does not match |
+| [`qjournal`](https://crates.io/crates/qjournal) 0.3.1 | LGPL-2.1-or-later, set aside for the same reason, and usable now. It checks the hashes the same way, in a separate pass that ends at the first mismatch |
 | [`sdjournal`](https://crates.io/crates/sdjournal) 0.1.27 | Needs Rust 1.100.1; this repository builds with 1.97.0 |
 | [`systemd-journal-reader`](https://crates.io/crates/systemd-journal-reader) 0.1.1 | Zstandard payloads only |
 | [`journald-binary`](https://crates.io/crates/journald-binary) 0.2.0, `journald-carver` | Skeletons, no entry decoding |
 | Plaso 20261027 | Python; the reference this reader is compared with |
 
-None of them could report a changed byte, which the format makes possible and an investigation
-needs. Compressed payloads are decompressed with `zstd` and `liblzma`, which Forensicat already ships for
+None of them says, while reading, which entries hold a changed field and goes on with the rest. The
+format makes that possible and an investigation needs it. Compressed payloads are decompressed with `zstd` and `liblzma`, which Forensicat already ships for
 collections, and an LZ4 block decoder of about fifty lines with every read and write checked.
 
 ## The format

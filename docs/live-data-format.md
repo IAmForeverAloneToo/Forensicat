@@ -103,13 +103,13 @@ process's handle and token.
 | `parent` | `pid` of the process that started it, and `status`: `running` (then with `name` and `start_utc`), `exited`, `id_reused` (another process has the ID now) or `unknown`. A process can name another as its parent when it is started, so this is what was recorded, not proof |
 | `image_path` | Program file. Left out for a process the kernel made without one (`System`, `Registry`, `Memory Compression`) |
 | `image_sha256` | SHA-256 of the file that is at `image_path` now. A file replaced since the start has another hash than what is running |
-| `command_line` | As recorded at the start. The process can change it on Linux |
+| `command_line` | As recorded at the start. The process can change it on Linux. It can hold a zero character, as the ones of `WmiPrvSE.exe` do; tools that stop there, WMI included, do not show the rest |
 | `working_directory` | Linux only |
 | `user` | Account it runs as |
 | `session_id` | Logon session number (Windows) |
 | `logon_id` | The logon it belongs to, `0x3e7`, as event 4624 writes it |
 | `integrity` | `untrusted`, `low`, `medium`, `medium_plus`, `high`, `system`, `protected`, or the number |
-| `elevated` | Whether its token is elevated |
+| `elevated` | Whether its token is elevated. Windows lets nobody read the token of `System` |
 | `architecture` | `x64`, `x86`, `arm64`, `arm` |
 | `protection` | For a protected process: `wintcb`, `wintcb_light`, `windows`, `windows_light`, `antimalware_light`, `lsa_light`, `codegen_light`, `authenticode`, `ppl_app`, or the number |
 | `threads`, `handles` | Counts |
@@ -121,8 +121,9 @@ process's handle and token.
 Executable files mapped in each process. On Windows the path is the file the
 kernel mapped, not the text in the process's own memory, which the process can
 change. Code that was injected without a file is not in this list. Protected
-processes let nobody read theirs, administrators included: each has a
-`problem` line that says so.
+processes let nobody read theirs, administrators included, and neither do
+isolated ones, which run beside Windows (Credential Guard's `LsaIso.exe`): each
+has a `problem` line that says so.
 
 | Field | Meaning |
 |---|---|
@@ -147,7 +148,8 @@ processes let nobody read theirs, administrators included: each has a
 
 `Get-NetTCPConnection` also shows `Bound` rows, for a socket that has a port
 and is neither listening nor connected. The interface used here leaves them
-out.
+out. The other way round, a port that Windows itself opens for IPv4 and IPv6
+(445, 5985) is two records here and in `netstat`, and one there, as `::`.
 
 ## named_pipe
 
@@ -162,7 +164,7 @@ On Windows, drivers registered as services are here too.
 | Field | Meaning |
 |---|---|
 | `name`, `display_name`, `description` | |
-| `service_type` | `own_process`, `share_process`, `kernel_driver`, `file_system_driver`, `recognizer_driver`, `adapter`, `user_own_process`, `user_share_process`, either with `_instance` for one user's copy, or the number. The desktop-interaction and packaged-app bits are not shown |
+| `service_type` | `own_process`, `share_process`, `kernel_driver`, `file_system_driver`, `recognizer_driver`, `adapter`, `user_own_process`, `user_share_process`, either with `_instance` for one user's copy, or the number. A `share_process` can still have a process of its own, which `pid` shows. The desktop-interaction and packaged-app bits are not shown |
 | `state` | `running`, `stopped`, `start_pending`, `stop_pending`, `paused`, `pause_pending`, `continue_pending`, or `not_listed` |
 | `start_type` | `boot`, `system`, `automatic`, `manual`, `disabled` |
 | `delayed_start` | Automatic, but later |
@@ -176,8 +178,12 @@ On Windows, drivers registered as services are here too.
 | `depends_on` | Services and groups (`+name`) it needs |
 | `key_modified_utc` | Last write of its registry key |
 
+A per-user service (`user_own_process`, `user_share_process`) is the original
+that Windows copies for each user who signs in. `Win32_Service` shows only the
+copies.
+
 `not_listed` is a service that the registry describes and the service manager
-does not list. A service whose permissions were changed to hide it looks like
+does not list. Windows Server 2022 and 2025 have one of their own, `Fs_Rec`. A service whose permissions were changed to hide it looks like
 this. So does one that was added to the registry since the start, or deleted
 and still in use.
 

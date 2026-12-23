@@ -573,7 +573,7 @@ impl<'a> Engine<'a> {
                 }
                 if f.expected_problems > 0 {
                     acc.notes.push(format!(
-                        "{} protected or already ended process(es) could not be read; the file names each",
+                        "{} protected, isolated or already ended process(es) could not be read; the file names each",
                         f.expected_problems
                     ));
                 }

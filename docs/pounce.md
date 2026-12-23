@@ -248,7 +248,8 @@ permissions, a WMI subscription and an uninstall entry, and each must be found
 with the right values. Then `tools/live-eval/compare.py` compares every list
 with PowerShell's, taken just before and just after: what both PowerShell
 lists have must be in pounce's with the same values, and what only pounce has
-must be explained.
+must be explained. `netstat` and the services' registry keys are a second
+opinion where PowerShell leaves something out.
 
 On Windows, the CI workflow `collector.yml` runs on GitHub's Windows Server
 2025 runner: `selftest-vss`, a live `standard` collection with a shadow copy

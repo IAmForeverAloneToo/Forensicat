@@ -108,7 +108,9 @@ foreach ($t in Get-ScheduledTask) {
     $x = $null; $why = $null
     try { $x = $scheduler.GetFolder($t.TaskPath.TrimEnd('\') + $(if ($t.TaskPath -eq '\') { '\' })).GetTask($t.TaskName).Xml } catch { $why = "$_" }
     $sids = [ordered]@{}
-    foreach ($m in [regex]::Matches("$x", '<(?:UserId|GroupId)>([^<]+)</')) {
+    $file = "$env:SystemRoot\System32\Tasks" + $t.TaskPath + $t.TaskName
+    $raw = $(if ([IO.File]::Exists($file)) { [IO.File]::ReadAllText($file) })
+    foreach ($m in [regex]::Matches("$x$raw", '<(?:UserId|GroupId)>([^<]+)</')) {
         $name = $m.Groups[1].Value
         if ($name -notmatch '^S-1-') {
             try { $sids[$name] = (New-Object Security.Principal.NTAccount $name).Translate([Security.Principal.SecurityIdentifier]).Value } catch { }
@@ -117,12 +119,15 @@ foreach ($t in Get-ScheduledTask) {
     $tasks += [ordered]@{
         path = $t.TaskPath + $t.TaskName; uri = $t.URI; date = $t.Date; author = $t.Author; state = "$($t.State)"
         xml = $x; xml_error = $why; sids = $sids
-        on_disk = [IO.File]::Exists("$env:SystemRoot\System32\Tasks" + $t.TaskPath + $t.TaskName)
+        on_disk = [IO.File]::Exists($file)
         last_run = $(if ($info) { Get-Ticks $info.LastRunTime }); next_run = $(if ($info) { Get-Ticks $info.NextRunTime })
         last_result = $(if ($info) { $info.LastTaskResult })
     }
 }
 Write-Json (Join-Path $truth 'tasks.json') $tasks
+# every task and folder the registry knows; a file that is not among them belongs to no task
+$tree = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree'
+Write-Json (Join-Path $truth 'registry.json') @(Get-ChildItem -Recurse $tree | ForEach-Object { ($_.Name -split '\\TaskCache\\Tree', 2)[1] })
 "$($tasks.Count) tasks"
 $dst = Join-Path $in 'Windows\System32\Tasks'
 New-Item -ItemType Directory -Force -Path $dst, (Join-Path $in 'Windows\Tasks'), (Join-Path $in 'Windows\System32\config') | Out-Null
@@ -182,15 +187,25 @@ function Get-Jobs {
     $list
 }
 # @() because ConvertTo-Json writes an array taken from a function's output as {value, Count}
+# Each step is given its own few seconds and its time is kept, so that a time in the database can be
+# put down to one of them.
+$steps = [ordered]@{}
+function Step($name) { Start-Sleep -Seconds 3; $steps[$name] = [DateTime]::UtcNow.ToFileTimeUtc() }
+Step 'first_listing'
 $before = @(Get-Jobs)
+Step 'second_listing'
+$again = @(Get-Jobs)
+Step 'bitsadmin'
 Invoke-Tool bitsadmin.exe /nowrap /list /allusers /verbose | Out-File -Encoding utf8 (Join-Path $truth 'bitsadmin.txt')
+Step 'stop'
 Stop-Service BITS -Force
 (Get-Service BITS).WaitForStatus('Stopped', '00:01:00')
+$steps['stopped'] = [DateTime]::UtcNow.ToFileTimeUtc()
 $dst = Join-Path $in 'ProgramData\Microsoft\Network\Downloader'
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
 Copy-Item -Force "$env:ProgramData\Microsoft\Network\Downloader\*" $dst
 Start-Service BITS
 $after = @(Get-Jobs)
-Write-Json (Join-Path $truth 'bits.json') ([ordered]@{ before = $before; after = $after; cancelled = $goneId })
+Write-Json (Join-Path $truth 'bits.json') ([ordered]@{ steps = $steps; before = $before; again = $again; after = $after; cancelled = $goneId })
 $before | ForEach-Object { '  {0}  {1}  {2}' -f $_.job_id, $_.state, $_.type }
 Get-ChildItem $dst | ForEach-Object { '  {0}  {1} bytes' -f $_.Name, $_.Length }

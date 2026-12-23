@@ -42,13 +42,14 @@ def say(ticks):
 
 def moment(raw):
     """A time as written, comparable: FILETIME ticks when it has a zone, else the text. The
-    service may give a time with a zone in the machine's own zone; the file keeps what was registered."""
+    service gives a time with a zone in the machine's own zone, in whole seconds; the file keeps what
+    was registered."""
     m = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(?:(Z)|([+-])(\d\d):(\d\d))", raw or "")
     if not m:
         return raw
     d = datetime.datetime.strptime(m[1], "%Y-%m-%dT%H:%M:%S") - datetime.datetime(1601, 1, 1)
     off = 0 if m[3] else (1 if m[4] == "+" else -1) * (int(m[5]) * 60 + int(m[6])) * 60
-    return (d.days * 86400 + d.seconds - off) * TICKS + int(((m[2] or "") + "0" * 7)[:7])
+    return (d.days * 86400 + d.seconds - off) * TICKS
 
 
 def account(a, sids):
@@ -70,16 +71,16 @@ def command(a):
     return None
 
 
-def tasks(events, truth, bad):
+def tasks(events, truth, registry, bad):
     ours = {}
     for o in events:
         if o["scheduled_task"]["format"] == "xml":
             rel = o["source"]["relative_path"]
-            ours.setdefault("/" + rel.split("System32/Tasks/", 1)[1], []).append(o)
+            ours.setdefault("/" + rel.split("System32/Tasks/", 1)[1].lower(), []).append(o)
     done = {"tasks": 0, "times": 0, "next_run_times": 0, "tasks_without_xml": 0,
             "only_in_the_registry": 0, "authors_kept_as_a_reference": 0}
     for t in truth:
-        key = t["path"].replace("\\", "/")
+        key = t["path"].replace("\\", "/").lower()  # the service and the disk differ in letter case
         got = ours.pop(key, None)
         if got is None:
             if t["on_disk"]:
@@ -123,7 +124,13 @@ def tasks(events, truth, bad):
             h = [o["time"].get("filetime") for o in got if o["scheduled_task"]["kind"] == "trigger_start"]
             if h != [t["next_run"]]:
                 bad.append("%s: Windows will run it at %s, Forensicat has %s" % (t["path"], say(t["next_run"]), list(map(say, h))))
-    bad += ["%s: Forensicat has it, Windows does not list it" % k for k in ours]
+    known = {k.replace("\\", "/").lower() for k in registry}
+    done["files_of_no_task"] = len(set(ours) - known)
+    for k in ours:
+        if k in known:
+            bad.append("%s: Forensicat has it, Windows does not list it" % k)
+        else:
+            print("a file of no task: %s" % k)
     return done
 
 
@@ -197,10 +204,11 @@ def bits(events, truth, admin, bad):
 
 
 def filetime(s):
+    """FILETIME of a time as Forensicat writes it, cut to the millisecond as Get-BitsTransfer does."""
     if s is None:
         return None
     d = datetime.datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S") - datetime.datetime(1601, 1, 1)
-    return (d.days * 86400 + d.seconds) * TICKS + int(s[20:27])
+    return (d.days * 86400 + d.seconds) * TICKS + int(s[20:23]) * 10**4
 
 
 def main():
@@ -220,7 +228,7 @@ def main():
             bits_events.append(json.loads(line))
     bad = []
     t = read(truth / "tasks.json")
-    done = tasks(task_events, t, bad)
+    done = tasks(task_events, t, read(truth / "registry.json"), bad)
     done["job_files"] = job_files(task_events, t, bad)
     admin = {}
     for part in re.split(r"(?=^GUID: )", (truth / "bitsadmin.txt").read_text(encoding="utf-8-sig"), flags=re.M):
@@ -230,8 +238,10 @@ def main():
     done["bitsadmin_blocks"] = len(admin)
     done["bits_jobs"] = bits(bits_events, read(truth / "bits.json"), admin, bad)
     print(json.dumps({**done, "differences": len(bad)}))
-    for b in bad[:60]:
+    for b in bad[:300]:
         print("DIFFERENCE", b[:600])
+    if len(bad) > 300:
+        print("%d more differences are not shown" % (len(bad) - 300))
     if done["tasks"] < need["--min-tasks"] or done["bits_jobs"] < need["--min-jobs"]:
         print("fewer tasks or jobs compared than asked for: %s" % need)
         return 1

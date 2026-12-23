@@ -1,5 +1,14 @@
 name: ci
 
+# The jobs, and what waits for what (docs/verification.md, "How CI is laid out"):
+#
+#   trees ----------------+-> linux-tests, windows-tests
+#   build --+-------------+-> linux-checks (files, hives), windows-checks --> compare
+#           +-> sigma-reference --------------------------------------------> compare
+#   windows-checks -> package -> release-smoke        ez-reference (on its own)
+#
+# The checks themselves are in scripts/ci/: linux-checks.sh, windows-checks.sh and
+# compare-outputs.sh. Add a check there, next to the others of its artifact.
 on:
   pull_request:
   push:
@@ -10,6 +19,13 @@ on:
 
 permissions:
   contents: read
+
+# A newer commit on a pull request replaces the run of the older one. On main a run is never
+# cut short; of the runs waiting behind it only the newest is kept. github.workflow is
+# "release" when release.yml calls this file, so a release never shares main's group.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: never
@@ -25,661 +41,79 @@ env:
   # Every package is pinned in tools/export-eval/requirements-plaso.txt.
 
 jobs:
-  linux:
-    name: Linux tests, sample comparison, Windows x64 cross-build
+  trees:
+    name: Sample trees built once for every job (USN volume, synthetic browser and Timeline databases)
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 15
     steps:
       # actions/checkout initialises a SHA-1 repository and cannot fetch from this
-      # SHA-256 repository, so check out with plain git instead.
+      # SHA-256 repository, so check out with plain git instead. The exact commit this
+      # run is for, not the ref: a PR's merge ref moves when the base or head changes,
+      # and jobs whose outputs are compared must build the same commit.
       - name: Check out (SHA-256 object format)
         shell: bash
         env:
           TOKEN: ${{ github.token }}
         run: |
+          git config --global core.autocrlf false
           git init -q --object-format=sha256 .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
-          # Fetch the exact commit this run is for, not the ref: a PR's merge ref
-          # moves when the base or head changes, and both jobs (whose outputs are
-          # compared) must build the same commit.
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git log -1 --format='checked out %H %s'
 
-      - name: Install the pinned Rust toolchain (rust-toolchain.toml), MinGW-w64 and the USN sample tools
+      # qemu-utils and sleuthkit extract plaso's USN test volume; libfsntfs-utils reads it again
+      - name: Install the USN sample tools
+        run: |
+          bash scripts/ci/apt.sh qemu-utils sleuthkit
+          bash scripts/ci/apt.sh --pinned
+
+      - name: Build the trees
+        run: |
+          bash scripts/ci/make-trees.sh
+          mkdir "$RUNNER_TEMP/trees"
+          mv .usn-samples/tree "$RUNNER_TEMP/trees/usn-tree"
+          mv "$RUNNER_TEMP/brsyn" "$RUNNER_TEMP/winsyn" "$RUNNER_TEMP/fsntfsinfo-plaso.txt" "$RUNNER_TEMP/trees/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sample-trees
+          path: ${{ runner.temp }}/trees
+          retention-days: 3
+
+  build:
+    name: Linux build and Windows x64 cross-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # actions/checkout initialises a SHA-1 repository and cannot fetch from this
+      # SHA-256 repository, so check out with plain git instead. The exact commit this
+      # run is for, not the ref: a PR's merge ref moves when the base or head changes,
+      # and jobs whose outputs are compared must build the same commit.
+      - name: Check out (SHA-256 object format)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --format='checked out %H %s'
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml) and MinGW-w64
         run: |
           rustup show active-toolchain || rustup toolchain install
-          rustc --version
-          # qemu-utils and sleuthkit extract plaso's USN test volume; libfsntfs-utils is a
-          # second independent USN reader (tests only), pinned by version and by the
-          # SHA-256 of its .deb files (Ubuntu noble universe Packages index)
-          sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64 qemu-utils sleuthkit zip
-          mkdir -p "$RUNNER_TEMP/debs" && cd "$RUNNER_TEMP/debs"
-          apt-get download libfsntfs-utils=20200921-2.1build1 libfsntfs1t64=20200921-2.1build1
-          printf '%s  %s\n' \
-            14b37e7b7992edb3f3b004338395fd8ea59b61a9ff9d265bcc23d5aa6cbfb87c libfsntfs-utils_20200921-2.1build1_amd64.deb \
-            691837f160c4f7b0366879322aa17dae2c01606a4f02109e73aa4c6a9742998c libfsntfs1t64_20200921-2.1build1_amd64.deb \
-            | sha256sum -c -
-          sudo apt-get install -y -q ./libfsntfs-utils_20200921-2.1build1_amd64.deb ./libfsntfs1t64_20200921-2.1build1_amd64.deb
-          # libpst's lspst is the second Outlook PST reference (tests only), pinned the same way
-          apt-get download pst-utils=0.6.76-1.1build1 libpst4t64=0.6.76-1.1build1
-          printf '%s  %s\n' \
-            aadfc35b93b4aa3a0659a016191f83821d9eee5fc3aa8a9887833a212332b7b5 pst-utils_0.6.76-1.1build1_amd64.deb \
-            e29e17dc3a7d7944e48c26a14f25991dcb3b668cc4e4f19f506d102b7797c075 libpst4t64_0.6.76-1.1build1_amd64.deb \
-            | sha256sum -c -
-          sudo apt-get install -y -q ./pst-utils_0.6.76-1.1build1_amd64.deb ./libpst4t64_0.6.76-1.1build1_amd64.deb
-
-      - name: The vendored sootmark-shell, outlook-pst-ost and notatin are their pinned sources plus their vendor/*.patch only
-        run: bash scripts/check-vendor.sh
-
-      - name: Format and lint
-        run: |
-          cargo fmt --check
-          cargo clippy --locked --all-targets --release -- -D warnings
-
-      - name: Unit and CLI tests
-        run: cargo test --locked --release
-
-      - name: Fetch pinned public samples (verified by SHA-256)
-        run: |
-          bash scripts/fetch-samples.sh .samples
-          bash scripts/fetch-samples.sh .samples-registry tests/fixtures/registry-samples.lock
-          bash scripts/fetch-samples.sh .samples-registry-artifacts tests/fixtures/registry-artifact-samples.lock
-          bash scripts/fetch-samples.sh .samples-pivots tests/fixtures/pivot-samples.lock
-          bash scripts/fetch-samples.sh .samples-shell tests/fixtures/shell-samples.lock
-          bash scripts/fetch-samples.sh .samples-logs tests/fixtures/logs-samples.lock
-          bash scripts/fetch-samples.sh .samples-browser tests/fixtures/browser-samples.lock
-          bash scripts/fetch-samples.sh .samples-browser-schema tests/fixtures/browser-schema.lock
-          bash scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
-          bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
-          # Some SRUM samples are inside 7-Zip archives upstream (each member pinned by SHA-256)
-          command -v 7z >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q 7zip; }
-          bash scripts/fetch-samples.sh .samples-srum tests/fixtures/srum-samples.lock
-          bash scripts/fetch-samples.sh .samples-pst tests/fixtures/pst-samples.lock
-          # Windows Timeline, push notification and WebCache databases (dt/ rows
-          # come from dissect.target's Git LFS store, fetched at test time only)
-          bash scripts/fetch-samples.sh .samples-winact tests/fixtures/winact-samples.lock
-          # damaged and edge-case copies of the PST/OST samples (seeded, the same on every platform)
-          python3 -I tools/pst-eval/mutate.py .samples-pst .samples-pst-mutated 12
-
-      - name: Fetch pinned public USN journal samples and build their evidence tree (verified by SHA-256)
-        run: |
-          bash scripts/fetch-samples.sh .usn-samples/fetched tests/fixtures/usn-samples.lock
-          FSNTFSINFO_OUT="$RUNNER_TEMP/fsntfsinfo-plaso.txt" bash scripts/prepare-usn-samples.sh .usn-samples/fetched .usn-samples/tree
-
-      - name: Sample tests (EVTX mixed tree, determinism, write failure; USN sample journals and damage; registry Windows-recovered hive, mixed tree, determinism; analyst pivots on attack and benign samples; Prefetch, LNK, jump lists, Recycle Bin; PCA, SetupAPI, firewall log, PowerShell transcripts, Defender DetectionHistory; Chromium and Firefox databases; SRUM databases, their ZIP and damaged copies; Windows Timeline, push notification and WebCache databases, their ZIP and damaged WebCache copies; dfVFS disk images and shadow copies; Outlook PST and OST stores and damaged copies)
-        env:
-          FORENSICAT_SAMPLES: ${{ github.workspace }}/.samples
-          FORENSICAT_BROWSER_SAMPLES: ${{ github.workspace }}/.samples-browser
-          FORENSICAT_SRUM_SAMPLES: ${{ github.workspace }}/.samples-srum
-          FORENSICAT_WINACT_SAMPLES: ${{ github.workspace }}/.samples-winact
-          FORENSICAT_PST_SAMPLES: ${{ github.workspace }}/.samples-pst
-          FORENSICAT_PST_MUTATED: ${{ github.workspace }}/.samples-pst-mutated
-          FORENSICAT_SHELL_SAMPLES: ${{ github.workspace }}/.samples-shell
-          FORENSICAT_LOGS_SAMPLES: ${{ github.workspace }}/.samples-logs
-          FORENSICAT_PIVOT_SAMPLES: ${{ github.workspace }}/.samples-pivots
-          FORENSICAT_USN_SAMPLES: ${{ github.workspace }}/.usn-samples/tree
-          FORENSICAT_REGISTRY_SAMPLES: ${{ github.workspace }}/.samples-registry
-          FORENSICAT_REGISTRY_ARTIFACT_SAMPLES: ${{ github.workspace }}/.samples-registry-artifacts
-          FORENSICAT_IMAGE_SAMPLES: ${{ github.workspace }}/.samples-image
-        run: cargo test --locked --release -- --include-ignored --skip disk_full_in_every_write_phase_is_surfaced
-
-      - name: Disk full in every write phase (64 MiB tmpfs, real ENOSPC)
-        env:
-          FORENSICAT_PIVOT_SAMPLES: ${{ github.workspace }}/.samples-pivots
-          FORENSICAT_SMALL_VOLUME: /mnt/forensicat-small
-        run: |
-          sudo mkdir -p /mnt/forensicat-small
-          sudo mount -t tmpfs -o size=64m,mode=1777 tmpfs /mnt/forensicat-small
-          df -h /mnt/forensicat-small
-          cargo test --locked --release --test disk_full -- --include-ignored --nocapture
+          rustc -vV
+          bash scripts/ci/apt.sh gcc-mingw-w64-x86-64
 
       - name: Build release binary
         run: cargo build --locked --release
-
-      - name: Run forensicat on every sample (expect exit 3, complete with input problems)
-        run: |
-          set +e
-          ./target/release/forensicat timeline .samples --out "$RUNNER_TEMP/out-linux" --evidence-instance samples --bodyfile
-          rc=$?
-          set -e
-          echo "forensicat exit status: $rc"
-          test "$rc" -eq 3
-          cat "$RUNNER_TEMP/out-linux/report.md"
-
-      - name: Independent output check
-        run: python3 -I tools/verify_output.py "$RUNNER_TEMP/out-linux" .samples
-
-      # The same tree as a ZIP must give the same outputs as the directory (only the
-      # manifest's run metadata and its "input" object differ), and the independent
-      # checker reads the extracted directory to confirm every locator.
-      - name: ZIP input equals the directory run (Info-ZIP zip, Python zipfile with ZIP64 fields)
-        run: |
-          Z="$RUNNER_TEMP/zips"; mkdir -p "$Z"
-          zip --version | head -2
-          (cd .samples && zip -qr -X "$Z/samples-infozip.zip" .)
-          python3 -I tools/zip_tree.py .samples "$Z/samples-py64.zip" --zip64
-          for n in samples-infozip samples-py64; do
-            set +e
-            ./target/release/forensicat timeline "$Z/$n.zip" --out "$RUNNER_TEMP/out-$n" --evidence-instance samples --bodyfile
-            rc=$?
-            set -e
-            echo "forensicat exit status ($n): $rc"
-            test "$rc" -eq 3
-            python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-linux" "$RUNNER_TEMP/out-$n"
-            python3 -I tools/verify_output.py "$RUNNER_TEMP/out-$n" .samples > /dev/null
-            python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); print(json.dumps({"input": m["input"], "zip_spool": m["run"]["zip_spool"]}))' "$RUNNER_TEMP/out-$n/manifest.json"
-          done
-
-      - name: Independent pivot check (every row and count recomputed in Python), synthetic cases
-        run: |
-          python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-linux" src/pivots/rules.json
-          python3 -I tools/verify_pivots.py --cases tests/fixtures/pivots/cases.jsonl src/pivots/rules.json
-
-      - name: Run forensicat on the pinned attack samples (expect exit 0) and check output and pivots independently
-        run: |
-          ./target/release/forensicat timeline .samples-pivots --out "$RUNNER_TEMP/out-pivots-linux" --evidence-instance pivot-samples
-          sed -n '/^## Analyst pivots/,$p' "$RUNNER_TEMP/out-pivots-linux/report.md"
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-pivots-linux" .samples-pivots
-          python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-pivots-linux" src/pivots/rules.json
-          python3 -I tools/verify_exports.py "$RUNNER_TEMP/out-pivots-linux" --require l2tcsv > "$RUNNER_TEMP/out-pivots-linux-exports.json" || { cat "$RUNNER_TEMP/out-pivots-linux-exports.json"; exit 1; }
-
-      # A virtual environment, because the tools run with python -I, which ignores
-      # the user site-packages that pip install --user writes to.
-      - name: Install python-evtx (test reference only)
-        run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/python" -m pip install -q "$PYTHON_EVTX"
-
-      - name: Compare with python-evtx, every record and field accounted for
-        run: |
-          "$RUNNER_TEMP/venv/bin/python" -I tools/decoder-eval/fixture_check.py .samples "$RUNNER_TEMP/out-linux" "$RUNNER_TEMP/refcache" tests/fixtures/expected-differences.json
-
-      - name: Compare with Windows' own rendering (wevtapi XML published with the samples)
-        run: python3 -I tools/decoder-eval/windows_check.py "$RUNNER_TEMP/out-linux" .samples tests/fixtures/windows-rendering-expected.json
-
-      - name: Install libfsntfs-python (test reference only, built from the pinned sdist)
-        run: |
-          echo "$LIBFSNTFS_PYTHON" > "$RUNNER_TEMP/req-fsntfs.txt"
-          "$RUNNER_TEMP/venv/bin/python" -m pip install -q --no-binary :all: --require-hashes -r "$RUNNER_TEMP/req-fsntfs.txt"
-
-      - name: Compare $MFT events with libfsntfs and fiwalk DFXML, every attribute and path accounted for
-        run: |
-          "$RUNNER_TEMP/venv/bin/python" -I tools/mft_check.py "$RUNNER_TEMP/out-linux" .samples \
-            --dfxml omerbenamram-mft/samples/ntfs1-gen2.MFT=.samples/omerbenamram-mft/testdata/ntfs/ntfs1-gen2.xml
-
-      - name: Compare the synthetic $MFT with libfsntfs and its generator's ground truth
-        run: |
-          mkdir -p "$RUNNER_TEMP/synth/C"
-          cp tests/fixtures/mft/synth.MFT "$RUNNER_TEMP/synth/C/\$MFT"
-          ./target/release/forensicat timeline "$RUNNER_TEMP/synth" --out "$RUNNER_TEMP/out-synth" --bodyfile
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-synth" "$RUNNER_TEMP/synth"
-          "$RUNNER_TEMP/venv/bin/python" -I tools/mft_check.py "$RUNNER_TEMP/out-synth" "$RUNNER_TEMP/synth" \
-            --truth 'C/$MFT=tests/fixtures/mft/synth-truth.json'
-      - name: Run forensicat on the USN sample tree (expect exit 0) and check it independently
-        run: |
-          ./target/release/forensicat timeline .usn-samples/tree --out "$RUNNER_TEMP/out-usn-linux" --evidence-instance usn-samples --bodyfile
-          cat "$RUNNER_TEMP/out-usn-linux/report.md"
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-usn-linux" .usn-samples/tree
-          python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-usn-linux" src/pivots/rules.json
-
-      - name: Compare USN events with dissect.ntfs and libfsntfs, every record, field and path accounted for
-        run: |
-          "$RUNNER_TEMP/venv/bin/python" -m pip install -q -r tools/requirements-usn-reference.txt
-          ref() { "$RUNNER_TEMP/venv/bin/python" -I tools/usn_reference.py "$@"; }
-          T=.usn-samples/tree; O="$RUNNER_TEMP/out-usn-linux"; R="$RUNNER_TEMP/usn-ref"; mkdir -p "$R"
-          ref "$T/SZECHUAN/C/\$Extend/\$J" --mft "$T/SZECHUAN/C/\$MFT" > "$R/szechuan.jsonl"
-          ref "$T/PLASO/vol/\$Extend/\$J" --mft "$T/PLASO/vol/\$MFT" > "$R/plaso.jsonl"
-          ref "$T/NARCOS/C/\$Extend/\$J" > "$R/narcos.jsonl"
-          ref "$T/PB/\$UsnJrnl_\$J" > "$R/pb.jsonl"
-          python3 -I tools/verify_usn.py --out "$O" --rel 'SZECHUAN/C/$Extend/$J' --ref "$R/szechuan.jsonl" --journal "$T/SZECHUAN/C/\$Extend/\$J" \
-            --expect matched=82113 --expect ref_skips_after_zeros=38 --expect paths_equal=67910 --expect ref_root_dot=172 --expect paths_both_unresolved=14031
-          python3 -I tools/verify_usn.py --out "$O" --rel 'PLASO/vol/$Extend/$J' --ref "$R/plaso.jsonl" --journal "$T/PLASO/vol/\$Extend/\$J" \
-            --fsntfsinfo "$RUNNER_TEMP/fsntfsinfo-plaso.txt" --expect matched=19 --expect ref_root_dot=19 --expect fsntfsinfo_matched=19
-          python3 -I tools/verify_usn.py --out "$O" --rel 'NARCOS/C/$Extend/$J' --ref "$R/narcos.jsonl" --journal "$T/NARCOS/C/\$Extend/\$J" --expect matched=248
-          python3 -I tools/verify_usn.py --out "$O" --rel 'PB/$UsnJrnl_$J' --ref "$R/pb.jsonl" --journal "$T/PB/\$UsnJrnl_\$J" --expect matched=6
-
-      - name: Bounded memory for USN journals (8 copies of the 82k-record journal with path resolution, 8 MiB sort budget)
-        run: |
-          for d in a b c d e f g h; do mkdir -p "$RUNNER_TEMP/usnbig/$d/\$Extend"; cp ".usn-samples/tree/SZECHUAN/C/\$Extend/\$J" "$RUNNER_TEMP/usnbig/$d/\$Extend/"; done
-          cp ".usn-samples/tree/SZECHUAN/C/\$MFT" "$RUNNER_TEMP/usnbig/"
-          python3 -I tools/peak_rss.py 64 -- ./target/release/forensicat timeline "$RUNNER_TEMP/usnbig" --out "$RUNNER_TEMP/out-usnbig" --sort-memory-mb 8
-          wc -l "$RUNNER_TEMP/out-usnbig/timeline.jsonl"
-
-      - name: Run forensicat on every registry sample (expect exit 3) and check the output independently
-        run: |
-          set +e
-          ./target/release/forensicat timeline .samples-registry/input --out "$RUNNER_TEMP/out-reg-linux" --evidence-instance registry-samples --bodyfile
-          rc=$?
-          set -e
-          echo "forensicat exit status: $rc"
-          test "$rc" -eq 3
-          cat "$RUNNER_TEMP/out-reg-linux/report.md"
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-reg-linux" .samples-registry/input
-          python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-reg-linux" src/pivots/rules.json
-
-      - name: Run forensicat on the Prefetch, LNK, jump list and Recycle Bin samples (expect exit 0) and check the output independently
-        run: |
-          ./target/release/forensicat timeline .samples-shell --out "$RUNNER_TEMP/out-shell-linux" --evidence-instance shell-samples --bodyfile
-          cat "$RUNNER_TEMP/out-shell-linux/report.md"
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-shell-linux" .samples-shell
-          python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-shell-linux" src/pivots/rules.json
-
-      - name: Run forensicat on the text log and Defender samples (expect exit 0) and check the output independently; again without the SYSTEM hive (times stay local)
-        run: |
-          ./target/release/forensicat timeline .samples-logs --out "$RUNNER_TEMP/out-logs-linux" --evidence-instance logs-samples --bodyfile
-          cat "$RUNNER_TEMP/out-logs-linux/report.md"
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-logs-linux" .samples-logs
-          python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-logs-linux" src/pivots/rules.json
-          cp -r .samples-logs "$RUNNER_TEMP/logs-nozone" && rm -r "$RUNNER_TEMP/logs-nozone/zone"
-          ./target/release/forensicat timeline "$RUNNER_TEMP/logs-nozone" --out "$RUNNER_TEMP/out-logs-nozone" --evidence-instance logs-samples --bodyfile
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-logs-nozone" "$RUNNER_TEMP/logs-nozone"
-          python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-logs-nozone" src/pivots/rules.json
-
-      # The synthetic tree is built from Chromium's own schema files (pinned by SHA-256),
-      # with every value written by the generator recorded in truth.json and checked back.
-      - name: Run forensicat on the browser samples and a synthetic tree built from Chromium's current schemas (expect exit 0), and check the output independently
-        run: |
-          ./target/release/forensicat timeline .samples-browser --out "$RUNNER_TEMP/out-br-linux" --evidence-instance browser-samples --bodyfile
-          cat "$RUNNER_TEMP/out-br-linux/report.md"
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-br-linux" .samples-browser
-          python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-br-linux" src/pivots/rules.json
-          python3 -I tools/browser-eval/make_synthetic.py make "$RUNNER_TEMP/brsyn" .samples-browser-schema/history.70.sql .samples-browser-schema/version_163.sql
-          ./target/release/forensicat timeline "$RUNNER_TEMP/brsyn/input" --out "$RUNNER_TEMP/out-brsyn-linux" --evidence-instance browser-synthetic --bodyfile
-          cat "$RUNNER_TEMP/out-brsyn-linux/report.md"
-          python3 -I tools/browser-eval/make_synthetic.py check "$RUNNER_TEMP/brsyn" "$RUNNER_TEMP/out-brsyn-linux"
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-brsyn-linux" "$RUNNER_TEMP/brsyn/input"
-          python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-brsyn-linux" src/pivots/rules.json
-
-      - name: Run forensicat on the SRUM samples (expect exit 3), check the output independently, and compare every value with dissect.esedb
-        run: |
-          set +e
-          ./target/release/forensicat timeline .samples-srum --out "$RUNNER_TEMP/out-srum-linux" --evidence-instance srum-samples --bodyfile
-          rc=$?
-          set -e
-          echo "forensicat exit status: $rc"
-          test "$rc" -eq 3
-          cat "$RUNNER_TEMP/out-srum-linux/report.md"
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-srum-linux" .samples-srum
-          python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-srum-linux" src/pivots/rules.json
-          python3 -m venv "$RUNNER_TEMP/dissect-esedb-venv"
-          "$RUNNER_TEMP/dissect-esedb-venv/bin/python" -m pip install -q -r tools/srum-eval/requirements-dissect.txt
-          "$RUNNER_TEMP/dissect-esedb-venv/bin/python" -I tools/srum-eval/dissect_srum.py "$RUNNER_TEMP/out-srum-linux" .samples-srum \
-            --expect tests/fixtures/srum-dissect-expected.json
-
-      # The synthetic tree: Timeline and notification databases made by Python's
-      # sqlite3 with the samples' own schemas, and damaged WebCache copies
-      # (tools/winact-eval/make_synthetic.py, docs/windows-sqlite.md).
-      - name: Run forensicat on the Windows Timeline, push notification and WebCache samples (expect exit 0) and a synthetic tree, check the output independently, and compare every value with dissect
-        run: |
-          ./target/release/forensicat timeline .samples-winact --out "$RUNNER_TEMP/out-winact-linux" --evidence-instance winact-samples --bodyfile
-          cat "$RUNNER_TEMP/out-winact-linux/report.md"
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-winact-linux" .samples-winact
-          python3 -I tools/verify_exports.py "$RUNNER_TEMP/out-winact-linux" --require l2tcsv,bodyfile
-          python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-winact-linux" src/pivots/rules.json
-          W=.samples-winact
-          python3 -I tools/winact-eval/make_synthetic.py make "$RUNNER_TEMP/winsyn" \
-            "$W/museum/Windows/WindowsTimeline/Win10/RathbunVM/ActivitiesCache.db" \
-            "$W/museum/Windows/WindowsNotificationDB/Win11/wpndatabase.db" "$W/plaso/WebCacheV01.dat"
-          set +e
-          ./target/release/forensicat timeline "$RUNNER_TEMP/winsyn/input" --out "$RUNNER_TEMP/out-winsyn-linux" --evidence-instance winact-synthetic --bodyfile
-          rc=$?
-          set -e
-          echo "forensicat exit status: $rc"
-          test "$rc" -eq 3
-          python3 -I tools/winact-eval/make_synthetic.py check "$RUNNER_TEMP/winsyn" "$RUNNER_TEMP/out-winsyn-linux"
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-winsyn-linux" "$RUNNER_TEMP/winsyn/input"
-          python3 -I tools/verify_exports.py "$RUNNER_TEMP/out-winsyn-linux" --require l2tcsv,bodyfile
-          python3 -m venv "$RUNNER_TEMP/dissect-winact-venv"
-          "$RUNNER_TEMP/dissect-winact-venv/bin/python" -m pip install -q -r tools/winact-eval/requirements-dissect.txt
-          "$RUNNER_TEMP/dissect-winact-venv/bin/python" -I tools/winact-eval/dissect_winact.py "$RUNNER_TEMP/out-winact-linux" .samples-winact \
-            --expect tests/fixtures/winact-dissect-expected.json
-
-      - name: Run forensicat on the Outlook PST and OST samples (expect exit 0), check the output independently, and compare every value with libpff and the subjects with libpst
-        run: |
-          ./target/release/forensicat timeline .samples-pst --out "$RUNNER_TEMP/out-pst-linux" --evidence-instance pst-samples --bodyfile
-          cat "$RUNNER_TEMP/out-pst-linux/report.md"
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-pst-linux" .samples-pst
-          python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-pst-linux" src/pivots/rules.json
-          python3 -m venv "$RUNNER_TEMP/pypff-venv"
-          echo "$LIBPFF_PYTHON" > "$RUNNER_TEMP/req-pff.txt"
-          "$RUNNER_TEMP/pypff-venv/bin/python" -m pip install -q --no-binary :all: --require-hashes -r "$RUNNER_TEMP/req-pff.txt"
-          R="$RUNNER_TEMP/pst-ref"; mkdir -p "$R"
-          pairs=()
-          for f in .samples-pst/*; do
-            b=$(basename "$f")
-            "$RUNNER_TEMP/pypff-venv/bin/python" -I tools/pst-eval/pypff_pst.py "$f" > "$R/$b.jsonl"
-            pairs+=("$b=$R/$b.jsonl")
-          done
-          python3 -I tools/pst-eval/compare.py "$RUNNER_TEMP/out-pst-linux" "${pairs[@]}" > "$R/compare.json" || { cat "$R/compare.json"; exit 1; }
-          python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); [print(k, v["forensicat_messages"], v["values_compared"], v["differences"]) for k, v in d.items()]' "$R/compare.json"
-          # lspst lists every message of these four; it cannot read the wVer 36 OSTs
-          # or passworded.pst, and lists dist-list.pst's contact by name, so those are not compared
-          lspairs=()
-          for b in go-32-bit.pst go-enron.pst pe-enron.pst tika-testPST.pst; do
-            lspst ".samples-pst/$b" > "$R/$b.lspst.txt"
-            lspairs+=("$b=$R/$b.lspst.txt")
-          done
-          python3 -I tools/pst-eval/lspst_compare.py "$RUNNER_TEMP/out-pst-linux" "${lspairs[@]}"
-
-      - name: Damaged and edge-case PST/OST copies (CRC-valid damage included) end in bounded time and memory, with every event still matching its file
-        run: |
-          set +e
-          timeout 600 python3 -I tools/peak_rss.py 1024 -- ./target/release/forensicat timeline .samples-pst-mutated --out "$RUNNER_TEMP/out-pst-mutated" --evidence-instance pst-damaged
-          rc=$?
-          set -e
-          test "$rc" -eq 0
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-pst-mutated" .samples-pst-mutated > "$RUNNER_TEMP/out-pst-mutated-check.json" || { cat "$RUNNER_TEMP/out-pst-mutated-check.json"; exit 1; }
-          if grep -q '"forensicat.decoder_panic"' "$RUNNER_TEMP/out-pst-mutated/errors.jsonl"; then echo "a decoder panicked"; exit 1; fi
-          python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["status"], m["totals"])' "$RUNNER_TEMP/out-pst-mutated/manifest.json"
-
-      - name: Damaged copies of the Prefetch, LNK, jump list and Recycle Bin samples end in bounded time, with every event still matching the bytes
-        run: |
-          python3 -I tools/shell-eval/mutate.py .samples-shell "$RUNNER_TEMP/shell-mutated" 12
-          set +e
-          timeout 600 ./target/release/forensicat timeline "$RUNNER_TEMP/shell-mutated" --out "$RUNNER_TEMP/out-shell-mutated" --evidence-instance mutated
-          rc=$?
-          set -e
-          echo "forensicat exit status: $rc"
-          test "$rc" -eq 3
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-shell-mutated" "$RUNNER_TEMP/shell-mutated" > "$RUNNER_TEMP/out-shell-mutated-check.json" || { cat "$RUNNER_TEMP/out-shell-mutated-check.json"; exit 1; }
-          python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["status"], m["totals"])' "$RUNNER_TEMP/out-shell-mutated/manifest.json"
-
-      - name: Registry, USN, shell, browser, SRUM, PST and Windows Timeline/notification/WebCache sample trees as ZIPs equal their directory runs
-        run: |
-          Z="$RUNNER_TEMP/zips"; mkdir -p "$Z"
-          (cd .samples-registry/input && zip -qr -X "$Z/registry.zip" .)
-          set +e
-          ./target/release/forensicat timeline "$Z/registry.zip" --out "$RUNNER_TEMP/out-reg-zip" --evidence-instance registry-samples --bodyfile
-          rc=$?
-          set -e
-          test "$rc" -eq 3
-          python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-reg-linux" "$RUNNER_TEMP/out-reg-zip"
-          (cd .usn-samples/tree && zip -qr -X "$Z/usn.zip" .)
-          ./target/release/forensicat timeline "$Z/usn.zip" --out "$RUNNER_TEMP/out-usn-zip" --evidence-instance usn-samples --bodyfile
-          python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-usn-linux" "$RUNNER_TEMP/out-usn-zip"
-          # Python's zipfile marks non-ASCII names as UTF-8; Info-ZIP here leaves
-          # them unmarked, which Forensicat reads as code page 437 (with a warning).
-          python3 -I -c 'import os, sys, zipfile
-          z = zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED)
-          for d, _, fs in os.walk(sys.argv[1]):
-              for f in sorted(fs):
-                  z.write(os.path.join(d, f), os.path.relpath(os.path.join(d, f), sys.argv[1]))
-          z.close()' .samples-shell "$Z/shell.zip"
-          ./target/release/forensicat timeline "$Z/shell.zip" --out "$RUNNER_TEMP/out-shell-zip" --evidence-instance shell-samples --bodyfile
-          python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-shell-linux" "$RUNNER_TEMP/out-shell-zip"
-          python3 -I tools/zip_tree.py .samples-browser "$Z/browser.zip"
-          ./target/release/forensicat timeline "$Z/browser.zip" --out "$RUNNER_TEMP/out-br-zip" --evidence-instance browser-samples --bodyfile
-          python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-br-linux" "$RUNNER_TEMP/out-br-zip"
-          python3 -I tools/zip_tree.py "$RUNNER_TEMP/brsyn/input" "$Z/brsyn.zip"
-          ./target/release/forensicat timeline "$Z/brsyn.zip" --out "$RUNNER_TEMP/out-brsyn-zip" --evidence-instance browser-synthetic --bodyfile
-          python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-brsyn-linux" "$RUNNER_TEMP/out-brsyn-zip"
-          python3 -I tools/zip_tree.py .samples-srum "$Z/srum.zip"
-          set +e
-          ./target/release/forensicat timeline "$Z/srum.zip" --out "$RUNNER_TEMP/out-srum-zip" --evidence-instance srum-samples --bodyfile
-          rc=$?
-          set -e
-          test "$rc" -eq 3
-          python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-srum-linux" "$RUNNER_TEMP/out-srum-zip"
-          python3 -I tools/zip_tree.py .samples-pst "$Z/pst.zip"
-          ./target/release/forensicat timeline "$Z/pst.zip" --out "$RUNNER_TEMP/out-pst-zip" --evidence-instance pst-samples --bodyfile
-          python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-pst-linux" "$RUNNER_TEMP/out-pst-zip"
-          python3 -I tools/zip_tree.py .samples-winact "$Z/winact.zip"
-          ./target/release/forensicat timeline "$Z/winact.zip" --out "$RUNNER_TEMP/out-winact-zip" --evidence-instance winact-samples --bodyfile
-          python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-winact-linux" "$RUNNER_TEMP/out-winact-zip"
-
-      - name: Compare with yarp key by key, Windows-recovered hives and published time-zone values
-        run: |
-          python3 -m venv "$RUNNER_TEMP/yarp-venv"
-          "$RUNNER_TEMP/yarp-venv/bin/python" -m pip install -q "$YARP"
-          "$RUNNER_TEMP/yarp-venv/bin/python" -I tools/registry-eval/yarp_check.py .samples-registry "$RUNNER_TEMP/out-reg-linux" tests/fixtures/registry-expected-differences.json
-
-      - name: Run forensicat on the registry value-parser samples (expect exit 3) and check the output independently
-        run: |
-          # Exit 3: three of these hives are dirty and their logs are not published with them.
-          set +e
-          ./target/release/forensicat timeline .samples-registry-artifacts/input --out "$RUNNER_TEMP/out-art-linux" --evidence-instance registry-artifact-samples --bodyfile
-          rc=$?
-          set -e
-          echo "forensicat exit status: $rc"
-          test "$rc" -eq 3
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-art-linux" .samples-registry-artifacts/input
-          python3 -I tools/verify_pivots.py "$RUNNER_TEMP/out-art-linux" src/pivots/rules.json
-          # The registry samples again without their transaction logs, for the value-parser
-          # comparisons below: neither Plaso nor regipy replays logs.
-          cp -r .samples-registry/input "$RUNNER_TEMP/reg-primary"
-          find "$RUNNER_TEMP/reg-primary" -type f -iname '*.log[12]' -print -delete | wc -l
-          set +e
-          ./target/release/forensicat timeline "$RUNNER_TEMP/reg-primary" --out "$RUNNER_TEMP/out-regp-linux"
-          rc=$?
-          set -e
-          echo "forensicat exit status (registry samples without logs): $rc"
-          test "$rc" -eq 3
-          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-regp-linux" "$RUNNER_TEMP/reg-primary"
-
-      - name: src/registry/artifacts/folders.rs is generated from the pinned winshl-kb commit
-        run: |
-          commit=$(sed -n 's/^COMMIT = "\([0-9a-f]*\)"$/\1/p' tools/gen_folder_tables.py)
-          echo "winshl-kb commit: $commit"
-          git init -q "$RUNNER_TEMP/winshl-kb"
-          git -C "$RUNNER_TEMP/winshl-kb" fetch -q --depth 1 https://github.com/libyal/winshl-kb "$commit"
-          git -C "$RUNNER_TEMP/winshl-kb" checkout -q FETCH_HEAD
-          python3 -I tools/gen_folder_tables.py "$RUNNER_TEMP/winshl-kb" > "$RUNNER_TEMP/folders.rs"
-          rustfmt --edition 2021 "$RUNNER_TEMP/folders.rs"
-          diff "$RUNNER_TEMP/folders.rs" src/registry/artifacts/folders.rs
-
-      - name: Check the l2tcsv and bodyfile exports independently, and read every bodyfile with mactime
-        run: |
-          for o in out-linux out-synth out-usn-linux out-reg-linux out-art-linux out-shell-linux out-logs-linux out-logs-nozone out-br-linux out-brsyn-linux out-srum-linux out-pst-linux; do
-            echo "== $o"
-            python3 -I tools/verify_exports.py "$RUNNER_TEMP/$o" --require l2tcsv,bodyfile > "$RUNNER_TEMP/$o-exports.json" || { cat "$RUNNER_TEMP/$o-exports.json"; exit 1; }
-            python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print({k: (v["rows"], v["skipped"]) for k, v in d["exports"].items()})' "$RUNNER_TEMP/$o-exports.json"
-            python3 -I tools/export-eval/mactime_check.py "$RUNNER_TEMP/$o/timeline.body"
-          done
-
-      - name: Bounded memory, registry (4 copies of the 36 MiB SOFTWARE sample, 4 workers, 8 MiB sort budget)
-        run: |
-          mkdir -p "$RUNNER_TEMP/bigreg"
-          for i in 1 2 3 4; do cp .samples-registry/input/regipy/single/SOFTWARE "$RUNNER_TEMP/bigreg/SOFTWARE-$i"; done
-          python3 -I tools/peak_rss.py 400 -- ./target/release/forensicat timeline "$RUNNER_TEMP/bigreg" --out "$RUNNER_TEMP/out-bigreg" --workers 4 --sort-memory-mb 8
-
-      - name: Bounded memory (3 copies of the 186k-record sample, 8 MiB sort budget)
-        run: |
-          mkdir -p "$RUNNER_TEMP/big/a" "$RUNNER_TEMP/big/b" "$RUNNER_TEMP/big/c"
-          for d in a b c; do cp .samples/omerbenamram-evtx/security_big_sample.evtx "$RUNNER_TEMP/big/$d/"; done
-          python3 -I tools/peak_rss.py 64 -- ./target/release/forensicat timeline "$RUNNER_TEMP/big" --out "$RUNNER_TEMP/out-big" --sort-memory-mb 8
-          wc -l "$RUNNER_TEMP/out-big/timeline.jsonl"
-
-      - name: Bounded memory and disk from a ZIP (the same 3 copies, zipped; spool peak reported)
-        run: |
-          (cd "$RUNNER_TEMP/big" && zip -qr -X "$RUNNER_TEMP/big.zip" .)
-          python3 -I tools/peak_rss.py 64 -- ./target/release/forensicat timeline "$RUNNER_TEMP/big.zip" --out "$RUNNER_TEMP/out-big-zip" --sort-memory-mb 8
-          python3 -I tools/compare_runs.py --input-may-differ "$RUNNER_TEMP/out-big" "$RUNNER_TEMP/out-big-zip"
-          python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["run"]["zip_spool"])' "$RUNNER_TEMP/out-big-zip/manifest.json"
-
-      - name: Bounded memory ($MFT of 130,880 records, 10 copies of the public sample end to end; 8 MiB sort budget)
-        run: |
-          mkdir -p "$RUNNER_TEMP/bigmft"
-          for i in 1 2 3 4 5 6 7 8 9 10; do cat .samples/omerbenamram-mft/samples/MFT; done > "$RUNNER_TEMP/bigmft/\$MFT"
-          python3 -I tools/peak_rss.py 64 -- ./target/release/forensicat timeline "$RUNNER_TEMP/bigmft" --out "$RUNNER_TEMP/out-bigmft" --sort-memory-mb 8 --workers 1
-          wc -l "$RUNNER_TEMP/out-bigmft/timeline.jsonl"
-
-      - uses: actions/setup-python@v5
-        id: py313
-        with:
-          python-version: "3.13"
-
-      - name: Install Plaso 20261027 and its pinned dependencies (test reference only)
-        run: |
-          "${{ steps.py313.outputs.python-path }}" -m venv "$RUNNER_TEMP/plaso-venv"
-          "$RUNNER_TEMP/plaso-venv/bin/python" -m pip install -q -r tools/export-eval/requirements-plaso.txt
-          "$RUNNER_TEMP/plaso-venv/bin/log2timeline" --version
-          "$RUNNER_TEMP/plaso-venv/bin/psort" --version
-
-      - name: Read every Forensicat bodyfile with Plaso's bodyfile parser, every line accounted for
-        run: |
-          P="$RUNNER_TEMP/plaso-venv/bin"; R="$RUNNER_TEMP/plaso-ref"; mkdir -p "$R"
-          for o in out-linux out-synth out-usn-linux out-reg-linux out-art-linux out-shell-linux out-logs-linux out-br-linux out-brsyn-linux; do
-            echo "== $o"
-            "$P/log2timeline" --quiet --status_view none --parsers bodyfile --storage-file "$R/body-$o.plaso" "$RUNNER_TEMP/$o/timeline.body" > /dev/null
-            "$P/psort" --status_view none -o l2tcsv -w "$R/body-$o.l2t.csv" "$R/body-$o.plaso" > /dev/null
-            python3 -I tools/export-eval/plaso_bodyfile_check.py "$RUNNER_TEMP/$o/timeline.body" "$R/body-$o.l2t.csv"
-            rm -f "$R/body-$o.plaso" "$R/body-$o.l2t.csv"
-          done
-
-      - name: Compare Forensicat's l2tcsv with Plaso's own l2tcsv (EVTX, $MFT, USN, registry, Prefetch, LNK, jump lists, Recycle Bin, PCA, SetupAPI, firewall log, PowerShell transcripts, Defender DetectionHistory, Chromium and Firefox databases, Windows Timeline, push notifications, WebCache), every row accounted for
-        run: |
-          P="$RUNNER_TEMP/plaso-venv/bin"; R="$RUNNER_TEMP/plaso-ref"; mkdir -p "$R"
-          l2t() { name=$1; shift; "$P/log2timeline" --quiet --status_view none --parsers "$1" --storage-file "$R/$name.plaso" "$2" > /dev/null
-                  "$P/psort" --status_view none -o l2tcsv -w "$R/$name.l2t.csv" "$R/$name.plaso" > /dev/null; }
-          compare() { name=$1; shift
-                  set +e; python3 -I tools/export-eval/plaso_compare.py "$@" --expect tests/fixtures/plaso-l2tcsv-expected.json --name "$name" > "$R/$name-compare.json"; rc=$?; set -e
-                  python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({k: d[k] for k in ("categories", "unexplained", "count_differences")}, indent=1))' "$R/$name-compare.json"
-                  return $rc; }
-          l2t samples winevtx,mft "$PWD/.samples"
-          compare samples "$RUNNER_TEMP/out-linux/timeline.l2t.csv" "$R/samples.l2t.csv" "$PWD/.samples"
-          # Plaso reads its own USN test image (the qcow2); Forensicat reads the files extracted from it.
-          ./target/release/forensicat timeline .usn-samples/tree/PLASO --out "$RUNNER_TEMP/out-usn-plaso"
-          l2t usn_plaso_image usnjrnl,mft "$PWD/.usn-samples/fetched/plaso/usnjrnl.qcow2"
-          compare usn_plaso_image "$RUNNER_TEMP/out-usn-plaso/timeline.l2t.csv" "$R/usn_plaso_image.l2t.csv" "$PWD/.usn-samples/tree/PLASO" \
-            --map 'NTFS:\$Extend\$UsnJrnl:$J=vol/$Extend/$J' --map 'NTFS:\$MFT=vol/$MFT'
-          l2t registry winreg "$PWD/.samples-registry/input"
-          compare registry "$RUNNER_TEMP/out-reg-linux/timeline.l2t.csv" "$R/registry.l2t.csv" "$PWD/.samples-registry/input"
-          # One Plaso run per parser group: with all of them in one run over the tree,
-          # Plaso 20261027 leaves ez-prefetch/Win10/DEVENV.EXE-854D7862.pf unparsed
-          # (docs/shell-artifacts.md). The four outputs are joined under one header.
-          l2t shell-prefetch prefetch "$PWD/.samples-shell"
-          l2t shell-lnk lnk "$PWD/.samples-shell"
-          l2t shell-olecf olecf,custom_destinations "$PWD/.samples-shell"
-          l2t shell-recycle recycle_bin,recycle_bin_info2 "$PWD/.samples-shell"
-          { head -n1 "$R/shell-prefetch.l2t.csv"; for g in prefetch lnk olecf recycle; do tail -n +2 "$R/shell-$g.l2t.csv"; done; } > "$R/shell.l2t.csv"
-          compare shell "$RUNNER_TEMP/out-shell-linux/timeline.l2t.csv" "$R/shell.l2t.csv" "$PWD/.samples-shell"
-          # The text logs: one Plaso run per parser, with --timezone America/New_York
-          # (the zone of the SYSTEM hive in zone/, which Forensicat converts with), and
-          # psort -a so no row is deduplicated away. Plaso 20261027 reads nothing
-          # from its own windows_firewall.log, because it requires a space after
-          # '#Software: Microsoft Windows Firewall' that the file lacks; it also
-          # reads a copy with the space added, which is compared under the
-          # original's path (docs/text-logs.md).
-          l2tl() { name=$1; "$P/log2timeline" --quiet --status_view none --timezone America/New_York --parsers "$2" --storage-file "$R/$name.plaso" "$3" > /dev/null
-                   "$P/psort" --status_view none -a -o l2tcsv -w "$R/$name.l2t.csv" "$R/$name.plaso" > /dev/null; }
-          mkdir -p "$R/fw"
-          sed 's/^#Software: Microsoft Windows Firewall$/& /' .samples-logs/plaso/firewall/windows_firewall.log > "$R/fw/windows_firewall.log"
-          l2tl logs-pca winpca_db0,winpca_dic "$PWD/.samples-logs"
-          l2tl logs-setupapi text/setupapi "$PWD/.samples-logs"
-          l2tl logs-fw text/winfirewall "$PWD/.samples-logs"
-          l2tl logs-fwspace text/winfirewall "$R/fw"
-          l2tl logs-ps text/powershell_transcript "$PWD/.samples-logs"
-          l2tl logs-def windefender_history "$PWD/.samples-logs"
-          test "$(wc -l < "$R/logs-fw.l2t.csv")" -eq 1
-          { head -n1 "$R/logs-pca.l2t.csv"; for g in pca setupapi fw fwspace ps def; do tail -n +2 "$R/logs-$g.l2t.csv"; done; } > "$R/logs.l2t.csv"
-          compare logs "$RUNNER_TEMP/out-logs-linux/timeline.l2t.csv" "$R/logs.l2t.csv" "$PWD/.samples-logs" \
-            --skip zone/ --map "OS:$R/fw/windows_firewall.log=plaso/firewall/windows_firewall.log"
-          # Browser databases: Plaso's sqlite parser with all of its plugins.
-          l2t browser sqlite "$PWD/.samples-browser"
-          compare browser "$RUNNER_TEMP/out-br-linux/timeline.l2t.csv" "$R/browser.l2t.csv" "$PWD/.samples-browser"
-          l2t browser_synthetic sqlite "$RUNNER_TEMP/brsyn/input"
-          compare browser_synthetic "$RUNNER_TEMP/out-brsyn-linux/timeline.l2t.csv" "$R/browser_synthetic.l2t.csv" "$RUNNER_TEMP/brsyn/input"
-          # Windows Timeline, push notifications and WebCache: Plaso's three plugins
-          l2t winact sqlite/windows_timeline,sqlite/windows_push_notification,esedb/msie_webcache "$PWD/.samples-winact"
-          compare winact "$RUNNER_TEMP/out-winact-linux/timeline.l2t.csv" "$R/winact.l2t.csv" "$PWD/.samples-winact"
-
-      - name: Compare registry value events with Plaso's winreg plugins, every event accounted for
-        run: |
-          P="$RUNNER_TEMP/plaso-venv/bin"; R="$RUNNER_TEMP/plaso-ref"; mkdir -p "$R"
-          check() { name=$1 input=$2 out=$3
-                  "$P/log2timeline" --quiet --status_view none --parsers winreg --storage-file "$R/values-$name.plaso" "$input" > /dev/null
-                  # -a: psort drops duplicate events otherwise
-                  "$P/psort" --status_view none -a -o json_line -w "$R/values-$name.jsonl" "$R/values-$name.plaso" > /dev/null
-                  set +e; python3 -I tools/registry-eval/plaso_artifacts.py "$RUNNER_TEMP/$out/timeline.jsonl" "$R/values-$name.jsonl" "$input" \
-                    --expect tests/fixtures/registry-artifacts-plaso-expected.json --name "$name" > "$R/values-$name-compare.json"; rc=$?; set -e
-                  python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({k: d[k] for k in ("categories", "unexplained", "count_differences")}, indent=1))' "$R/values-$name-compare.json"
-                  return $rc; }
-          check art "$PWD/.samples-registry-artifacts/input" out-art-linux
-          check registry_primary_only "$RUNNER_TEMP/reg-primary" out-regp-linux
-
-      - name: Compare browser events with Plaso's Chromium and Firefox SQLite plugins, event by event, every field accounted for
-        run: |
-          P="$RUNNER_TEMP/plaso-venv/bin"; R="$RUNNER_TEMP/plaso-ref"; mkdir -p "$R"
-          PL=sqlite/chrome_8_history,sqlite/chrome_27_history,sqlite/chrome_17_cookies,sqlite/chrome_66_cookies,sqlite/chrome_autofill,sqlite/chrome_extension_activity,sqlite/firefox_history,sqlite/firefox_downloads,sqlite/firefox_118_downloads,sqlite/firefox_2_cookies,sqlite/firefox_10_cookies
-          check() { name=$1 input=$2 out=$3
-                  "$P/log2timeline" --quiet --status_view none --parsers "$PL" --storage-file "$R/br-$name.plaso" "$input" > /dev/null
-                  # -a: psort drops duplicate events otherwise
-                  "$P/psort" --status_view none -a -o json_line -w "$R/br-$name.jsonl" "$R/br-$name.plaso" > /dev/null
-                  set +e; python3 -I tools/browser-eval/plaso_browser.py "$RUNNER_TEMP/$out" "$R/br-$name.jsonl" "$input" \
-                    --expect tests/fixtures/browser-plaso-expected.json --name "$name" > "$R/br-$name-compare.json"; rc=$?; set -e
-                  python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({k: d[k] for k in ("categories", "unexplained", "count_differences")}, indent=1))' "$R/br-$name-compare.json"
-                  return $rc; }
-          check public-samples "$PWD/.samples-browser" out-br-linux
-          check synthetic "$RUNNER_TEMP/brsyn/input" out-brsyn-linux
-
-      - name: Compare SRUM events with Plaso's esedb/srum plugin, event by event, every value accounted for
-        run: |
-          P="$RUNNER_TEMP/plaso-venv/bin"; R="$RUNNER_TEMP/plaso-ref"; mkdir -p "$R"
-          "$P/log2timeline" --quiet --status_view none --parsers esedb/srum --storage-file "$R/srum.plaso" "$PWD/.samples-srum" > /dev/null
-          # -a: psort drops duplicate events otherwise
-          "$P/psort" --status_view none -a -o json_line -w "$R/srum.jsonl" "$R/srum.plaso" > /dev/null
-          python3 -I tools/srum-eval/plaso_srum.py "$RUNNER_TEMP/out-srum-linux" "$R/srum.jsonl" "$PWD/.samples-srum" \
-            --expect tests/fixtures/srum-plaso-expected.json
-
-      - name: Compare Windows Timeline, push notification and WebCache events with Plaso's plugins, event by event, every value accounted for
-        run: |
-          P="$RUNNER_TEMP/plaso-venv/bin"; R="$RUNNER_TEMP/plaso-ref"; mkdir -p "$R"
-          "$P/log2timeline" --quiet --status_view none --parsers sqlite/windows_timeline,sqlite/windows_push_notification,esedb/msie_webcache \
-            --storage-file "$R/winact-events.plaso" "$PWD/.samples-winact" > /dev/null
-          # -a: psort drops duplicate events otherwise
-          "$P/psort" --status_view none -a -o json_line -w "$R/winact.jsonl" "$R/winact-events.plaso" > /dev/null
-          python3 -I tools/winact-eval/plaso_winact.py "$RUNNER_TEMP/out-winact-linux" "$R/winact.jsonl" "$PWD/.samples-winact" \
-            --expect tests/fixtures/winact-plaso-expected.json
-
-      - name: Install Hindsight at the pinned commit and its pinned dependencies (test reference only)
-        run: |
-          "${{ steps.py313.outputs.python-path }}" -m venv "$RUNNER_TEMP/hindsight-venv"
-          "$RUNNER_TEMP/hindsight-venv/bin/python" -m pip install -q -r tools/browser-eval/requirements-hindsight.txt
-          commit=36beb3b929c23f202279c03dbc0ef264a7292a3b
-          git init -q "$RUNNER_TEMP/hindsight"
-          git -C "$RUNNER_TEMP/hindsight" fetch -q --depth 1 https://github.com/obsidianforensics/hindsight "$commit"
-          git -C "$RUNNER_TEMP/hindsight" checkout -q FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/hindsight" rev-parse HEAD)" = "$commit"
-          "$RUNNER_TEMP/hindsight-venv/bin/python" -m pip install -q --no-deps "$RUNNER_TEMP/hindsight"
-          "$RUNNER_TEMP/hindsight-venv/bin/python" -c 'import pyhindsight; print("Hindsight", pyhindsight.__version__)'
-
-      - name: Compare browser events with Hindsight, every record accounted for
-        run: |
-          R="$RUNNER_TEMP/plaso-ref"; mkdir -p "$R"
-          hs() { name=$1 input=$2 out=$3
-                  set +e; python3 -I tools/browser-eval/hindsight_browser.py "$RUNNER_TEMP/$out" "$input" "$RUNNER_TEMP/hindsight-venv/bin/python" "$RUNNER_TEMP/hindsight/hindsight.py" "$RUNNER_TEMP/hs-$name" \
-                    --expect tests/fixtures/browser-hindsight-expected.json --name "$name" > "$R/hindsight-$name-compare.json"; rc=$?; set -e
-                  python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({k: d.get(k) for k in ("categories", "unexplained", "count_differences")}, indent=1))' "$R/hindsight-$name-compare.json"
-                  return $rc; }
-          hs public-samples "$PWD/.samples-browser" out-br-linux
-          hs synthetic "$RUNNER_TEMP/brsyn/input" out-brsyn-linux
-
-      - name: Install regipy at the pinned commit and its pinned dependencies (test reference only)
-        run: |
-          "${{ steps.py313.outputs.python-path }}" -m venv "$RUNNER_TEMP/regipy-venv"
-          "$RUNNER_TEMP/regipy-venv/bin/python" -m pip install -q -r tools/registry-eval/requirements-regipy.txt
-          "$RUNNER_TEMP/regipy-venv/bin/python" -m pip freeze
-
-      - name: Compare registry value events with regipy's plugins, every entry accounted for
-        run: |
-          R="$RUNNER_TEMP/plaso-ref"; mkdir -p "$R"
-          check() { name=$1 input=$2 out=$3
-                  set +e; "$RUNNER_TEMP/regipy-venv/bin/python" -I tools/registry-eval/regipy_artifacts.py "$RUNNER_TEMP/$out/timeline.jsonl" "$input" \
-                    --expect tests/fixtures/registry-artifacts-regipy-expected.json --name "$name" > "$R/regipy-$name-compare.json"; rc=$?; set -e
-                  python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({k: d[k] for k in ("categories", "unexplained", "count_differences")}, indent=1))' "$R/regipy-$name-compare.json"
-                  return $rc; }
-          check art "$PWD/.samples-registry-artifacts/input" out-art-linux
-          check registry_primary_only "$RUNNER_TEMP/reg-primary" out-regp-linux
-
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: plaso-comparison
-          path: ${{ runner.temp }}/plaso-ref/*-compare.json
-          retention-days: 7
 
       - name: Cross-build static Windows x64 binary (MinGW-w64)
         env:
@@ -695,193 +129,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-outputs
-          path: |
-            ${{ runner.temp }}/out-linux/timeline.jsonl
-            ${{ runner.temp }}/out-linux/errors.jsonl
-            ${{ runner.temp }}/out-linux/report.md
-            ${{ runner.temp }}/out-linux/manifest.json
-            ${{ runner.temp }}/out-linux/timeline.l2t.csv
-            ${{ runner.temp }}/out-linux/timeline.body
-            ${{ runner.temp }}/out-linux/pivots/
-          retention-days: 7
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-registry-outputs
-          path: |
-            ${{ runner.temp }}/out-reg-linux/timeline.jsonl
-            ${{ runner.temp }}/out-reg-linux/errors.jsonl
-            ${{ runner.temp }}/out-reg-linux/report.md
-            ${{ runner.temp }}/out-reg-linux/manifest.json
-            ${{ runner.temp }}/out-reg-linux/timeline.l2t.csv
-            ${{ runner.temp }}/out-reg-linux/timeline.body
-            ${{ runner.temp }}/out-reg-linux/pivots/
-          retention-days: 7
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-registry-artifact-outputs
-          path: |
-            ${{ runner.temp }}/out-art-linux/timeline.jsonl
-            ${{ runner.temp }}/out-art-linux/errors.jsonl
-            ${{ runner.temp }}/out-art-linux/report.md
-            ${{ runner.temp }}/out-art-linux/manifest.json
-            ${{ runner.temp }}/out-art-linux/timeline.l2t.csv
-            ${{ runner.temp }}/out-art-linux/timeline.body
-            ${{ runner.temp }}/out-art-linux/pivots/
-          retention-days: 7
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-shell-outputs
-          path: |
-            ${{ runner.temp }}/out-shell-linux/timeline.jsonl
-            ${{ runner.temp }}/out-shell-linux/errors.jsonl
-            ${{ runner.temp }}/out-shell-linux/report.md
-            ${{ runner.temp }}/out-shell-linux/manifest.json
-            ${{ runner.temp }}/out-shell-linux/timeline.l2t.csv
-            ${{ runner.temp }}/out-shell-linux/timeline.body
-            ${{ runner.temp }}/out-shell-linux/pivots/
-          retention-days: 7
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-logs-outputs
-          path: |
-            ${{ runner.temp }}/out-logs-linux/timeline.jsonl
-            ${{ runner.temp }}/out-logs-linux/errors.jsonl
-            ${{ runner.temp }}/out-logs-linux/report.md
-            ${{ runner.temp }}/out-logs-linux/manifest.json
-            ${{ runner.temp }}/out-logs-linux/timeline.l2t.csv
-            ${{ runner.temp }}/out-logs-linux/timeline.body
-            ${{ runner.temp }}/out-logs-linux/pivots/
-          retention-days: 7
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: usn-linux-outputs
-          path: |
-            ${{ runner.temp }}/out-usn-linux/timeline.jsonl
-            ${{ runner.temp }}/out-usn-linux/errors.jsonl
-            ${{ runner.temp }}/out-usn-linux/report.md
-            ${{ runner.temp }}/out-usn-linux/manifest.json
-            ${{ runner.temp }}/out-usn-linux/timeline.l2t.csv
-            ${{ runner.temp }}/out-usn-linux/timeline.body
-            ${{ runner.temp }}/out-usn-linux/pivots/
-          retention-days: 7
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-pivot-sample-outputs
-          path: |
-            ${{ runner.temp }}/out-pivots-linux/timeline.jsonl
-            ${{ runner.temp }}/out-pivots-linux/errors.jsonl
-            ${{ runner.temp }}/out-pivots-linux/report.md
-            ${{ runner.temp }}/out-pivots-linux/manifest.json
-            ${{ runner.temp }}/out-pivots-linux/timeline.l2t.csv
-            ${{ runner.temp }}/out-pivots-linux/pivots/
-          retention-days: 7
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-browser-outputs
-          path: |
-            ${{ runner.temp }}/out-br-linux/timeline.jsonl
-            ${{ runner.temp }}/out-br-linux/errors.jsonl
-            ${{ runner.temp }}/out-br-linux/report.md
-            ${{ runner.temp }}/out-br-linux/manifest.json
-            ${{ runner.temp }}/out-br-linux/timeline.l2t.csv
-            ${{ runner.temp }}/out-br-linux/timeline.body
-            ${{ runner.temp }}/out-br-linux/pivots/
-          retention-days: 7
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-browser-synthetic-outputs
-          path: |
-            ${{ runner.temp }}/out-brsyn-linux/timeline.jsonl
-            ${{ runner.temp }}/out-brsyn-linux/errors.jsonl
-            ${{ runner.temp }}/out-brsyn-linux/report.md
-            ${{ runner.temp }}/out-brsyn-linux/manifest.json
-            ${{ runner.temp }}/out-brsyn-linux/timeline.l2t.csv
-            ${{ runner.temp }}/out-brsyn-linux/timeline.body
-            ${{ runner.temp }}/out-brsyn-linux/pivots/
-          retention-days: 7
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-pst-outputs
-          path: |
-            ${{ runner.temp }}/out-pst-linux/timeline.jsonl
-            ${{ runner.temp }}/out-pst-linux/errors.jsonl
-            ${{ runner.temp }}/out-pst-linux/report.md
-            ${{ runner.temp }}/out-pst-linux/manifest.json
-            ${{ runner.temp }}/out-pst-linux/timeline.l2t.csv
-            ${{ runner.temp }}/out-pst-linux/timeline.body
-            ${{ runner.temp }}/out-pst-linux/pivots/
-          retention-days: 7
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-srum-outputs
-          path: |
-            ${{ runner.temp }}/out-srum-linux/timeline.jsonl
-            ${{ runner.temp }}/out-srum-linux/errors.jsonl
-            ${{ runner.temp }}/out-srum-linux/report.md
-            ${{ runner.temp }}/out-srum-linux/manifest.json
-            ${{ runner.temp }}/out-srum-linux/timeline.l2t.csv
-            ${{ runner.temp }}/out-srum-linux/timeline.body
-            ${{ runner.temp }}/out-srum-linux/pivots/
-          retention-days: 7
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-winact-outputs
-          path: |
-            ${{ runner.temp }}/out-winact-linux/timeline.jsonl
-            ${{ runner.temp }}/out-winact-linux/errors.jsonl
-            ${{ runner.temp }}/out-winact-linux/report.md
-            ${{ runner.temp }}/out-winact-linux/manifest.json
-            ${{ runner.temp }}/out-winact-linux/timeline.l2t.csv
-            ${{ runner.temp }}/out-winact-linux/timeline.body
-            ${{ runner.temp }}/out-winact-linux/pivots/
-          retention-days: 7
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-winact-synthetic-outputs
-          path: |
-            ${{ runner.temp }}/out-winsyn-linux/timeline.jsonl
-            ${{ runner.temp }}/out-winsyn-linux/errors.jsonl
-            ${{ runner.temp }}/out-winsyn-linux/report.md
-            ${{ runner.temp }}/out-winsyn-linux/manifest.json
-            ${{ runner.temp }}/out-winsyn-linux/timeline.l2t.csv
-            ${{ runner.temp }}/out-winsyn-linux/timeline.body
-            ${{ runner.temp }}/out-winsyn-linux/pivots/
-          retention-days: 7
-
-      # The synthetic Timeline/notification/WebCache tree likewise
-      - uses: actions/upload-artifact@v4
-        with:
-          name: winact-synthetic-tree
-          path: ${{ runner.temp }}/winsyn
-          retention-days: 3
-
-      # The synthetic browser tree is generated here, so the Windows job reads the same
-      # bytes (input/ and the generator's truth.json) rather than generating its own.
-      - uses: actions/upload-artifact@v4
-        with:
-          name: browser-synthetic-tree
-          path: ${{ runner.temp }}/brsyn
-          retention-days: 3
-
-      # The Windows job has no qemu-img or Sleuth Kit to extract plaso's volume, so it
-      # takes the built tree from here and re-checks every file's SHA-256.
-      - uses: actions/upload-artifact@v4
-        with:
-          name: usn-sample-tree
-          path: .usn-samples/tree
+          name: forensicat-linux-x64
+          path: target/release/forensicat
           retention-days: 3
 
       - uses: actions/upload-artifact@v4
@@ -890,16 +139,22 @@ jobs:
           path: winbin/forensicat-gnu.exe
           retention-days: 14
 
-  sigma-reference:
-    name: Sigma rules compared with Zircolite, Chainsaw and Hayabusa (pinned rules and samples)
+  linux-tests:
+    name: Linux format, lint, unit, CLI and sample tests
+    needs: trees
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      # actions/checkout initialises a SHA-1 repository and cannot fetch from this
+      # SHA-256 repository, so check out with plain git instead. The exact commit this
+      # run is for, not the ref: a PR's merge ref moves when the base or head changes,
+      # and jobs whose outputs are compared must build the same commit.
       - name: Check out (SHA-256 object format)
         shell: bash
         env:
           TOKEN: ${{ github.token }}
         run: |
+          git config --global core.autocrlf false
           git init -q --object-format=sha256 .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
@@ -911,10 +166,221 @@ jobs:
       - name: Install the pinned Rust toolchain (rust-toolchain.toml)
         run: |
           rustup show active-toolchain || rustup toolchain install
-          rustc --version
+          rustc -vV
 
-      - name: Build release binary
-        run: cargo build --locked --release
+      - name: The vendored sootmark-shell, outlook-pst-ost and notatin are their pinned sources plus their vendor/*.patch only
+        run: bash scripts/check-vendor.sh
+
+      - name: Format and lint
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets --release -- -D warnings
+
+      - name: Unit and CLI tests
+        run: cargo test --locked --release
+
+      - name: Fetch pinned public samples (verified by SHA-256)
+        run: |
+          bash scripts/fetch-samples.sh .samples tests/fixtures/samples.lock
+          bash scripts/fetch-samples.sh .samples-registry tests/fixtures/registry-samples.lock
+          bash scripts/fetch-samples.sh .samples-registry-artifacts tests/fixtures/registry-artifact-samples.lock
+          bash scripts/fetch-samples.sh .samples-pivots tests/fixtures/pivot-samples.lock
+          bash scripts/fetch-samples.sh .samples-shell tests/fixtures/shell-samples.lock
+          bash scripts/fetch-samples.sh .samples-logs tests/fixtures/logs-samples.lock
+          bash scripts/fetch-samples.sh .samples-browser tests/fixtures/browser-samples.lock
+          bash scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
+          bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
+          # Some SRUM samples are inside 7-Zip archives upstream (each member pinned by SHA-256)
+          command -v 7z >/dev/null || bash scripts/ci/apt.sh 7zip
+          bash scripts/fetch-samples.sh .samples-srum tests/fixtures/srum-samples.lock
+          bash scripts/fetch-samples.sh .samples-pst tests/fixtures/pst-samples.lock
+          # dt/ rows come from dissect.target's Git LFS store, fetched at test time only
+          bash scripts/fetch-samples.sh .samples-winact tests/fixtures/winact-samples.lock
+          # damaged and edge-case copies of the PST/OST samples (seeded, the same on every platform)
+          python3 -I tools/pst-eval/mutate.py .samples-pst .samples-pst-mutated 12
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: sample-trees
+          path: trees
+
+      - name: Put the built sample trees in place and check the USN tree (SHA-256 of every file)
+        run: |
+          mkdir -p .usn-samples && mv "trees/usn-tree" .usn-samples/tree
+          bash scripts/prepare-usn-samples.sh --verify .usn-samples/tree
+
+      # the names of the sample tests are the files tests/*_samples.rs, tests/samples.rs,
+      # tests/pivots.rs and tests/sigma.rs
+      - name: Sample tests (every artifact, determinism, damage, write failure)
+        env:
+          FORENSICAT_SAMPLES: ${{ github.workspace }}/.samples
+          FORENSICAT_BROWSER_SAMPLES: ${{ github.workspace }}/.samples-browser
+          FORENSICAT_SRUM_SAMPLES: ${{ github.workspace }}/.samples-srum
+          FORENSICAT_WINACT_SAMPLES: ${{ github.workspace }}/.samples-winact
+          FORENSICAT_PST_SAMPLES: ${{ github.workspace }}/.samples-pst
+          FORENSICAT_PST_MUTATED: ${{ github.workspace }}/.samples-pst-mutated
+          FORENSICAT_SHELL_SAMPLES: ${{ github.workspace }}/.samples-shell
+          FORENSICAT_LOGS_SAMPLES: ${{ github.workspace }}/.samples-logs
+          FORENSICAT_PIVOT_SAMPLES: ${{ github.workspace }}/.samples-pivots
+          FORENSICAT_USN_SAMPLES: ${{ github.workspace }}/.usn-samples/tree
+          FORENSICAT_REGISTRY_SAMPLES: ${{ github.workspace }}/.samples-registry
+          FORENSICAT_REGISTRY_ARTIFACT_SAMPLES: ${{ github.workspace }}/.samples-registry-artifacts
+          FORENSICAT_IMAGE_SAMPLES: ${{ github.workspace }}/.samples-image
+        run: bash scripts/ci/sample-tests.sh
+
+      - name: Disk full in every write phase (64 MiB tmpfs, real ENOSPC)
+        env:
+          FORENSICAT_PIVOT_SAMPLES: ${{ github.workspace }}/.samples-pivots
+          FORENSICAT_SMALL_VOLUME: /mnt/forensicat-small
+        run: |
+          sudo mkdir -p /mnt/forensicat-small
+          sudo mount -t tmpfs -o size=64m,mode=1777 tmpfs /mnt/forensicat-small
+          df -h /mnt/forensicat-small
+          cargo test --locked --release --test disk_full -- --include-ignored --nocapture
+
+  linux-checks:
+    name: Linux output against independent checkers and reference tools (${{ matrix.about }})
+    needs: [trees, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: files
+            about: EVTX, $MFT, USN, pivots
+          - group: hives
+            about: registry, shell, logs, browsers, SRUM, Timeline, PST
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # actions/checkout initialises a SHA-1 repository and cannot fetch from this
+      # SHA-256 repository, so check out with plain git instead. The exact commit this
+      # run is for, not the ref: a PR's merge ref moves when the base or head changes,
+      # and jobs whose outputs are compared must build the same commit.
+      - name: Check out (SHA-256 object format)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --format='checked out %H %s'
+
+      - name: Install the pinned Rust toolchain (rustfmt, for a generated file)
+        if: matrix.group == 'hives'
+        run: rustup show active-toolchain || rustup toolchain install
+
+      # sleuthkit: mactime reads the body files; pst-utils: lspst
+      - name: Install the reference tools from Ubuntu
+        run: |
+          bash scripts/ci/apt.sh sleuthkit zip 7zip
+          bash scripts/ci/apt.sh --pinned
+
+      - uses: actions/setup-python@v5
+        id: py313
+        with:
+          python-version: "3.13"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: forensicat-linux-x64
+          path: target/release
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: sample-trees
+          path: ${{ runner.temp }}
+
+      - name: Put the built sample trees in place and check the USN tree (SHA-256 of every file)
+        run: |
+          chmod +x target/release/forensicat
+          mkdir -p .usn-samples && mv "$RUNNER_TEMP/usn-tree" .usn-samples/tree
+          bash scripts/prepare-usn-samples.sh --verify .usn-samples/tree
+
+      - name: Fetch pinned public samples (verified by SHA-256)
+        run: |
+          if [ "${{ matrix.group }}" = files ]; then
+            bash scripts/fetch-samples.sh .samples
+            bash scripts/fetch-samples.sh .samples-pivots tests/fixtures/pivot-samples.lock
+            bash scripts/fetch-samples.sh .usn-samples/fetched tests/fixtures/usn-samples.lock
+          else
+            bash scripts/fetch-samples.sh .samples-registry tests/fixtures/registry-samples.lock
+            bash scripts/fetch-samples.sh .samples-registry-artifacts tests/fixtures/registry-artifact-samples.lock
+            bash scripts/fetch-samples.sh .samples-shell tests/fixtures/shell-samples.lock
+            bash scripts/fetch-samples.sh .samples-logs tests/fixtures/logs-samples.lock
+            bash scripts/fetch-samples.sh .samples-browser tests/fixtures/browser-samples.lock
+            # Some SRUM samples are inside 7-Zip archives upstream (each member pinned by SHA-256)
+            bash scripts/fetch-samples.sh .samples-srum tests/fixtures/srum-samples.lock
+            bash scripts/fetch-samples.sh .samples-winact tests/fixtures/winact-samples.lock
+            bash scripts/fetch-samples.sh .samples-pst tests/fixtures/pst-samples.lock
+            # damaged and edge-case copies (seeded, the same on every platform)
+            python3 -I tools/pst-eval/mutate.py .samples-pst .samples-pst-mutated 12
+          fi
+
+      # The list of checks, one line each, is in group_files and group_hives in this script.
+      - name: Run forensicat on every tree and check every output
+        env:
+          PY313: ${{ steps.py313.outputs.python-path }}
+        run: bash scripts/ci/linux-checks.sh ${{ matrix.group }}
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: reference-comparison-${{ matrix.group }}
+          path: ${{ runner.temp }}/ref/*-compare.json
+          retention-days: 7
+
+      # what the compare and release-smoke jobs read
+      - name: Collect the outputs
+        run: |
+          mkdir "$RUNNER_TEMP/outputs"
+          for o in out-linux $(cd "$RUNNER_TEMP" && ls -d out-*-linux); do
+            if [ -d "$RUNNER_TEMP/$o" ]; then mv "$RUNNER_TEMP/$o" "$RUNNER_TEMP/outputs/"; fi
+          done
+          ls "$RUNNER_TEMP/outputs"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-outputs-${{ matrix.group }}
+          path: ${{ runner.temp }}/outputs
+          compression-level: 3
+          retention-days: 7
+
+  sigma-reference:
+    name: Sigma rules compared with Zircolite, Chainsaw and Hayabusa (pinned rules and samples)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # actions/checkout initialises a SHA-1 repository and cannot fetch from this
+      # SHA-256 repository, so check out with plain git instead. The exact commit this
+      # run is for, not the ref: a PR's merge ref moves when the base or head changes,
+      # and jobs whose outputs are compared must build the same commit.
+      - name: Check out (SHA-256 object format)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --format='checked out %H %s'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: forensicat-linux-x64
+          path: target/release
+
+      - name: Make the downloaded build executable
+        run: chmod +x target/release/forensicat
 
       - uses: actions/setup-python@v5
         id: py313
@@ -937,16 +403,21 @@ jobs:
           path: ${{ runner.temp }}/sigma-eval/forensicat-sigmahq
           retention-days: 14
 
-  windows:
-    name: Native Windows x64 tests and smoke run
-    needs: [linux, sigma-reference]
+  windows-tests:
+    name: Native Windows x64 unit, CLI and sample tests
+    needs: trees
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
       run:
         shell: bash
     steps:
+      # actions/checkout initialises a SHA-1 repository and cannot fetch from this
+      # SHA-256 repository, so check out with plain git instead. The exact commit this
+      # run is for, not the ref: a PR's merge ref moves when the base or head changes,
+      # and jobs whose outputs are compared must build the same commit.
       - name: Check out (SHA-256 object format)
+        shell: bash
         env:
           TOKEN: ${{ github.token }}
         run: |
@@ -954,9 +425,6 @@ jobs:
           git init -q --object-format=sha256 .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
-          # Fetch the exact commit this run is for, not the ref: a PR's merge ref
-          # moves when the base or head changes, and both jobs (whose outputs are
-          # compared) must build the same commit.
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -972,7 +440,7 @@ jobs:
 
       - name: Fetch pinned public samples (verified by SHA-256)
         run: |
-          bash scripts/fetch-samples.sh .samples
+          bash scripts/fetch-samples.sh .samples tests/fixtures/samples.lock
           bash scripts/fetch-samples.sh .samples-registry tests/fixtures/registry-samples.lock
           bash scripts/fetch-samples.sh .samples-registry-artifacts tests/fixtures/registry-artifact-samples.lock
           bash scripts/fetch-samples.sh .samples-pivots tests/fixtures/pivot-samples.lock
@@ -981,20 +449,25 @@ jobs:
           bash scripts/fetch-samples.sh .samples-browser tests/fixtures/browser-samples.lock
           bash scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
           bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
+          # Some SRUM samples are inside 7-Zip archives upstream (each member pinned by SHA-256)
           # 7-Zip ships on the Windows runner images; its folder may not be on Git Bash's PATH
           command -v 7z >/dev/null || export PATH="$PATH:/c/Program Files/7-Zip"
           bash scripts/fetch-samples.sh .samples-srum tests/fixtures/srum-samples.lock
           bash scripts/fetch-samples.sh .samples-pst tests/fixtures/pst-samples.lock
+          # dt/ rows come from dissect.target's Git LFS store, fetched at test time only
           bash scripts/fetch-samples.sh .samples-winact tests/fixtures/winact-samples.lock
+          # damaged and edge-case copies of the PST/OST samples (seeded, the same on every platform)
           python -I tools/pst-eval/mutate.py .samples-pst .samples-pst-mutated 12
 
       - uses: actions/download-artifact@v4
         with:
-          name: usn-sample-tree
-          path: .usn-samples/tree
+          name: sample-trees
+          path: trees
 
-      - name: Check the USN sample tree (SHA-256 of every file)
-        run: bash scripts/prepare-usn-samples.sh --verify .usn-samples/tree
+      - name: Put the built sample trees in place and check the USN tree (SHA-256 of every file)
+        run: |
+          mkdir -p .usn-samples && mv "trees/usn-tree" .usn-samples/tree
+          bash scripts/prepare-usn-samples.sh --verify .usn-samples/tree
 
       - name: Sample tests (native Windows)
         run: |
@@ -1011,7 +484,7 @@ jobs:
           export FORENSICAT_WINACT_SAMPLES="$(cygpath -w "$PWD/.samples-winact")"
           export FORENSICAT_PST_SAMPLES="$(cygpath -w "$PWD/.samples-pst")"
           export FORENSICAT_PST_MUTATED="$(cygpath -w "$PWD/.samples-pst-mutated")"
-          cargo test --locked --release -- --include-ignored --skip disk_full_in_every_write_phase_is_surfaced
+          bash scripts/ci/sample-tests.sh
 
       # A real NTFS volume of 64 MiB in a VHDX, so Forensicat runs out of disk space for
       # real (ERROR_DISK_FULL), with no fault injection.
@@ -1037,6 +510,38 @@ jobs:
           export FORENSICAT_PIVOT_SAMPLES="$(cygpath -w "$PWD/.samples-pivots")"
           export FORENSICAT_SMALL_VOLUME='W:\'
           cargo test --locked --release --test disk_full -- --include-ignored --nocapture
+
+  windows-checks:
+    name: Native Windows x64 forensicat.exe on every sample tree (MSVC and cross-built)
+    needs: [trees, build]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # actions/checkout initialises a SHA-1 repository and cannot fetch from this
+      # SHA-256 repository, so check out with plain git instead. The exact commit this
+      # run is for, not the ref: a PR's merge ref moves when the base or head changes,
+      # and jobs whose outputs are compared must build the same commit.
+      - name: Check out (SHA-256 object format)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --format='checked out %H %s'
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
 
       - name: Build release binary (MSVC, static CRT)
         run: cargo build --locked --release
@@ -1065,53 +570,42 @@ jobs:
           } > target/release/BUILD-INFO.txt
           cat target/release/BUILD-INFO.txt
 
-      - name: Smoke run of forensicat.exe on every sample (expect exit 3)
+      - name: Fetch pinned public samples (verified by SHA-256)
         run: |
-          ./target/release/forensicat.exe --version
-          set +e
-          ./target/release/forensicat.exe timeline .samples --out "$RUNNER_TEMP/out-win" --evidence-instance samples --bodyfile
-          rc=$?
-          set -e
-          echo "forensicat.exe exit status: $rc"
-          test "$rc" -eq 3
+          bash scripts/fetch-samples.sh .samples tests/fixtures/samples.lock
+          bash scripts/fetch-samples.sh .samples-registry tests/fixtures/registry-samples.lock
+          bash scripts/fetch-samples.sh .samples-registry-artifacts tests/fixtures/registry-artifact-samples.lock
+          bash scripts/fetch-samples.sh .samples-pivots tests/fixtures/pivot-samples.lock
+          bash scripts/fetch-samples.sh .samples-shell tests/fixtures/shell-samples.lock
+          bash scripts/fetch-samples.sh .samples-logs tests/fixtures/logs-samples.lock
+          bash scripts/fetch-samples.sh .samples-browser tests/fixtures/browser-samples.lock
+          # Some SRUM samples are inside 7-Zip archives upstream (each member pinned by SHA-256)
+          # 7-Zip ships on the Windows runner images; its folder may not be on Git Bash's PATH
+          command -v 7z >/dev/null || export PATH="$PATH:/c/Program Files/7-Zip"
+          bash scripts/fetch-samples.sh .samples-srum tests/fixtures/srum-samples.lock
+          bash scripts/fetch-samples.sh .samples-pst tests/fixtures/pst-samples.lock
+          # dt/ rows come from dissect.target's Git LFS store, fetched at test time only
+          bash scripts/fetch-samples.sh .samples-winact tests/fixtures/winact-samples.lock
 
-      # The collector writes its ZIP with 7-Zip when it is installed and with .NET's
-      # ZipArchive otherwise (one CreateEntry per file, `/` separators). Both are
-      # rebuilt here from the sample tree with the same public tools, plus
-      # Compress-Archive; each must give the directory run's outputs.
-      - name: ZIPs written by 7-Zip, .NET ZipArchive and Compress-Archive equal the directory run (Windows)
-        shell: pwsh
+      - uses: actions/download-artifact@v4
+        with:
+          name: sample-trees
+          path: trees
+
+      - name: Put the built sample trees in place and check the USN tree (SHA-256 of every file)
         run: |
-          $ErrorActionPreference = 'Stop'
-          $Z = Join-Path $env:RUNNER_TEMP 'zips'
-          New-Item -ItemType Directory -Force $Z | Out-Null
-          $src = (Resolve-Path .samples).Path
-          $7z = (Get-Command 7z -ErrorAction SilentlyContinue).Source
-          if (-not $7z) { $7z = Join-Path $env:ProgramFiles '7-Zip\7z.exe' }
-          & $7z i | Select-Object -First 3
-          & $7z a -tzip -mx=5 (Join-Path $Z 'samples-7z.zip') (Join-Path $src '*') | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "7-Zip exit $LASTEXITCODE" }
-          Compress-Archive -Path (Join-Path $src '*') -DestinationPath (Join-Path $Z 'samples-ca.zip')
-          Add-Type -AssemblyName System.IO.Compression
-          $fs = [System.IO.File]::Open((Join-Path $Z 'samples-net.zip'), [System.IO.FileMode]::Create)
-          $zip = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.ZipArchiveMode]::Create)
-          foreach ($f in Get-ChildItem -LiteralPath $src -Recurse -File -Force) {
-            $name = $f.FullName.Substring($src.Length + 1) -replace '\\', '/'
-            $entry = $zip.CreateEntry($name, [System.IO.Compression.CompressionLevel]::Optimal)
-            $out = $entry.Open(); $in = [System.IO.File]::OpenRead($f.FullName)
-            try { $in.CopyTo($out) } finally { $in.Dispose(); $out.Dispose() }
-          }
-          $zip.Dispose(); $fs.Dispose()
-          foreach ($n in 'samples-7z', 'samples-net', 'samples-ca') {
-            $o = Join-Path $env:RUNNER_TEMP "out-$n"
-            & ./target/release/forensicat.exe timeline (Join-Path $Z "$n.zip") --out $o --evidence-instance samples --bodyfile
-            if ($LASTEXITCODE -ne 3) { throw "$n`: forensicat exit $LASTEXITCODE" }
-            & python -I tools/compare_runs.py --input-may-differ (Join-Path $env:RUNNER_TEMP 'out-win') $o
-            if ($LASTEXITCODE -ne 0) { throw "$n`: outputs differ from the directory run" }
-            & python -I tools/verify_output.py $o .samples | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "$n`: independent output check failed" }
-            & python -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["input"]["summary"]))' (Join-Path $o 'manifest.json')
-          }
+          mkdir -p .usn-samples && mv "trees/usn-tree" .usn-samples/tree
+          mv trees/brsyn trees/winsyn .
+          bash scripts/prepare-usn-samples.sh --verify .usn-samples/tree
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: forensicat-windows-x64-gnu-cross
+          path: winbin
+
+      # The list of checks, one line each, is at the end of this script.
+      - name: Run both programs on every tree and check every output
+        run: bash scripts/ci/windows-checks.sh
 
       # 7-Zip's default writes a name in the machine's OEM code page, without the UTF-8
       # flag, when every character fits that code page, and in UTF-8 with the flag
@@ -1139,87 +633,6 @@ jobs:
           if ($paths -notcontains "Jos$([char]0xE9)/a.txt") { throw "Jos$([char]0xE9)/a.txt not read under its name" }
           if ($paths -notcontains "$([char]0x30E6)$([char]0x30FC)$([char]0x30B6)/b.txt") { throw 'the Japanese name was not read under its name' }
 
-      - name: Independent output and pivot checks (Windows)
-        run: |
-          python -I tools/verify_output.py "$RUNNER_TEMP/out-win" .samples
-          python -I tools/verify_pivots.py "$RUNNER_TEMP/out-win" src/pivots/rules.json
-          python -I tools/verify_pivots.py --cases tests/fixtures/pivots/cases.jsonl src/pivots/rules.json
-          python -I tools/verify_exports.py "$RUNNER_TEMP/out-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-win-exports.json" || { cat "$RUNNER_TEMP/out-win-exports.json"; exit 1; }
-
-      - name: Smoke run of forensicat.exe on every registry sample (expect exit 3) and output check
-        run: |
-          set +e
-          ./target/release/forensicat.exe timeline .samples-registry/input --out "$RUNNER_TEMP/out-reg-win" --evidence-instance registry-samples --bodyfile
-          rc=$?
-          set -e
-          echo "forensicat.exe exit status: $rc"
-          test "$rc" -eq 3
-          python -I tools/verify_output.py "$RUNNER_TEMP/out-reg-win" .samples-registry/input
-          python -I tools/verify_exports.py "$RUNNER_TEMP/out-reg-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-reg-win-exports.json" || { cat "$RUNNER_TEMP/out-reg-win-exports.json"; exit 1; }
-          python -I tools/verify_pivots.py "$RUNNER_TEMP/out-reg-win" src/pivots/rules.json
-
-      - name: Compare with Windows' own rendering (Windows)
-        run: python -I tools/decoder-eval/windows_check.py "$RUNNER_TEMP/out-win" .samples tests/fixtures/windows-rendering-expected.json
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-outputs
-          path: linux-outputs
-
-      - name: Windows output equals Linux output (run metadata excluded)
-        run: python -I tools/compare_runs.py linux-outputs "$RUNNER_TEMP/out-win"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-registry-outputs
-          path: linux-registry-outputs
-
-      - name: Windows registry output equals Linux registry output (run metadata excluded)
-        run: python -I tools/compare_runs.py linux-registry-outputs "$RUNNER_TEMP/out-reg-win"
-
-      - name: Smoke run of forensicat.exe on the registry value-parser samples (expect exit 3) and output check
-        run: |
-          set +e
-          ./target/release/forensicat.exe timeline .samples-registry-artifacts/input --out "$RUNNER_TEMP/out-art-win" --evidence-instance registry-artifact-samples --bodyfile
-          rc=$?
-          set -e
-          echo "forensicat.exe exit status: $rc"
-          test "$rc" -eq 3
-          python -I tools/verify_output.py "$RUNNER_TEMP/out-art-win" .samples-registry-artifacts/input
-          python -I tools/verify_exports.py "$RUNNER_TEMP/out-art-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-art-win-exports.json" || { cat "$RUNNER_TEMP/out-art-win-exports.json"; exit 1; }
-          python -I tools/verify_pivots.py "$RUNNER_TEMP/out-art-win" src/pivots/rules.json
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-registry-artifact-outputs
-          path: linux-registry-artifact-outputs
-
-      - name: Windows registry value-parser output equals Linux output (run metadata excluded)
-        run: python -I tools/compare_runs.py linux-registry-artifact-outputs "$RUNNER_TEMP/out-art-win"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: forensicat-windows-x64-gnu-cross
-          path: winbin
-
-      - name: Run the Linux-cross-built forensicat-gnu.exe natively and compare
-        run: |
-          ./winbin/forensicat-gnu.exe --version
-          set +e
-          ./winbin/forensicat-gnu.exe timeline .samples --out "$RUNNER_TEMP/out-gnu" --evidence-instance samples --bodyfile
-          rc=$?
-          set -e
-          echo "forensicat-gnu.exe exit status: $rc"
-          test "$rc" -eq 3
-          python -I tools/compare_runs.py "$RUNNER_TEMP/out-win" "$RUNNER_TEMP/out-gnu"
-          set +e
-          ./winbin/forensicat-gnu.exe timeline .samples-registry/input --out "$RUNNER_TEMP/out-reg-gnu" --evidence-instance registry-samples --bodyfile
-          rc=$?
-          set -e
-          echo "forensicat-gnu.exe exit status (registry): $rc"
-          test "$rc" -eq 3
-          python -I tools/compare_runs.py "$RUNNER_TEMP/out-reg-win" "$RUNNER_TEMP/out-reg-gnu"
-
       - name: Refuses the live registry hive directory without reading it
         run: |
           out="$RUNNER_TEMP/out-live-reg"
@@ -1230,200 +643,6 @@ jobs:
           echo "forensicat.exe exit status: $rc"
           test "$rc" -eq 64
           test ! -e "$out"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: usn-linux-outputs
-          path: usn-linux-outputs
-
-      - name: USN journals natively on Windows (MSVC and cross-built exe), equal to Linux output
-        run: |
-          ./target/release/forensicat.exe timeline .usn-samples/tree --out "$RUNNER_TEMP/out-usn-win" --evidence-instance usn-samples --bodyfile
-          python -I tools/verify_output.py "$RUNNER_TEMP/out-usn-win" .usn-samples/tree
-          python -I tools/verify_exports.py "$RUNNER_TEMP/out-usn-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-usn-win-exports.json" || { cat "$RUNNER_TEMP/out-usn-win-exports.json"; exit 1; }
-          python -I tools/verify_pivots.py "$RUNNER_TEMP/out-usn-win" src/pivots/rules.json
-          python -I tools/compare_runs.py usn-linux-outputs "$RUNNER_TEMP/out-usn-win"
-          ./winbin/forensicat-gnu.exe timeline .usn-samples/tree --out "$RUNNER_TEMP/out-usn-gnu" --evidence-instance usn-samples --bodyfile
-          python -I tools/compare_runs.py "$RUNNER_TEMP/out-usn-win" "$RUNNER_TEMP/out-usn-gnu"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-pivot-sample-outputs
-          path: linux-pivot-sample-outputs
-
-      - name: Analyst pivots natively on Windows (MSVC and cross-built exe) on the attack samples, equal to Linux output
-        run: |
-          ./target/release/forensicat.exe timeline .samples-pivots --out "$RUNNER_TEMP/out-pivots-win" --evidence-instance pivot-samples
-          python -I tools/verify_output.py "$RUNNER_TEMP/out-pivots-win" .samples-pivots
-          python -I tools/verify_pivots.py "$RUNNER_TEMP/out-pivots-win" src/pivots/rules.json
-          python -I tools/compare_runs.py linux-pivot-sample-outputs "$RUNNER_TEMP/out-pivots-win"
-          ./winbin/forensicat-gnu.exe timeline .samples-pivots --out "$RUNNER_TEMP/out-pivots-gnu" --evidence-instance pivot-samples
-          python -I tools/compare_runs.py "$RUNNER_TEMP/out-pivots-win" "$RUNNER_TEMP/out-pivots-gnu"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-shell-outputs
-          path: linux-shell-outputs
-
-      - name: Prefetch, LNK, jump lists and Recycle Bin natively on Windows (MSVC and cross-built exe), equal to Linux output
-        run: |
-          ./target/release/forensicat.exe timeline .samples-shell --out "$RUNNER_TEMP/out-shell-win" --evidence-instance shell-samples --bodyfile
-          python -I tools/verify_output.py "$RUNNER_TEMP/out-shell-win" .samples-shell
-          python -I tools/verify_exports.py "$RUNNER_TEMP/out-shell-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-shell-win-exports.json" || { cat "$RUNNER_TEMP/out-shell-win-exports.json"; exit 1; }
-          python -I tools/verify_pivots.py "$RUNNER_TEMP/out-shell-win" src/pivots/rules.json
-          python -I tools/compare_runs.py linux-shell-outputs "$RUNNER_TEMP/out-shell-win"
-          ./winbin/forensicat-gnu.exe timeline .samples-shell --out "$RUNNER_TEMP/out-shell-gnu" --evidence-instance shell-samples --bodyfile
-          python -I tools/compare_runs.py "$RUNNER_TEMP/out-shell-win" "$RUNNER_TEMP/out-shell-gnu"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-logs-outputs
-          path: linux-logs-outputs
-
-      - name: PCA, SetupAPI, firewall log, PowerShell transcripts and Defender DetectionHistory natively on Windows (MSVC and cross-built exe), equal to Linux output
-        run: |
-          ./target/release/forensicat.exe timeline .samples-logs --out "$RUNNER_TEMP/out-logs-win" --evidence-instance logs-samples --bodyfile
-          python -I tools/verify_output.py "$RUNNER_TEMP/out-logs-win" .samples-logs
-          python -I tools/verify_exports.py "$RUNNER_TEMP/out-logs-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-logs-win-exports.json" || { cat "$RUNNER_TEMP/out-logs-win-exports.json"; exit 1; }
-          python -I tools/verify_pivots.py "$RUNNER_TEMP/out-logs-win" src/pivots/rules.json
-          python -I tools/compare_runs.py linux-logs-outputs "$RUNNER_TEMP/out-logs-win"
-          ./winbin/forensicat-gnu.exe timeline .samples-logs --out "$RUNNER_TEMP/out-logs-gnu" --evidence-instance logs-samples --bodyfile
-          python -I tools/compare_runs.py "$RUNNER_TEMP/out-logs-win" "$RUNNER_TEMP/out-logs-gnu"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-browser-outputs
-          path: linux-browser-outputs
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-browser-synthetic-outputs
-          path: linux-browser-synthetic-outputs
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: browser-synthetic-tree
-          path: brsyn
-
-      - name: Chromium and Firefox databases natively on Windows (MSVC and cross-built exe), public samples and the synthetic tree, equal to Linux output
-        run: |
-          ./target/release/forensicat.exe timeline .samples-browser --out "$RUNNER_TEMP/out-br-win" --evidence-instance browser-samples --bodyfile
-          python -I tools/verify_output.py "$RUNNER_TEMP/out-br-win" .samples-browser
-          python -I tools/verify_exports.py "$RUNNER_TEMP/out-br-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-br-win-exports.json" || { cat "$RUNNER_TEMP/out-br-win-exports.json"; exit 1; }
-          python -I tools/verify_pivots.py "$RUNNER_TEMP/out-br-win" src/pivots/rules.json
-          python -I tools/compare_runs.py linux-browser-outputs "$RUNNER_TEMP/out-br-win"
-          test ! -e "$RUNNER_TEMP/out-br-win/.forensicat-work"
-          ./winbin/forensicat-gnu.exe timeline .samples-browser --out "$RUNNER_TEMP/out-br-gnu" --evidence-instance browser-samples --bodyfile
-          python -I tools/compare_runs.py "$RUNNER_TEMP/out-br-win" "$RUNNER_TEMP/out-br-gnu"
-          ./target/release/forensicat.exe timeline brsyn/input --out "$RUNNER_TEMP/out-brsyn-win" --evidence-instance browser-synthetic --bodyfile
-          python -I tools/browser-eval/make_synthetic.py check brsyn "$RUNNER_TEMP/out-brsyn-win"
-          python -I tools/verify_output.py "$RUNNER_TEMP/out-brsyn-win" brsyn/input
-          python -I tools/verify_exports.py "$RUNNER_TEMP/out-brsyn-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-brsyn-win-exports.json" || { cat "$RUNNER_TEMP/out-brsyn-win-exports.json"; exit 1; }
-          python -I tools/verify_pivots.py "$RUNNER_TEMP/out-brsyn-win" src/pivots/rules.json
-          python -I tools/compare_runs.py linux-browser-synthetic-outputs "$RUNNER_TEMP/out-brsyn-win"
-          ./winbin/forensicat-gnu.exe timeline brsyn/input --out "$RUNNER_TEMP/out-brsyn-gnu" --evidence-instance browser-synthetic --bodyfile
-          python -I tools/compare_runs.py "$RUNNER_TEMP/out-brsyn-win" "$RUNNER_TEMP/out-brsyn-gnu"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-srum-outputs
-          path: linux-srum-outputs
-
-      - name: SRUM databases natively on Windows (MSVC and cross-built exe), equal to Linux output
-        run: |
-          set +e
-          ./target/release/forensicat.exe timeline .samples-srum --out "$RUNNER_TEMP/out-srum-win" --evidence-instance srum-samples --bodyfile
-          rc=$?
-          set -e
-          test "$rc" -eq 3
-          python -I tools/verify_output.py "$RUNNER_TEMP/out-srum-win" .samples-srum
-          python -I tools/verify_exports.py "$RUNNER_TEMP/out-srum-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-srum-win-exports.json" || { cat "$RUNNER_TEMP/out-srum-win-exports.json"; exit 1; }
-          python -I tools/verify_pivots.py "$RUNNER_TEMP/out-srum-win" src/pivots/rules.json
-          python -I tools/compare_runs.py linux-srum-outputs "$RUNNER_TEMP/out-srum-win"
-          test ! -e "$RUNNER_TEMP/out-srum-win/.forensicat-work"
-          set +e
-          ./winbin/forensicat-gnu.exe timeline .samples-srum --out "$RUNNER_TEMP/out-srum-gnu" --evidence-instance srum-samples --bodyfile
-          rc=$?
-          set -e
-          test "$rc" -eq 3
-          python -I tools/compare_runs.py "$RUNNER_TEMP/out-srum-win" "$RUNNER_TEMP/out-srum-gnu"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-winact-outputs
-          path: linux-winact-outputs
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-winact-synthetic-outputs
-          path: linux-winact-synthetic-outputs
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: winact-synthetic-tree
-          path: winsyn
-
-      - name: Windows Timeline, push notification and WebCache databases natively on Windows (MSVC and cross-built exe), public samples and the synthetic tree, equal to Linux output
-        run: |
-          ./target/release/forensicat.exe timeline .samples-winact --out "$RUNNER_TEMP/out-winact-win" --evidence-instance winact-samples --bodyfile
-          python -I tools/verify_output.py "$RUNNER_TEMP/out-winact-win" .samples-winact
-          python -I tools/verify_exports.py "$RUNNER_TEMP/out-winact-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-winact-win-exports.json" || { cat "$RUNNER_TEMP/out-winact-win-exports.json"; exit 1; }
-          python -I tools/verify_pivots.py "$RUNNER_TEMP/out-winact-win" src/pivots/rules.json
-          python -I tools/compare_runs.py linux-winact-outputs "$RUNNER_TEMP/out-winact-win"
-          test ! -e "$RUNNER_TEMP/out-winact-win/.forensicat-work"
-          ./winbin/forensicat-gnu.exe timeline .samples-winact --out "$RUNNER_TEMP/out-winact-gnu" --evidence-instance winact-samples --bodyfile
-          python -I tools/compare_runs.py "$RUNNER_TEMP/out-winact-win" "$RUNNER_TEMP/out-winact-gnu"
-          set +e
-          ./target/release/forensicat.exe timeline winsyn/input --out "$RUNNER_TEMP/out-winsyn-win" --evidence-instance winact-synthetic --bodyfile
-          rc=$?
-          set -e
-          test "$rc" -eq 3
-          python -I tools/winact-eval/make_synthetic.py check winsyn "$RUNNER_TEMP/out-winsyn-win"
-          python -I tools/verify_output.py "$RUNNER_TEMP/out-winsyn-win" winsyn/input
-          python -I tools/verify_exports.py "$RUNNER_TEMP/out-winsyn-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-winsyn-win-exports.json" || { cat "$RUNNER_TEMP/out-winsyn-win-exports.json"; exit 1; }
-          python -I tools/compare_runs.py linux-winact-synthetic-outputs "$RUNNER_TEMP/out-winsyn-win"
-          set +e
-          ./winbin/forensicat-gnu.exe timeline winsyn/input --out "$RUNNER_TEMP/out-winsyn-gnu" --evidence-instance winact-synthetic --bodyfile
-          rc=$?
-          set -e
-          test "$rc" -eq 3
-          python -I tools/compare_runs.py "$RUNNER_TEMP/out-winsyn-win" "$RUNNER_TEMP/out-winsyn-gnu"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-sigma-outputs
-          path: linux-sigma-outputs
-
-      - name: Sigma rules natively on Windows (MSVC and cross-built exe), equal to the Linux run
-        run: |
-          W="$RUNNER_TEMP/sigma"; mkdir -p "$W"
-          bash scripts/fetch-samples.sh "$W/samples" tests/fixtures/sigma-samples.lock
-          git -c advice.detachedHead=false -c core.longpaths=true clone -q --depth 1 --branch r2026-07-01 https://github.com/SigmaHQ/sigma.git "$W/sigma"
-          test "$(git -C "$W/sigma" rev-parse HEAD)" = 552f3fee420ef232a8e5790c4fae591847e32347
-          args=(--sigma sigma/rules --sigma sigma/rules-threat-hunting --sigma sigma/rules-emerging-threats --sigma sigma/rules-dfir --sigma sigma/rules-compliance --sigma sigma/rules-placeholder)
-          exe="$PWD/target/release/forensicat.exe"; gnu="$PWD/winbin/forensicat-gnu.exe"
-          (cd "$W" && "$exe" timeline samples/eas --out out-msvc "${args[@]}")
-          python -I tools/verify_output.py "$W/out-msvc" "$W/samples/eas"
-          python -I tools/compare_runs.py linux-sigma-outputs "$W/out-msvc"
-          (cd "$W" && "$gnu" timeline samples/eas --out out-gnu "${args[@]}")
-          python -I tools/compare_runs.py "$W/out-msvc" "$W/out-gnu"
-          sed -n '/^## Sigma rules/,/^### Rules with hits/p' "$W/out-msvc/report.md"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-pst-outputs
-          path: linux-pst-outputs
-
-      - name: Outlook PST and OST stores natively on Windows (MSVC and cross-built exe), equal to Linux output
-        run: |
-          ./target/release/forensicat.exe timeline .samples-pst --out "$RUNNER_TEMP/out-pst-win" --evidence-instance pst-samples --bodyfile
-          python -I tools/verify_output.py "$RUNNER_TEMP/out-pst-win" .samples-pst
-          python -I tools/verify_exports.py "$RUNNER_TEMP/out-pst-win" --require l2tcsv,bodyfile > "$RUNNER_TEMP/out-pst-win-exports.json" || { cat "$RUNNER_TEMP/out-pst-win-exports.json"; exit 1; }
-          python -I tools/verify_pivots.py "$RUNNER_TEMP/out-pst-win" src/pivots/rules.json
-          python -I tools/compare_runs.py linux-pst-outputs "$RUNNER_TEMP/out-pst-win"
-          test ! -e "$RUNNER_TEMP/out-pst-win/.forensicat-work"
-          ./winbin/forensicat-gnu.exe timeline .samples-pst --out "$RUNNER_TEMP/out-pst-gnu" --evidence-instance pst-samples --bodyfile
-          python -I tools/compare_runs.py "$RUNNER_TEMP/out-pst-win" "$RUNNER_TEMP/out-pst-gnu"
 
       - name: Refuses the live event log directory without reading it
         run: |
@@ -1436,6 +655,20 @@ jobs:
           test "$rc" -eq 64
           test ! -e "$out"
 
+      - name: Collect the outputs for the comparison with Linux
+        run: |
+          mkdir -p "$RUNNER_TEMP/outputs/sigma"
+          mv "$RUNNER_TEMP"/out-*-win "$RUNNER_TEMP/outputs/"
+          mv "$RUNNER_TEMP/sigma/out-msvc" "$RUNNER_TEMP/outputs/sigma/"
+          ls "$RUNNER_TEMP/outputs"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-outputs
+          path: ${{ runner.temp }}/outputs
+          compression-level: 3
+          retention-days: 7
+
       - uses: actions/upload-artifact@v4
         with:
           name: forensicat-windows-x64-msvc
@@ -1444,9 +677,52 @@ jobs:
             target/release/BUILD-INFO.txt
           retention-days: 14
 
+  compare:
+    name: Windows output equals Linux output, every sample tree
+    needs: [linux-checks, windows-checks, sigma-reference]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # actions/checkout initialises a SHA-1 repository and cannot fetch from this
+      # SHA-256 repository, so check out with plain git instead. The exact commit this
+      # run is for, not the ref: a PR's merge ref moves when the base or head changes,
+      # and jobs whose outputs are compared must build the same commit.
+      - name: Check out (SHA-256 object format)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --format='checked out %H %s'
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-outputs-*
+          merge-multiple: true
+          path: linux
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-sigma-outputs
+          path: linux/forensicat-sigmahq
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-outputs
+          path: windows
+
+      - name: Windows output equals Linux output (run metadata excluded)
+        run: bash scripts/ci/compare-outputs.sh linux windows
+
   package:
     name: Package the portable Windows x64 release (zip, SHA-256, docs, licenses)
-    needs: windows
+    needs: windows-checks
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -1465,7 +741,7 @@ jobs:
       - name: Install the pinned Rust toolchain (for cargo metadata only)
         run: rustup show active-toolchain || rustup toolchain install
 
-      # The exact forensicat.exe that passed the native Windows tests above.
+      # The exact forensicat.exe that ran on every sample tree in the windows-checks job.
       - uses: actions/download-artifact@v4
         with:
           name: forensicat-windows-x64-msvc
@@ -1494,7 +770,7 @@ jobs:
 
   release-smoke:
     name: Release zip smoke test on ${{ matrix.os }}
-    needs: [package, linux]
+    needs: [package, linux-checks]
     strategy:
       fail-fast: false
       matrix:
@@ -1550,7 +826,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: linux-outputs
+          name: linux-outputs-files
           path: linux-outputs
 
       - name: Fetch pinned public samples (verified by SHA-256)
@@ -1640,7 +916,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "verify_output failed" }
           python -I tools/verify_pivots.py C:\forensicat-smoke\out src/pivots/rules.json
           if ($LASTEXITCODE -ne 0) { throw "verify_pivots failed" }
-          python -I tools/compare_runs.py linux-outputs C:\forensicat-smoke\out
+          python -I tools/compare_runs.py linux-outputs/out-linux C:\forensicat-smoke\out
           if ($LASTEXITCODE -ne 0) { throw "output differs from the Linux run" }
 
       - name: The release refuses the live event log directory without reading it

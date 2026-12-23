@@ -485,15 +485,15 @@ and a short last job compares their outputs:
 | Job | Waits for | What it does |
 |---|---|---|
 | `trees` | | builds the sample trees every other job reads: the USN volume, the synthetic browser and Timeline databases |
-| `build` | | the Linux build and the Windows cross-build the later jobs run |
+| `build`, `windows-build` | | the Linux build and the Windows cross-build; the MSVC build that is checked and released |
 | `linux-tests` | `trees` | format, lint, every unit, CLI and sample test, the disk-full test |
 | `linux-checks` (`files`, `hives`) | `trees`, `build` | `scripts/ci/linux-checks.sh`: Forensicat on every sample tree, checked independently and against python-evtx, libfsntfs, dissect, yarp, regipy, Plaso, libpff and the others |
 | `sigma-reference` | `build` | Sigma hits against Zircolite, Chainsaw and Hayabusa |
 | `windows-tests` | `trees` | every unit, CLI and sample test natively on Windows, the disk-full test |
-| `windows-checks` | `trees`, `build` | `scripts/ci/windows-checks.sh`: the MSVC build on every sample tree, the same independent checks, and the cross-built program giving the same output |
+| `windows-checks` | `trees`, `build`, `windows-build` | `scripts/ci/windows-checks.sh`: the MSVC build on every sample tree, the same independent checks, and the cross-built program giving the same output |
 | `compare` | `linux-checks`, `windows-checks`, `sigma-reference` | `scripts/ci/compare-outputs.sh`: Windows output equals Linux output, byte for byte, for every sample tree |
-| `package`, `release-smoke` | `windows-checks`; `linux-checks` | the release zip, and a run of the program in it on clean machines |
-| `ez-reference` | | Eric Zimmerman's tools |
+| `package`, `release-smoke` | `windows-build`; `linux-checks` | the release zip, and a run of the program in it on clean machines |
+| `ez-reference` | `windows-build` | Eric Zimmerman's tools |
 
 The collector, ETL and disk image checks have workflows of their own (`collector.yml`, `etl.yml`,
 `disk-image.yml`).
@@ -505,3 +505,11 @@ was killed, or none was started. A new `tests/*.rs` file is picked up by itself.
 
 Every job builds from the same commit, and the samples are fetched by hash each time. A newer
 commit on a pull request stops the runs of the older one; a run on `main` is never stopped.
+
+A pull request runs only the workflows whose `paths` list matches a file it changes. The lists name
+what a workflow does **not** read, so anything new or unknown runs everything: only the collector's
+own code, documents, the throwaway crates in `eval/`, one workflow's own file and one workflow's own
+tools are skipped by the others. A skipped check is never shown as a pass: the `scope` workflow
+(`scripts/ci/scope.py`) lists every check with "runs" or "skipped, not run" in its summary, and adds
+each skipped one to the pull request's checks as "Skipped". On `main` every check runs for every
+merge, and all of `ci.yml` runs again before a release.

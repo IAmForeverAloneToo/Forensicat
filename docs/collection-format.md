@@ -64,7 +64,7 @@ not used yet.
 ## Compression
 
 zstd level 3 by default (`--compression zstd`), xz preset 9 extreme with
-`--compression xz`, both single-threaded. Brenda chose zstd as the default
+`--compression xz`, both single-threaded. zstd was chosen as the default
 on 14 December 2026, with xz as the opt-in for the smallest file. The zstd
 C library comes from the `zstd` crate (BSD-3-Clause, built from source); xz
 from `liblzma` (built from its bundled source, statically).

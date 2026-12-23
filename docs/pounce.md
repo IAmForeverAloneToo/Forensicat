@@ -16,7 +16,7 @@ Run it as administrator or SYSTEM. With no options it collects the
 `standard` profile into the folder `pounce.exe` sits in, detached:
 
 ```
-pounce.exe --profile standard --sensitive exclude --case IR-123 --operator brenda
+pounce.exe --profile standard --sensitive exclude --case IR-123 --operator analyst1
 ```
 
 It prints the run name, the collector's process ID, the status file and the

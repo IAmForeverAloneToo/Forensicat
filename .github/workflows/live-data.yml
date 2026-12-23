@@ -20,6 +20,11 @@ on:
 permissions:
   contents: read
 
+# A newer commit on a pull request replaces the run of the older one (as in ci.yml).
+concurrency:
+  group: live-data-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: never
 

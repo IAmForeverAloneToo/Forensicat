@@ -124,7 +124,7 @@ Run on Linux x86_64 during development, and repeated by CI (`.github/workflows/c
 | TSK `mactime` reads every body line | `python3 -I tools/export-eval/mactime_check.py <out>/timeline.body` (runs `mactime -b … -z UTC -d -y`) | every line on all four trees appears with the same name, inode, MACB and second; no negative times |
 | Plaso's bodyfile parser reads every body line | `log2timeline --parsers bodyfile`, `psort -o l2tcsv`, then `tools/export-eval/plaso_bodyfile_check.py` | every line on all four trees gives exactly one Plaso row with the same name, inode, date, time and MACB |
 | l2tcsv against Plaso's own l2tcsv | `log2timeline --parsers winevtx,mft` (samples), `usnjrnl,mft` (Plaso's own `usnjrnl.qcow2`), `winreg` (registry samples); `psort -o l2tcsv`; then `tools/export-eval/plaso_compare.py … --expect tests/fixtures/plaso-l2tcsv-expected.json` | Every row on either side is in a named, explained category, and the counts are exact. A change fails CI. Summary in the next section. |
-| Windows | CI only: the native Windows job runs `verify_exports.py` on its own runs and `compare_runs.py`, which now also compares `timeline.l2t.csv` and `timeline.body` byte for byte, against the Linux outputs and the MinGW cross-built exe | not yet run at the time of writing; see the pull request's CI |
+| Windows | CI only: the native Windows job (`windows-checks`) runs `verify_exports.py` on its own runs and `compare_runs.py`, which now also compares `timeline.l2t.csv` and `timeline.body` byte for byte, against the MinGW cross-built exe and (in the `compare` job) the Linux outputs | not yet run at the time of writing; see the pull request's CI |
 
 ### Agreement with Plaso 20261027
 

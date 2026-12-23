@@ -71,6 +71,11 @@ def low(s):
     return s.lower() if s else None
 
 
+def plain(p):
+    r"""A path without the \\?\ that a program can be started with; pounce leaves it out too."""
+    return p[4:] if re.match(r"\\\\\?\\[a-zA-Z]:\\", p or "") else p
+
+
 def second(t):  # PowerShell gives a socket's time in whole seconds
     return t[:19] if t else None
 
@@ -169,11 +174,13 @@ with section("processes"):
         r = by.get(born(p["pid"], p["start"]))
         if not r:
             continue
-        for f, mine, his in (("image_path", low(r.get("image_path")), low(p["path"]) and ntpath.normpath(low(p["path"]))),
+        for f, mine, his in (("image_path", low(r.get("image_path")), low(p["path"]) and ntpath.normpath(low(plain(p["path"])))),
                              ("command_line", (r.get("command_line") or "").strip(), (p["command_line"] or "").strip()),
                              ("user", (r.get("user") or {}).get("sid"), p["sid"])):
             if same(mine, his):
                 more[f + " equal"] += 1
+                if f == "image_path" and plain(p["path"]) != p["path"]:
+                    more["image_path that PowerShell gives with \\\\?\\"] += 1
             elif not his:
                 more[f + " only pounce has"] += 1
             elif f in r.get("unread", {}):
@@ -389,7 +396,7 @@ with section("kernel, modules"):
     report("modules", ["%s: %s" % (p["about"], p["message"]) for p in problems if not p["message"].startswith(known)])
     _, files, _ = read(folder, "files")
     hashes = {low(f["path"]): f.get("sha256") for f in files}
-    theirs = {low(f["path"]): f["sha256"] for f in before["files"]}
+    theirs = {low(plain(f["path"])): f["sha256"] for f in before["files"]}
     fails, n, only, links = [], 0, 0, 0
     for m in before["modules"]:
         if m["pid"] not in alive:
@@ -401,8 +408,8 @@ with section("kernel, modules"):
             only += 1
             continue
         n += 1
-        if o["size_bytes"] == m["size"] and hashes.get(low(o["path"])) and hashes[low(o["path"])] == theirs.get(low(m["path"])):
-            links += low(o["path"]) != low(m["path"])  # one file, two names
+        if o["size_bytes"] == m["size"] and hashes.get(low(o["path"])) and hashes[low(o["path"])] == theirs.get(low(plain(m["path"]))):
+            links += low(o["path"]) != low(plain(m["path"]))  # one file, two names
         elif o["size_bytes"] != m["size"] or os.path.basename(low(o["path"]).replace("\\", "/")) != os.path.basename(low(m["path"]).replace("\\", "/")):
             fails.append("%s, PowerShell %s" % (o, m))
     print("  modules equal: %d; of these under another name of the same content: %d; unloaded between the two: %d" % (n, links, only))
@@ -491,7 +498,7 @@ with section("files"):
     mine = {low(f["path"]): f for f in files}
     fails, n, gone = [], 0, 0
     for p in before["files"]:
-        f = mine.get(low(p["path"]))
+        f = mine.get(low(plain(p["path"])))
         if not f:
             gone += 1
             continue

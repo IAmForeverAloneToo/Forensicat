@@ -6,7 +6,7 @@
 #   OUT_DIR\input   what a collector would bring back: Windows\System32\Tasks (every task of this
 #                   Windows, not only the new ones), Windows\Tasks (.job files), the BITS folder and
 #                   the SYSTEM hive (for the time zone)
-#   OUT_DIR\truth   tasks.json (Task Scheduler's own XML export, dates and run times), bits.json
+#   OUT_DIR\truth   tasks.json (each task's XML as the Task Scheduler service gives it, and its run times), bits.json
 #                   (Get-BitsTransfer) and bitsadmin.txt (bitsadmin /list /verbose)
 #
 # The machine's time zone is set to one that is neither UTC nor shared by Forensicat's other samples,
@@ -98,15 +98,26 @@ Start-Sleep -Seconds 5
 'files in Windows\Tasks:'
 Get-ChildItem -Force "$env:SystemRoot\Tasks" | ForEach-Object { '  {0}  {1} bytes' -f $_.Name, $_.Length }
 
+$scheduler = New-Object -ComObject Schedule.Service
+$scheduler.Connect()
 $tasks = @()
 foreach ($t in Get-ScheduledTask) {
     $info = $null
     try { $info = $t | Get-ScheduledTaskInfo } catch { }
-    $x = $null
-    try { $x = $t | Export-ScheduledTask | Out-String } catch { }
+    # the Xml property, because Export-ScheduledTask fails for a third of Windows' own tasks
+    $x = $null; $why = $null
+    try { $x = $scheduler.GetFolder($t.TaskPath.TrimEnd('\') + $(if ($t.TaskPath -eq '\') { '\' })).GetTask($t.TaskName).Xml } catch { $why = "$_" }
+    $sids = [ordered]@{}
+    foreach ($m in [regex]::Matches("$x", '<(?:UserId|GroupId)>([^<]+)</')) {
+        $name = $m.Groups[1].Value
+        if ($name -notmatch '^S-1-') {
+            try { $sids[$name] = (New-Object Security.Principal.NTAccount $name).Translate([Security.Principal.SecurityIdentifier]).Value } catch { }
+        }
+    }
     $tasks += [ordered]@{
         path = $t.TaskPath + $t.TaskName; uri = $t.URI; date = $t.Date; author = $t.Author; state = "$($t.State)"
-        xml = $x
+        xml = $x; xml_error = $why; sids = $sids
+        on_disk = [IO.File]::Exists("$env:SystemRoot\System32\Tasks" + $t.TaskPath + $t.TaskName)
         last_run = $(if ($info) { Get-Ticks $info.LastRunTime }); next_run = $(if ($info) { Get-Ticks $info.NextRunTime })
         last_result = $(if ($info) { $info.LastTaskResult })
     }

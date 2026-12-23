@@ -5,9 +5,11 @@ usage: compare_windows.py OUT TRUTH_DIR [--min-tasks N] [--min-jobs N]
 
 OUT is Forensicat's output for OUT_DIR/input of make_windows_data.ps1, TRUTH_DIR its OUT_DIR/truth.
 
-Tasks: Task Scheduler's own XML export gives, for every task, the registration date, author,
+Tasks: the XML the Task Scheduler service gives for every task has its registration date, author,
 commands, accounts and each trigger's start and end; Get-ScheduledTaskInfo gives the last and next
-run times as Windows works them out, which settles whether a time in the file is local.
+run times as Windows works them out, which settles whether a time in the file is local. A task the service knows and that has no file is
+counted: it exists only in the registry. An author kept in the file as a reference to a text in a
+program file (`$(@program,-number)`) is counted too, because Windows shows the text.
 BITS: Get-BitsTransfer gives every job's state, owner, times and files, bitsadmin the program it runs.
 
 A task or job Windows lists and Forensicat does not, or the reverse, is a difference. Exits 1 on
@@ -39,8 +41,8 @@ def say(ticks):
 
 
 def moment(raw):
-    """A time as written, comparable: FILETIME ticks when it has a zone, else the text. The export
-    turns a time with a zone into the machine's own zone; the file keeps what was registered."""
+    """A time as written, comparable: FILETIME ticks when it has a zone, else the text. The
+    service may give a time with a zone in the machine's own zone; the file keeps what was registered."""
     m = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(?:(Z)|([+-])(\d\d):(\d\d))", raw or "")
     if not m:
         return raw
@@ -49,9 +51,9 @@ def moment(raw):
     return (d.days * 86400 + d.seconds - off) * TICKS + int(((m[2] or "") + "0" * 7)[:7])
 
 
-def account(a):
-    """An account as its SID: the export gives SIDs, a file may give the name."""
-    return SIDS.get((a or "").upper().removeprefix("NT AUTHORITY\\").removeprefix("BUILTIN\\"), a)
+def account(a, sids):
+    """An account as its SID: the file and the service may each give the name or the SID."""
+    return sids.get(a) or SIDS.get((a or "").upper().removeprefix("NT AUTHORITY\\").removeprefix("BUILTIN\\"), a)
 
 
 def text(e, path):
@@ -74,15 +76,20 @@ def tasks(events, truth, bad):
         if o["scheduled_task"]["format"] == "xml":
             rel = o["source"]["relative_path"]
             ours.setdefault("/" + rel.split("System32/Tasks/", 1)[1], []).append(o)
-    done = {"tasks": 0, "times": 0, "next_run_times": 0, "tasks_without_export": 0}
+    done = {"tasks": 0, "times": 0, "next_run_times": 0, "tasks_without_xml": 0,
+            "only_in_the_registry": 0, "authors_kept_as_a_reference": 0}
     for t in truth:
         key = t["path"].replace("\\", "/")
         got = ours.pop(key, None)
         if got is None:
-            bad.append("%s: Windows lists it, Forensicat has no event" % t["path"])
+            if t["on_disk"]:
+                bad.append("%s: Windows has a file for it, Forensicat has no event" % t["path"])
+            else:
+                done["only_in_the_registry"] += 1
             continue
         if not t["xml"]:
-            done["tasks_without_export"] += 1
+            done["tasks_without_xml"] += 1
+            print("no XML for %s: %s" % (t["path"], t["xml_error"]))
             continue
         done["tasks"] += 1
         got.sort(key=lambda o: o["locator"]["item"])
@@ -102,12 +109,14 @@ def tasks(events, truth, bad):
         checks = [
             ("author", text(x, "RegistrationInfo/Author"), b["author"]),
             ("commands", [c for c in map(command, acts if acts is not None else []) if c is not None], b["commands"]),
-            ("accounts", [account(text(p, "UserId") or text(p, "GroupId")) for p in x.iter(NS + "Principal")],
-             [account(a) for a in b["run_as"]]),
+            ("accounts", [account(text(p, "UserId") or text(p, "GroupId"), t["sids"]) for p in x.iter(NS + "Principal")],
+             [account(a, t["sids"]) for a in b["run_as"]]),
             ("enabled", t["state"] != "Disabled", b["enabled"]),
         ]
         for name, w, h in checks:
-            if w != h:
+            if name == "author" and w != h and (h or "").startswith("$(@"):
+                done["authors_kept_as_a_reference"] += 1
+            elif w != h:
                 bad.append("%s: %s: Windows %r, Forensicat %r" % (t["path"], name, w, h))
         if t["path"].startswith("\\Forensicat\\Next run"):
             done["next_run_times"] += 1

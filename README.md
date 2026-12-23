@@ -36,6 +36,10 @@ applications that send them) ([docs/windows-sqlite.md](docs/windows-sqlite.md)),
 database (`WebCacheV01.dat`: every cache, history, download and DOM storage container, cookies,
 HSTS entries, app cache and leak files, with damaged pages named on the events read from them)
 ([docs/webcache.md](docs/webcache.md)),
+scheduled tasks (task XML and the older `.job` files: what each runs, as whom, when it was registered
+and every trigger) and BITS transfer jobs (`qmgr.db`, `qmgr0.dat`: addresses, local paths, owner, the
+program that made the job and any it runs at the end, with deleted jobs recovered)
+([docs/tasks-bits.md](docs/tasks-bits.md)),
 ETW trace logs (`*.etl`): one event per record at its own time, with self-describing (TraceLogging)
 events and the kernel's process and image-load events decoded field by field, and every other
 provider's events kept with their header and the reason their payload is not decoded
@@ -49,7 +53,7 @@ every entry with every field, from compressed, rotated, still open and damaged f
 where a field or an entry no longer matches the hash journald stored for it
 ([docs/journal.md](docs/journal.md)).
 It records the time zone that the collected SYSTEM hive was set to, and uses it for one thing
-only: converting the times that SetupAPI, the firewall log and transcripts write in local time,
+only: converting the times that SetupAPI, the firewall log, transcripts and scheduled tasks write in local time,
 which keep the time as written beside the UTC value. The analysis host's zone is never used.
 Other artifacts are discovered and reported as `unsupported`.
 
@@ -284,6 +288,8 @@ scripts/fetch-samples.sh .samples-srum tests/fixtures/srum-samples.lock   # need
 FORENSICAT_SRUM_SAMPLES=.samples-srum cargo test --test srum_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-winact tests/fixtures/winact-samples.lock
 FORENSICAT_WINACT_SAMPLES=.samples-winact cargo test --test winact_samples -- --include-ignored
+scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
+FORENSICAT_TASK_BITS_SAMPLES=.samples-task-bits cargo test --test task_bits_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
 FORENSICAT_ETL_SAMPLES=.samples-etl cargo test --test etl_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock   # needs zstd
@@ -325,6 +331,7 @@ FORENSICAT_SMALL_VOLUME=/mnt/forensicat-small FORENSICAT_PIVOT_SAMPLES=.samples-
 - [docs/srum.md](docs/srum.md): the SRUM database: why the ESE reader is `sootmark-ese`, what is read, times, names from the SOFTWARE hive, ESE logs, and the verification against Plaso, dissect.esedb and SrumECmd.
 - [docs/windows-sqlite.md](docs/windows-sqlite.md): the Windows Timeline and push notification databases: what is read, times (handler times are UTC), write-ahead logs, Plaso's quirks, and the verification against Plaso and dissect.
 - [docs/webcache.md](docs/webcache.md): `WebCacheV01.dat`: tables and times, dirty and damaged databases, and the verification against Plaso, dissect.esedb and libesedb.
+- [docs/tasks-bits.md](docs/tasks-bits.md): scheduled tasks and BITS jobs: what is read, local times, deleted jobs, and the verification against Plaso, BitsParser, bits_parser, dissect and Windows itself.
 - [docs/etl.md](docs/etl.md): ETL trace logs: why Forensicat has its own reader, the source of every structure, times, what is decoded and what is not and why, damage, and the verification against dissect.etl, etl-parser and Windows' tracerpt.
 - [docs/journal.md](docs/journal.md): systemd journals: why Forensicat has its own reader, what is read, open and damaged files, what the stored hashes do and do not prove, and the verification against journalctl and Plaso.
 - [docs/sigma.md](docs/sigma.md): Sigma rules: outputs, field names, matching, log sources, and the comparison with Zircolite, Chainsaw and Hayabusa.

@@ -415,6 +415,17 @@ with Plaso (all 27,433 Plaso events, every value), each difference in a counted 
 CI only: the native Windows runs and the comparison with SrumECmd (all 41,239 of its rows, every
 compared value equal), which needs Windows' ESE.
 
+## Scheduled tasks and BITS
+
+The checks and their results on the 220 pinned files are in
+[tasks-bits.md](tasks-bits.md#verification). Run locally on Linux and in the `tasks-bits` workflow: the
+synthetic tests (`tests/task_bits.rs`), the sample and damage tests (`tests/task_bits_samples.rs`), the
+independent output check (`tools/verify_output.py`, all 854 events), the pivot and export checks, and
+the comparisons with Python's XML parser (205 task files), Plaso (3 `.job` files), and BitsParser and
+bits_parser (31 live and 342 carved jobs). Run by hand: the comparison with dissect.target. Run in CI
+only: the native Windows run, and the comparison with Task Scheduler and BITS on tasks and transfers
+made on the runner.
+
 ## Windows Timeline, push notifications and WebCache
 
 The checks and their results on the 28 pinned files are in
@@ -494,18 +505,18 @@ and a short last job compares their outputs:
 | Job | Waits for | What it does |
 |---|---|---|
 | `trees` | | builds the sample trees every other job reads: the USN volume, the synthetic browser and Timeline databases |
-| `build` | | the Linux build and the Windows cross-build the later jobs run |
+| `build`, `windows-build` | | the Linux build and the Windows cross-build; the MSVC build that is checked and released |
 | `linux-tests` | `trees` | format, lint, every unit, CLI and sample test, the disk-full test |
 | `linux-checks` (`files`, `hives`) | `trees`, `build` | `scripts/ci/linux-checks.sh`: Forensicat on every sample tree, checked independently and against python-evtx, libfsntfs, dissect, yarp, regipy, Plaso, libpff and the others |
 | `sigma-reference` | `build` | Sigma hits against Zircolite, Chainsaw and Hayabusa |
 | `windows-tests` | `trees` | every unit, CLI and sample test natively on Windows, the disk-full test |
-| `windows-checks` | `trees`, `build` | `scripts/ci/windows-checks.sh`: the MSVC build on every sample tree, the same independent checks, and the cross-built program giving the same output |
+| `windows-checks` | `trees`, `build`, `windows-build` | `scripts/ci/windows-checks.sh`: the MSVC build on every sample tree, the same independent checks, and the cross-built program giving the same output |
 | `compare` | `linux-checks`, `windows-checks`, `sigma-reference` | `scripts/ci/compare-outputs.sh`: Windows output equals Linux output, byte for byte, for every sample tree |
-| `package`, `release-smoke` | `windows-checks`; `linux-checks` | the release zip, and a run of the program in it on clean machines |
-| `ez-reference` | | Eric Zimmerman's tools |
+| `package`, `release-smoke` | `windows-build`; `linux-checks` | the release zip, and a run of the program in it on clean machines |
+| `ez-reference` | `windows-build` | Eric Zimmerman's tools |
 
-The collector, ETL, disk image and systemd journal checks have workflows of their own (`collector.yml`,
-`etl.yml`, `disk-image.yml`, `journal.yml`).
+The collector, ETL, disk image, systemd journal, and scheduled task and BITS checks have workflows of
+their own (`collector.yml`, `etl.yml`, `disk-image.yml`, `journal.yml`, `tasks-bits.yml`).
 
 To add a check, write it as a shell function in the script of its artifact and start it with
 `par "name" function` next to the others. `scripts/ci/par.sh` runs as many at once as the runner has
@@ -514,3 +525,11 @@ was killed, or none was started. A new `tests/*.rs` file is picked up by itself.
 
 Every job builds from the same commit, and the samples are fetched by hash each time. A newer
 commit on a pull request stops the runs of the older one; a run on `main` is never stopped.
+
+A pull request runs only the workflows whose `paths` list matches a file it changes. The lists name
+what a workflow does **not** read, so anything new or unknown runs everything: only the collector's
+own code, documents, the throwaway crates in `eval/`, one workflow's own file and one workflow's own
+tools are skipped by the others. A skipped check is never shown as a pass: the `scope` workflow
+(`scripts/ci/scope.py`) lists every check with "runs" or "skipped, not run" in its summary, and adds
+each skipped one to the pull request's checks as "Skipped". On `main` every check runs for every
+merge, and all of `ci.yml` runs again before a release.

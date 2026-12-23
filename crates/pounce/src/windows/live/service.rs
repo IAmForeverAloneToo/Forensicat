@@ -45,11 +45,12 @@ fn type_name(t: u32) -> String {
         0x04 => "adapter".into(),
         0x08 => "recognizer_driver".into(),
         0x10 => "own_process".into(),
-        0x20 => "share_process".into(),
+        // both bits: made to share, but Windows gave it a process of its own
+        0x20 | 0x30 => "share_process".into(),
         0x50 => "user_own_process".into(),
-        0x60 => "user_share_process".into(),
+        0x60 | 0x70 => "user_share_process".into(),
         0xd0 => "user_own_process_instance".into(),
-        0xe0 => "user_share_process_instance".into(),
+        0xe0 | 0xf0 => "user_share_process_instance".into(),
         _ => format!("0x{t:x}"),
     }
 }

@@ -162,6 +162,7 @@ pub fn details(all: &[Entry], devices: &DeviceMap, accounts: &mut Accounts) -> T
 
 const ENDED: &str = "the process ended before it could be read";
 const REUSED: &str = "the process ended and its ID was given to another";
+const ISOLATED: &str = "an isolated process, whose memory Windows itself cannot read";
 
 fn open(pid: u32, access: u32) -> Result<Handle, String> {
     const ERROR_INVALID_PARAMETER: u32 = 87;
@@ -215,6 +216,11 @@ fn open_details(
         // a process the kernel made has no command line to ask for
         Err(_) if r.image_path.is_none() => {}
         Err(w) => {
+            let w = if is_isolated(&h) {
+                format!("{ISOLATED}: {w}")
+            } else {
+                w
+            };
             r.unread.insert("command_line".into(), w);
         }
     }
@@ -224,7 +230,6 @@ fn open_details(
                 ("user", t.user.is_none()),
                 ("logon_id", t.logon_id.is_none()),
                 ("integrity", t.integrity.is_none()),
-                ("elevated", t.elevated.is_none()),
             ];
             for (f, _) in missing.iter().filter(|m| m.1) {
                 r.unread
@@ -233,7 +238,12 @@ fn open_details(
             r.user = t.user;
             r.logon_id = t.logon_id;
             r.integrity = t.integrity;
-            r.elevated = t.elevated;
+            match t.elevated {
+                Ok(v) => r.elevated = Some(v),
+                Err(c) => {
+                    r.unread.insert("elevated".into(), error_text(c));
+                }
+            }
         }
         Err(c) => {
             for f in ["user", "logon_id", "integrity", "elevated"] {
@@ -312,6 +322,25 @@ fn unicode_string(h: &Handle, class: i32) -> Result<Vec<u16>, String> {
     Err(status_text(last))
 }
 
+/// One that runs beside Windows rather than in it, such as Credential
+/// Guard's LsaIso.exe: IsSecureProcess in the kernel's basic information.
+fn is_isolated(h: &Handle) -> bool {
+    const PROCESS_BASIC_INFORMATION: i32 = 0;
+    const SIZE: usize = 64; // PROCESS_EXTENDED_BASIC_INFORMATION
+    let mut b = [0u64; SIZE / 8];
+    b[0] = SIZE as u64;
+    let st = unsafe {
+        NtQueryInformationProcess(
+            h.0,
+            PROCESS_BASIC_INFORMATION,
+            b.as_mut_ptr().cast(),
+            SIZE as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    st >= 0 && b[7] & 0x80 != 0
+}
+
 /// IsWow64Process2, looked up at run time: the first release of Windows
 /// Server 2016 does not have it.
 fn architecture(h: &Handle) -> Result<String, String> {
@@ -383,10 +412,15 @@ pub fn modules(all: &[Entry], devices: &DeviceMap) -> Taken<Module> {
         let r = open_same(e, PROCESS_QUERY_INFORMATION | PROCESS_VM_READ)
             .and_then(|h| modules_of(e, &h, devices, &mut t.rows));
         if let Err(why) = r {
-            let level = open_same(e, PROCESS_QUERY_LIMITED_INFORMATION).map(|h| protection(&h));
+            let level = open_same(e, PROCESS_QUERY_LIMITED_INFORMATION)
+                .map(|h| (protection(&h), is_isolated(&h)));
             let why = match level {
+                Ok((_, true)) => {
+                    t.expected += 1;
+                    format!("{ISOLATED}: {why}")
+                }
                 // not an error to fix: Windows gives nobody this access
-                Ok(Ok(Some(l))) => {
+                Ok((Ok(Some(l)), _)) => {
                     t.expected += 1;
                     format!("a protected process ({l}): {why}")
                 }

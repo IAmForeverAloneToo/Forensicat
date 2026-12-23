@@ -13,8 +13,8 @@ use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, LookupAccountSidW,
     TokenElevation, TokenIntegrityLevel, TokenSessionId, TokenStatistics, TokenUser, PSID,
-    SID_NAME_USE, TOKEN_ELEVATION, TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
-    TOKEN_STATISTICS, TOKEN_USER,
+    SID_NAME_USE, TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_STATISTICS,
+    TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, QueryDosDeviceW};
 use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
@@ -261,7 +261,8 @@ pub struct TokenFacts {
     pub user: Option<Account>,
     pub logon_id: Option<String>,
     pub integrity: Option<String>,
-    pub elevated: Option<bool>,
+    /// Or the error Windows gave.
+    pub elevated: Result<bool, u32>,
     pub session_id: Option<u32>,
 }
 
@@ -276,6 +277,16 @@ unsafe fn token_info(tok: &Handle, class: TOKEN_INFORMATION_CLASS) -> Result<Buf
         return Err(GetLastError());
     }
     Ok(b)
+}
+
+/// A class whose answer is one number. Windows takes no other length than
+/// four bytes for these, and does not say so when asked for the length.
+unsafe fn token_number(tok: &Handle, class: TOKEN_INFORMATION_CLASS) -> Result<u32, u32> {
+    let (mut v, mut need) = (0u32, 0u32);
+    if GetTokenInformation(tok.0, class, (&mut v as *mut u32).cast(), 4, &mut need) == 0 {
+        return Err(GetLastError());
+    }
+    Ok(v)
 }
 
 /// The account, logon, integrity level and elevation of a process.
@@ -307,13 +318,8 @@ pub fn token_facts(process: HANDLE, accounts: &mut Accounts) -> Result<TokenFact
                 let n = *GetSidSubAuthorityCount(l.Label.Sid);
                 integrity_name(*GetSidSubAuthority(l.Label.Sid, u32::from(n.max(1) - 1)))
             });
-        let elevated = token_info(&tok, TokenElevation)
-            .ok()
-            .and_then(|b| b.at::<TOKEN_ELEVATION>(0))
-            .map(|e| e.TokenIsElevated != 0);
-        let session_id = token_info(&tok, TokenSessionId)
-            .ok()
-            .and_then(|b| b.at::<u32>(0));
+        let elevated = token_number(&tok, TokenElevation).map(|v| v != 0);
+        let session_id = token_number(&tok, TokenSessionId).ok();
         Ok(TokenFacts {
             user,
             logon_id,

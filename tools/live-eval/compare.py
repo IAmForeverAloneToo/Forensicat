@@ -144,9 +144,16 @@ with section("processes"):
                 more[f + " only pounce has"] += 1
             elif f in r.get("unread", {}):
                 fails.append("%s %s: could not be read (%s), PowerShell has it" % (p["name"], f, r["unread"][f]))
+            elif f == "command_line" and mine.split("\0")[0].strip() == his:
+                more["command_line that PowerShell cuts at a zero"] += 1
             else:
                 fails.append("%s %s: %r, PowerShell %r" % (p["name"], f, mine, his))
     print(" ", dict(more))
+    for r in procs:  # everything that is not read has one of these reasons
+        for f, why in r.get("unread", {}).items():
+            token = f in ("user", "logon_id", "integrity", "elevated")
+            if not (r["pid"] == 4 and token) and not (f == "command_line" and why.startswith("an isolated process")):
+                fails.append("%s %s could not be read: %s" % (r["name"], f, why))
     report("processes", fails)
 
     us = [r for r in procs if r["pid"] == planted["pid"]]
@@ -195,6 +202,7 @@ with section("sockets"):
 
 
     # a connection is not stable for long, so only the listeners of both must be there
+    netstat, netstat2 = ({(r["la"], r["lp"], r["pid"]) for r in x["netstat"]} for x in (before, after))
     stable = [r for r in ps_tcp(before["tcp"]) if listening(r)]
     stable2 = [r for r in ps_tcp(after["tcp"]) if listening(r)]
     tcp = [r for r in socks if r["protocol"] == "tcp"]
@@ -203,7 +211,12 @@ with section("sockets"):
         "created_utc": (lambda r: second(r.get("created_utc")), lambda r: second(r["created"])),
     }
     compare("tcp listeners", (lambda r: tcp_key(r["local_address"], r["local_port"], None, None), ps_key),
-            [r for r in tcp if r["state"] == "listen"], stable, stable2, fields)
+            [r for r in tcp if r["state"] == "listen"], stable, stable2, fields,
+            lambda r: "netstat has it, and PowerShell only its IPv6 half" if (r["local_address"], r["local_port"], r["pid"]) in netstat
+            and ("::", r["local_port"]) in {(s["la"], s["lp"]) for s in stable} else None)
+    ours = {(r["local_address"], r["local_port"], r["pid"]) for r in tcp if r["state"] == "listen"}
+    print("  netstat's IPv4 listeners:", len(netstat))
+    report("netstat", ["netstat has %s twice, pounce does not" % (x,) for x in sorted((netstat & netstat2) - ours)])
     conn = {ps_key(r): r for r in ps_tcp(before["tcp"]) + ps_tcp(after["tcp"]) if not listening(r)}
     fails, seen = [], 0
     for r in tcp:
@@ -243,6 +256,7 @@ with section("services"):
             "File System Driver": "file_system_driver", "Recognizer Driver": "recognizer_driver"}
     unlisted = [r for r in svcs if r["state"] == "not_listed"]
     print("  not listed by the service manager:", [r["name"] for r in unlisted])
+    keys = {low(k["name"]): k for k in before["service_keys"]}
     driver = lambda r: r["service_type"].endswith("_driver")
 
 
@@ -266,7 +280,12 @@ with section("services"):
                 "service_type": (lambda r: r["service_type"] if r["service_type"] in TYPE.values() else None,
                                  lambda r: TYPE.get(r["type"])),
                 "delayed_start": (lambda r: bool(r.get("delayed_start")), lambda r: bool(r["delayed"])),
-            })
+            },
+            # bit 0x40 is a per-user service, 0x80 one user's copy of it
+            lambda r: "a per-user service, by its registry key" if keys.get(low(r["name"]), {}).get("type", 0) & 0xc0 == 0x40 else None)
+    have = {low(r["name"]) for r in svcs}
+    print("  registry keys of services:", len(keys))
+    report("services", ["the registry has %s, pounce does not" % k for k in sorted(keys.keys() & {low(k["name"]) for k in after["service_keys"]} - have)])
     s = [r for r in svcs if r["name"] == "fcat-planted"][0]
     print("  planted:", json.dumps(s))
     assert s["command"] == planted["service_command"] and s["state"] == "stopped" and s["start_type"] == "manual"
@@ -294,6 +313,8 @@ with section("kernel, modules"):
     starts = {(p["pid"], micro(p["start"])) for p in before["processes"]} & {(p["pid"], micro(p["start"])) for p in after["processes"]}
     alive = {p for p, _ in starts}
     unreadable = {p["about"].get("pid") for p in problems}
+    known = ("a protected process", "an isolated process", "the process ended")
+    report("modules", ["%s: %s" % (p["about"], p["message"]) for p in problems if not p["message"].startswith(known)])
     fails, n, only = [], 0, 0
     for m in before["modules"]:
         if m["pid"] not in alive:

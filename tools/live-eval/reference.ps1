@@ -14,6 +14,12 @@ $r.tcp = @(Get-NetTCPConnection | ForEach-Object { [ordered]@{
     pid = $_.OwningProcess; created = Utc $_.CreationTime } })
 $r.udp = @(Get-NetUDPEndpoint | ForEach-Object { [ordered]@{
     la = $_.LocalAddress; lp = $_.LocalPort; pid = $_.OwningProcess; created = Utc $_.CreationTime } })
+# a second opinion: Get-NetTCPConnection gives a port that is open on IPv4 and
+# IPv6 once, as ::, and Win32_Service has no per-user service, only the copies
+$r.netstat = @(netstat.exe -ano -p TCP | ForEach-Object { if ($_ -match '^\s*TCP\s+(\S+):(\d+)\s+\S+:0\s+LISTENING\s+(\d+)\s*$') {
+    [ordered]@{ la = $Matches[1]; lp = [int]$Matches[2]; pid = [int]$Matches[3] } } })
+$r.service_keys = @(Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services | ForEach-Object { $t = $_.GetValue('Type')
+    if ($null -ne $t) { [ordered]@{ name = $_.PSChildName; type = $t; start = $_.GetValue('Start') } } })
 $r.pipes = @([IO.Directory]::GetFiles('\\.\pipe\') | ForEach-Object { $_.Substring(9) })
 $r.services = @(@(Get-CimInstance Win32_Service) + @(Get-CimInstance Win32_SystemDriver) | ForEach-Object { [ordered]@{
     name = $_.Name; display = $_.DisplayName; description = $_.Description; command = $_.PathName; start = $_.StartMode

@@ -1,6 +1,9 @@
-# Verification of `wlp timeline` (EVTX and `$MFT`)
+# Verification of `forensicat timeline` (EVTX and `$MFT`)
 
 The EVTX slice is first; [the `$MFT` input](#mft) follows.
+
+The development runs and the numbered CI runs below predate the rename to Forensicat: the program
+was then called `wlp`, and its files `wlp.exe` and `wlp-gnu.exe`.
 
 Registry hives, transaction-log replay and the evidence time zone are verified in
 [registry.md](registry.md#verification). The l2tcsv and body file exports are verified in
@@ -20,13 +23,13 @@ under "Run on Linux" was run on Linux x86_64 with Rust 1.97.0 during development
 | Format, lint | `cargo fmt --check`, `cargo clippy --all-targets --release` | clean, no warnings (CI uses `-D warnings`) |
 | Unit and CLI tests | `cargo test --release` | 20 unit, 7 CLI and 5 `$MFT` tests pass |
 | Samples fetched and pinned | `scripts/fetch-samples.sh .samples` | 68 files (45 EVTX-related, 23 `$MFT`-related), every SHA-256 matches `tests/fixtures/samples.lock` |
-| Sample tests | `WLP_SAMPLES=.samples cargo test --release -- --include-ignored` | 3 sample tests and 1 sample unit test pass |
-| Full run | `wlp timeline .samples --out out --evidence-instance public-samples` | exit 3; 68 files, 166,444 events (109,151 EVTX, 57,293 `$MFT`), 18 error lines, 18 warning lines (the 18th is the `$MFT` fixup warning below) |
+| Sample tests | `FORENSICAT_SAMPLES=.samples cargo test --release -- --include-ignored` | 3 sample tests and 1 sample unit test pass |
+| Full run | `forensicat timeline .samples --out out --evidence-instance public-samples` | exit 3; 68 files, 166,444 events (109,151 EVTX, 57,293 `$MFT`), 18 error lines, 18 warning lines (the 18th is the `$MFT` fixup warning below) |
 | Independent output check | `python3 -I tools/verify_output.py out .samples` | ok, 0 problems |
 | Record-by-record comparison with python-evtx | `python3 -I tools/decoder-eval/fixture_check.py .samples out refcache tests/fixtures/expected-differences.json` | 0 unexplained differences; counts equal the expected file |
 | Comparison with Windows' own rendering | `python3 -I tools/decoder-eval/windows_check.py out .samples tests/fixtures/windows-rendering-expected.json` | 0 unexplained differences in 785 records |
-| Bounded memory | `python3 -I tools/peak_rss.py 64 -- wlp timeline big --out o --sort-memory-mb 8` | 186,093 events, 577 MB timeline, peak RSS 15.8 MiB; 184.7 MiB with the default 256 MiB budget; both outputs identical |
-| Windows x64 cross-build | `cargo build --release --target x86_64-pc-windows-gnu` | 1.9 MB PE32+ console executable; imports only KERNEL32, ntdll, msvcrt, bcryptprimitives and api-ms-win-core-synch-l1-2-0; `tools/check_pe_imports.py` fails CI on any other DLL, for this binary and the native MSVC `wlp.exe` |
+| Bounded memory | `python3 -I tools/peak_rss.py 64 -- forensicat timeline big --out o --sort-memory-mb 8` | 186,093 events, 577 MB timeline, peak RSS 15.8 MiB; 184.7 MiB with the default 256 MiB budget; both outputs identical |
+| Windows x64 cross-build | `cargo build --release --target x86_64-pc-windows-gnu` | 1.9 MB PE32+ console executable; imports only KERNEL32, ntdll, msvcrt, bcryptprimitives and api-ms-win-core-synch-l1-2-0; `tools/check_pe_imports.py` fails CI on any other DLL, for this binary and the native MSVC `forensicat.exe` |
 
 ### What the sample tests check
 
@@ -57,12 +60,12 @@ not followed), and a write failure of `errors.jsonl`.
 | | Records |
 |---|---:|
 | python-evtx reference records (`--include-inactive`) | 107,497 |
-| WLP events | 109,151 |
-| Reference records matched by WLP | 107,497 |
-| Reference records WLP does not have | 0 |
-| WLP events python-evtx does not have | 1,654 |
+| Forensicat events | 109,151 |
+| Reference records matched by Forensicat | 107,497 |
+| Reference records Forensicat does not have | 0 |
+| Forensicat events python-evtx does not have | 1,654 |
 
-The 1,654 WLP-only events:
+The 1,654 Forensicat-only events:
 
 - **1,488 records that python-evtx fails on**: its error output names each one. 1,454 of them
   are every record of 5 files it cannot read at all (`Archive-ForwardedEvents-test.evtx` 653, the
@@ -82,7 +85,7 @@ Every field difference in matched records is in a named category in
 `tests/fixtures/expected-differences.json`, and every category is either the same value printed
 differently or a python-evtx defect proven against the raw bytes or against Windows. The largest
 are hex width (78,733 values), CRLF turned into LF by the reference's XML parser (7,182),
-python-evtx's string-array rendering (3,585 records, every raw array found intact in WLP), BOOL
+python-evtx's string-array rendering (3,585 records, every raw array found intact in Forensicat), BOOL
 case (3,591), time printed at microsecond precision (1,794) and base64 versus hex (1,669). The
 check fails on any change in these counts, in either direction.
 
@@ -98,17 +101,17 @@ check fails on any change in these counts, in either direction.
 ## Not verified, or verified only in CI
 
 - **Windows execution: verified in CI, not on a real incident machine.** CI run
-  [48255410966](https://github.com/IAmForeverAloneToo/WindowsLogParser/actions/runs/48255410966)
+  [48255410966](https://github.com/IAmForeverAloneToo/Forensicat/actions/runs/48255410966)
   ran natively on GitHub's `windows-2025` image (Rust 1.97.0, x86_64-pc-windows-msvc):
   - 14 unit, 5 CLI and 2 sample tests passed. The 3 Unix-only tests (symbolic links and the two
     `ulimit` write-failure tests) do not run on Windows. Write failures on Windows are now covered
     by the [disk-full test](#disk-full) on a real NTFS volume.
-  - `wlp.exe` (MSVC, static CRT) on all 45 samples: exit 3, 109,151 events, 18 error and 17
+  - `forensicat.exe` (MSVC, static CRT) on all 45 samples: exit 3, 109,151 events, 18 error and 17
     warning lines; the independent output check and the Windows-rendering comparison passed.
   - Its `timeline.jsonl`, `errors.jsonl` and `report.md` are byte-identical to the Linux run's, and
     `manifest.json` is equal apart from the `run` key.
-  - The Linux-cross-built `wlp-gnu.exe` ran natively and produced byte-identical outputs.
-  - `wlp.exe timeline C:\Windows\System32\winevt\Logs` was refused with exit 64 and wrote nothing.
+  - The Linux-cross-built `forensicat-gnu.exe` ran natively and produced byte-identical outputs.
+  - `forensicat.exe timeline C:\Windows\System32\winevt\Logs` was refused with exit 64 and wrote nothing.
 - **The 166 records no second decoder reads** are checked for location and header only.
 - **Very large inputs.** Memory was measured on 3 × 30 MB logs. Sorting spills to disk, so
   memory should not grow with input size, but nothing over about 100 MB of input was run.
@@ -116,7 +119,7 @@ check fails on any change in these counts, in either direction.
   replacement characters (`path_not_unicode` in the manifest); this was not exercised on Windows.
 - **Windows 11 on x64.** No GitHub-hosted runner offers Windows 10 or 11 x64 for this repository.
   The release zip is smoke-tested on Windows Server 2025 and 2022 (x64) and on Windows 11 ARM64,
-  where `wlp.exe` runs under x64 emulation ([release.md](release.md#how-the-release-is-checked)).
+  where `forensicat.exe` runs under x64 emulation ([release.md](release.md#how-the-release-is-checked)).
   The 0.1.0 zip was also run by hand on a Windows 10 Pro 22H2 x64 PC, with matching output
   hashes ([release.md](release.md#checked-on-a-windows-10-pc)); Windows 11 on x64 hardware has not
   been run.
@@ -125,11 +128,11 @@ check fails on any change in these counts, in either direction.
 <a id="disk-full"></a>
 ## Disk full: write and finalization failures (Linux and native Windows)
 
-`tests/disk_full.rs` runs WLP with its output directory on a dedicated small volume, a 64 MiB NTFS
-VHDX attached with `diskpart` on Windows and a 64 MiB tmpfs on Linux (`WLP_SMALL_VOLUME`). A filler
-file leaves a chosen number of bytes free, and WLP runs out of space for real (`ERROR_DISK_FULL`,
+`tests/disk_full.rs` runs Forensicat with its output directory on a dedicated small volume, a 64 MiB NTFS
+VHDX attached with `diskpart` on Windows and a 64 MiB tmpfs on Linux (`FORENSICAT_SMALL_VOLUME`). A filler
+file leaves a chosen number of bytes free, and Forensicat runs out of space for real (`ERROR_DISK_FULL`,
 os error 112, or `ENOSPC`); nothing is injected. The test bisects the free space until it has a
-run that fails in each write phase, in the order WLP writes:
+run that fails in each write phase, in the order Forensicat writes:
 
 | Phase | Input that reaches it |
 |---|---|
@@ -141,12 +144,12 @@ run that fails in each write phase, in the order WLP writes:
 | `report.md`, `manifest.json` (finalization) | synthetic `$MFT` |
 | complete | every input, with enough space |
 
-WLP's disk use peaks while the sorted runs are merged into `timeline.jsonl` (both are on disk) and
+Forensicat's disk use peaks while the sorted runs are merged into `timeline.jsonl` (both are on disk) and
 drops when the runs are deleted, so a fixed free-space budget can only stop a later phase whose
 output outgrows that peak; hence one input shaped for each phase. Small files are written from a
 1 MiB buffer when they are finished, which is why the errors input needs 1.5 MB of error lines.
 
-Every failed run must exit 2, print `wlp: FAILED: <file>: <disk-full error>` and "must not be used
+Every failed run must exit 2, print `forensicat: FAILED: <file>: <disk-full error>` and "must not be used
 as a result", never print `complete`, write nothing to stdout, leave the file it failed on absent
 under its final name, leave the earlier outputs complete and byte-identical to a complete run's,
 leave no later output, and, where a `manifest.json` exists, give `"status": "failed"` with the same
@@ -155,7 +158,7 @@ cannot pass by skipping one.
 
 Run on Linux during development (64 MiB tmpfs): 26 runs; every phase above reached, all checks
 passed. Natively on Windows (GitHub `windows-2025`, 64 MiB NTFS VHDX, 4 KiB clusters), run
-[48465072904](https://github.com/IAmForeverAloneToo/WindowsLogParser/actions/runs/48465072904):
+[48465072904](https://github.com/IAmForeverAloneToo/Forensicat/actions/runs/48465072904):
 25 runs; every phase reached, each failure reported as `There is not enough space on the disk.
 (os error 112)`, all checks passed. CI runs it in the Linux job (tmpfs) and in the Windows job
 (NTFS volume `W:`).
@@ -175,28 +178,28 @@ during development, and CI repeats it.
 | `$MFT` tests | `cargo test --release --test mft` | 5 pass (below) |
 | Path cache bound | unit tests `path_cache_bound_changes_nothing` (synthetic) and `..._on_public_sample` (`samples/MFT`) | byte-identical events and errors with a 1-entry or 16-entry cache |
 | Attribute-by-attribute comparison with libfsntfs | `python -I tools/mft_check.py out .samples --dfxml omerbenamram-mft/samples/ntfs1-gen2.MFT=…/ntfs1-gen2.xml` | 21 `$MFT` files; **31,755 of 31,755** `$SI`/`$FN` attributes match on all four raw FILETIMEs and, for `$FN`, name, namespace and parent reference; 0 on either side unmatched; **57,293 of 57,293** paths and path statuses equal a rebuild from libfsntfs data; record sequence numbers and allocation agree; fiwalk DFXML 19 of 19 files (path and four `$SI` times) |
-| Synthetic volume against libfsntfs and its generator | `wlp timeline synth --out o` then `mft_check.py o synth --truth 'C/$MFT=tests/fixtures/mft/synth-truth.json'` | 810 of 810 attributes, 2,970 of 2,970 paths; ground truth 322 of 322 files (path, `$SI` created, modified and accessed to 100 ns), 121 of 121 hard-link paths, the deleted file found with its path |
+| Synthetic volume against libfsntfs and its generator | `forensicat timeline synth --out o` then `mft_check.py o synth --truth 'C/$MFT=tests/fixtures/mft/synth-truth.json'` | 810 of 810 attributes, 2,970 of 2,970 paths; ground truth 322 of 322 files (path, `$SI` created, modified and accessed to 100 ns), 121 of 121 hard-link paths, the deleted file found with its path |
 | Independent output check, now with raw `$MFT` bytes | `python3 -I tools/verify_output.py out .samples` | ok. For every `$MFT` event it reads the record at the locator, applies the fixups itself, finds the attribute by type and instance and checks every FILETIME the event names (and that no other one has the event's value), the sequence number and the base reference |
 | EVTX unchanged | `fixture_check.py` (python-evtx) and `windows_check.py` on the same full run | same results as before (see above) |
 | Crafted directory cycle | `cargo test --release --test mft mft_directory_cycle_is_reported_and_bounded`; by hand, cycles of 2,000 and 4,000 directories added to the synthetic MFT | every event on the cycle is `loop`; 4,000: 14.5 s, against 73 s before parsed directory records were cached and the loop check became a set lookup, with byte-identical output; the 882 MB timeline is quadratic in the cycle length because paths are written in full ([mft.md](mft.md#paths)) |
-| Bounded memory | `peak_rss.py 64 -- wlp timeline bigmft --out o --sort-memory-mb 8 --workers 1` | a 128 MB `$MFT` (130,880 records, the public sample 10 times end to end), 570,200 events, 443 MB timeline: peak RSS 14.4 MiB; 172.5 MiB with the default budget and an identical timeline. 3 × 13 MB: 15.2 MiB |
+| Bounded memory | `peak_rss.py 64 -- forensicat timeline bigmft --out o --sort-memory-mb 8 --workers 1` | a 128 MB `$MFT` (130,880 records, the public sample 10 times end to end), 570,200 events, 443 MB timeline: peak RSS 14.4 MiB; 172.5 MiB with the default budget and an identical timeline. 3 × 13 MB: 15.2 MiB |
 
 libfsntfs (`libfsntfs-python` 20260827, built from its sdist, SHA-256
 `1603c9c842157ea963e149312c93f4fe011f840a8edb3f7446f03ee5fef21eca`, LGPL-3.0) is Joachim Metz's NTFS
 library, the one Plaso uses; it shares no code with the `mft` crate. It is a test reference only.
 Two adjustments in the comparison, both in `tools/mft_check.py`:
 
-- libfsntfs merges the attributes of extension records into their base record; WLP emits each
+- libfsntfs merges the attributes of extension records into their base record; Forensicat emits each
   from the record that holds it and attributes it to the base record. The comparison is per base
   record.
 - libfsntfs will not open a file whose record 0 is not `$MFT`. The 8 single-record samples that
   libfsntfs refused are read behind a donor record 0 (record 0 of the synthetic MFT) and moved
   back to position 0. The other single-record samples open directly.
 
-The path rebuild uses WLP's documented rules on libfsntfs's names and references, so it checks
+The path rebuild uses Forensicat's documented rules on libfsntfs's names and references, so it checks
 the implementation of the rules, not the rules. The rules themselves are checked against ground
 truth: the synthetic generator's paths, the DFXML paths (TSK-based), and the `mft` crate's own
-resolver, whose sequence rule WLP adopts.
+resolver, whose sequence rule Forensicat adopts.
 
 ### What the `$MFT` tests check
 
@@ -251,9 +254,9 @@ resolver, whose sequence rule WLP adopts.
 
 - **4 KiB records**: no public sample and no generator; untested.
 - **Native Windows: verified in CI only.** CI run
-  [48265249756](https://github.com/IAmForeverAloneToo/WindowsLogParser/actions/runs/48265249756)
+  [48265249756](https://github.com/IAmForeverAloneToo/Forensicat/actions/runs/48265249756)
   on `windows-2025` passed 4 of the 5 `$MFT` tests (the `ulimit` write-failure test is Unix-only)
-  and both sample tests. `wlp.exe` on all 68 pinned files gave 166,444 events, and
+  and both sample tests. `forensicat.exe` on all 68 pinned files gave 166,444 events, and
   `verify_output.py` passed, reading the raw `$MFT` bytes. `timeline.jsonl`, `errors.jsonl`,
   `report.md` and `manifest.json` (run metadata excluded) were byte-identical to the Linux run.
   libfsntfs is not built on Windows, so the libfsntfs comparison runs on Linux only.
@@ -271,12 +274,12 @@ Samples: [samples.md](samples.md#usn-journal-samples).
 |---|---|---|
 | Synthetic tests | `cargo test --release --test usn` | 5 pass (below) |
 | Samples fetched and pinned | `scripts/fetch-samples.sh .usn-samples/fetched tests/fixtures/usn-samples.lock`, `scripts/prepare-usn-samples.sh .usn-samples/fetched .usn-samples/tree` | 7 files match the lock; the 6 files of the evidence tree match their fixed hashes |
-| Sample tests | `WLP_USN_SAMPLES=.usn-samples/tree cargo test --release --test usn_samples -- --include-ignored` | 2 pass |
-| Full run | `wlp timeline .usn-samples/tree --out out --evidence-instance usn-samples` | exit 0; all 6 files `parsed_with_events`: 4 journals with 82,424 events and the 2 `$MFT` files (decoded as artifacts of their own, 105,840 events); 0 errors, 0 warnings; readback passed |
+| Sample tests | `FORENSICAT_USN_SAMPLES=.usn-samples/tree cargo test --release --test usn_samples -- --include-ignored` | 2 pass |
+| Full run | `forensicat timeline .usn-samples/tree --out out --evidence-instance usn-samples` | exit 0; all 6 files `parsed_with_events`: 4 journals with 82,424 events and the 2 `$MFT` files (decoded as artifacts of their own, 105,840 events); 0 errors, 0 warnings; readback passed |
 | Independent output check | `python3 -I tools/verify_output.py out .usn-samples/tree` | ok. For every USN event it re-reads the record at `locator.file_offset` and checks length, version, USN, both references, reasons, source info, security ID, attributes, name and the raw FILETIME |
 | Record, field and path comparison with dissect.ntfs 3.16 (pinned with its dependencies by SHA-256 in `tools/requirements-usn-reference.txt`; the `fsntfsinfo` cross-check uses Ubuntu's libfsntfs-utils 20200921-2.1build1, pinned by .deb SHA-256 in `ci.yml`) | `tools/usn_reference.py` then `tools/verify_usn.py` (exact commands in `ci.yml`) | 0 unexplained differences; below |
 | Comparison with libfsntfs (`fsntfsinfo -U`, 20200921) | `tools/verify_usn.py --fsntfsinfo` | plaso journal: 19 of 19 records equal (USN, time, name, references, reasons) |
-| Bounded memory | 8 copies of the 82,151-record journal with its 89 MB `$MFT`, `tools/peak_rss.py 64 -- wlp timeline ... --sort-memory-mb 8` | 762,995 events (657,208 from the journals), peak RSS 23 MiB |
+| Bounded memory | 8 copies of the 82,151-record journal with its 89 MB `$MFT`, `tools/peak_rss.py 64 -- forensicat timeline ... --sort-memory-mb 8` | 762,995 events (657,208 from the journals), peak RSS 23 MiB |
 | EVTX and `$MFT` unchanged | all 68 pinned EVTX and `$MFT` samples, this branch against `main` | `timeline.jsonl` and `errors.jsonl` byte-identical; `report.md` differs only in the USN decoder line, the scope lines and the reason given for unsupported files |
 | One path resolver | USN paths come from the `$MFT` decoder's resolver (`mft_source::PathResolver`) | all 82,424 USN events identical to those of the resolver this branch had before; `tests/usn.rs` checks that every directory a resolved USN record names is a path among the paired `$MFT`'s own events |
 | Windows x64 cross-build | `cargo build --release --target x86_64-pc-windows-gnu` | builds; imports only KERNEL32, ntdll, msvcrt, bcryptprimitives and api-ms-win-core-synch-l1-2-0 |
@@ -312,9 +315,9 @@ to the healthy run's.
 
 ### Reconciled against dissect.ntfs
 
-| Journal | Records (WLP) | Matched field by field | Accepted differences | Paths compared |
+| Journal | Records (Forensicat) | Matched field by field | Accepted differences | Paths compared |
 |---|---:|---:|---|---|
-| StolenSzechuan | 82,151 | 82,113 | 38 records dissect.ntfs does not list: it jumps to the next page after four zero bytes. Each one's USN equals its offset plus the journal's constant delta, and `verify_output.py` re-reads it. | 67,910 equal; 172 where dissect writes the root as `.`; 14,031 unresolved by both (WLP: 4,600 `parent_reused`, 9,431 `parent_unreadable`, because this `$MFT` keeps only directories) |
+| StolenSzechuan | 82,151 | 82,113 | 38 records dissect.ntfs does not list: it jumps to the next page after four zero bytes. Each one's USN equals its offset plus the journal's constant delta, and `verify_output.py` re-reads it. | 67,910 equal; 172 where dissect writes the root as `.`; 14,031 unresolved by both (Forensicat: 4,600 `parent_reused`, 9,431 `parent_unreadable`, because this `$MFT` keeps only directories) |
 | plaso | 19 | 19 | none | 19, all with the root written as `.` by dissect |
 | Narcos | 248 | 248 | none | none (no `$MFT`) |
 | USN-Journal-Parser | 6 | 6 | none | none (no `$MFT`) |
@@ -325,8 +328,8 @@ and on any change in these counts.
 
 ### USN items not verified, or verified only in CI
 
-- **Native Windows.** Not run during development. CI runs the USN sample tests, `wlp.exe` and the
-  cross-built `wlp-gnu.exe` on the same evidence tree natively on Windows, the independent
+- **Native Windows.** Not run during development. CI runs the USN sample tests, `forensicat.exe` and the
+  cross-built `forensicat-gnu.exe` on the same evidence tree natively on Windows, the independent
   output check, and a byte comparison with the Linux outputs.
 - **V3 and V4 records** are tested on synthetic journals only; no public journal with them was
   found, and dissect.ntfs reads V2 only.
@@ -420,8 +423,8 @@ check (`tools/verify_output.py`, all 32,634 events: 1,501 Timeline, 1,076 notifi
 WebCache events read back against their rows), the export and pivot checks, the synthetic tree
 (`tools/winact-eval/make_synthetic.py check`: 30 of 30 SQLite events, and the damaged and cut WebCache
 copies against the unchanged one), the comparison with dissect (every value of 13,013 WebCache rows
-and 866 SQLite rows; one WebCache value dissect.esedb reads differently from WLP and libesedb, named
-in the fixture) and with Plaso (every Plaso event joined with every value equal; each WLP-only event
+and 866 SQLite rows; one WebCache value dissect.esedb reads differently from Forensicat and libesedb, named
+in the fixture) and with Plaso (every Plaso event joined with every value equal; each Forensicat-only event
 in a named category), and the l2tcsv comparison with Plaso's own. Run in CI only: the native Windows
 runs.
 
@@ -439,7 +442,7 @@ traces recorded on the runner with logman (all 218,916 events matched; every com
 
 ## Sigma rules
 
-With `--sigma`, WLP's hits were compared with Zircolite (pySigma), Chainsaw and Hayabusa on
+With `--sigma`, Forensicat's hits were compared with Zircolite (pySigma), Chainsaw and Hayabusa on
 SigmaHQ's rules and all 278 EVTX-ATTACK-SAMPLES logs, all pinned. Zircolite agrees on every one
 of 1,545 hits; every Chainsaw and Hayabusa difference is listed with its cause, and the
 comparison fails on any other (CI job `sigma-reference`). Details, the unit and integration

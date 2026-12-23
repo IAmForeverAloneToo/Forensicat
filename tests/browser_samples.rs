@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn tree() -> PathBuf {
-    let p = std::env::var_os("WLP_BROWSER_SAMPLES")
+    let p = std::env::var_os("FORENSICAT_BROWSER_SAMPLES")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".samples-browser"));
     assert!(
@@ -82,7 +82,10 @@ fn public_browser_samples_decode_with_exact_counts() {
     let o = run(&t, &out, &["--evidence-instance", "browser-samples"]);
     assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(snapshot(&t), before, "inputs changed");
-    assert!(!out.join(".wlp-work").exists(), "work copies left behind");
+    assert!(
+        !out.join(".forensicat-work").exists(),
+        "work copies left behind"
+    );
     let m = manifest(&out);
     assert_eq!(m["status"], "complete");
     assert_eq!(m["verification"]["readback"], "passed");
@@ -91,7 +94,7 @@ fn public_browser_samples_decode_with_exact_counts() {
     assert_eq!(m["totals"]["by_disposition"]["unsupported"], 2);
     assert_eq!(m["totals"]["error_lines"], 0);
     assert_eq!(m["totals"]["warning_lines"], 0);
-    // Hindsight's form history and permissions databases are SQLite that WLP
+    // Hindsight's form history and permissions databases are SQLite that Forensicat
     // does not read; they are named as such rather than skipped silently.
     for rel in [
         "hindsight/firefox/formhistory.sqlite",

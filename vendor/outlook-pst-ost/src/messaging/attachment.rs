@@ -240,7 +240,7 @@ where
             let prop_context = <<Pst as PstFile>::PropertyContext as PropertyContextReadWrite<
                 Pst,
             >>::new(node, tree);
-            // wlp: read only the properties asked for, as message reads do,
+            // forensicat: read only the properties asked for, as message reads do,
             // so an attachment's name and size can be read without loading
             // its data (PidTagAttachDataBinary, 0x3701) into memory.
             let properties = prop_context
@@ -255,7 +255,7 @@ where
                 .collect::<io::Result<BTreeMap<_, _>>>()?;
             let properties = AttachmentProperties { properties };
 
-            // wlp: no data, and so no need of the attachment method, unless
+            // forensicat: no data, and so no need of the attachment method, unless
             // 0x3701 was read (see the filter above).
             let data = if properties.get(0x3701).is_none() {
                 None

@@ -1,7 +1,7 @@
 # pounce: the Forensicat collector
 
 `pounce` is the collector half of Forensicat. It copies a Windows host's
-artifacts into one compressed, hashed collection that `wlp` reads directly.
+artifacts into one compressed, hashed collection that `forensicat` reads directly.
 This is phase 1: the Windows target lists, a manifest with a SHA-256 for every
 file, a chain-of-custody log, a detached run with a status file, and verify.
 The collection format is in [collection-format.md](collection-format.md).
@@ -38,7 +38,7 @@ segments that were written whole before it stopped.
 
 `pounce verify <collection>` checks a collection against its manifest and
 prints the result as JSON: 0 intact and complete, 3 intact with files the
-collector recorded as partial or failed, 2 not intact. `wlp verify` runs the
+collector recorded as partial or failed, 2 not intact. `forensicat verify` runs the
 same check.
 
 `--foreground` runs the collection in the calling process instead, which is
@@ -204,13 +204,13 @@ What the tests show, and on what:
   -t`; a detached run reports through its status file; and, with
   `FCAT_NTFS_IMAGE` pointing at an NTFS image, `$MFT`, `$LogFile` and `$Boot`
   are byte-identical to Sleuth Kit's `icat` of inodes 0, 2 and 7.
-- `tests/collection.rs` (wlp): a collection gives the same outputs as the
+- `tests/collection.rs` (forensicat): a collection gives the same outputs as the
   folder it unpacks to; recorded problems and damage are reported.
 
 On Windows, the CI workflow `collector.yml` runs on GitHub's Windows Server
 2025 runner: `selftest-vss`, a live `standard` collection with a shadow copy
 (the first one took 674 files and read 5.7 GB, all complete, verified, with
-the snapshot removed afterwards), `wlp.exe` on that collection, and a
+the snapshot removed afterwards), `forensicat.exe` on that collection, and a
 detached run. Of the two field tests below, the snapshot test has passed on
 one desktop Windows machine; the Falcon RTR test has not been run.
 
@@ -255,7 +255,7 @@ get "C:\Windows\Temp\pounce\pounce_<HOST>_<time>.manifest.json"
 get "C:\Windows\Temp\pounce\pounce_<HOST>_<time>.log"
 ```
 
-and run `wlp verify` on the collection. If the status says interrupted,
+and run `forensicat verify` on the collection. If the status says interrupted,
 the detach does not survive RTR, and the log shows how far it got. If the
 launcher could not break away from RTR's job object, the status file and the
 log have a line saying it retried without `CREATE_BREAKAWAY_FROM_JOB`; that

@@ -115,7 +115,7 @@ pub fn fat_time(bytes: &[u8]) -> Option<i64> {
     if !(1..=31).contains(&day) || !(1..=12).contains(&month) || hour > 23 || min > 59 || sec > 59 {
         return None;
     }
-    // WLP: a day past the end of its month (30 February, 31 April) is impossible
+    // Forensicat: a day past the end of its month (30 February, 31 April) is impossible
     // too; 0.3.0 let it roll over into the next month.
     let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
     let month_days = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
@@ -379,7 +379,7 @@ fn display_name(store: &[u8]) -> Option<String> {
         if size < 24 || at + size > store.len() {
             // Storages may be preceded by a small header: find the next.
             let next = store.get(at + 1..)?.windows(4).position(|w| w == b"1SPS")?;
-            // WLP: move forward on every pass. 0.3.0 set `at = at + 1 + next - 4`,
+            // Forensicat: move forward on every pass. 0.3.0 set `at = at + 1 + next - 4`,
             // which stays put (or moves back) when the signature is within 3
             // bytes, so a storage with a bad size and "1SPS" at +4 looped forever.
             at = (at + 1 + next).saturating_sub(4).max(at + 1);

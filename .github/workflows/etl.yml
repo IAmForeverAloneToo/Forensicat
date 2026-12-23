@@ -2,7 +2,7 @@ name: etl
 
 # ETL trace logs (docs/etl.md). Kept apart from ci.yml so the ETL checks can be read on their own:
 # the Linux job compares every record with dissect.etl and the decoded payloads with etl-parser; the
-# Windows job records fresh traces with logman and compares WLP with Windows' own reader, tracerpt.
+# Windows job records fresh traces with logman and compares Forensicat with Windows' own reader, tracerpt.
 
 on:
   pull_request:
@@ -51,15 +51,15 @@ jobs:
 
       - name: Sample test (exact counts, times and decoded values per file; inputs unchanged)
         env:
-          WLP_ETL_SAMPLES: ${{ github.workspace }}/.samples-etl
+          FORENSICAT_ETL_SAMPLES: ${{ github.workspace }}/.samples-etl
         run: cargo test --locked --release --test etl_samples -- --include-ignored
 
-      - name: Run wlp on the ETL samples (expect exit 0) and check the output independently
+      - name: Run forensicat on the ETL samples (expect exit 0) and check the output independently
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q sleuthkit   # mactime reads the bodyfile
           cargo build --locked --release
           O="$RUNNER_TEMP/out-etl"
-          ./target/release/wlp timeline .samples-etl --out "$O" --evidence-instance etl-samples --bodyfile
+          ./target/release/forensicat timeline .samples-etl --out "$O" --evidence-instance etl-samples --bodyfile
           cat "$O/report.md"
           python3 -I tools/verify_output.py "$O" .samples-etl
           python3 -I tools/verify_pivots.py "$O" src/pivots/rules.json
@@ -111,7 +111,7 @@ jobs:
       - name: Fetch the pinned ETL samples (verified by SHA-256) and run the sample test
         run: |
           bash scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
-          export WLP_ETL_SAMPLES="$(cygpath -w "$PWD/.samples-etl")"
+          export FORENSICAT_ETL_SAMPLES="$(cygpath -w "$PWD/.samples-etl")"
           cargo test --locked --release --test etl_samples -- --include-ignored
 
       - name: Record fresh traces with logman (kernel Process and Image, TraceLogging, a manifest provider)
@@ -121,13 +121,13 @@ jobs:
           if (-not $?) { exit 1 }
           [System.Environment]::OSVersion.VersionString
 
-      - name: Run wlp on the fresh traces and the pinned samples, and check the output independently
+      - name: Run forensicat on the fresh traces and the pinned samples, and check the output independently
         run: |
           F="$RUNNER_TEMP/fresh-etl"
-          ./target/release/wlp.exe timeline "$F" --out "$RUNNER_TEMP/out-fresh" --evidence-instance fresh-etl
+          ./target/release/forensicat.exe timeline "$F" --out "$RUNNER_TEMP/out-fresh" --evidence-instance fresh-etl
           cat "$RUNNER_TEMP/out-fresh/report.md"
           python -I tools/verify_output.py "$RUNNER_TEMP/out-fresh" "$F"
-          ./target/release/wlp.exe timeline .samples-etl --out "$RUNNER_TEMP/out-samples" --evidence-instance etl-samples
+          ./target/release/forensicat.exe timeline .samples-etl --out "$RUNNER_TEMP/out-samples" --evidence-instance etl-samples
           python -I tools/verify_output.py "$RUNNER_TEMP/out-samples" .samples-etl
 
       - name: Read every file with tracerpt (Windows' own consumer API and TDH)
@@ -141,7 +141,7 @@ jobs:
           done
           ls -l "$X/fresh" "$X/samples"
 
-      - name: Compare WLP with tracerpt, every event and every decoded value accounted for
+      - name: Compare Forensicat with tracerpt, every event and every decoded value accounted for
         run: |
           X="$RUNNER_TEMP/tracerpt-xml"
           rc=0

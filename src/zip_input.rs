@@ -5,7 +5,7 @@
 //! the member name, `/`-separated, relative to the archive root. Nothing is
 //! extracted by name. A member is decompressed only when a worker is about to
 //! decode it, into a spool file under the output's work directory with a name
-//! WLP chooses, and the spool is deleted when that file (and the files decoded
+//! Forensicat chooses, and the spool is deleted when that file (and the files decoded
 //! with it: a hive's transaction logs, a journal's `$MFT`) is done. So at most
 //! one job per worker is on disk at a time, and the archive's member names can
 //! never choose where anything is written.
@@ -135,7 +135,7 @@ pub struct Rejected {
     pub size: u64,
     pub lossy_name: bool,
     /// `true`: excluded (never a file of the extracted directory); `false`:
-    /// failed (a file the directory would hold but WLP cannot read).
+    /// failed (a file the directory would hold but Forensicat cannot read).
     pub excluded: bool,
     pub code: &'static str,
     pub reason: String,
@@ -150,7 +150,7 @@ pub struct MemberNote {
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Summary {
-    /// Entries in the central directory as WLP's ZIP reader sees them.
+    /// Entries in the central directory as Forensicat's ZIP reader sees them.
     pub entries: u64,
     pub directories: u64,
     pub files: u64,
@@ -254,7 +254,7 @@ pub fn open(path: &Path, spool_dir: &Path) -> Result<Opened, String> {
             rel: String::new(),
             code: "zip.duplicate_entries",
             severity: Severity::Error,
-            message: "the central directory has two or more entries with the same name; WLP's ZIP reader keeps only the last entry of each name, so the earlier ones are not in this run".into(),
+            message: "the central directory has two or more entries with the same name; Forensicat's ZIP reader keeps only the last entry of each name, so the earlier ones are not in this run".into(),
         });
     }
     match archive.has_overlapping_files() {
@@ -349,7 +349,7 @@ pub fn open(path: &Path, spool_dir: &Path) -> Result<Opened, String> {
                 rel,
                 false,
                 "zip.member_encrypted",
-                "encrypted ZIP member; WLP does not decrypt archives, so this file is not read"
+                "encrypted ZIP member; Forensicat does not decrypt archives, so this file is not read"
                     .into(),
             );
             continue;

@@ -1,19 +1,19 @@
-"""Compare WLP's registry output with yarp, an independent registry library
-(test tooling only; yarp is GPL-3.0 and never part of WLP).
+"""Compare Forensicat's registry output with yarp, an independent registry library
+(test tooling only; yarp is GPL-3.0 and never part of Forensicat).
 
-usage: python -I tools/registry-eval/yarp_check.py <samples-root> <wlp-output-dir> <expected.json> [--write-actual <file>]
+usage: python -I tools/registry-eval/yarp_check.py <samples-root> <forensicat-output-dir> <expected.json> [--write-actual <file>]
 
-<samples-root> holds input/ (the tree WLP was run on) and reference/ (hives
+<samples-root> holds input/ (the tree Forensicat was run on) and reference/ (hives
 recovered by Windows itself, published with yarp's test data).
 
-For every hive in WLP's manifest, yarp opens the same hive (with the same
+For every hive in Forensicat's manifest, yarp opens the same hive (with the same
 .LOG/.LOG1/.LOG2 files, which yarp recovers in memory when the hive is dirty)
 and walks every key. The two are compared key by key: full path, raw
 last-write FILETIME, and every value's name, type, data length and SHA-256.
 Every difference is counted by kind. The counts must equal the explained
 counts in <expected.json>; a hive not listed there must have no difference.
-WLP's recovered hives are also compared with the hives Windows recovered, and
-WLP's time-zone findings with values decoded here from yarp's reading of the
+Forensicat's recovered hives are also compared with the hives Windows recovered, and
+Forensicat's time-zone findings with values decoded here from yarp's reading of the
 same keys and with the values regipy publishes for its SYSTEM sample.
 Exit status 1 on any unexplained or missing difference.
 """
@@ -87,7 +87,7 @@ def yarp_keys(hive_path, logs):
     return keys, meta
 
 
-def wlp_keys(out):
+def forensicat_keys(out):
     keys = collections.defaultdict(lambda: collections.defaultdict(list))
     with open(os.path.join(out, "timeline.jsonl"), encoding="utf-8") as fh:
         for line in fh:
@@ -113,11 +113,11 @@ def compare(ref, got):
     for p in sorted(set(ref) | set(got)):
         a, b = ref.get(p, []), got.get(p, [])
         if len(a) > len(b):
-            c["keys_missing_in_wlp"] += len(a) - len(b)
-            ex["keys_missing_in_wlp"].append(p)
+            c["keys_missing_in_forensicat"] += len(a) - len(b)
+            ex["keys_missing_in_forensicat"].append(p)
         if len(b) > len(a):
-            c["keys_extra_in_wlp"] += len(b) - len(a)
-            ex["keys_extra_in_wlp"].append(p)
+            c["keys_extra_in_forensicat"] += len(b) - len(a)
+            ex["keys_extra_in_forensicat"].append(p)
         for ra, rb in zip(sorted(a, key=repr), sorted(b, key=repr)):
             if ra["lw"] != rb["lw"]:
                 c["last_write_differs"] += 1
@@ -126,7 +126,7 @@ def compare(ref, got):
             vb = [tuple(x) for x in rb["values"]]
             if va != vb:
                 c["values_differ"] += 1
-                ex["values_differ"].append("%s: yarp %s / wlp %s" % (p, set(va) - set(vb), set(vb) - set(va)))
+                ex["values_differ"].append("%s: yarp %s / forensicat %s" % (p, set(va) - set(vb), set(vb) - set(va)))
     return dict(c), {k: v[:3] for k, v in ex.items()}
 
 
@@ -189,7 +189,7 @@ def check_time_zone(inp, m, problems, report):
         sel = hive.root_key().subkey("Select")
         cur = sel.value("Current").data() if sel is not None and sel.value("Current") is not None else None
         if cur != s.get("select_current"):
-            problems.append("%s: Select\\Current yarp %r, WLP %r" % (s["relative_path"], cur, s.get("select_current")))
+            problems.append("%s: Select\\Current yarp %r, Forensicat %r" % (s["relative_path"], cur, s.get("select_current")))
             continue
         k = hive.find_key("ControlSet%03d\\Control\\TimeZoneInformation" % cur)
         vals = {v.name(): v for v in k.values()}
@@ -208,10 +208,10 @@ def check_time_zone(inp, m, problems, report):
         got = s.get("settings") or {}
         for kk, vv in exp.items():
             if got.get(kk) != vv:
-                problems.append("%s: time zone %s yarp-derived %r, WLP %r" % (s["relative_path"], kk, vv, got.get(kk)))
+                problems.append("%s: time zone %s yarp-derived %r, Forensicat %r" % (s["relative_path"], kk, vv, got.get(kk)))
         lw = k.key_node.get_last_written_timestamp()
         if s["key_last_write"].get("filetime") != lw:
-            problems.append("%s: TimeZoneInformation last write yarp %d, WLP %r" % (s["relative_path"], lw, s["key_last_write"]))
+            problems.append("%s: TimeZoneInformation last write yarp %d, Forensicat %r" % (s["relative_path"], lw, s["key_last_write"]))
         raw = {v["name"]: v["data_hex"] for v in s["raw_values"]}
         for n, v in vals.items():
             if raw.get(n) != v.data_raw().hex():
@@ -242,7 +242,7 @@ def main(root, out, expected_path, write_actual=None):
     inp = os.path.join(root, "input")
     m = json.load(open(os.path.join(out, "manifest.json"), encoding="utf-8"))
     expected = json.load(open(expected_path, encoding="utf-8"))
-    got_all = wlp_keys(out)
+    got_all = forensicat_keys(out)
     problems = []
     actual = {}
     report = {"hives": {}, "windows_recovered": {}, "time_zone": {}}
@@ -257,19 +257,19 @@ def main(root, out, expected_path, write_actual=None):
         actual[rel] = diff
         report["hives"][rel] = {
             "keys_yarp": sum(len(v) for v in ref.values()),
-            "keys_wlp": sum(len(v) for v in got_all.get(rel, {}).values()),
-            "wlp_log_replay": r.get("log_replay"),
+            "keys_forensicat": sum(len(v) for v in got_all.get(rel, {}).values()),
+            "forensicat_log_replay": r.get("log_replay"),
             "yarp": meta,
             "differences": diff,
             "examples": ex,
         }
-    # WLP's recovered hives against the hives Windows itself recovered
+    # Forensicat's recovered hives against the hives Windows itself recovered
     for rel, refrel, label in (
         ("yarp/NewDirtyHive1/NewDirtyHive", "reference/yarp/NewDirtyHive1/RecoveredHive_Windows10", "windows10_recovered"),
         ("yarp/OldDirtyHive/OldDirtyHive", "reference/yarp/OldDirtyHive/RecoveredHive_Windows7", "windows7_recovered"),
     ):
         if rel not in got_all:
-            problems.append("%s: not in WLP output" % rel)
+            problems.append("%s: not in Forensicat output" % rel)
             continue
         ref, meta = yarp_keys(os.path.join(root, *refrel.split("/")), [])
         diff, ex = compare(ref, got_all[rel])

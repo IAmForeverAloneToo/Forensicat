@@ -209,7 +209,7 @@ pub fn decode<S: Sink>(
                     false
                 } else {
                     notes.push(format!(
-                        "a two-line block in a language WLP does not recognise ({marker:?}); read as the {} because a transcript is {}open",
+                        "a two-line block in a language Forensicat does not recognise ({marker:?}); read as the {} because a transcript is {}open",
                         if open { "end" } else { "start" },
                         if open { "" } else { "not " }
                     ));

@@ -1,19 +1,19 @@
-"""Check every SRUM event WLP wrote against Fox-IT's dissect.esedb, an
-independent ESE reader (test tooling only; never run or linked by WLP).
+"""Check every SRUM event Forensicat wrote against Fox-IT's dissect.esedb, an
+independent ESE reader (test tooling only; never run or linked by Forensicat).
 
-usage: python -I tools/srum-eval/dissect_srum.py <wlp out dir> <input root> [--expect expected.json]
+usage: python -I tools/srum-eval/dissect_srum.py <forensicat out dir> <input root> [--expect expected.json]
 
-For every database WLP read as SRUM, dissect.esedb opens the same file and
+For every database Forensicat read as SRUM, dissect.esedb opens the same file and
 walks every table (deleted catalog and leaf entries skipped, as ESE does).
 For each provider table (AutoIncId, TimeStamp, AppId and UserId columns) row
-N must be WLP's event at locator row N, and every column value must equal
+N must be Forensicat's event at locator row N, and every column value must equal
 the event's: AutoIncId, the TimeStamp OLE date (and its time, converted here
 as .NET's DateTime.FromOADate does), AppId and UserId resolved here through
 SruDbIdMapTable (IdType 3 a SID, any other UTF-16LE text without trailing
-NULs), and every other column. A FILETIME column WLP times
+NULs), and every other column. A FILETIME column Forensicat times
 (ConnectStartTime, EventTimestamp, StartTime, EndTime) must give one more
 event at exactly that value when it is not zero. Every other table's row
-count must equal the manifest's. Every WLP SRUM event must be checked.
+count must equal the manifest's. Every Forensicat SRUM event must be checked.
 """
 import collections
 import json
@@ -69,14 +69,14 @@ def text(b):
 
 
 def ft_text(ticks):
-    """FILETIME ticks as WLP writes UTC text (seven fractional digits, Z)."""
+    """FILETIME ticks as Forensicat writes UTC text (seven fractional digits, Z)."""
     import datetime
     d = datetime.datetime(1601, 1, 1) + datetime.timedelta(microseconds=ticks // 10)
     return d.strftime("%Y-%m-%dT%H:%M:%S.") + "%06d%dZ" % (d.microsecond, ticks % 10)
 
 
 def expected(col, v):
-    """A dissect value as WLP writes it in an event body."""
+    """A dissect value as Forensicat writes it in an event body."""
     if v is None:
         return None
     if isinstance(v, list):
@@ -118,7 +118,7 @@ def main(argv):
         loc = v["locator"]
         key = (loc["table"], loc["row"], v["srum"]["event"])
         if key in events[v["source"]["relative_path"]]:
-            raise SystemExit(f"two WLP events for {key}")
+            raise SystemExit(f"two Forensicat events for {key}")
         events[v["source"]["relative_path"]][key] = v
     cats = collections.Counter()
     problems = []
@@ -159,7 +159,7 @@ def main(argv):
             for r in rows(t):
                 ev = mine.get((name, n, "recorded"))
                 if ev is None:
-                    problems.append(f"{rel} {name} row {n}: no WLP event")
+                    problems.append(f"{rel} {name} row {n}: no Forensicat event")
                     n += 1
                     continue
                 checked += 1
@@ -183,7 +183,7 @@ def main(argv):
                         bad.append(col)
                     typ, val = ids.get(i, (None, None))
                     if val != s[wval]:
-                        bad.append(f"{col} resolves to {val!r}, WLP {s[wval]!r}")
+                        bad.append(f"{col} resolves to {val!r}, Forensicat {s[wval]!r}")
                     if wid == "app_id" and typ != s["app_id_type"]:
                         bad.append("app IdType")
                 for c in t.columns:
@@ -203,10 +203,10 @@ def main(argv):
                     fev = mine.get((name, n, col))
                     if not raw:
                         if fev is not None:
-                            bad.append(f"{col} is {raw!r} but WLP wrote an event")
+                            bad.append(f"{col} is {raw!r} but Forensicat wrote an event")
                         continue
                     if fev is None:
-                        bad.append(f"{col} {raw}: no WLP event")
+                        bad.append(f"{col} {raw}: no Forensicat event")
                         continue
                     checked += 1
                     t_ = fev["time"]
@@ -229,8 +229,8 @@ def main(argv):
                 problems.append(f"{rel} {name}: dissect {n} rows, manifest {info['rows']}")
     total = sum(len(m) for r, m in events.items() if r in dbs)
     if checked != total:
-        problems.append(f"{total} WLP SRUM events, {checked} checked")
-    cats["WLP SRUM events"] = total
+        problems.append(f"{total} Forensicat SRUM events, {checked} checked")
+    cats["Forensicat SRUM events"] = total
     cats["databases"] = len(dbs)
     result = dict(sorted(cats.items()))
     print(json.dumps(result, indent=1))

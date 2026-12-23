@@ -133,7 +133,7 @@ pub fn read_metadata(path: &Path, rel: &str, source_id: &str) -> io::Result<Meta
 
 /// A round-trip ("o") date and time with a UTC offset, e.g.
 /// `2026-08-20T01:01:01.1234567+09:00`: (UTC with 100 ns digits, offset).
-/// `None` without an offset: WLP never assumes a time zone.
+/// `None` without an offset: Forensicat never assumes a time zone.
 pub fn parse_offset_time(s: &str) -> Option<(String, String)> {
     let ts: jiff::Timestamp = s.parse().ok()?;
     // the offset as written: the text after the seconds field
@@ -496,7 +496,7 @@ pub fn report_section(cs: &[Collection]) -> String {
                     .collect();
                 let _ = writeln!(
                     o,
-                    "`{}`: {} line(s): {}; {} continuation line(s). First entry {}, last entry {} (the collecting machine's local clock, no offset recorded; WLP does not convert these).\n",
+                    "`{}`: {} line(s): {}; {} continuation line(s). First entry {}, last entry {} (the collecting machine's local clock, no offset recorded; Forensicat does not convert these).\n",
                     md(&l.relative_path),
                     l.lines,
                     levels.join(", "),

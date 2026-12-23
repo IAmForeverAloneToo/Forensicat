@@ -136,7 +136,7 @@ fn l2tcsv_by_default_bodyfile_on_request_both_reconciled() {
     for l in body.lines() {
         let f: Vec<&str> = l.split('|').collect();
         assert_eq!(f.len(), 11, "{l}");
-        assert!(f[1].contains("(wlp: relative_path=C/$MFT; "), "{l}");
+        assert!(f[1].contains("(forensicat: relative_path=C/$MFT; "), "{l}");
         assert!(!f[1].contains('\\'), "backslashes are written as /: {l}");
         let t: Vec<i64> = f[7..].iter().map(|x| x.parse().unwrap()).collect();
         assert!(t.iter().all(|&x| x >= 0) && t.iter().any(|&x| x > 0), "{l}");
@@ -180,7 +180,7 @@ fn exports_are_identical_across_workers_and_working_directories() {
     let a = base.join("a");
     let b = base.join("b");
     assert_eq!(code(&run(&inp, &a, &["--bodyfile", "--workers", "1"])), 3);
-    let o = wlp()
+    let o = forensicat()
         .current_dir(&base)
         .args([
             "timeline",

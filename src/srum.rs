@@ -1,6 +1,6 @@
 //! System Resource Usage Monitor (SRUM): `Windows\System32\sru\SRUDB.dat`,
 //! an ESE ("JET Blue") database. See docs/srum.md for the tables, the times
-//! WLP places on the timeline and how it was checked against Plaso,
+//! Forensicat places on the timeline and how it was checked against Plaso,
 //! dissect.esedb and SrumECmd.
 //!
 //! The database is read as collected with `sootmark-ese` (library `ese`,
@@ -47,7 +47,7 @@ const MAX_PROBLEMS_PER_TABLE: usize = 100;
 
 const FIELD_TIMESTAMP: &str = "SRUM TimeStamp";
 
-/// A provider table WLP knows by its GUID: the kind written in each event
+/// A provider table Forensicat knows by its GUID: the kind written in each event
 /// body, the provider name recorded under `SRUM\Extensions` in the SOFTWARE
 /// hives of the sample machines (docs/srum.md), and the columns that hold
 /// FILETIMEs, each with the event kind and time field of its own event.
@@ -136,7 +136,7 @@ pub const PROVIDERS: [Provider; 10] = [
     },
 ];
 
-/// The event kind of a provider table WLP does not know by its GUID.
+/// The event kind of a provider table Forensicat does not know by its GUID.
 pub const OTHER_KIND: &str = "other_provider";
 
 /// Every event kind this module writes.
@@ -257,7 +257,7 @@ pub fn file_has_database_header(p: &Path) -> bool {
 
 // ------------------------------------------------------------- SOFTWARE --
 
-/// What WLP reads from a SOFTWARE hive for SRUM: `ProfileList` (SID to
+/// What Forensicat reads from a SOFTWARE hive for SRUM: `ProfileList` (SID to
 /// profile path) and `SRUM\Extensions` (provider GUID to name).
 #[derive(Debug, Clone, Default)]
 pub struct Software {
@@ -283,7 +283,7 @@ fn reg_text(values: &[(String, u32, u32, Vec<u8>, u64)], name: &str) -> Option<S
         .map(|v| crate::registry::timezone::utf16_string(&v.3).0)
 }
 
-/// Record a SOFTWARE key WLP reads for SRUM (`key_path` relative to the
+/// Record a SOFTWARE key Forensicat reads for SRUM (`key_path` relative to the
 /// hive's root, values as the registry walk read them).
 pub fn capture_key(
     sw: &mut Software,
@@ -708,7 +708,7 @@ fn decode<S: Sink>(
             "read",
             "srum.dirty_database",
             format!(
-                "database state {:?}: changes still only in its transaction logs are missing, because WLP reads the database as collected and does not replay ESE logs; {logs}",
+                "database state {:?}: changes still only in its transaction logs are missing, because Forensicat reads the database as collected and does not replay ESE logs; {logs}",
                 h.state
             ),
             None,
@@ -827,7 +827,7 @@ fn decode<S: Sink>(
         });
         let (pname, psource) = match (ext.and_then(|e| e.0.clone()), known) {
             (Some(n), _) => (Some(n), "software_hive"),
-            (None, Some(p)) => (Some(p.name.to_string()), "wlp_known_table"),
+            (None, Some(p)) => (Some(p.name.to_string()), "forensicat_known_table"),
             (None, None) => (None, "unknown"),
         };
         let mut info = json!({

@@ -82,7 +82,7 @@ pub fn is_usn_max_name(rel: &str) -> bool {
     matches!(c.next(), Some(':' | '_' | '.' | '-')) && matches!(c.as_str(), "$max" | "max")
 }
 
-/// The `$MFT` that WLP pairs with a journal: the one `$MFT` in the nearest
+/// The `$MFT` that Forensicat pairs with a journal: the one `$MFT` in the nearest
 /// directory at or above the journal's own (skipping a final `$Extend`, where
 /// KAPE and Velociraptor put `$J`). Two or more there is ambiguous: nothing
 /// is guessed.
@@ -146,7 +146,7 @@ pub struct MftPairing {
     pub candidates: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    /// The `$MFT` changed while WLP was reading it.
+    /// The `$MFT` changed while Forensicat was reading it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub changed: bool,
 }
@@ -257,7 +257,7 @@ struct UsnBody {
 
 #[derive(Serialize)]
 struct UsnEventLine<'a> {
-    wlp_schema: &'static str,
+    forensicat_schema: &'static str,
     time: TimeField,
     source: &'a SourceRef,
     locator: Locator,
@@ -283,7 +283,7 @@ impl<S: Sink> Ctx<'_, S> {
     ) -> io::Result<()> {
         let key = error_sort_key(Some(&self.src.relative_path), &locator, code, &message);
         let line = ErrorLine {
-            wlp_schema: ERROR_SCHEMA,
+            forensicat_schema: ERROR_SCHEMA,
             severity,
             stage,
             code,
@@ -660,7 +660,7 @@ fn emit<S: Sink>(ctx: &mut Ctx<'_, S>, mut p: EventParts) -> io::Result<()> {
     };
     let key = event_sort_key(&p.time, &ctx.src.relative_path, p.offset);
     let line = UsnEventLine {
-        wlp_schema: EVENT_SCHEMA,
+        forensicat_schema: EVENT_SCHEMA,
         time: p.time,
         source: ctx.src,
         locator,

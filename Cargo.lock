@@ -436,6 +436,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "forensicat"
+version = "0.1.0"
+dependencies = [
+ "evtx",
+ "forensicat-core",
+ "jiff",
+ "mft",
+ "notatin",
+ "outlook-pst-ost",
+ "quick-xml",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sootmark-defender",
+ "sootmark-disk",
+ "sootmark-ese",
+ "sootmark-ewf",
+ "sootmark-prefetch",
+ "sootmark-recyclebin",
+ "sootmark-shell",
+ "sootmark-usn",
+ "sootmark-vhdx",
+ "sootmark-vss",
+ "sootmark-winlogs",
+ "vhd-core",
+ "vmdk-core",
+ "windows-sys",
+ "yaml-rust2",
+ "zip",
+]
+
+[[package]]
 name = "forensicat-core"
 version = "0.1.0"
 dependencies = [
@@ -2001,40 +2035,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 1.0.69",
-]
-
-[[package]]
-name = "wlp"
-version = "0.1.0"
-dependencies = [
- "evtx",
- "forensicat-core",
- "jiff",
- "mft",
- "notatin",
- "outlook-pst-ost",
- "quick-xml",
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "sootmark-defender",
- "sootmark-disk",
- "sootmark-ese",
- "sootmark-ewf",
- "sootmark-prefetch",
- "sootmark-recyclebin",
- "sootmark-shell",
- "sootmark-usn",
- "sootmark-vhdx",
- "sootmark-vss",
- "sootmark-winlogs",
- "vhd-core",
- "vmdk-core",
- "windows-sys",
- "yaml-rust2",
- "zip",
 ]
 
 [[package]]

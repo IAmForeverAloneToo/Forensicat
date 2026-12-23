@@ -2,7 +2,7 @@
 
 Outlook keeps mail, calendar items, contacts and tasks in a Personal Storage Table (`.pst`) or,
 for a mailbox it caches from Exchange or outlook.com, an Offline Storage Table (`.ost`). Both are
-the format of [MS-PST]. WLP reads a collected store and puts every message on the timeline once
+the format of [MS-PST]. Forensicat reads a collected store and puts every message on the timeline once
 for each time it records: when it was submitted, delivered, created and last modified, and when
 an appointment starts and ends. It reads the message's properties, its recipient and attachment
 tables, and the folder tree. It never reads a message body or attachment data. The samples are
@@ -16,28 +16,28 @@ image's files).
 ## The decoder
 
 The reader is the `outlook-pst-ost` crate 1.3.0 (library name `outlook_pst`, MIT), vendored in
-`vendor/outlook-pst-ost` with three fixes of WLP's own in `vendor/outlook-pst-ost.patch`.
+`vendor/outlook-pst-ost` with three fixes of Forensicat's own in `vendor/outlook-pst-ost.patch`.
 `scripts/check-vendor.sh` (run in CI) downloads the published crate, checks its SHA-256
 (`83722b79…75ab`), applies the patch and requires the result to equal the vendored tree, so the
-only code in WLP's build that is not the published crate is the patch. `outlook-pst-ost` is an
+only code in Forensicat's build that is not the published crate is the patch. `outlook-pst-ost` is an
 unofficial copy of Microsoft's `outlook-pst` 1.2.0 (microsoft/outlook-pst-rs) with fixes for real
-stores and the OST layout with 4 KiB pages; it is not maintained by Microsoft. WLP's own code
+stores and the OST layout with 4 KiB pages; it is not maintained by Microsoft. Forensicat's own code
 (`src/pst.rs`) is the layer on top: header checks, the node B-tree walk, folders, which properties
-to read, times and events. No block, heap or table decoding is written in WLP.
+to read, times and events. No block, heap or table decoding is written in Forensicat.
 
 | Crate | Licence | Verdict |
 |---|---|---|
 | `outlook-pst-ost` 1.3.0 | MIT | **Used**, patched (below). All 10 samples read; every value equal to libpff's ([Verification](#verification)) |
 | `outlook-pst` 1.2.0 | MIT | Not taken: Microsoft's original. It does not read the OST layout with 4 KiB pages (wVer 36), which three of the samples are |
 | `outlook-pst-fixed` 1.2.0 | MIT | Not taken: the earlier name of `outlook-pst-ost`, no longer updated |
-| `outlook-pst-rw` 1.2.14 | MIT | Not taken: by its description a reader and writer of Unicode PST archives; WLP also needs ANSI PST and OST |
+| `outlook-pst-rw` 1.2.14 | MIT | Not taken: by its description a reader and writer of Unicode PST archives; Forensicat also needs ANSI PST and OST |
 | `pstsmith` 0.1.0 | MIT | Not taken: no reader for the 4 KiB-page OST layout |
 | `pst-markdown` 0.2.0 | MIT OR Apache-2.0 | Not taken: a Markdown export on top of `outlook-pst-ost`, with no record locations |
 | libpff (`pypff`) | LGPL-3.0 | Not linked (C, LGPL); used as the test reference |
 
 ### The patch
 
-Each change is marked `// wlp:` in the source.
+Each change is marked `// forensicat:` in the source.
 
 1. **`PtypObject` (`0x000D`) was not a known property type** (`ltp/prop_type.rs`). A property
    context reader stops at the first record it cannot read, so every attachment property sorted
@@ -48,20 +48,20 @@ Each change is marked `// wlp:` in the source.
 3. **Attachments ignored the list of properties asked for** (`messaging/attachment.rs`): they read
    every property, including the attachment data, and failed when `PidTagAttachMethod` was
    missing even when no data was asked for. They now read only the properties asked for, and need
-   the method only to read data, which WLP never asks for.
+   the method only to read data, which Forensicat never asks for.
 4. **A damaged block size panicked** (`ndb/block.rs`, `ndb/read_write.rs`): a block B-tree entry
    with a size over 8,192 bytes reached `assert!(size <= MAX_BLOCK_SIZE)`, and a 16-bit size
    calculation could overflow, so one damaged entry abandoned the whole file. Found by the
    CRC-valid damaged copies ([below](#damaged-and-unusual-stores)). Both now return
    `InvalidBlockSize`.
 
-### How WLP uses it
+### How Forensicat uses it
 
-- **Read only.** The crate's `open` and `open_store` also open the file for writing; WLP never
+- **Read only.** The crate's `open` and `open_store` also open the file for writing; Forensicat never
   calls them. It opens the file read-only and hands the handle to `read_from`, so the crate has no
   way to write. CI checks every input file is unchanged after a run.
 - **Bounded memory.** The crate caches every page and block it reads, in private maps with no
-  limit, and a contents table reads all its rows at once. WLP does not read contents tables: it
+  limit, and a contents table reads all its rows at once. Forensicat does not read contents tables: it
   walks the node B-tree itself, once, keeping 12 bytes per message (its node ID and parent),
   and reads messages one at a time with only the properties it
   needs. It opens the store afresh every 512 messages (`MESSAGES_PER_OPEN`), which drops the
@@ -74,10 +74,10 @@ Each change is marked `// wlp:` in the source.
 - **CRCs.** The crate checks the header CRCs and every page and block CRC ([MS-PST] 2.2.2.6,
   2.2.2.7.1, 2.2.2.8.1). A failed check is an error for the page, message or table that needed it.
 
-## What WLP recognises
+## What Forensicat recognises
 
 A file that starts with the PST signature `!BDN` ([MS-PST] 2.2.2.6 `dwMagic`), whatever its name,
-or any file named `*.pst` or `*.ost`. Then, from the header WLP reads itself:
+or any file named `*.pst` or `*.ost`. Then, from the header Forensicat reads itself:
 
 | Header | Result |
 |---|---|
@@ -92,14 +92,14 @@ or any file named `*.pst` or `*.ost`. Then, from the header WLP reads itself:
 `bCryptMethod` 1 (permute) and 2 (cyclic) are encodings with fixed tables, not encryption
 ([MS-PST] 5.1, 5.2); the crate decodes them. A PST password is not encryption either: [MS-PST]
 2.4.3.3 says Outlook stores the CRC-32 of the password in `PidTagPstPassword` and asks for it in
-its user interface only, and the data is not protected by it. WLP reads password-protected stores
+its user interface only, and the data is not protected by it. Forensicat reads password-protected stores
 like any other and reports the property in the manifest (`password_protected`, and the raw value
 as `password_property`). That page describes PST files; the three OST samples carry `0xFFFFFFFF`
 there and open with no password, so for an OST `password_protected` is null and only the value is
 given.
 
 A store shorter than the size its header records (`ROOT.ibFileEof`, [MS-PST] 2.2.2.5; libpff's
-format notes call it the total file size) was cut short: WLP says so, with both sizes, in a
+format notes call it the total file size) was cut short: Forensicat says so, with both sizes, in a
 `pst.truncated` error or in the reason the store could not be opened.
 
 ## Events
@@ -130,7 +130,7 @@ The appointment times are named properties of `PSETID_Appointment`
 
 - `node_id`, `folder_node_id`, `folder` (the path below the root folder, from the hierarchy
   tables; a folder whose name cannot be read is `(folder 0x…)`; null when the message's parent is
-  not a folder WLP found), `message_class`, `subject`, `sender_name`, `sender_email_address`,
+  not a folder Forensicat found), `message_class`, `subject`, `sender_name`, `sender_email_address`,
   `sent_representing_name`, `display_to`, `display_cc`, `display_bcc`, `internet_message_id`,
   `location` (appointments), `message_flags` with `read` (`mfRead`, 0x01) and `unsent`
   (`mfUnsent`, 0x08) from [MS-OXCMSG] 2.2.1.6, `message_size`, `has_attachments`, and `times`, every
@@ -185,7 +185,7 @@ password-protected, one empty) and 3 OSTs with 4 KiB pages; 2,612 messages, 10,7
   (resolved through the name-to-ID map by the reference script itself), every attachment's name,
   size, method, MIME type and times, and every recipient. 42,938 values compared, 0 differences.
   Empty values: a property whose heap reference is 0 is present with no data; libpff reports the
-  entry with no value and WLP writes an empty string.
+  entry with no value and Forensicat writes an empty string.
 - **libpst 0.6.76** (`lspst` from Ubuntu's `pst-utils`; `tools/pst-eval/lspst_compare.py`): the
   same subjects, as a multiset, for every message of the four stores lspst lists completely
   (`go-32-bit.pst`, `go-enron.pst`, `pe-enron.pst`, `tika-testPST.pst`; 2,257 messages). libpst
@@ -193,9 +193,9 @@ password-protected, one empty) and 3 OSTs with 4 KiB pages; 2,612 messages, 10,7
   `passworded.pst`, and lists `dist-list.pst`'s contact by name and skips its distribution list,
   so those are not compared.
 - **java-libpst's own tests**: `Version36Test` says folder 8578 of `example-2013.ost` holds 2
-  messages, one of them node 2097284; WLP puts exactly those two (0x200084, 0x2000E4) in folder
+  messages, one of them node 2097284; Forensicat puts exactly those two (0x200084, 0x2000E4) in folder
   0x2182. `PasswordTest` says `passworded.pst` is password-protected and `dist-list.pst` is not;
-  so does WLP.
+  so does Forensicat.
 - `tools/verify_output.py` checks every event: the file is a store, the node is a normal message
   (NID type 0x04, [MS-PST] 2.2.2.1), the kind names the property the time came from and the time
   is the one the body lists, and the attachment and recipient counts add up.

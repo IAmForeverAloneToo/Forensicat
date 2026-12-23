@@ -1,4 +1,4 @@
-//! The records WLP writes: one timeline event per decoded EVTX record and one
+//! The records Forensicat writes: one timeline event per decoded EVTX record and one
 //! error line per problem. Field order is fixed so identical inputs give
 //! byte-identical output.
 
@@ -7,13 +7,13 @@ use serde::Serialize;
 use crate::render::Element;
 use crate::timefmt::{TimeField, TimeStatus};
 
-pub const EVENT_SCHEMA: &str = "wlp.timeline.event/1";
-pub const ERROR_SCHEMA: &str = "wlp.error/1";
+pub const EVENT_SCHEMA: &str = "forensicat.timeline.event/1";
+pub const ERROR_SCHEMA: &str = "forensicat.error/1";
 
 /// Identifies one input file. Present on every event and every error.
 #[derive(Debug, Clone, Serialize)]
 pub struct SourceRef {
-    /// `wlp-src-` + 16 hex digits of SHA-256 over the relative path and the
+    /// `forensicat-src-` + 16 hex digits of SHA-256 over the relative path and the
     /// file's SHA-256. Stable across runs, working directories and worker
     /// counts; changes if the file's path in the evidence tree or its bytes do.
     pub source_id: String,
@@ -21,7 +21,7 @@ pub struct SourceRef {
     pub relative_path: String,
     /// The evidence instance the input directory represents (see `--evidence-instance`).
     pub evidence_instance: String,
-    /// The artifact type WLP treated the file as.
+    /// The artifact type Forensicat treated the file as.
     pub artifact: &'static str,
 }
 
@@ -97,7 +97,7 @@ pub struct EventBody {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct EventLine<'a> {
-    pub wlp_schema: &'static str,
+    pub forensicat_schema: &'static str,
     /// The event's own time: `System/TimeCreated/@SystemTime`.
     pub time: TimeField,
     /// When the record was written: the FILETIME in the record header.
@@ -118,7 +118,7 @@ pub enum Severity {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ErrorLine<'a> {
-    pub wlp_schema: &'static str,
+    pub forensicat_schema: &'static str,
     pub severity: Severity,
     /// discover, read, decode, verify
     pub stage: &'static str,

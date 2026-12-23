@@ -4,14 +4,14 @@
      and tests/pivots.rs. Do not edit by hand: change those and regenerate. tests/pivots.rs fails if
      this file differs from the generator's output. -->
 
-Every `wlp timeline` run writes six filtered views of the timeline it has just written:
+Every `forensicat timeline` run writes six filtered views of the timeline it has just written:
 `pivots/execution.jsonl`, `pivots/logon.jsonl`, `pivots/persistence.jsonl`, `pivots/lateral_movement.jsonl`, `pivots/powershell.jsonl`, `pivots/network.jsonl`.
 Each row points at one timeline line that a pivot rule matched. Rule set version
-**2026-12-10.5** (67 rules, schema `wlp.pivot-rules/1`).
+**2026-12-10.5** (67 rules, schema `forensicat.pivot-rules/1`).
 
 A pivot row is a lead for an analyst to read, not a detection: most rules select a kind of
 event (a network logon, a service install), and almost all such events are routine. The rules
-are written from public documentation only, cited below for each rule. WLP does not claim
+are written from public documentation only, cited below for each rule. Forensicat does not claim
 compatibility with any private filter set, commercial tool, Sigma rule set, or collector's
 directory layout; it reads the artifacts it finds by content and filters the events it
 decoded. Sigma rules are a separate, optional input: `--sigma`, see [sigma.md](sigma.md).
@@ -23,7 +23,7 @@ decoded. Sigma rules are a separate, optional input: `--sigma`, see [sigma.md](s
 
   | Field | Meaning |
   |---|---|
-  | `wlp_schema` | `wlp.pivot/1` |
+  | `forensicat_schema` | `forensicat.pivot/1` |
   | `pivot` | the pivot's name |
   | `rules` | IDs of every rule of this pivot that matched the event (one event is one row, even when several rules match) |
   | `timeline_line` | 1-based line number in `timeline.jsonl` |
@@ -44,11 +44,11 @@ decoded. Sigma rules are a separate, optional input: `--sigma`, see [sigma.md](s
 
 ### How pivots are built and checked
 
-The pivots are built after the timeline is written and reconciled: WLP streams
+The pivots are built after the timeline is written and reconciled: Forensicat streams
 `timeline.jsonl` from disk one line at a time, evaluates every rule on each line and appends
 rows to the six files (each written to a `.partial` file, flushed and renamed when complete).
 Memory does not grow with the input: the only state is six output buffers and per-rule
-counters. While streaming, WLP hashes the timeline again and refuses to continue if its hash
+counters. While streaming, Forensicat hashes the timeline again and refuses to continue if its hash
 or line count differs from what it wrote.
 
 Then it reads the timeline and all six pivot files back together and checks that every row is
@@ -96,7 +96,7 @@ The rules are data (`src/pivots/rules.json`, compiled into the binary); the sema
   paths have no root name: SOFTWARE keys start `Microsoft\...`, NTUSER keys `Software\...`,
   so registry rules use `path_suffix` or `path_within` and match in any hive.
 
-The rule set itself is checked when WLP starts: pivot names and order, unique rule IDs under
+The rule set itself is checked when Forensicat starts: pivot names and order, unique rule IDs under
 their pivot, providers and logs on every EVTX rule, numeric event IDs, conditions on every
 non-EVTX rule, path values starting with `\`, and that every cited reference exists and every
 reference is cited.
@@ -213,7 +213,7 @@ Notes:
 
 - `lateral_movement.network_logon`: Every SMB, RPC and domain authentication is a network logon, so most rows are routine; filter by account and source address.
 - `lateral_movement.rdp_connection`: 1149 means an RDP network connection, not a successful logon (despite its message text). Its UserData values are user, domain and source address, in that order.
-- `lateral_movement.rdp_session`: A source address of 'LOCAL' is a local console session, not RDP; WLP does not drop those rows. The UserData element names were not seen in a pinned sample.
+- `lateral_movement.rdp_session`: A source address of 'LOCAL' is a local console session, not RDP; Forensicat does not drop those rows. The UserData element names were not seen in a pinned sample.
 - `lateral_movement.share_access`: Needs 'Audit File Share'.
 - `lateral_movement.admin_share_object`: Needs 'Audit Detailed File Share'.
 - `lateral_movement.psexec_pipe`: Only the unrenamed PsExec service; a renamed service uses other pipe names.
@@ -273,7 +273,7 @@ Notes:
 - `network.browser_download_firefox`: One row per download, at the time the downloads/destinationFileURI annotation was added (the download's start). The end time and size are in the downloads/metaData annotation, written when the download stops. Clearing history removes both.
 - `network.browser_download_firefox_legacy`: The moz_downloads table of the separate downloads.sqlite that Firefox used before version 26; one row per download at its startTime.
 - `network.srum_network_usage`: One row per SRUM record: the bytes one application sent and received on one interface over the interval SRUM summarised. The time is when SRUM wrote the record (it writes hourly and at shutdown), not when the traffic happened, and a row names no remote address. app is null when the id map holds no name for the AppId.
-- `network.srum_network_connectivity`: One row per network connectivity record, at its ConnectStartTime (Plaso: the last time the connection was established). ConnectedTime is the connection's duration as SRUM recorded it, in units no cited source states. WLP does not resolve L2ProfileId to a wireless network name.
+- `network.srum_network_connectivity`: One row per network connectivity record, at its ConnectStartTime (Plaso: the last time the connection was established). ConnectedTime is the connection's duration as SRUM recorded it, in units no cited source states. Forensicat does not resolve L2ProfileId to a wireless network name.
 
 ## Verification
 
@@ -327,7 +327,7 @@ Public samples whose technique the rules do not see (checked to stay unmatched, 
 - LM_PowershellRemoting_sysmon_1_wsmprovhost.evtx: `lateral_movement.winrs_process_sysmon` does not match; wsmprovhost.exe: no rule (no verified public reference names the process).
 - LM_WMI_4624_4688_TargetHost.evtx: `lateral_movement.wmi_child_process_security` does not match; 4688 of Windows 7 / 2008 R2 has no ParentProcessName.
 
-Other limits, by choice or for lack of a public source WLP could verify:
+Other limits, by choice or for lack of a public source Forensicat could verify:
 
 - Named pipes `\PIPE\svcctl` (remote service control) and `\PIPE\atsvc` (remote task
   scheduling) on `IPC$` have no rule: the Microsoft protocol pages that would name them could
@@ -447,7 +447,7 @@ Used for: Event meaning and EventData names (ShareName, RelativeTargetName, IpAd
 Cited by: `lateral_movement.admin_share_object`, `lateral_movement.psexec_pipe`
 
 <a id="ref-ms-5156"></a>**ms-5156**: [Microsoft Learn: 5156(S) The Windows Filtering Platform has permitted a connection](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5156)  
-Used for: Event meaning and EventData names (Application, Direction, SourceAddress, SourcePort, DestAddress, DestPort, Protocol). Direction is a message-table reference such as %%14592; WLP copies it as recorded and does not resolve it.  
+Used for: Event meaning and EventData names (Application, Direction, SourceAddress, SourcePort, DestAddress, DestPort, Protocol). Direction is a message-table reference such as %%14592; Forensicat copies it as recorded and does not resolve it.  
 Cited by: `network.wfp_connection_permitted`
 
 <a id="ref-ms-5157"></a>**ms-5157**: [Microsoft Learn: 5157(F) The Windows Filtering Platform has blocked a connection](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5157)  
@@ -463,11 +463,11 @@ Used for: Script block logging writes event 4104 to Microsoft-Windows-PowerShell
 Cited by: `powershell.script_block`
 
 <a id="ref-ms-ps-logging-7"></a>**ms-ps-logging-7**: [Microsoft Learn: about_Logging_Windows (PowerShell 7)](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging_windows)  
-Used for: PowerShell 7 writes script block logging event 4104 to the PowerShellCore/Operational log. The page gives the ETW provider GUID but no provider name; WLP matches provider 'PowerShellCore' (an assumption, see docs/pivots.md).  
+Used for: PowerShell 7 writes script block logging event 4104 to the PowerShellCore/Operational log. The page gives the ETW provider GUID but no provider name; Forensicat matches provider 'PowerShellCore' (an assumption, see docs/pivots.md).  
 Cited by: `powershell.script_block`
 
 <a id="ref-ms-ps-eventlogs-51"></a>**ms-ps-eventlogs-51**: [Microsoft Learn: about_EventLogs (Windows PowerShell 5.1)](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_eventlogs?view=powershell-5.1)  
-Used for: The 'Windows PowerShell' log records engine and provider start/stop, errors, and (with LogPipelineExecutionDetails) pipeline execution events. The page names no event IDs, so WLP takes every event in that log.  
+Used for: The 'Windows PowerShell' log records engine and provider start/stop, errors, and (with LogPipelineExecutionDetails) pipeline execution events. The page names no event IDs, so Forensicat takes every event in that log.  
 Cited by: `powershell.classic_log`
 
 <a id="ref-mandiant-ps-logging"></a>**mandiant-ps-logging**: [Mandiant (M. Dunwoody, 2016): Greater Visibility Through PowerShell Logging](https://cloud.google.com/blog/topics/threat-intelligence/greater-visibility)  
@@ -543,7 +543,7 @@ Used for: PowerShell execution, with powershell.exe as the example process in it
 Cited by: `powershell.process_created_security`, `powershell.process_created_sysmon`
 
 <a id="ref-attack-t1197"></a>**attack-t1197**: [MITRE ATT&CK T1197 BITS Jobs](https://attack.mitre.org/techniques/T1197/)  
-Used for: Its analytic names BITS-Client operational events. The page names no event ID; WLP takes 59 and 60 because those records carry the job's url in the public sample (see docs/pivots.md).  
+Used for: Its analytic names BITS-Client operational events. The page names no event ID; Forensicat takes 59 and 60 because those records carry the job's url in the public sample (see docs/pivots.md).  
 Cited by: `network.bits_transfer`
 
 <a id="ref-attack-t1546-010"></a>**attack-t1546-010**: [MITRE ATT&CK T1546.010 Event Triggered Execution: AppInit DLLs](https://attack.mitre.org/techniques/T1546/010/)  

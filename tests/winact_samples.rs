@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 fn tree() -> PathBuf {
-    let p = std::env::var_os("WLP_WINACT_SAMPLES")
+    let p = std::env::var_os("FORENSICAT_WINACT_SAMPLES")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".samples-winact"));
     assert!(
@@ -327,7 +327,7 @@ fn a_zip_of_the_samples_gives_the_same_events_as_the_folder() {
     assert_eq!(code(&run(&t, &od, &instance)), 0);
     let o = run(&z, &oz, &instance);
     assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
-    assert!(!oz.join(".wlp-work").exists());
+    assert!(!oz.join(".forensicat-work").exists());
     for name in ["timeline.jsonl", "errors.jsonl", "timeline.l2t.csv"] {
         let (a, b) = (
             fs::read(od.join(name)).unwrap(),
@@ -388,7 +388,9 @@ fn damaged_webcache_databases_fail_or_decode_partly_without_panicking() {
     assert_eq!(m["verification"]["readback"], "passed");
     let errors = lines(&out.join("errors.jsonl"));
     assert!(
-        errors.iter().all(|e| e["code"] != "wlp.decoder_panic"),
+        errors
+            .iter()
+            .all(|e| e["code"] != "forensicat.decoder_panic"),
         "a decoder panicked"
     );
     let mut damaged = 0;

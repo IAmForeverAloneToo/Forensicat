@@ -2,13 +2,13 @@
 
 usage: python -I tools/disk-image/reference_tree.py <disk.raw> <out-dir> <list-file>
 
-<list-file> holds one path per line in WLP's image naming: p<N>/<path in the
+<list-file> holds one path per line in Forensicat's image naming: p<N>/<path in the
 volume> for partition N (the Nth partition mmls lists, counting from 1), or
 volume/<path> for a disk without a partition table; an alternate data stream
 is <path>:<stream>, as in p2/$Extend/$UsnJrnl:$J. Each file is read with
 `icat` from the inode `fls -r -p` gives for that path (allocated entries
-only) and written to <out-dir>/<the same path>, so a WLP run on <out-dir> sees
-the relative paths a WLP run on the image does. WLP's own image reader is not
+only) and written to <out-dir>/<the same path>, so a Forensicat run on <out-dir> sees
+the relative paths a Forensicat run on the image does. Forensicat's own image reader is not
 used at any point; that is the point.
 
 Exit status 1 if any listed path is missing from the image.

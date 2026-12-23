@@ -10,7 +10,7 @@
 //!   detection"), so nothing is written beside it and a WAL or journal
 //!   beside it is not read.
 //! - **current**: a copy of the database with its write-ahead log (`-wal`) or
-//!   rollback journal (`-journal`) beside it, made in WLP's own work
+//!   rollback journal (`-journal`) beside it, made in Forensicat's own work
 //!   directory and opened read-write there, so SQLite applies the WAL's
 //!   committed transactions, or rolls back a hot journal, as the browser
 //!   would on its next start. The `-shm` file is never copied: it is an
@@ -71,7 +71,7 @@ pub struct WalInfo {
     pub frames_uncommitted: u64,
     /// Frames after the valid run (salts of an earlier WAL generation or a
     /// bad checksum); SQLite ignores them. Their pages may still hold older
-    /// data, which WLP does not carve.
+    /// data, which Forensicat does not carve.
     pub frames_ignored: u64,
     /// The trailing bytes after the last whole frame.
     pub trailing_bytes: u64,
@@ -264,7 +264,7 @@ pub fn immutable_uri(path: &Path) -> Result<String, String> {
 
 /// Settings applied to every connection: no schema-defined code is trusted
 /// (`trusted_schema=OFF`, `SQLITE_DBCONFIG_DEFENSIVE`), nothing is written,
-/// and temporary structures stay in memory (WLP's queries walk tables in
+/// and temporary structures stay in memory (Forensicat's queries walk tables in
 /// rowid order and look rows up by key, so they need none).
 fn harden(c: &Connection, read_only: bool) -> rusqlite::Result<()> {
     use rusqlite::config::DbConfig;
@@ -295,7 +295,7 @@ pub fn open_file_view(path: &Path) -> Result<Connection, String> {
     Ok(c)
 }
 
-/// A copy of a database and one sidecar in a directory of WLP's own.
+/// A copy of a database and one sidecar in a directory of Forensicat's own.
 pub struct WorkCopy {
     pub dir: PathBuf,
     pub db: PathBuf,
@@ -422,7 +422,7 @@ mod tests {
     #[test]
     fn checksum_known_vector() {
         // a WAL produced by SQLite itself: write one, then check its header
-        let dir = std::env::temp_dir().join(format!("wlp-wal-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("forensicat-wal-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let db = dir.join("t.db");

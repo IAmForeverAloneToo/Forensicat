@@ -2,9 +2,9 @@
 //! raw, VHD, VHDX and VMDK. Its partitions are found (GPT, MBR, or none), and
 //! every NTFS, FAT and exFAT volume is listed; each NTFS volume's Volume
 //! Shadow Copies are volumes too, and separate evidence instances. The files
-//! WLP decodes are chosen by path (see [`targets`]) and handled like the
+//! Forensicat decodes are chosen by path (see [`targets`]) and handled like the
 //! members of a ZIP input: each is copied into a spool file under the output's
-//! work directory, with a name WLP chooses, only when a worker is about to
+//! work directory, with a name Forensicat chooses, only when a worker is about to
 //! decode it, and the spool is deleted when that job is done.
 //!
 //! Nothing is written to the image: every container file is opened read-only,
@@ -108,7 +108,7 @@ fn ext_lower(p: &Path) -> String {
 
 /// Which image format the file at `p` is, from its signature (raw images,
 /// which have none, from their extension and a boot sector or partition
-/// table): `Ok(None)` when it is not an image, `Err` when it is one WLP does
+/// table): `Ok(None)` when it is not an image, `Err` when it is one Forensicat does
 /// not read (the reason).
 pub fn detect(p: &Path) -> Result<Option<Format>, String> {
     let mut f = File::open(p).map_err(|e| e.to_string())?;
@@ -120,10 +120,10 @@ pub fn detect(p: &Path) -> Result<Option<Format>, String> {
         return Ok(Some(Format::Ewf));
     }
     if head.starts_with(b"EVF2\x0d\x0a\x81\x00") {
-        return Err("an Ex01 (EWF version 2) image, which WLP does not read; convert it to E01 or raw first (for example with ewfexport)".into());
+        return Err("an Ex01 (EWF version 2) image, which Forensicat does not read; convert it to E01 or raw first (for example with ewfexport)".into());
     }
     if head.starts_with(b"LVF\x09\x0d\x0a\xff\x00") || head.starts_with(b"LEF2\x0d\x0a\x81\x00") {
-        return Err("an L01/Lx01 logical evidence file, which WLP does not read".into());
+        return Err("an L01/Lx01 logical evidence file, which Forensicat does not read".into());
     }
     if head.starts_with(b"vhdxfile") {
         return Ok(Some(Format::Vhdx));
@@ -452,7 +452,7 @@ fn beside(dir: &Path, name: &str) -> Result<PathBuf, String> {
     let rel = Path::new(name);
     if name.contains('\\') || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
         return Err(format!(
-            "the descriptor names {name:?}, which is not a file beside it; WLP only opens files in the image's own directory"
+            "the descriptor names {name:?}, which is not a file beside it; Forensicat only opens files in the image's own directory"
         ));
     }
     Ok(dir.join(rel))
@@ -501,7 +501,7 @@ fn open_container(path: &Path, fmt: Format) -> Result<Container, String> {
             if pending {
                 notes.push(warn(
                     "image.vhdx_pending_log",
-                    "the VHDX was not closed cleanly: its log holds writes that have not reached the data blocks, and WLP reads the blocks as they are without replaying the log, so the most recent changes inside the disk may be missing".into(),
+                    "the VHDX was not closed cleanly: its log holds writes that have not reached the data blocks, and Forensicat reads the blocks as they are without replaying the log, so the most recent changes inside the disk may be missing".into(),
                 ));
             }
             let size = v.virtual_size();
@@ -586,7 +586,7 @@ fn open_container(path: &Path, fmt: Format) -> Result<Container, String> {
             let r = vmdk::VmdkChainReader::open(path).map_err(|e| format!("VMDK: {e}"))?;
             if r.depth() != chain.len() {
                 return Err(format!(
-                    "VMDK: the chain reader found {} layers where WLP found {}; not read",
+                    "VMDK: the chain reader found {} layers where Forensicat found {}; not read",
                     r.depth(),
                     chain.len()
                 ));
@@ -606,7 +606,7 @@ fn stat(p: &Path) -> (u64, Option<std::time::SystemTime>) {
     }
 }
 
-/// The path WLP gives a file of a volume: the volume's label, the path from
+/// The path Forensicat gives a file of a volume: the volume's label, the path from
 /// its root, and `:stream` for an alternate data stream.
 fn rel_of(label: &str, e: &FsEntry) -> String {
     let mut r = format!("{label}/{}", e.path.join("/"));
@@ -679,8 +679,8 @@ pub fn open(
                 };
                 m["file_system"] = json!(if bitlocker { "bitlocker" } else { "unknown" });
                 if bitlocker {
-                    m["note"] = json!("BitLocker-encrypted; WLP does not decrypt volumes, so nothing on it is read");
-                    run_level.push(warn("image.volume_encrypted", format!("volume {label} is BitLocker-encrypted; WLP does not decrypt volumes, so nothing on it was read")));
+                    m["note"] = json!("BitLocker-encrypted; Forensicat does not decrypt volumes, so nothing on it is read");
+                    run_level.push(warn("image.volume_encrypted", format!("volume {label} is BitLocker-encrypted; Forensicat does not decrypt volumes, so nothing on it was read")));
                 } else {
                     m["note"] = json!("no NTFS, FAT or exFAT file system; not read");
                 }
@@ -756,7 +756,7 @@ pub fn open(
         run_level.push(warn(
             "image.no_readable_volume",
             format!(
-                "the image holds no NTFS, FAT or exFAT volume WLP can read ({} partition(s) found), so nothing in it was read",
+                "the image holds no NTFS, FAT or exFAT volume Forensicat can read ({} partition(s) found), so nothing in it was read",
                 parts.len()
             ),
         ));
@@ -860,7 +860,7 @@ pub fn open(
         "partition_scheme": format!("{scheme:?}").to_lowercase(),
         "volumes": vol_meta,
         "listing": counts,
-        "selection": if opts.all_files { "all allocated files (--image-files all)" } else { "the files WLP decodes, chosen by path (docs/disk-images.md)" },
+        "selection": if opts.all_files { "all allocated files (--image-files all)" } else { "the files Forensicat decodes, chosen by path (docs/disk-images.md)" },
         "readers": READERS.iter().map(|(what, lib)| json!({"reads": what, "library": lib})).collect::<Vec<_>>(),
     });
     Ok(Opened {

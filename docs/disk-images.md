@@ -1,16 +1,16 @@
 # Disk images and Volume Shadow Copies
 
-`wlp timeline` also takes an already acquired disk image. It finds the partitions, reads every NTFS,
+`forensicat timeline` also takes an already acquired disk image. It finds the partitions, reads every NTFS,
 FAT and exFAT volume in place, and decodes the same artifacts it decodes in a collected folder.
 Each NTFS volume's Volume Shadow Copies are read too, each as a separate evidence instance.
 
 ```
-wlp timeline HOST.E01 --out case-out                 # E01 (+ .E02 ...), found beside it
-wlp timeline HOST.vhdx --out case-out --no-vss       # the live volumes only
-wlp timeline HOST.raw --out case-out --image-files all
+forensicat timeline HOST.E01 --out case-out                 # E01 (+ .E02 ...), found beside it
+forensicat timeline HOST.vhdx --out case-out --no-vss       # the live volumes only
+forensicat timeline HOST.raw --out case-out --image-files all
 ```
 
-WLP never opens a live disk, a live volume or a live shadow copy: device and shadow copy paths
+Forensicat never opens a live disk, a live volume or a live shadow copy: device and shadow copy paths
 (`\\.\PhysicalDrive0`, `\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy1`, `/dev/sda`) are refused
 before anything is read (exit status 64, nothing written), as for any input. An image file is opened
 read-only and never written.
@@ -36,14 +36,14 @@ wrong view of the older of two snapshots; libvshadow-based readers are AGPL or L
 
 What is **not** read, and says so:
 
-| Input | What WLP does |
+| Input | What Forensicat does |
 |---|---|
 | Ex01 (EWF2) and L01/Lx01 (logical evidence files) | refused before reading (exit 64), with the format named |
 | A file with an image extension but no image signature | refused (exit 64) |
 | Differencing VHD and VHDX disks | the run completes with one error, `image.unreadable`, naming the format; nothing is read without its parent |
 | A VHD whose footer checksum does not match | `image.unreadable` (libvhdi reads such a file, qemu-img and vhd-core do not) |
 | A VMDK delta whose parent has a different content ID (`CID`) than the delta's `parentCID` | `image.unreadable`: the parent changed after the delta was made |
-| A VMDK descriptor naming an extent or parent outside its own directory | `image.unreadable` (vmdk-core refuses extents itself; WLP checks the parent name too) |
+| A VMDK descriptor naming an extent or parent outside its own directory | `image.unreadable` (vmdk-core refuses extents itself; Forensicat checks the parent name too) |
 | A VHDX with writes still in its log | read as the blocks stand, with the warning `image.vhdx_pending_log` (the log is not replayed) |
 | A BitLocker volume | listed, not read, warning `image.volume_encrypted` |
 | A volume with no NTFS, FAT or exFAT file system (ext4, an empty partition) | listed in the report and manifest, not read; `image.no_readable_volume` when nothing in the image can be read |
@@ -71,7 +71,7 @@ shadow copy ID and set ID, attributes and originating machine, as recorded in th
 
 ## Which files are read
 
-By default only the files WLP decodes are taken from each volume, chosen by path and name
+By default only the files Forensicat decodes are taken from each volume, chosen by path and name
 (`src/image/targets.rs`), case-insensitively:
 
 | Rule | Files |
@@ -107,7 +107,7 @@ Deleted files and slack are not carved; the snapshots are where earlier versions
   the largest memory cost: about 440 MB peak for a generated volume of 200,000 files, measured with
   `/usr/bin/time` on the evaluation harness. A full Windows system volume can hold more.
 - **Spooled like ZIP members.** A selected file is copied into a spool file under the output's work
-  directory (`.wlp-work/image/`, a name WLP chooses) when a worker is about to decode it, and deleted
+  directory (`.forensicat-work/image/`, a name Forensicat chooses) when a worker is about to decode it, and deleted
   as soon as that job is done; the manifest's `run.image_spool` gives the files and bytes spooled and
   the peak on disk. A 1 MiB block of zeros is left as a hole, so a `$J` stream whose first gigabytes
   are deallocated (sparse) does not take that space; on Windows the spool file is marked sparse
@@ -141,7 +141,7 @@ too. The manifest's `input` has the same in full (`kind: "disk_image"`).
 - The evidence time zone is one per run: if the live and snapshot SYSTEM hives disagree, the report
   says the zone is conflicting, as for two hives in a folder.
 - Files compressed by the Windows Overlay Filter (CompactOS, `compact /exe`) keep their content in
-  a `WofCompressedData` stream that WLP does not decompress, so such a file is read as its empty
+  a `WofCompressedData` stream that Forensicat does not decompress, so such a file is read as its empty
   main stream. This is from how WOF stores files, not from a test: no sample with WOF files was
   available. It mostly concerns program files, not logs.
 - Speed: one volume's files are extracted one at a time; a faster path is future work.
@@ -157,7 +157,7 @@ too. The manifest's `input` has the same in full (`kind: "disk_image"`).
    beside it, and writes the disk as E01 (libewf, three segments), split raw, raw, fixed and dynamic VHD, dynamic VHDX,
    monolithic sparse, stream-optimized and split sparse VMDK (qemu-img), each read back by qemu-img or
    `ewfexport` first. `tools/disk-image/reference_tree.py` copies the same files out of the raw disk
-   with the Sleuth Kit (`fls`, `icat`). WLP's `timeline.jsonl`, `errors.jsonl`, `report.md` (apart
+   with the Sleuth Kit (`fls`, `icat`). Forensicat's `timeline.jsonl`, `errors.jsonl`, `report.md` (apart
    from the Disk image section), exports, pivots and manifest (apart from `input`) are
    byte-identical between the folder run and each of the nine image runs. Locally: identical in all
    nine.
@@ -168,7 +168,7 @@ too. The manifest's `input` has the same in full (`kind: "disk_image"`).
    the hard link's second name and `$Bad` as the known differences), and dfVFS's `vss.raw` (86 files
    in the live volume and both snapshots).
 3. **Against Plaso's `image_export`.** `tools/disk-image/image_export_check.py`: on `vss.raw`, 84 of
-   84 files both export are identical; the known differences are a symbolic link WLP lists as an
+   84 files both export are identical; the known differences are a symbolic link Forensicat lists as an
    empty file and two live files named `vss1` and `vss2` whose names `image_export` uses for its
    snapshot folders.
 4. **How the sample was made.** dfVFS made `vss.raw` with diskpart, then twice a shadow copy and
@@ -179,8 +179,8 @@ too. The manifest's `input` has the same in full (`kind: "disk_image"`).
    with diskpart, copies the same samples onto it, creates a USN journal (`fsutil`), hashes every file
    (`Get-FileHash`), takes a shadow copy (`Win32_ShadowCopy`), changes three files, hashes again and
    reads the journal with `fsutil usn readjournal`, then detaches the disk. `windows_check.py` checks
-   WLP's run on the VHDX against all of it: the shadow copy ID and time, every file of the snapshot
-   and of the live volume against Windows' hashes, and every USN record. `wlp.exe` must also refuse
+   Forensicat's run on the VHDX against all of it: the shadow copy ID and time, every file of the snapshot
+   and of the live volume against Windows' hashes, and every USN record. `forensicat.exe` must also refuse
    the live shadow copy's device path while the disk is attached. A Linux job then reads the same
    VHDX: byte-identical to the Windows run, and every file against libvshadow + TSK and `image_export`.
 6. **Built in the test.** `tests/image.rs` writes a FAT12 volume in an MBR disk byte by byte, as raw,

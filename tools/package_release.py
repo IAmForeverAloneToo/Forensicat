@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""Build and check the portable Windows x64 release zip of wlp.
+"""Build and check the portable Windows x64 release zip of forensicat.
 
-  package_release.py build --exe wlp.exe --licenses THIRD-PARTY-LICENSES.txt \\
+  package_release.py build --exe forensicat.exe --licenses THIRD-PARTY-LICENSES.txt \\
       --build-info BUILD-INFO.txt --out-dir dist
   package_release.py check <zip> [--extract <dir>]
   package_release.py check-dir <extracted-folder>
 
-build writes dist/wlp-<version>-windows-x64.zip and a .sha256 file beside it
+build writes dist/forensicat-<version>-windows-x64.zip and a .sha256 file beside it
 (`<hash>  <zip name>`, the format of sha256sum and of Get-FileHash's hash). The
-zip holds one folder, wlp-<version>-windows-x64/, with wlp.exe, README.md,
+zip holds one folder, forensicat-<version>-windows-x64/, with forensicat.exe, README.md,
 docs/*.md, THIRD-PARTY-LICENSES.txt, BUILD-INFO.txt and SHA256SUMS.txt (the
 SHA-256 of every other file in the folder). Entries are sorted and carry the
 commit's time, so the same inputs give the same zip bytes.
 
 check verifies a zip against its .sha256 file, that it holds exactly that
 layout (one executable, no DLLs or installers), that SHA256SUMS.txt matches
-every file (the release smoke test runs wlp.exe --version); with
+every file (the release smoke test runs forensicat.exe --version); with
 --extract it also unpacks the zip. check-dir re-checks an already extracted
 folder (for example one unpacked by Windows' own Expand-Archive) against its
 SHA256SUMS.txt. Python standard library only.
@@ -43,10 +43,10 @@ def version(repo):
 def build(a):
     repo = os.path.abspath(a.repo)
     ver = version(repo)
-    folder = f"wlp-{ver}-windows-x64"
+    folder = f"forensicat-{ver}-windows-x64"
     files = {}
-    files["wlp.exe"] = open(a.exe, "rb").read()
-    if files["wlp.exe"][:2] != b"MZ":
+    files["forensicat.exe"] = open(a.exe, "rb").read()
+    if files["forensicat.exe"][:2] != b"MZ":
         sys.exit("package_release: --exe is not a Windows executable")
     for d in DOCS:
         files[d] = open(os.path.join(repo, d), "rb").read()
@@ -71,7 +71,7 @@ def build(a):
     with open(zpath + ".sha256", "w", encoding="ascii", newline="\n") as f:
         f.write(f"{sha256(zbytes)}  {folder}.zip\n")
     print(f"package_release: {zpath} {len(zbytes)} bytes sha256 {sha256(zbytes)}")
-    print(f"package_release: wlp.exe {len(files['wlp.exe'])} bytes sha256 {sha256(files['wlp.exe'])}")
+    print(f"package_release: forensicat.exe {len(files['forensicat.exe'])} bytes sha256 {sha256(files['forensicat.exe'])}")
     for n in sorted(files):
         print(f"  {folder}/{n}  {len(files[n])}")
     check_zip(zpath, None)
@@ -95,10 +95,10 @@ def check_sums(folder, read):
 
 
 def check_layout(folder, names):
-    m = re.fullmatch(r"wlp-(\d+\.\d+\.\d+)-windows-x64", folder)
+    m = re.fullmatch(r"forensicat-(\d+\.\d+\.\d+)-windows-x64", folder)
     if not m:
         raise SystemExit(f"package_release: unexpected top folder {folder!r}")
-    want = {"wlp.exe", "README.md", "THIRD-PARTY-LICENSES.txt", "BUILD-INFO.txt"}
+    want = {"forensicat.exe", "README.md", "THIRD-PARTY-LICENSES.txt", "BUILD-INFO.txt"}
     got = set(names)
     if not want <= got:
         raise SystemExit(f"package_release: missing {sorted(want - got)}")
@@ -130,7 +130,7 @@ def check_zip(zpath, extract):
         if extract:
             z.extractall(extract)
     print(f"package_release: ok {zpath}: sha256 {want[0]} matches; {folder}/ holds {len(names)} files "
-          f"+ {SUMS}, all hashes match; one executable (wlp.exe); version {ver}")
+          f"+ {SUMS}, all hashes match; one executable (forensicat.exe); version {ver}")
     return folder
 
 

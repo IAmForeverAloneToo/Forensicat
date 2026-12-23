@@ -15,7 +15,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 
 /// WMI_BUFFER_HEADER: every buffer starts with one.
 pub const BUFFER_HEADER_LEN: usize = 0x48;
-/// The largest buffer WLP reads. ETW buffers are a few KiB to a few MiB;
+/// The largest buffer Forensicat reads. ETW buffers are a few KiB to a few MiB;
 /// a larger declared size is damage or not an ETL file.
 pub const MAX_BUFFER: u32 = 64 << 20;
 
@@ -231,7 +231,7 @@ pub const HT_EVENT_HEADER64: u8 = 0x13;
 pub const HT_FULL_HEADER64: u8 = 0x14;
 pub const HT_INSTANCE64: u8 = 0x15;
 
-/// What kind of header a record has, as WLP reports it.
+/// What kind of header a record has, as Forensicat reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordKind {
     /// SYSTEM_TRACE_HEADER: kernel event with thread, process and CPU times.
@@ -491,7 +491,7 @@ pub fn parse_record(data: &[u8], off: usize) -> Result<Option<Record<'_>>, Recor
             }
             other => {
                 return Err(err(format!(
-                    "record header type 0x{other:02X} (marker 0x{marker:08X}) is not one WLP reads; the rest of this buffer is not read"
+                    "record header type 0x{other:02X} (marker 0x{marker:08X}) is not one Forensicat reads; the rest of this buffer is not read"
                 )))
             }
         }

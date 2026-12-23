@@ -1,12 +1,12 @@
-"""Compare WLP's registry value-parser events with regipy's plugins on the
+"""Compare Forensicat's registry value-parser events with regipy's plugins on the
 same hives (test tooling only; regipy is a reference, never run or linked by
-WLP). Run it with the Python that has regipy installed
+Forensicat). Run it with the Python that has regipy installed
 (tools/registry-eval/requirements-regipy.txt).
 
-usage: python -I tools/registry-eval/regipy_artifacts.py <wlp timeline.jsonl> <input-root>
+usage: python -I tools/registry-eval/regipy_artifacts.py <forensicat timeline.jsonl> <input-root>
            [--expect expected.json --name NAME]
 
-For every hive in WLP's output it runs these regipy plugins in-process (the
+For every hive in Forensicat's output it runs these regipy plugins in-process (the
 same calls as `regipy-plugins-run`, with --continue-on-error):
 shimcache, amcache, background_activity_moderator, user_assist,
 ntuser_shellbag_plugin, usrclass_shellbag_plugin, ntuser_persistence,
@@ -14,8 +14,8 @@ software_plugin, services, usbstor_plugin, usb_devices,
 image_file_execution_options and appinit_dlls.
 
 regipy turns FILETIMEs into Python datetimes (microseconds, rounded), so
-times are compared to the microsecond: WLP's 100 ns tick count divided by 10
-may differ from regipy's by at most 1 us. Every regipy entry and every WLP
+times are compared to the microsecond: Forensicat's 100 ns tick count divided by 10
+may differ from regipy's by at most 1 us. Every regipy entry and every Forensicat
 value-parser event of a compared kind ends up in exactly one named category.
 With --expect, the counts must equal the recorded ones for NAME and every
 category must be explained; otherwise the run fails.
@@ -56,7 +56,7 @@ def us_of(text):
 
 def same_time(ticks, us):
     if us == 0:
-        # regipy prints a zero FILETIME as 1601-01-01; WLP marks it as not set
+        # regipy prints a zero FILETIME as 1601-01-01; Forensicat marks it as not set
         us = None
     if ticks is None or us is None:
         return ticks is None and us is None
@@ -73,7 +73,7 @@ def norm_key(p):
 
 def main():
     logging.disable(logging.CRITICAL)
-    wlp_path, root = sys.argv[1:3]
+    forensicat_path, root = sys.argv[1:3]
     cat = collections.Counter()
     examples = collections.defaultdict(list)
 
@@ -85,7 +85,7 @@ def main():
     events = collections.defaultdict(lambda: collections.defaultdict(list))
     keys = collections.defaultdict(dict)  # rel -> lower key path -> (lw ticks, value names)
     replayed = set()
-    with open(wlp_path, encoding="utf-8") as f:
+    with open(forensicat_path, encoding="utf-8") as f:
         for line in f:
             o = json.loads(line)
             r = o.get("registry")
@@ -99,9 +99,9 @@ def main():
             else:
                 events[rel][r["event_type"]].append(o)
 
-    # keys whose subkeys WLP could not all read (reported in errors.jsonl)
+    # keys whose subkeys Forensicat could not all read (reported in errors.jsonl)
     unreadable = collections.defaultdict(set)
-    err_path = os.path.join(os.path.dirname(wlp_path), "errors.jsonl")
+    err_path = os.path.join(os.path.dirname(forensicat_path), "errors.jsonl")
     if os.path.exists(err_path):
         with open(err_path, encoding="utf-8") as f:
             for line in f:
@@ -114,9 +114,9 @@ def main():
 
     for rel in sorted(keys):
         if rel in replayed:
-            # WLP read this hive with its transaction logs applied and regipy
+            # Forensicat read this hive with its transaction logs applied and regipy
             # reads the primary file: not comparable entry for entry
-            note("hive_skipped_replayed_by_wlp", [rel])
+            note("hive_skipped_replayed_by_forensicat", [rel])
             continue
         try:
             hive = RegistryHive(os.path.join(root, rel))
@@ -160,7 +160,7 @@ def compare_hive(rel, res, ev, keys, note, unreadable):
             if mt.get("raw") == "0" and p.get("format", "").startswith("10"):
                 # regipy's read_win10_entries skips an entry whose time is
                 # zero ("unrecognized Microsoft App entry format")
-                note("shimcache_only_in_wlp_zero_time_skipped_by_regipy")
+                note("shimcache_only_in_forensicat_zero_time_skipped_by_regipy")
                 continue
             t = ticks_of(mt)
             w[(p.get("path"), None if t is None else t // 10_000_000)] += 1
@@ -175,7 +175,7 @@ def compare_hive(rel, res, ev, keys, note, unreadable):
             cat_n(note, "shimcache_equal", n)
         for k, n in (w - g).items():
             for _ in range(n):
-                note("shimcache_only_in_wlp", [rel, k[0], k[1]])
+                note("shimcache_only_in_forensicat", [rel, k[0], k[1]])
         for k, n in (g - w).items():
             for _ in range(n):
                 note("shimcache_only_in_regipy", [rel, k[0], k[1]])
@@ -212,7 +212,7 @@ def compare_hive(rel, res, ev, keys, note, unreadable):
                  None if not diffs else [rel, path, {d: e.get(d) for d in diffs}])
         for k, lst in by_key.items():
             if k not in used:
-                note("amcache_only_in_wlp:" + lst[0]["registry"]["parsed"].get("format", "?"), [rel, k[0]])
+                note("amcache_only_in_forensicat:" + lst[0]["registry"]["parsed"].get("format", "?"), [rel, k[0]])
 
     # ---------------- BAM: (SID, executable, time)
     if "background_activity_moderator" in res:
@@ -231,7 +231,7 @@ def compare_hive(rel, res, ev, keys, note, unreadable):
                 note("bam_equal")
         for k, lst in w.items():
             for _ in lst:
-                note("bam_only_in_wlp:" + k[2].split("\\")[2], [rel, k])
+                note("bam_only_in_forensicat:" + k[2].split("\\")[2], [rel, k])
 
     # ---------------- UserAssist: matched on the name as regipy would print it
     # (regipy swaps a known folder GUID for its own path, first match only),
@@ -246,7 +246,7 @@ def compare_hive(rel, res, ev, keys, note, unreadable):
             return name
 
         # regipy's GUIDS list names the Windows XP and Windows 7 keys twice,
-        # so it reads each of those keys twice: expect every WLP entry once
+        # so it reads each of those keys twice: expect every Forensicat entry once
         # per listing, and count the second reading separately
         w = collections.defaultdict(list)
         for o in ev["userassist_entry"]:
@@ -268,7 +268,7 @@ def compare_hive(rel, res, ev, keys, note, unreadable):
             p = hit["registry"]["parsed"]
             diffs = []
             if p.get("format_version") == 3:
-                # regipy subtracts 5 from every v3 count, WLP floors at zero
+                # regipy subtracts 5 from every v3 count, Forensicat floors at zero
                 if e.get("run_counter") != p.get("run_count_raw", 0) - 5:
                     diffs.append("run_count")
                 elif e.get("run_counter") != p.get("run_count"):
@@ -284,7 +284,7 @@ def compare_hive(rel, res, ev, keys, note, unreadable):
         for lst in w.values():
             for copy, o in lst:
                 p = o["registry"]["parsed"]
-                note("userassist_only_in_wlp:v%s" % p.get("format_version"), [rel, p.get("name"), o["time"].get("value"), p.get("run_count")])
+                note("userassist_only_in_forensicat:v%s" % p.get("format_version"), [rel, p.get("name"), o["time"].get("value"), p.get("run_count")])
 
     # ---------------- shellbags: (key path, value name) and the three item times
     for plug in ("ntuser_shellbag_plugin", "usrclass_shellbag_plugin"):
@@ -308,7 +308,7 @@ def compare_hive(rel, res, ev, keys, note, unreadable):
         for k, o in w.items():
             root = o["registry"]["parsed"].get("bagmru_root", "")
             if (plug == "ntuser_shellbag_plugin") == root.startswith("software\\") and not root.startswith("software\\classes"):
-                note("shellbag_only_in_wlp:" + root, [rel, k])
+                note("shellbag_only_in_forensicat:" + root, [rel, k])
 
     # ---------------- Run keys and other autostarts: (key, value name) at the key time
     w = collections.defaultdict(list)
@@ -340,7 +340,7 @@ def compare_hive(rel, res, ev, keys, note, unreadable):
                     note("autostart_equal")
     for e in ok_list(res.get("appinit_dlls")):
         # regipy reports the key when AppInit_DLLs names something or
-        # LoadAppInit_DLLs is 1; WLP takes a non-empty AppInit_DLLs
+        # LoadAppInit_DLLs is 1; Forensicat takes a non-empty AppInit_DLLs
         k = (norm_key(e.get("key_path")), "appinit_dlls")
         lst = w.get(k, [])
         hit = next((o for o in lst if same_time(ticks_of(o["registry"]["key_last_write"]), us_of(e.get("last_write")))), None)
@@ -354,9 +354,9 @@ def compare_hive(rel, res, ev, keys, note, unreadable):
     if seen_any:
         for k, lst in w.items():
             for o in lst:
-                note("autostart_only_in_wlp:" + o["registry"]["parsed"]["location"], [rel, k])
+                note("autostart_only_in_forensicat:" + o["registry"]["parsed"]["location"], [rel, k])
 
-    # ---------------- Image File Execution Options: WLP takes Debugger values only
+    # ---------------- Image File Execution Options: Forensicat takes Debugger values only
     if "image_file_execution_options" in res:
         dbg = {o["registry"]["key_path"].rsplit("\\", 1)[-1].lower(): o for o in ev["autostart_entry"]
                if o["registry"]["parsed"]["location"] == "image_file_execution_options"}
@@ -380,9 +380,9 @@ def compare_hive(rel, res, ev, keys, note, unreadable):
                     if have is not None and not {"type", "start"} <= have[1]:
                         note("service_regipy_subkey_without_type_and_start")
                     elif have is None and norm_key(cs_path) in unreadable:
-                        # regipy read a subkey from a cell WLP refused; WLP
+                        # regipy read a subkey from a cell Forensicat refused; Forensicat
                         # reports the parent's unreadable subkeys as an error
-                        note("service_only_in_regipy_subkey_wlp_reports_unreadable", [rel, kp[:60]])
+                        note("service_only_in_regipy_subkey_forensicat_reports_unreadable", [rel, kp[:60]])
                     else:
                         note("service_only_in_regipy", [rel, kp])
                 elif same_time(ticks_of(o["registry"]["key_last_write"]), us_of(s.get("last_modified"))):
@@ -390,7 +390,7 @@ def compare_hive(rel, res, ev, keys, note, unreadable):
                 else:
                     note("service_equal_but:time", [rel, kp, s.get("last_modified")])
         for kp in w:
-            note("service_only_in_wlp", [rel, kp])
+            note("service_only_in_forensicat", [rel, kp])
 
     # ---------------- USB devices
     for plug, bus in (("usbstor_plugin", "usbstor"), ("usb_devices", "usb")):
@@ -425,7 +425,7 @@ def compare_hive(rel, res, ev, keys, note, unreadable):
             note("usb_equal:" + bus if not diffs else "usb_equal_but:%s:%s" % (bus, "+".join(diffs)),
                  None if not diffs else [rel, kp, {d: e.get(d) for d in diffs}])
         for kp in w:
-            note("usb_only_in_wlp:" + bus, [rel, kp])
+            note("usb_only_in_forensicat:" + bus, [rel, kp])
 
 
 def cat_n(note, c, n):

@@ -2,7 +2,7 @@
 
 usage: python3 -I tests/fixtures/pivots/make_cases.py > tests/fixtures/pivots/cases.jsonl
 
-Each case is one timeline event line (the shape `wlp timeline` writes) with the
+Each case is one timeline event line (the shape `forensicat timeline` writes) with the
 exact set of rule IDs it must match ("expect") and, for look-alikes, the rules
 it resembles but must not match ("lookalike_of") and why. Every rule needs at
 least one positive case and one look-alike; tests/pivots.rs (Rust) and
@@ -48,8 +48,8 @@ def evtx(src, eid, named=None, userdata=None, unnamed=None):
     for v in (unnamed or []):
         payload.append({"path": "EventData/Data", "name": None, "value": v})
     return {
-        "wlp_schema": "wlp.timeline.event/1", "time": TIME, "written_time": TIME,
-        "source": {"source_id": "wlp-src-00000000000000%02x" % (N[0] % 256), "relative_path": "synthetic/case.evtx",
+        "forensicat_schema": "forensicat.timeline.event/1", "time": TIME, "written_time": TIME,
+        "source": {"source_id": "forensicat-src-00000000000000%02x" % (N[0] % 256), "relative_path": "synthetic/case.evtx",
                    "evidence_instance": "synthetic", "artifact": "evtx"},
         "locator": {"chunk_number": 0, "file_offset": 4096 + 512 * N[0], "record_number": N[0]},
         "event": {"provider": provider, "channel": channel, "event_id": str(eid), "event_record_id": str(N[0]),
@@ -59,16 +59,16 @@ def evtx(src, eid, named=None, userdata=None, unnamed=None):
 
 def mft(path):
     N[0] += 1
-    return {"wlp_schema": "wlp.timeline.event/1", "time": TIME,
-            "source": {"source_id": "wlp-src-mft", "relative_path": "C/$MFT", "evidence_instance": "synthetic", "artifact": "mft"},
+    return {"forensicat_schema": "forensicat.timeline.event/1", "time": TIME,
+            "source": {"source_id": "forensicat-src-mft", "relative_path": "C/$MFT", "evidence_instance": "synthetic", "artifact": "mft"},
             "locator": {"file_offset": 1024 * N[0], "mft_entry": N[0], "mft_sequence": 1},
             "event": {"attribute": "$FILE_NAME", "macb": "MACB", "path": path, "path_status": "resolved", "in_use": True}}
 
 
 def usn(path, reasons=("FILE_CREATE",)):
     N[0] += 1
-    return {"wlp_schema": "wlp.timeline.event/1", "time": TIME,
-            "source": {"source_id": "wlp-src-usn", "relative_path": "C/$Extend/$J", "evidence_instance": "synthetic", "artifact": "usn"},
+    return {"forensicat_schema": "forensicat.timeline.event/1", "time": TIME,
+            "source": {"source_id": "forensicat-src-usn", "relative_path": "C/$Extend/$J", "evidence_instance": "synthetic", "artifact": "usn"},
             "locator": {"file_offset": 8 * N[0], "usn": 8 * N[0]},
             "usn": {"reasons": list(reasons), "file_name": path.split("\\")[-1],
                     "path": {"status": "resolved", "full_path": path, "parent_path": path.rsplit("\\", 1)[0] or "\\"}}}
@@ -76,8 +76,8 @@ def usn(path, reasons=("FILE_CREATE",)):
 
 def hive(key_path, root="ROOT"):
     N[0] += 1
-    return {"wlp_schema": "wlp.timeline.event/1", "time": {**TIME, "field": "key last write"},
-            "source": {"source_id": "wlp-src-hive", "relative_path": "C/Windows/System32/config/SOFTWARE",
+    return {"forensicat_schema": "forensicat.timeline.event/1", "time": {**TIME, "field": "key last write"},
+            "source": {"source_id": "forensicat-src-hive", "relative_path": "C/Windows/System32/config/SOFTWARE",
                        "evidence_instance": "synthetic", "artifact": "registry_hive"},
             "locator": {"file_offset": 4096 + 32 * N[0], "cell_offset": 32 * N[0], "image": "primary"},
             "registry": {"event_type": "key_last_write", "key_path": key_path, "key_name": key_path.split("\\")[-1],
@@ -106,16 +106,16 @@ def prefetch(kind="run", exe="PSEXESVC.EXE", slot=0):
         body["run_slot"] = slot
     else:
         body["volume"] = {"device_path": "\\VOLUME{01d1217a9c4c6779-8c9f49ec}", "serial_number": "0x8C9F49EC", "directory_count": 4}
-    return {"wlp_schema": "wlp.timeline.event/1", "time": {**TIME, "field": "Prefetch last run time [%d]" % slot},
-            "source": {"source_id": "wlp-src-pf", "relative_path": "C/Windows/Prefetch/%s-0A1B2C3D.pf" % exe,
+    return {"forensicat_schema": "forensicat.timeline.event/1", "time": {**TIME, "field": "Prefetch last run time [%d]" % slot},
+            "source": {"source_id": "forensicat-src-pf", "relative_path": "C/Windows/Prefetch/%s-0A1B2C3D.pf" % exe,
                        "evidence_instance": "synthetic", "artifact": "prefetch"},
             "locator": {"scca_offset": 128 + 8 * slot, "item": N[0]}, "prefetch": body}
 
 
 def lnk(rel, kind="target_times", path="C:\\Users\\bob\\AppData\\Local\\Temp\\u.exe"):
     N[0] += 1
-    return {"wlp_schema": "wlp.timeline.event/1", "time": {**TIME, "field": "LNK header target times"},
-            "source": {"source_id": "wlp-src-lnk", "relative_path": rel, "evidence_instance": "synthetic", "artifact": "lnk"},
+    return {"forensicat_schema": "forensicat.timeline.event/1", "time": {**TIME, "field": "LNK header target times"},
+            "source": {"source_id": "forensicat-src-lnk", "relative_path": rel, "evidence_instance": "synthetic", "artifact": "lnk"},
             "locator": {"file_offset": 0, "item": N[0]},
             "lnk": {"kind": kind, "local_path": path, "arguments": "-q", "macb": "MA.B", "times": ["accessed", "created", "modified"]}}
 
@@ -128,8 +128,8 @@ def pca(kind="app_launch", path="C:\\Users\\bob\\Downloads\\tool.exe"):
         body.update({"run_status": "2", "description": "tool", "vendor": "x", "version": "1.0",
                      "program_id": "0006", "exit_code": "Abnormal process exit with code 0x2"})
     rel = "C/Windows/appcompat/pca/" + ("PcaAppLaunchDic.txt" if kind == "app_launch" else "PcaGeneralDb0.txt")
-    return {"wlp_schema": "wlp.timeline.event/1", "time": {**TIME, "raw": "2026-01-02 03:04:05.123", "field": "pca.last_launch"},
-            "source": {"source_id": "wlp-src-pca", "relative_path": rel, "evidence_instance": "synthetic", "artifact": "pca"},
+    return {"forensicat_schema": "forensicat.timeline.event/1", "time": {**TIME, "raw": "2026-01-02 03:04:05.123", "field": "pca.last_launch"},
+            "source": {"source_id": "forensicat-src-pca", "relative_path": rel, "evidence_instance": "synthetic", "artifact": "pca"},
             "locator": {"file_offset": 0, "line": N[0], "item": N[0]}, "pca": body}
 
 
@@ -141,8 +141,8 @@ def transcript(kind="command_start", prompts=("PS C:\\> whoami",)):
     if kind != "transcript_end":
         body["output"] = {"lines": len(prompts), "first_line": 20, "last_line": 19 + len(prompts),
                           "prompt_lines_total": len(prompts), "prompt_lines": list(prompts)}
-    return {"wlp_schema": "wlp.timeline.event/1", "time": {**TIME, "raw": "20260102030405", "field": "powershell_transcript.%s_time" % kind},
-            "source": {"source_id": "wlp-src-pst", "relative_path": "C/Users/alice/Documents/PowerShell_transcript.WKS7.x.20260102030405.txt",
+    return {"forensicat_schema": "forensicat.timeline.event/1", "time": {**TIME, "raw": "20260102030405", "field": "powershell_transcript.%s_time" % kind},
+            "source": {"source_id": "forensicat-src-pst", "relative_path": "C/Users/alice/Documents/PowerShell_transcript.WKS7.x.20260102030405.txt",
                        "evidence_instance": "synthetic", "artifact": "powershell_transcript"},
             "locator": {"file_offset": 64, "line": N[0], "item": N[0]}, "powershell_transcript": body}
 
@@ -153,8 +153,8 @@ def fwlog(action="DROP", pid=None):
            "dst_ip": "10.0.0.7", "src_port": "50123", "dst_port": "445", "size": "52", "path": "RECEIVE"}
     if pid is not None:
         rec["pid"] = pid
-    return {"wlp_schema": "wlp.timeline.event/1", "time": {**TIME, "raw": "2026-01-02 03:04:05", "field": "firewall.date_time"},
-            "source": {"source_id": "wlp-src-fw", "relative_path": "C/Windows/System32/LogFiles/Firewall/pfirewall.log",
+    return {"forensicat_schema": "forensicat.timeline.event/1", "time": {**TIME, "raw": "2026-01-02 03:04:05", "field": "firewall.date_time"},
+            "source": {"source_id": "forensicat-src-fw", "relative_path": "C/Windows/System32/LogFiles/Firewall/pfirewall.log",
                        "evidence_instance": "synthetic", "artifact": "firewall_log"},
             "locator": {"file_offset": 200, "line": N[0], "item": N[0]},
             "firewall_log": {"kind": "connection", "action": action, "record": rec, "time_format": "Local",
@@ -162,18 +162,18 @@ def fwlog(action="DROP", pid=None):
 
 
 def browser(artifact, kind, body, rel, table, field):
-    """A timeline event line for a browser SQLite row, shaped like WLP's output for the pinned samples."""
+    """A timeline event line for a browser SQLite row, shaped like Forensicat's output for the pinned samples."""
     N[0] += 1
     b = dict(body)
     b.update({"sqlite_view": "file", "kind": kind})
-    return {"wlp_schema": "wlp.timeline.event/1", "time": {**TIME, "field": field},
-            "source": {"source_id": "wlp-src-br%02x" % (N[0] % 256), "relative_path": rel,
+    return {"forensicat_schema": "forensicat.timeline.event/1", "time": {**TIME, "field": field},
+            "source": {"source_id": "forensicat-src-br%02x" % (N[0] % 256), "relative_path": rel,
                        "evidence_instance": "synthetic", "artifact": artifact},
             "locator": {"table": table, "rowid": N[0], "view": "file", "item": N[0]}, artifact: b}
 
 
 def srum(kind, event, columns, table, field):
-    """A timeline event line for a SRUM provider table row, shaped like WLP's output for the pinned samples."""
+    """A timeline event line for a SRUM provider table row, shaped like Forensicat's output for the pinned samples."""
     N[0] += 1
     b = {"kind": kind, "event": event, "table": table, "provider": "provider", "auto_inc_id": N[0],
          "recorded": {"utc": TIME["value"], "ole_date": 46024.12783564815}, "app_id": 418,
@@ -182,8 +182,8 @@ def srum(kind, event, columns, table, field):
          "columns": dict(columns)}
     if "InterfaceLuid" in columns:
         b["interface_type"] = columns["InterfaceLuid"] >> 48
-    return {"wlp_schema": "wlp.timeline.event/1", "time": {**TIME, "field": field},
-            "source": {"source_id": "wlp-src-sr%02x" % (N[0] % 256), "relative_path": "04_Execution/SRUDB.dat",
+    return {"forensicat_schema": "forensicat.timeline.event/1", "time": {**TIME, "field": field},
+            "source": {"source_id": "forensicat-src-sr%02x" % (N[0] % 256), "relative_path": "04_Execution/SRUDB.dat",
                        "evidence_instance": "synthetic", "artifact": "srum"},
             "locator": {"table": table, "row": N[0], "page": 40, "item": N[0]}, "srum": b}
 

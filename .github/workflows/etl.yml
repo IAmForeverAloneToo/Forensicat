@@ -6,6 +6,16 @@ name: etl
 
 on:
   pull_request:
+    # Everything but what these checks do not read; the last pattern that matches decides. The
+    # scope workflow lists what a change leaves out. On main everything runs.
+    paths:
+      - '**'
+      - '!crates/pounce/**'
+      - '!docs/**'
+      - '!README.md'
+      - '!eval/**'
+      - '!.github/workflows/**'
+      - .github/workflows/etl.yml
   push:
     branches: [main]
   workflow_dispatch:

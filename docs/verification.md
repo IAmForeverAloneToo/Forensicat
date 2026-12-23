@@ -505,3 +505,9 @@ was killed, or none was started. A new `tests/*.rs` file is picked up by itself.
 
 Every job builds from the same commit, and the samples are fetched by hash each time. A newer
 commit on a pull request stops the runs of the older one; a run on `main` is never stopped.
+
+A pull request runs only the workflows whose `paths` list matches a file it changes. The lists name
+what a workflow does **not** read, so anything new or unknown runs everything: only the collector's
+own code, documents, the throwaway crates in `eval/`, one workflow's own file and one workflow's own
+tools are left out of the others. The `scope` workflow lists every check with "runs" or "left out"
+in its summary (`scripts/ci/scope.py`). On `main`, and before a release, every check runs.

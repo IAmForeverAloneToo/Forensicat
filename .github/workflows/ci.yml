@@ -11,6 +11,19 @@ name: ci
 # compare-outputs.sh. Add a check there, next to the others of its artifact.
 on:
   pull_request:
+    # Everything but what these checks do not read; the last pattern that matches decides. The
+    # scope workflow lists what a change leaves out. On main everything runs.
+    paths:
+      - '**'
+      - '!crates/pounce/**'
+      - '!docs/**'
+      - docs/pivots.md   # tests/pivots.rs compares it with the rules
+      - '!README.md'
+      - '!eval/**'
+      - '!tools/etl-eval/**'
+      - '!tools/disk-image/**'
+      - '!.github/workflows/**'
+      - .github/workflows/ci.yml
   push:
     branches: [main]
   workflow_dispatch:

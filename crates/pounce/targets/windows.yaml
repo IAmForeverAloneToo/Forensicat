@@ -152,6 +152,130 @@ targets:
     runs: [["query", "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\Parameters", "/s"]]
     dest: 08_Network/dns_cache_registry.txt
 
+  # ------------------------------------------- 09 LiveData, structured lists
+  # docs/live-data-format.md. The first four are read before the snapshot is
+  # made. The script took the same data with cmdlets (Get-CimInstance
+  # Win32_Process, Get-NetTCPConnection, Get-Service and others) as CSV.
+  - id: live.processes
+    description: Running processes with command line, parent, account, image and its SHA-256
+    upstream: DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45 (cmdlet output there)
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: process
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/processes.jsonl
+  - id: live.sockets
+    description: TCP and UDP sockets with their processes
+    upstream: DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45 (cmdlet output there)
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: socket
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/sockets.jsonl
+  - id: live.modules
+    description: Executable files loaded by each process
+    upstream: DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45 (cmdlet output there)
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: module
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/modules.jsonl
+  - id: live.named_pipes
+    description: Named pipes
+    upstream: DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45 (cmdlet output there)
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: named_pipe
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/named_pipes.jsonl
+  - id: live.services
+    description: Services and driver services, with the ones the service manager does not list
+    upstream: DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45 (cmdlet output there)
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: service
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/services.jsonl
+  - id: live.kernel_modules
+    description: Drivers loaded in the kernel
+    upstream: DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45 (cmdlet output there)
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: kernel_module
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/kernel_modules.jsonl
+  - id: live.wmi_subscriptions
+    description: WMI event subscriptions of every namespace
+    upstream: DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45 (cmdlet output there)
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: wmi_subscription
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/wmi_subscriptions.jsonl
+  - id: live.defender
+    description: Microsoft Defender status, settings, threats and detections
+    upstream: DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45 (cmdlet output there)
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: defender
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/defender.jsonl
+  - id: live.software
+    description: Installed software, for the machine and each signed-in user
+    upstream: DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45 (cmdlet output there)
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: software
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/software.jsonl
+  - id: live.hotfixes
+    description: Installed Windows updates
+    upstream: DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45 (cmdlet output there)
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: hotfix
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/hotfixes.jsonl
+  - id: live.shadow_copies
+    description: Volume shadow copies
+    upstream: DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45 (cmdlet output there)
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: shadow_copy
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/shadow_copies.jsonl
+  - id: live.files
+    description: Size, times, hashes and version of every program file the lists above name (last)
+    upstream: DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45 (cmdlet output there)
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: file
+    dest: 09_LiveData/live/files.jsonl
+
   # ------------------------------------------------------------ 09 LiveData
   - id: live.systeminfo
     upstream: DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45
@@ -168,6 +292,7 @@ targets:
     scope: host
     kind: command
     exe: wbem\WMIC.exe
+    skip_option: live_data
     runs: [["process", "get", "Caption,CommandLine,CreationDate,ExecutablePath,ParentProcessId,ProcessId,SessionId", "/format:csv"]]
     dest: 09_LiveData/processes_wmic.csv
   - id: live.logged_on_users

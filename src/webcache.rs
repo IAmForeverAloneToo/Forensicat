@@ -323,10 +323,10 @@ pub fn sidecar_kind(rel: &str) -> Option<(&'static str, String)> {
         return None;
     }
     let (stem, ext) = name.rsplit_once('.')?;
-    if stem.len() < 3 || !stem.starts_with('v') || !stem[1..3].bytes().all(|c| c.is_ascii_digit()) {
+    let (inst, rest) = stem.split_at_checked(3)?;
+    if !inst.starts_with('v') || !inst[1..].bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    let (inst, rest) = stem.split_at(3);
     let hex = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_hexdigit());
     let what = match ext {
         "chk" | "jcp" if rest.is_empty() => "ESE checkpoint file",

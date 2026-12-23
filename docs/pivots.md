@@ -7,7 +7,7 @@
 Every `forensicat timeline` run writes six filtered views of the timeline it has just written:
 `pivots/execution.jsonl`, `pivots/logon.jsonl`, `pivots/persistence.jsonl`, `pivots/lateral_movement.jsonl`, `pivots/powershell.jsonl`, `pivots/network.jsonl`.
 Each row points at one timeline line that a pivot rule matched. Rule set version
-**2026-12-10.5** (67 rules, schema `forensicat.pivot-rules/1`).
+**2026-12-23.1** (70 rules, schema `forensicat.pivot-rules/1`).
 
 A pivot row is a lead for an analyst to read, not a detection: most rules select a kind of
 event (a network logon, a service install), and almost all such events are routine. The rules
@@ -67,7 +67,8 @@ The rules are data (`src/pivots/rules.json`, compiled into the binary); the sema
 
 - **Artifact.** A rule applies to one artifact: `evtx`, `mft`, `usn`, `registry_hive`, `prefetch`,
   `lnk`, `jump_list`, `recycle_bin`, `pca`, `powershell_transcript`, `firewall_log`,
-  `chromium_history`, `firefox_places`, `firefox_downloads` or `srum`.
+  `chromium_history`, `firefox_places`, `firefox_downloads`, `srum`,
+  `scheduled_task` or `bits`.
 - **EVTX candidates.** An EVTX event is a candidate for a rule when its provider name is one
   of the rule's providers and its log (channel) is one of the rule's logs, both compared
   ignoring ASCII case. An event with no provider or no channel is never a candidate. The rule's
@@ -89,7 +90,7 @@ The rules are data (`src/pivots/rules.json`, compiled into the binary); the sema
   event; non-EVTX rules use pointers (`/event/path` for `$MFT`, `/usn/path/full_path` for USN,
   `/registry/key_path` for hives, `/prefetch/...`, `/lnk/...`, `/pca/...`,
   `/powershell_transcript/...`, `/firewall_log/...`, `/chromium_history/...`, `/firefox_places/...`,
-  `/firefox_downloads/...` and `/srum/...` for the other artifacts' bodies, and
+  `/firefox_downloads/...`, `/srum/...`, `/scheduled_task/...` and `/bits/...` for the other artifacts' bodies, and
   `/source/relative_path` for the file's path in the input, which uses `/`). A field with several
   values holds when any value does.
 - **Paths.** `$MFT` and USN paths are volume-rooted (`\Windows\Prefetch\X.pf`). Registry key
@@ -153,7 +154,7 @@ Notes:
 
 ### Persistence (`pivots/persistence.jsonl`)
 
-Services, scheduled tasks, accounts and group membership, WMI event subscriptions, autostart registry keys and values, service keys, and Startup folder files.
+Services, scheduled tasks (events, task XML and .job files), accounts and group membership, WMI event subscriptions, autostart registry keys and values, service keys, Startup folder files, and BITS jobs that run a program.
 
 | Rule | Matches | Fields shown | Sources | Evidence |
 |---|---|---|---|---|
@@ -161,6 +162,8 @@ Services, scheduled tasks, accounts and group membership, WMI event subscription
 | `persistence.service_installed_security`<br>Service installed (Security 4697) | provider `Microsoft-Windows-Security-Auditing`; log `Security`; event ID 4697 | `ServiceName`, `ServiceFileName`, `ServiceType`, `ServiceStartType`, `ServiceAccount`, `SubjectUserName` | [ms-4697](#ref-ms-4697) | 1 case, 1 look-alike<br>no labelled public sample |
 | `persistence.scheduled_task_created_security`<br>Scheduled task created or updated (Security 4698, 4702) | provider `Microsoft-Windows-Security-Auditing`; log `Security`; event ID 4698, 4702 | `TaskName`, `SubjectUserName`, `SubjectDomainName`, `TaskContent`, `TaskContentNew` | [ms-4698](#ref-ms-4698), [ms-4702](#ref-ms-4702) | 2 cases, 1 look-alike<br>EVTX-ATTACK-SAMPLES: LM_ScheduledTask_ATSVC_target_host.evtx (1); temp_scheduled_task_4698_4699.evtx (1); remote_task_update_4624_4702_same_logonid.evtx (1) |
 | `persistence.scheduled_task_registered`<br>Scheduled task registered (TaskScheduler 106) | provider `Microsoft-Windows-TaskScheduler`; log `Microsoft-Windows-TaskScheduler/Operational`; event ID 106 | `TaskName`, `UserContext` | [jpcert-schtasks](#ref-jpcert-schtasks) | 1 case, 2 look-alikes<br>no labelled public sample |
+| `persistence.scheduled_task_file`<br>Scheduled task definition (task XML or .job file) | scheduled task event; `/scheduled_task/kind` equals `registered` or `last_run` | `/scheduled_task/uri`, `/scheduled_task/commands`, `/scheduled_task/author`, `/scheduled_task/run_as`, `/scheduled_task/enabled`, `/scheduled_task/hidden`, `/source/relative_path` | [attack-t1053-005](#ref-attack-t1053-005), [ms-tsch](#ref-ms-tsch) | 2 cases, 2 look-alikes<br>DFIR Artifact Museum, dissect, artemis and Plaso task files: every one of their 205 XML and 3 .job files, no other |
+| `persistence.bits_notify_command`<br>BITS job that runs a program when it finishes or fails | BITS queue event; `/bits/has_notify_command` equals `true` | `/bits/event`, `/bits/name`, `/bits/state`, `/bits/owner_sid`, `/bits/created_by`, `/bits/notify_command`, `/bits/notify_arguments`, `/bits/urls`, `/bits/recovered` | [attack-t1197](#ref-attack-t1197), [ms-setnotifycmdline](#ref-ms-setnotifycmdline) | 1 case, 2 look-alikes<br>dissect Windows Server 2019 and 2025 qmgr.db: every one of their 15 events of a job with a notify command, no other |
 | `persistence.account_created`<br>User account created (Security 4720) | provider `Microsoft-Windows-Security-Auditing`; log `Security`; event ID 4720 | `TargetUserName`, `TargetDomainName`, `TargetSid`, `SubjectUserName`, `SubjectDomainName` | [ms-4720](#ref-ms-4720), [attack-t1136-001](#ref-attack-t1136-001) | 1 case, 1 look-alike<br>EVTX-ATTACK-SAMPLES: DE_Fake_ComputerAccount_4720.evtx (2) |
 | `persistence.group_member_added`<br>Member added to a security-enabled group (Security 4728, 4732, 4756) | provider `Microsoft-Windows-Security-Auditing`; log `Security`; event ID 4728, 4732, 4756 | `MemberName`, `MemberSid`, `TargetUserName`, `TargetDomainName`, `SubjectUserName` | [ms-4732](#ref-ms-4732), [ms-group-mgmt](#ref-ms-group-mgmt) | 3 cases, 1 look-alike<br>EVTX-ATTACK-SAMPLES: Network_Service_Guest_added_to_admins_4732.evtx (2) |
 | `persistence.wmi_subscription_sysmon`<br>WMI event filter, consumer or binding (Sysmon 19, 20, 21) | provider `Microsoft-Windows-Sysmon`; log `Microsoft-Windows-Sysmon/Operational`; event ID 19, 20, 21 | `EventType`, `Operation`, `User`, `Name`, `Type`, `Destination`, `Query`, `Consumer`, `Filter` | [ms-sysmon](#ref-ms-sysmon), [attack-t1546-003](#ref-attack-t1546-003) | 3 cases, 1 look-alike<br>EVTX-ATTACK-SAMPLES: sysmon_20_21_1_CommandLineEventConsumer.evtx (6) |
@@ -177,6 +180,7 @@ Services, scheduled tasks, accounts and group membership, WMI event subscription
 
 Notes:
 
+- `persistence.scheduled_task_file`: One row per task file: at the registration date for task XML and at the last run for a .job file, or without a time when the file records none. The registration date is what the file says, and whoever registers a task can set it. Windows ships well over a hundred tasks, so most rows are ordinary.
 - `persistence.group_member_added`: TargetUserName is the group's name.
 - `persistence.wmi_subscription_wmi_activity`: Field names are those of the public Splunk analytic; not seen in a pinned sample.
 - `persistence.autostart_registry_sysmon`: Each path also matches the values and subkeys below it (so a Run key's values, an IFEO entry's Debugger value).
@@ -248,7 +252,7 @@ Notes:
 
 ### Network (`pivots/network.jsonl`)
 
-Network connections and DNS queries recorded by the Windows Filtering Platform, Sysmon and the Windows Firewall log, BITS transfers, files downloaded by Chromium-family browsers and Firefox, and the per-application network use and network connections that SRUM records.
+Network connections and DNS queries recorded by the Windows Filtering Platform, Sysmon and the Windows Firewall log, BITS transfers and the jobs of the BITS queue, files downloaded by Chromium-family browsers and Firefox, and the per-application network use and network connections that SRUM records.
 
 | Rule | Matches | Fields shown | Sources | Evidence |
 |---|---|---|---|---|
@@ -258,6 +262,7 @@ Network connections and DNS queries recorded by the Windows Filtering Platform, 
 | `network.sysmon_dns_query`<br>DNS query (Sysmon 22) | provider `Microsoft-Windows-Sysmon`; log `Microsoft-Windows-Sysmon/Operational`; event ID 22 | `Image`, `QueryName`, `QueryStatus`, `QueryResults` | [ms-sysmon](#ref-ms-sysmon) | 1 case, 1 look-alike<br>EVTX-ATTACK-SAMPLES: Sysmon_UACME_64.evtx (1) |
 | `network.bits_transfer`<br>BITS transfer started or stopped (Bits-Client 59, 60) | provider `Microsoft-Windows-Bits-Client`; log `Microsoft-Windows-Bits-Client/Operational`; event ID 59, 60 | `name`, `url`, `bytesTotal`, `bytesTransferred`, `hr` | [attack-t1197](#ref-attack-t1197) | 2 cases, 2 look-alikes<br>EVTX-ATTACK-SAMPLES: windows_bits_4_59_60_lolbas_desktopimgdownldr.evtx (2) |
 | `network.firewall_log_connection`<br>Windows Firewall log line (pfirewall.log) | Windows Firewall log line; `/firewall_log/kind` equals `connection` | `/firewall_log/record/action`, `/firewall_log/record/protocol`, `/firewall_log/record/src_ip`, `/firewall_log/record/src_port`, `/firewall_log/record/dst_ip`, `/firewall_log/record/dst_port`, `/firewall_log/record/path`, `/firewall_log/record/pid` | [ms-firewall-logging](#ref-ms-firewall-logging) | 2 cases, 1 look-alike<br>Plaso pfirewall.log sample: every one of its 15 lines, no other |
+| `network.bits_job`<br>BITS transfer job (qmgr.db, qmgr0.dat, qmgr1.dat) | BITS queue event; `/bits/record` equals `job` | `/bits/event`, `/bits/name`, `/bits/type`, `/bits/state`, `/bits/owner_sid`, `/bits/created_by`, `/bits/urls`, `/bits/local_files`, `/bits/recovered` | [attack-t1197](#ref-attack-t1197) | 2 cases, 1 look-alike<br>dissect, Velociraptor and artemis qmgr.db and qmgr0.dat samples (Windows 8.1 to Server 2025): every one of their 410 job events, no other |
 | `network.browser_download_chromium`<br>Chromium-family browser download (History downloads table) | Chromium History row; `/chromium_history/kind` equals `download_started` | `/chromium_history/url_chain`, `/chromium_history/url`, `/chromium_history/target_path`, `/chromium_history/full_path`, `/chromium_history/total_bytes`, `/chromium_history/state_name`, `/chromium_history/danger_type_name`, `/chromium_history/mime_type`, `/chromium_history/referrer`, `/chromium_history/tab_url`, `/chromium_history/sqlite_view`, `/chromium_history/profile/browser`, `/chromium_history/profile/user` | [chromium-download-database](#ref-chromium-download-database) | 2 cases, 3 look-alikes<br>Plaso and Hindsight Chrome History samples (schemas 20 to 60 and later): every one of their 16 downloads, no other |
 | `network.browser_download_firefox`<br>Firefox download (places.sqlite annotation, Firefox 26 and later) | Firefox places.sqlite row; `/firefox_places/kind` equals `download_started` | `/firefox_places/url`, `/firefox_places/destination_uri`, `/firefox_places/metadata/fileSize`, `/firefox_places/metadata_state_name`, `/firefox_places/sqlite_view`, `/firefox_places/profile/user` | [mozilla-download-history](#ref-mozilla-download-history) | 2 cases, 2 look-alikes<br>Plaso and Hindsight places.sqlite samples: every one of their 9 download annotations, no other |
 | `network.browser_download_firefox_legacy`<br>Firefox download (downloads.sqlite, Firefox 25 and earlier) | Firefox downloads.sqlite row; `/firefox_downloads/kind` equals `download_started` | `/firefox_downloads/source`, `/firefox_downloads/target`, `/firefox_downloads/referrer`, `/firefox_downloads/mimeType`, `/firefox_downloads/maxBytes`, `/firefox_downloads/state`, `/firefox_downloads/sqlite_view` | [mozilla-download-history](#ref-mozilla-download-history) | 1 case, 1 look-alike<br>Plaso downloads.sqlite sample: its one download, no other |
@@ -269,6 +274,7 @@ Notes:
 - `network.wfp_connection_permitted`: Needs 'Audit Filtering Platform Connection'.
 - `network.wfp_connection_blocked`: Needs 'Audit Filtering Platform Connection'.
 - `network.firewall_log_connection`: Nothing is logged until dropped packets or successful connections are set to be logged, so an absent log says nothing about traffic. Every line is a row whatever its action. pid is filled only in logs whose #Fields line declares it. Times are local unless the header says UTC, and are converted with the collection's own time zone.
+- `network.bits_job`: One row per time of each job, whether the job is still in the queue or was recovered from space the queue no longer uses (recovered is true). Browsers and Windows itself use BITS for updates, so most rows are ordinary.
 - `network.browser_download_chromium`: One row per download, at its start time. url_chain is the redirect chain, the last entry the URL the file came from; files before History schema 27 have url and full_path instead. A download the user removed from the list is deleted from the table, so absence says little; sqlite_view file_superseded_by_wal marks a row the file still held after a WAL transaction deleted it.
 - `network.browser_download_firefox`: One row per download, at the time the downloads/destinationFileURI annotation was added (the download's start). The end time and size are in the downloads/metaData annotation, written when the download stops. Clearing history removes both.
 - `network.browser_download_firefox_legacy`: The moz_downloads table of the separate downloads.sqlite that Firefox used before version 26; one row per download at its startTime.
@@ -281,7 +287,7 @@ Every check below runs on Linux and, in CI, natively on Windows x64 (except the 
 failure, which uses a Unix shell file-size limit).
 
 - **Synthetic cases** (`tests/fixtures/pivots/cases.jsonl`, generated by `make_cases.py`
-  beside it): 212 timeline events, each naming exactly the rules it must match (often none).
+  beside it): 219 timeline events, each naming exactly the rules it must match (often none).
   Every rule has at least one true match and at least one look-alike: the same event ID from
   another provider or log (several taken from real records in the pinned benign samples), a
   neighbouring event ID, a near-miss path or value. `tests/pivots.rs` evaluates every case
@@ -543,8 +549,20 @@ Used for: PowerShell execution, with powershell.exe as the example process in it
 Cited by: `powershell.process_created_security`, `powershell.process_created_sysmon`
 
 <a id="ref-attack-t1197"></a>**attack-t1197**: [MITRE ATT&CK T1197 BITS Jobs](https://attack.mitre.org/techniques/T1197/)  
-Used for: Its analytic names BITS-Client operational events. The page names no event ID; Forensicat takes 59 and 60 because those records carry the job's url in the public sample (see docs/pivots.md).  
-Cited by: `network.bits_transfer`
+Used for: Its analytic names BITS-Client operational events. The page names no event ID; Forensicat takes 59 and 60 because those records carry the job's url in the public sample (see docs/pivots.md). It also describes persistence through a program BITS runs when a job completes or fails.  
+Cited by: `persistence.bits_notify_command`, `network.bits_transfer`, `network.bits_job`
+
+<a id="ref-attack-t1053-005"></a>**attack-t1053-005**: [MITRE ATT&CK T1053.005 Scheduled Task/Job: Scheduled Task](https://attack.mitre.org/techniques/T1053/005/)  
+Used for: Scheduled tasks as a persistence and execution technique.  
+Cited by: `persistence.scheduled_task_file`
+
+<a id="ref-ms-tsch"></a>**ms-tsch**: [Microsoft [MS-TSCH] Task Scheduler Service Remoting Protocol](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tsch/0d6383e4-de92-43e7-b0bb-a60cfa36379f)  
+Used for: The task XML definition: RegistrationInfo, Triggers, Principals, Settings and Actions.  
+Cited by: `persistence.scheduled_task_file`
+
+<a id="ref-ms-setnotifycmdline"></a>**ms-setnotifycmdline**: [Microsoft Learn: IBackgroundCopyJob2::SetNotifyCmdLine](https://learn.microsoft.com/en-us/windows/win32/api/bits1_5/nf-bits1_5-ibackgroundcopyjob2-setnotifycmdline)  
+Used for: A BITS job can name a program that BITS runs when the job finishes or fails.  
+Cited by: `persistence.bits_notify_command`
 
 <a id="ref-attack-t1546-010"></a>**attack-t1546-010**: [MITRE ATT&CK T1546.010 Event Triggered Execution: AppInit DLLs](https://attack.mitre.org/techniques/T1546/010/)  
 Used for: The AppInit_DLLs value of Software\Microsoft\Windows NT\CurrentVersion\Windows (and its Wow6432Node twin) as a persistence location.  

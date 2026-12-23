@@ -78,7 +78,7 @@ def micro(t):  # WMI times stop at the microsecond
     return t[:26] if t else None
 
 
-def compare(name, key, ours, first, last, fields, explained=lambda r: None):
+def compare(name, key, ours, first, last, fields, explained=lambda r: None, changed=lambda r, f, p, q: None):
     """fields: name -> (from ours, from theirs)."""
     fails, notes = [], collections.Counter()
     o, a, b = ({} for _ in range(3))
@@ -100,6 +100,10 @@ def compare(name, key, ours, first, last, fields, explained=lambda r: None):
             if f in o[k].get("unread", {}):
                 notes["pounce says it could not read %s" % f] += 1
             elif not same(v, p) and not same(v, q):
+                why = changed(o[k], f, p, q)
+                if why:
+                    notes[why] += 1
+                    continue
                 fails.append("%s %s: %r, PowerShell %r" % (k, f, v, p))
     print("  compared %d on %d fields; %s" % (len(both & o.keys()), len(fields), dict(notes) or "nothing to explain"))
     if not both & o.keys():
@@ -261,6 +265,13 @@ with section("services"):
     unlisted = [r for r in svcs if r["state"] == "not_listed"]
     print("  not listed by the service manager:", [r["name"] for r in unlisted])
     keys = {low(k["name"]): k for k in before["service_keys"]}
+    # the process lists are from other moments than pounce's list of services
+    seen_pids = {p["pid"] for p in before["processes"] + after["processes"] + procs}
+
+    def briefly(r, f, p, q):
+        if f in ("state", "pid") and r.get("pid") and r["pid"] not in seen_pids and p == q and p in ("stopped", 0):
+            return "%s ran for a moment between the lists, in process %d, which no process list has" % (r["name"], r["pid"])
+
     driver = lambda r: r["service_type"].endswith("_driver")
 
 
@@ -286,7 +297,8 @@ with section("services"):
                 "delayed_start": (lambda r: bool(r.get("delayed_start")), lambda r: bool(r["delayed"])),
             },
             # bit 0x40 is a per-user service, 0x80 one user's copy of it
-            lambda r: "a per-user service, by its registry key" if keys.get(low(r["name"]), {}).get("type", 0) & 0xc0 == 0x40 else None)
+            lambda r: "a per-user service, by its registry key" if keys.get(low(r["name"]), {}).get("type", 0) & 0xc0 == 0x40 else None,
+            briefly)
     have = {low(r["name"]) for r in svcs}
     print("  registry keys of services:", len(keys))
     report("services", ["the registry has %s, pounce does not" % k for k in sorted(keys.keys() & {low(k["name"]) for k in after["service_keys"]} - have)])

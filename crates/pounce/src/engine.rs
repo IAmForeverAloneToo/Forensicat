@@ -50,8 +50,8 @@ pub struct Selection {
     pub profile: String,
     pub includes: BTreeSet<String>,
     pub skips: BTreeSet<String>,
-    /// `--sensitive include` (true) or `exclude` (false).
-    pub sensitive: Option<bool>,
+    /// `--sensitive include` (true) or `exclude` (false, the default).
+    pub sensitive: bool,
 }
 
 pub enum Decision {
@@ -82,16 +82,17 @@ pub fn decide(t: &Target, sel: &Selection) -> Decision {
             return Decision::Skip(format!("--skip {s}"));
         }
     }
-    if t.sensitive && sel.sensitive == Some(false) {
-        return Decision::Skip("marked sensitive, and --sensitive exclude was given".into());
+    if t.sensitive && !sel.sensitive {
+        return Decision::Skip("marked sensitive; --sensitive include adds it".into());
     }
     Decision::Run
 }
 
-/// Targets the selection would run that are marked sensitive.
+/// Targets marked sensitive that the selection takes, or would take with
+/// `--sensitive include`.
 pub fn sensitive_selected<'t>(list: &'t [Target], sel: &Selection) -> Vec<&'t Target> {
     let probe = Selection {
-        sensitive: Some(true),
+        sensitive: true,
         ..sel.clone()
     };
     list.iter()

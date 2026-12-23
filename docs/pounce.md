@@ -16,7 +16,7 @@ Run it as administrator or SYSTEM. With no options it collects the
 `standard` profile into the folder `pounce.exe` sits in, detached:
 
 ```
-pounce.exe --profile standard --sensitive exclude --case IR-123 --operator analyst1
+pounce.exe --profile standard --case IR-123 --operator analyst1
 ```
 
 It prints the run name, the collector's process ID, the status file and the
@@ -49,7 +49,7 @@ what a test or a script that waits for the result wants.
 | Option | Meaning |
 |---|---|
 | `--profile quick\|standard\|full` | What to take. With the built-in list: quick 34 targets, standard 147, full 153 (`pounce targets --profile <p> --sensitive include` lists them). |
-| `--sensitive include\|exclude` | Required whenever the profile selects a target marked sensitive (credentials, private keys, DPAPI material). There is no default yet; that decision is still open. Without it pounce stops with exit 64 and names the targets. |
+| `--sensitive include\|exclude` | Whether to take the targets marked sensitive (SSH keys, cloud tokens, credential files, DPAPI material). The default is `exclude`; `include` takes them. Either way the log names them and the manifest gives the setting and each target's result. |
 | `--compression zstd\|xz` | zstd level 3 (default) or xz preset 9 extreme. |
 | `--case`, `--operator` | Written to the manifest and the log. |
 | `--include <group>` | Add an opt-in group: `search_index`, `browser_cache`, `recall_images`. The full profile includes them. |
@@ -59,8 +59,8 @@ what a test or a script that waits for the result wants.
 | `--no-vss` | Read the live volume without a snapshot. Locked files fail and hives fall back to `reg save`. |
 | `--source <dir\|ntfs-image>`, `--volume X:` | Read a copied tree or an NTFS image instead of this host. No commands run and no snapshot is taken. Used by the tests. |
 
-`pounce targets [same options]` prints every target with `take`, `skip` and
-the reason, or `ask` for a sensitive target when `--sensitive` is missing.
+`pounce targets [same options]` prints every target with `take`, or
+`skip` and the reason.
 
 ## How a live run reads the host
 
@@ -163,7 +163,7 @@ What the tests show, and on what:
   9 GiB file with a name over 100 characters reads back in GNU tar; every
   kind of damage is caught.
 - `crates/pounce/tests/collect.rs`: the built-in list parses and every target
-  names its upstream; sensitive targets need an explicit choice; a synthetic
+  names its upstream; sensitive targets are left out unless asked for; a synthetic
   profile tree collected with the standard profile lands at the expected
   paths with the expected hashes, verifies, and lists with `zstd -dc | tar
   -t`; a detached run reports through its status file; and, with
@@ -200,7 +200,7 @@ file store:
 mkdir C:\Windows\Temp\pounce
 cd C:\Windows\Temp\pounce
 put "pounce.exe"
-runscript -Raw=```& 'C:\Windows\Temp\pounce\pounce.exe' --profile quick --sensitive exclude --case RTR-TEST``` -Timeout=120
+runscript -Raw=```& 'C:\Windows\Temp\pounce\pounce.exe' --profile quick --case RTR-TEST``` -Timeout=120
 ```
 
 Expect the four lines (run, pid, status, log) and `state Running`. Then:

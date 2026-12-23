@@ -44,8 +44,8 @@ USAGE
 COLLECT OPTIONS
   --profile quick|standard|full    what to take (default: standard)
   --out <dir>                      where the collection goes (default: beside pounce)
-  --sensitive include|exclude      required when the profile selects targets marked
-                                   sensitive (credentials, keys); there is no default yet
+  --sensitive include|exclude      targets that hold secrets (SSH keys, cloud tokens,
+                                   credential files, DPAPI): exclude (default) or include
   --compression zstd|xz            zstd (default, level 3) or xz (preset 9, extreme)
   --case <id>, --operator <name>   recorded in the manifest and the custody log
   --include <name>                 add an opt-in target group (search_index,
@@ -232,7 +232,7 @@ fn selection(o: &Opts, list: &[Target]) -> Result<Selection, String> {
         profile: o.profile.clone().unwrap_or_else(|| "standard".into()),
         includes: o.includes.clone(),
         skips: o.skips.clone(),
-        sensitive: o.sensitive,
+        sensitive: o.sensitive.unwrap_or(false),
     })
 }
 
@@ -300,16 +300,6 @@ fn cmd_collect(args: &[String]) -> i32 {
         Ok(s) => s,
         Err(e) => return usage_err(&e),
     };
-    let sens = sensitive_selected(&list, &sel);
-    if !sens.is_empty() && sel.sensitive.is_none() {
-        return usage_err(&format!(
-            "the {} profile selects {} target(s) marked sensitive ({}). Say --sensitive include or \
-             --sensitive exclude: whether they are taken by default is not decided yet.",
-            sel.profile,
-            sens.len(),
-            sens.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(", ")
-        ));
-    }
     let live = o.source.is_none();
     if live {
         if !cfg!(windows) {
@@ -569,6 +559,19 @@ fn collect(
         "arguments: {}",
         std::env::args().skip(1).collect::<Vec<_>>().join(" ")
     ));
+    let sens = sensitive_selected(list, sel);
+    if !sens.is_empty() {
+        let ids = sens.iter().map(|t| t.id.as_str()).collect::<Vec<_>>();
+        log.info(&format!(
+            "sensitive targets {}: {}",
+            if sel.sensitive {
+                "included (--sensitive include)"
+            } else {
+                "left out (--sensitive include adds them)"
+            },
+            ids.join(", ")
+        ));
+    }
     if let Some(c) = &o.case {
         log.info(&format!("case {c}"));
     }
@@ -808,7 +811,7 @@ fn collect(
     set(
         &mut settings,
         "sensitive",
-        json!(o.sensitive.map(|b| if b { "include" } else { "exclude" })),
+        json!(if sel.sensitive { "include" } else { "exclude" }),
         o.sensitive.is_some(),
     );
     set(
@@ -1389,15 +1392,7 @@ fn cmd_targets(args: &[String]) -> i32 {
         list.len()
     ));
     for t in &list {
-        let probe = Selection {
-            sensitive: sel.sensitive.or(Some(true)),
-            ..sel.clone()
-        };
-        let (take, why) = match decide(t, &probe) {
-            Decision::Run if t.sensitive && sel.sensitive.is_none() => (
-                "ask",
-                "sensitive: needs --sensitive include|exclude".to_string(),
-            ),
+        let (take, why) = match decide(t, &sel) {
             Decision::Run => ("take", String::new()),
             Decision::Skip(w) => ("skip", w),
         };

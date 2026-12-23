@@ -91,7 +91,7 @@
  },
  "omerbenamram-evtx/security.evtx": {
   "detail:text:equiv:xml-normalised": 4,
-  "detail:text:wlp-keeps-chars-xml-cannot-carry": 2,
+  "detail:text:forensicat-keeps-chars-xml-cannot-carry": 2,
   "equivalent": 3,
   "explained-difference": 1,
   "identical": 27
@@ -115,7 +115,7 @@
   "detail:text:decoder-diff:trailing-whitespace-after-cdata": 1,
   "detail:text:equiv:float-format": 27,
   "detail:text:equiv:xml-normalised": 2,
-  "detail:text:wlp-keeps-chars-xml-cannot-carry": 4,
+  "detail:text:forensicat-keeps-chars-xml-cannot-carry": 4,
   "equivalent": 17,
   "explained-difference": 14,
   "identical": 107,

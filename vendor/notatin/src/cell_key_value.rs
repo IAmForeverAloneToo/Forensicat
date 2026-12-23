@@ -182,7 +182,7 @@ impl CellKeyValueDataTypes {
         }
     }
 
-    #[allow(dead_code)] // WLP: get_value_bytes no longer uses it
+    #[allow(dead_code)] // Forensicat: get_value_bytes no longer uses it
     pub(crate) fn get_data_type_len(&self) -> Option<usize> {
         match self {
             CellKeyValueDataTypes::REG_COMPOSITE_UINT8 => Some(mem::size_of::<u8>()),
@@ -201,7 +201,7 @@ impl CellKeyValueDataTypes {
     }
 
     pub(crate) fn get_value_bytes(&self, input: &[u8]) -> Vec<u8> {
-        // WLP: keep every byte the value cell's data size declares. This cut a
+        // Forensicat: keep every byte the value cell's data size declares. This cut a
         // fixed-size type (REG_DWORD, REG_QWORD, ...) to the size of the type,
         // so a REG_DWORD stored with 8 bytes lost its last 4. get_content still
         // reads a number from the first bytes only.

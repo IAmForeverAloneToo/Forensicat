@@ -102,7 +102,7 @@ impl TryFrom<u16> for PropertyType {
             0x0007 => Ok(Self::FloatingTime),
             0x000A => Ok(Self::ErrorCode),
             0x000B => Ok(Self::Boolean),
-            // wlp: PtypObject was missing, so reading a property context
+            // forensicat: PtypObject was missing, so reading a property context
             // stopped at the first one (an attached message's
             // PidTagAttachDataObject) and lost every property after it.
             0x000D => Ok(Self::Object),

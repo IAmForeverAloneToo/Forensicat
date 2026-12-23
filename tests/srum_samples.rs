@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 fn tree() -> PathBuf {
-    let p = std::env::var_os("WLP_SRUM_SAMPLES")
+    let p = std::env::var_os("FORENSICAT_SRUM_SAMPLES")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".samples-srum"));
     assert!(
@@ -166,7 +166,7 @@ fn public_srum_samples_decode_with_exact_counts() {
         assert_eq!(f["disposition"], "unsupported", "{name}");
         assert_eq!(
             f["reason"].as_str().unwrap(),
-            format!("{kind} of {DFIR}/SRU_Dir/SRUDB.dat; WLP reads the database as collected and does not replay ESE logs, so this file is not read")
+            format!("{kind} of {DFIR}/SRU_Dir/SRUDB.dat; Forensicat reads the database as collected and does not replay ESE logs, so this file is not read")
         );
     }
 
@@ -327,7 +327,7 @@ fn collector_zip_gives_the_same_srum_events_as_the_folder() {
     assert_eq!(code(&run(&input, &od, &[])), 0);
     let o = run(&z, &oz, &[]);
     assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
-    assert!(!oz.join(".wlp-work").exists());
+    assert!(!oz.join(".forensicat-work").exists());
     for name in ["timeline.jsonl", "errors.jsonl", "timeline.l2t.csv"] {
         let (a, b) = (
             fs::read(od.join(name)).unwrap(),
@@ -390,7 +390,9 @@ fn damaged_srum_databases_fail_or_decode_partly_without_panicking() {
     assert_eq!(m["verification"]["readback"], "passed");
     let errors = lines(&out.join("errors.jsonl"));
     assert!(
-        errors.iter().all(|e| e["code"] != "wlp.decoder_panic"),
+        errors
+            .iter()
+            .all(|e| e["code"] != "forensicat.decoder_panic"),
         "a decoder panicked"
     );
     for (name, _) in &cases {

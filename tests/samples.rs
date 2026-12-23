@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn samples() -> PathBuf {
-    let p = std::env::var_os("WLP_SAMPLES")
+    let p = std::env::var_os("FORENSICAT_SAMPLES")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".samples"));
     assert!(
@@ -285,7 +285,7 @@ fn outputs_identical_across_workers_memory_and_working_directory() {
         } else {
             cwd.join(out)
         };
-        let mut c = wlp();
+        let mut c = forensicat();
         c.current_dir(cwd)
             .arg("timeline")
             .arg(input)
@@ -346,7 +346,7 @@ fn timeline_write_failure_is_surfaced() {
     let o = std::process::Command::new("sh")
         .arg("-c")
         .arg("trap '' XFSZ; ulimit -f 4096; exec \"$0\" \"$@\"")
-        .arg(env!("CARGO_BIN_EXE_wlp"))
+        .arg(env!("CARGO_BIN_EXE_forensicat"))
         .arg("timeline")
         .arg(&inp)
         .args(["--workers", "1", "--sort-memory-mb", "1", "--out"])

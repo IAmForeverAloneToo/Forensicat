@@ -1,8 +1,8 @@
 //! Real disk-full failures, on Linux and natively on Windows.
 //!
-//! The output directory is put on a dedicated small volume (`WLP_SMALL_VOLUME`:
+//! The output directory is put on a dedicated small volume (`FORENSICAT_SMALL_VOLUME`:
 //! a 64 MiB NTFS VHD in Windows CI, a 64 MiB tmpfs in Linux CI). A filler file
-//! leaves a chosen number of free bytes, and WLP runs out of space for real
+//! leaves a chosen number of free bytes, and Forensicat runs out of space for real
 //! (`ERROR_DISK_FULL` / `ENOSPC`), with no fault injection. A bisection over
 //! the free space finds a run that fails in every write phase, in order:
 //! timeline.jsonl, errors.jsonl, timeline.l2t.csv, timeline.body, the pivot
@@ -14,7 +14,7 @@
 //! a manifest.json exists, say `"status": "failed"`.
 //!
 //! The inputs (see the test) are the synthetic `$MFT`, the pinned attack
-//! samples (`WLP_PIVOT_SAMPLES`) and damaged EVTX files.
+//! samples (`FORENSICAT_PIVOT_SAMPLES`) and damaged EVTX files.
 
 mod common;
 
@@ -26,7 +26,7 @@ use std::process::Output;
 
 use common::*;
 
-/// Write phases in the order WLP writes them; `SUCCESS` is a complete run.
+/// Write phases in the order Forensicat writes them; `SUCCESS` is a complete run.
 const PHASES: [&str; 8] = [
     "before any output (decode, sort spill)",
     "timeline.jsonl",
@@ -85,14 +85,14 @@ fn phase_of(msg: &str) -> usize {
 }
 
 fn volume() -> PathBuf {
-    let v = std::env::var_os("WLP_SMALL_VOLUME").expect(
-        "WLP_SMALL_VOLUME must name a directory on a dedicated small volume (see tests/disk_full.rs)",
+    let v = std::env::var_os("FORENSICAT_SMALL_VOLUME").expect(
+        "FORENSICAT_SMALL_VOLUME must name a directory on a dedicated small volume (see tests/disk_full.rs)",
     );
     PathBuf::from(v)
 }
 
 fn pivot_samples() -> PathBuf {
-    let p = std::env::var_os("WLP_PIVOT_SAMPLES")
+    let p = std::env::var_os("FORENSICAT_PIVOT_SAMPLES")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".samples-pivots"));
     assert!(
@@ -168,13 +168,13 @@ struct Volume {
 
 impl Volume {
     fn new() -> Volume {
-        let root = volume().join("wlp-disk-full");
+        let root = volume().join("forensicat-disk-full");
         remove_all(&root);
         fs::create_dir_all(&root).unwrap();
         let free = free_bytes(&root);
         assert!(
             free < 1 << 30,
-            "WLP_SMALL_VOLUME has {free} bytes free; it must be a dedicated small volume (under 1 GiB)"
+            "FORENSICAT_SMALL_VOLUME has {free} bytes free; it must be a dedicated small volume (under 1 GiB)"
         );
         let filler = root.join("filler.bin");
         fs::write(&filler, b"").unwrap();
@@ -331,7 +331,7 @@ fn check(out: &Path, o: &Output, baseline: &BTreeMap<String, Vec<u8>>, what: &st
     if code(o) != 2 {
         // must be a complete run
         assert_eq!(code(o), 3, "{ctx}");
-        assert!(stderr.contains("wlp: complete:"), "{ctx}");
+        assert!(stderr.contains("forensicat: complete:"), "{ctx}");
         assert!(!stderr.contains("FAILED"), "{ctx}");
         assert_eq!(&present, baseline, "{ctx}");
         assert_eq!(manifest(out)["status"], "complete", "{ctx}");
@@ -340,7 +340,7 @@ fn check(out: &Path, o: &Output, baseline: &BTreeMap<String, Vec<u8>>, what: &st
     assert!(!stderr.contains("complete:"), "{ctx}");
     let msg = stderr
         .lines()
-        .find_map(|l| l.strip_prefix("wlp: FAILED: "))
+        .find_map(|l| l.strip_prefix("forensicat: FAILED: "))
         .unwrap_or_else(|| panic!("{ctx}\nno FAILED line"));
     assert!(stderr.contains("must not be used as a result"), "{ctx}");
     let lower = msg.to_lowercase();
@@ -487,7 +487,7 @@ fn synth_mft(dir: &Path) {
     .unwrap();
 }
 
-/// WLP's disk use peaks while it merges the sorted runs into timeline.jsonl
+/// Forensicat's disk use peaks while it merges the sorted runs into timeline.jsonl
 /// (the runs and the timeline are both on disk) and drops when the runs are
 /// deleted, so a fixed free-space budget can only stop a later phase whose
 /// cumulative output outgrows that peak. Each input is shaped so that its
@@ -499,7 +499,7 @@ fn synth_mft(dir: &Path) {
 /// - `errors`: 4,000 damaged logs and no events, so errors.jsonl (1.5 MB) is the
 ///   bulk and outgrows the 1 MiB write buffer while the sorted runs still exist.
 #[test]
-#[ignore = "needs WLP_SMALL_VOLUME (a dedicated small volume) and the pinned pivot samples"]
+#[ignore = "needs FORENSICAT_SMALL_VOLUME (a dedicated small volume) and the pinned pivot samples"]
 fn disk_full_in_every_write_phase_is_surfaced() {
     let base = tmp("disk-full");
     let mft_in = base.join("mft");

@@ -1,6 +1,6 @@
-//! Which files of a volume in a disk image WLP reads.
+//! Which files of a volume in a disk image Forensicat reads.
 //!
-//! A Windows system volume holds hundreds of thousands of files and WLP
+//! A Windows system volume holds hundreds of thousands of files and Forensicat
 //! decodes a few dozen kinds, so by default only the files those decoders
 //! read are taken from an image, chosen by path and name the way a triage
 //! collector chooses them (the same files the DFIR collector and KAPE's

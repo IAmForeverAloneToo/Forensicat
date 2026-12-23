@@ -1,6 +1,6 @@
 # Make a VHDX the way Windows does it, with a real Volume Shadow Copy, and
 # record what Windows itself says is on it (test tooling only; run as
-# Administrator on a Windows Server runner). WLP never runs this.
+# Administrator on a Windows Server runner). Forensicat never runs this.
 #
 # usage: windows-vhdx.ps1 -Tree <folder> -Work <folder>
 #
@@ -14,7 +14,7 @@
 #  6. SHA-256 of every file on W:   -> <Work>\after.json
 #     the USN journal as Windows reads it (fsutil usn readjournal)
 #                                   -> <Work>\usn.csv
-#  (with -Wlp: wlp.exe must refuse the live shadow copy's device path)
+#  (with -Forensicat: forensicat.exe must refuse the live shadow copy's device path)
 #  7. diskpart: detach. <Work>\win.vhdx is then a closed image file.
 #
 # Paths in the JSON files are relative to the volume root with "/" and
@@ -22,9 +22,9 @@
 param(
   [Parameter(Mandatory = $true)][string]$Tree,
   [Parameter(Mandatory = $true)][string]$Work,
-  # wlp.exe: when given, it is pointed at the live shadow copy's device path
+  # forensicat.exe: when given, it is pointed at the live shadow copy's device path
   # while the disk is attached, and must refuse it (exit status 64, nothing written)
-  [string]$Wlp = ''
+  [string]$Forensicat = ''
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Work | Out-Null
@@ -64,7 +64,7 @@ Invoke-Diskpart @(
   'attach vdisk',
   'convert mbr',
   'create partition primary',
-  'format fs=ntfs label=WLPWIN quick',
+  'format fs=ntfs label=FCATWIN quick',
   'assign letter=W'
 )
 try {
@@ -89,21 +89,21 @@ try {
     originating_machine = $sc.OriginatingMachine
   } | ConvertTo-Json | Set-Content -Path (Join-Path $Work 'shadow.json') -Encoding utf8
   Get-Content (Join-Path $Work 'shadow.json') | Write-Host
-  if ($Wlp) {
+  if ($Forensicat) {
     $o = Join-Path $Work 'out-live-shadow'
     # Its own guard must refuse the path before opening anything; an exit
     # status 64 from an open that failed would not show that.
     $ErrorActionPreference = 'Continue'
-    $msg = (& $Wlp timeline $sc.DeviceObject --out $o 2>&1 | Out-String)
+    $msg = (& $Forensicat timeline $sc.DeviceObject --out $o 2>&1 | Out-String)
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     Write-Host $msg
-    if ($code -ne 64) { throw "wlp read the live shadow copy $($sc.DeviceObject) (exit $code)" }
+    if ($code -ne 64) { throw "forensicat read the live shadow copy $($sc.DeviceObject) (exit $code)" }
     if ($msg -notmatch 'refusing input .*shadow-copy or device paths are not read') {
-      throw "wlp did not refuse $($sc.DeviceObject) by its live-source check"
+      throw "forensicat did not refuse $($sc.DeviceObject) by its live-source check"
     }
-    if (Test-Path $o) { throw "wlp wrote $o for a live shadow copy" }
-    Write-Host "wlp refused the live shadow copy $($sc.DeviceObject), as it must"
+    if (Test-Path $o) { throw "forensicat wrote $o for a live shadow copy" }
+    Write-Host "forensicat refused the live shadow copy $($sc.DeviceObject), as it must"
   }
 
   # Changes after the snapshot.

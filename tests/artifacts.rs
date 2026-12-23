@@ -1,7 +1,7 @@
 //! Prefetch, LNK, jump list and Recycle Bin handling on small synthetic files
 //! whose every byte is written here, so the expected events follow from the
 //! format specifications ([MS-SHLLINK] 2.1; the $I layout in libyal's
-//! "Windows Recycle.Bin" notes) rather than from WLP's own output.
+//! "Windows Recycle.Bin" notes) rather than from Forensicat's own output.
 //! The pinned public samples are in tests/shell_samples.rs.
 
 mod common;
@@ -191,7 +191,7 @@ fn synthetic_shell_artifacts() {
 
 /// A target shell item holding a property store whose first storage has a
 /// bad size and the `1SPS` signature 4 bytes in: sootmark-shell 0.3.0 looped
-/// forever on it (WLP vendors the crate with the fix, vendor/sootmark-shell.patch).
+/// forever on it (Forensicat vendors the crate with the fix, vendor/sootmark-shell.patch).
 #[test]
 fn damaged_property_store_does_not_hang() {
     let mut item = vec![0u8; 22];
@@ -210,7 +210,7 @@ fn damaged_property_store_does_not_hang() {
     fs::create_dir_all(&input).unwrap();
     fs::write(input.join("store.lnk"), &b).unwrap();
     let out = root.join("out");
-    let mut child = wlp()
+    let mut child = forensicat()
         .arg("timeline")
         .arg(&input)
         .arg("--out")
@@ -224,7 +224,7 @@ fn damaged_property_store_does_not_hang() {
         }
         if std::time::Instant::now() > deadline {
             let _ = child.kill();
-            panic!("wlp did not finish within 60 s on a damaged property store");
+            panic!("forensicat did not finish within 60 s on a damaged property store");
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     };

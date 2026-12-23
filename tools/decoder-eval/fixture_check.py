@@ -1,10 +1,10 @@
-"""Compare WLP's timeline for every pinned sample with the python-evtx reference.
+"""Compare Forensicat's timeline for every pinned sample with the python-evtx reference.
 
 Test tooling only. usage:
-  python -I fixture_check.py <samples-dir> <wlp-output-dir> <ref-cache-dir> <expected.json> [--write-expected]
+  python -I fixture_check.py <samples-dir> <forensicat-output-dir> <ref-cache-dir> <expected.json> [--write-expected]
 
-For each EVTX file in the WLP manifest, the python-evtx reference dump is made
-(or reused from the cache), WLP's events for that file are compared record by
+For each EVTX file in the Forensicat manifest, the python-evtx reference dump is made
+(or reused from the cache), Forensicat's events for that file are compared record by
 record (compare.py), and the result is checked against expected.json, which
 lists, per sample, the exact counts of matched/unmatched records and of every
 difference category. Any change - better or worse - fails the check, so every
@@ -43,7 +43,7 @@ def windows_refs(samples):
 
 
 def make_arbiter(wrefs):
-    """A python-evtx value that differs from WLP's is settled by Windows' own
+    """A python-evtx value that differs from Forensicat's is settled by Windows' own
     rendering of the same record and position, when there is one."""
     def arbiter(rid, i, cd, ref_value):
         for wd in wrefs.get(rid, []):
@@ -52,12 +52,12 @@ def make_arbiter(wrefs):
             w, c = wd[i][1], cd[i][1]
             cn = None if c is None else windows_check.xml_norm_text(c)
             if w == c or w == cn:
-                return "ref-defect:windows-agrees-with-wlp"
+                return "ref-defect:windows-agrees-with-forensicat"
             wc = windows_check.windows_class(w, cn)
             if wc and w != ref_value:
-                # Windows contradicts python-evtx; WLP's own difference from
+                # Windows contradicts python-evtx; Forensicat's own difference from
                 # Windows is one the Windows check explains
-                return "ref-defect:windows-contradicts-ref;wlp-vs-windows:" + wc
+                return "ref-defect:windows-contradicts-ref;forensicat-vs-windows:" + wc
         return None
     return arbiter
 
@@ -104,9 +104,9 @@ def main():
         with open(tmp, "w", encoding="utf-8") as w:
             for o in by_rel.get(rel, []):
                 w.write(json.dumps(o) + "\n")
-        cand, _ = compare.read_wlp(tmp)
+        cand, _ = compare.read_forensicat(tmp)
         r = compare.compare(ref, cand, detail=2, arbiter=make_arbiter(wrefs.get(rel, {})))
-        # why each WLP event without a reference record has none
+        # why each Forensicat event without a reference record has none
         err_ids = {e.get("record_id") for e in ref_errs if e.get("record_id") is not None}
         why = {}
         for rid in r["unmatched_cand"]:
@@ -116,15 +116,15 @@ def main():
             why[k] = why.get(k, 0) + 1
         results[rel] = {
             "disposition": fe["disposition"],
-            "wlp_events": fe["events"],
-            "wlp_errors": fe["errors"],
-            "wlp_warnings": fe["warnings"],
+            "forensicat_events": fe["events"],
+            "forensicat_errors": fe["errors"],
+            "forensicat_warnings": fe["warnings"],
             "ref_records": r["ref_records"],
             "ref_error_lines": len(ref_errs),
             "matched": r["matched"],
             "unmatched_ref": len(r["unmatched_ref"]),
-            "unmatched_wlp": len(r["unmatched_cand"]),
-            "unmatched_wlp_reasons": dict(sorted(why.items())),
+            "unmatched_forensicat": len(r["unmatched_cand"]),
+            "unmatched_forensicat_reasons": dict(sorted(why.items())),
             "diff_counts": r["diff_counts"],
             "examples": r["examples"],
         }
@@ -143,10 +143,10 @@ def main():
         if expected.get(rel) != strip.get(rel):
             bad.append(rel)
     tot = {"files": len(strip), "ref_records": sum(v["ref_records"] for v in strip.values()),
-           "wlp_events": sum(v["wlp_events"] for v in strip.values()),
+           "forensicat_events": sum(v["forensicat_events"] for v in strip.values()),
            "matched": sum(v["matched"] for v in strip.values()),
            "unmatched_ref": sum(v["unmatched_ref"] for v in strip.values()),
-           "unmatched_wlp": sum(v["unmatched_wlp"] for v in strip.values())}
+           "unmatched_forensicat": sum(v["unmatched_forensicat"] for v in strip.values())}
     print(json.dumps({"totals": tot, "mismatching_samples": bad}, indent=1))
     for rel in bad:
         print("EXPECTED", json.dumps(expected.get(rel), sort_keys=True))

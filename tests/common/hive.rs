@@ -3,7 +3,7 @@
 //! bin, nk/vk/li/value-list cells; new-format log entries with Marvin32
 //! hashes; old-format logs with a DIRT vector). Test fixtures only.
 
-use wlp::registry::format::{base_block_checksum, marvin32, LOG_ENTRY_SEED};
+use forensicat::registry::format::{base_block_checksum, marvin32, LOG_ENTRY_SEED};
 
 #[derive(Clone)]
 pub struct Key {

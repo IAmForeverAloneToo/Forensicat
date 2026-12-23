@@ -2,7 +2,7 @@
 //! compressed form of Windows 8 and later included).
 //!
 //! The decoder (`sootmark-prefetch`) gives the executable, run count, run
-//! times, volumes and loaded files. WLP reads the run-time slots and each
+//! times, volumes and loaded files. Forensicat reads the run-time slots and each
 //! volume's creation time again at their documented offsets in the SCCA data
 //! (libyal libscca, "Windows Prefetch File (PF) format"), so each event can
 //! name the exact slot and offset, and checks the two agree.
@@ -106,7 +106,9 @@ pub fn decode<S: Sink>(file: &[u8], em: &mut Emitter<'_, S>) -> io::Result<()> {
                 Severity::Error,
                 "verify",
                 "prefetch.decoder_disagreement",
-                format!("the decoder read this file but WLP could not decompress it again: {e}"),
+                format!(
+                    "the decoder read this file but Forensicat could not decompress it again: {e}"
+                ),
                 None,
             );
         }

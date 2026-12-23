@@ -29,9 +29,9 @@ fn md(s: &str) -> String {
 
 pub fn render(r: &ReportInput) -> String {
     let mut o = String::new();
-    let _ = writeln!(o, "# WLP timeline report\n");
+    let _ = writeln!(o, "# Forensicat timeline report\n");
     let _ = writeln!(o, "- Evidence instance: `{}`", md(r.evidence_instance));
-    let _ = writeln!(o, "- WLP version: {}", r.tool_version);
+    let _ = writeln!(o, "- Forensicat version: {}", r.tool_version);
     let _ = writeln!(o, "- EVTX decoder: {} (`{}`)", r.decoder, r.decoder_source);
     let _ = writeln!(
         o,

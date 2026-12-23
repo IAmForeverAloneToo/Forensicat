@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent reference for WLP's USN journal decoding (test-only, never shipped).
+"""Independent reference for Forensicat's USN journal decoding (test-only, never shipped).
 
 Reads an extracted $UsnJrnl:$J with dissect.ntfs (Fox-IT, pinned in
 tools/requirements-usn-reference.txt) and prints one JSON line per record, in

@@ -5,7 +5,7 @@
 //!
 //! A database is recognised by its tables and columns, not by its name (the
 //! way Plaso's SQLite plugins choose), so a renamed or a Chromium-fork copy
-//! is read too. Every table WLP queries must be a table, not a view, so no
+//! is read too. Every table Forensicat queries must be a table, not a view, so no
 //! SQL stored in the evidence runs. Times are converted from the encoding
 //! each browser documents in its own source (docs/browser.md cites each):
 //!
@@ -69,7 +69,7 @@ pub const ARTIFACTS: [&str; 9] = [
 /// The reader named in the report; `sqlite_version_is_the_one_named` checks
 /// the SQLite version against the library actually linked.
 pub const DECODER: &str =
-    "WLP's queries (src/browser) on SQLite 3.54.1, bundled (rusqlite 0.43.0, libsqlite3-sys 0.40.0)";
+    "Forensicat's queries (src/browser) on SQLite 3.54.1, bundled (rusqlite 0.43.0, libsqlite3-sys 0.40.0)";
 pub const DECODER_SOURCE: &str =
     "registry+https://github.com/rust-lang/crates.io-index#rusqlite@0.43.0";
 
@@ -136,7 +136,7 @@ pub fn pair_sidecars(found: &[crate::discover::Discovered]) -> BTreeMap<usize, V
     out
 }
 
-/// The database types WLP reads.
+/// The database types Forensicat reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Db {
     ChromiumHistory,
@@ -178,7 +178,7 @@ pub(crate) fn col(s: &Schema, table: &str, c: &str) -> bool {
 }
 
 /// Which database a schema is, from its tables and columns (the columns
-/// WLP's queries need; Plaso's plugins check the same way, by
+/// Forensicat's queries need; Plaso's plugins check the same way, by
 /// `REQUIRED_STRUCTURE`).
 pub fn identify(s: &Schema) -> Option<Db> {
     if has(

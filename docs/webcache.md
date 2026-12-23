@@ -2,7 +2,7 @@
 
 `WebCacheV01.dat`, under `AppData\Local\Microsoft\Windows\WebCache\`, is the ESE (Extensible Storage
 Engine) database where Internet Explorer, the legacy Edge, Explorer and other WinINet clients keep
-their cache, history, cookies, downloads and DOM storage indexes. WLP reads it as artifact
+their cache, history, cookies, downloads and DOM storage indexes. Forensicat reads it as artifact
 `webcache`. The samples are listed in
 [samples.md](samples.md#windows-timeline-notification-and-webcache-samples). The code is
 `src/webcache.rs`; files reach it through the SRUM path in `src/run.rs` and `src/srum.rs`.
@@ -25,7 +25,7 @@ beside it is `unsupported` with that reason.
 
 ## Events
 
-Each row of a table WLP knows gives one event per FILETIME column that is set. 0 means unset and
+Each row of a table Forensicat knows gives one event per FILETIME column that is set. 0 means unset and
 `0x7FFFFFFFFFFFFFFF` means never (an expiry that never comes); neither gives an event, and the body
 keeps both (`<column>_utc` is `unset` or `never`). A row with no time set gives one event with a
 missing time. The locator carries `table`, `row` (the row's place in the table, from 0) and `page`
@@ -44,7 +44,7 @@ missing time. The locator carries `table`, `row` (the row's place in the table, 
 | `dependency_entry` | `DependencyEntry`, `DependencyEntry_N` (and `Ex`) | `ModifiedTime` |
 | `hsts_entry` | `HstsEntryEx_N` | `Expires`, `LastTimeUsed` |
 
-Other tables (`MSys*` and anything WLP does not know) are counted in the statistics, not timelined.
+Other tables (`MSys*` and anything Forensicat does not know) are counted in the statistics, not timelined.
 
 The body has `record`, `event` (the column), `table`, for container and cookie rows
 `container_id`, `container_name` and `container_directory`, and `columns`: every column of the row.
@@ -92,32 +92,32 @@ and the equivalents for the other kinds.
   counts in `tests/fixtures/winact-plaso-expected.json`): Plaso's events are joined by their ids
   (container and entry ids, cookie hash, leak id, table id) and time column. All 8,126 container
   entry, 81 containers, 416 cookie, 71 leak file and 15 partition events are equal in every value.
-  No Plaso event is missing from WLP and no value differs. What else there is has a named reason:
+  No Plaso event is missing from Forensicat and no value differs. What else there is has a named reason:
   - Plaso reads `Container_N` only for `BackgroundTransferApi`, `Content`, `Cookies`, `DOMStore`,
     `History`, `iedownload` and `MSHist*` (`_SUPPORTED_CONTAINER_NAMES`), and skips the
     `MicrosoftEdge_DNTException`, `MicrosoftEdge_EmieSiteList` and `MicrosoftEdge_EmieUserList`
-    containers with a warning. WLP reads every container (20,643 events in containers of other
+    containers with a warning. Forensicat reads every container (20,643 events in containers of other
     names, 10 cookies of `MicrosoftEdge_EmieUserList`).
   - Plaso finds cookie tables only through `Containers` (34 events of cookie tables with no
     `Containers` row) and does not read the app cache, blob, dependency or HSTS tables.
   - Plaso writes a never-expiring `ExpiryTime` (`0x7FFFFFFFFFFFFFFF`) as an `Infinite` event dated
-    0 (50 here); WLP writes no event and keeps `never` in the body.
+    0 (50 here); Forensicat writes no event and keeps `never` in the body.
   - **Plaso's headers for a long value are wrong.** Plaso converts request and response headers with
     a value callback, and `_GetRecordValues` passes the callback `record.get_value_data()`, the
     bytes stored in the record. For a long value those are its reference into the long value
     tree, not the headers (154 events here, compared as a note). `get_value_data_as_long_value()`,
     which pyesedb has and Plaso's `_GetRecordValue` uses for other columns, gives the headers, and
-    they equal WLP's.
+    they equal Forensicat's.
 - **dissect.esedb**, every value (`tools/winact-eval/dissect_winact.py`, dissect.esedb 3.18, counts
   in `tests/fixtures/winact-dissect-expected.json`): every table of the five databases is walked;
-  row N must be WLP's row N, every column equal, every FILETIME column give its event, and tables
-  WLP does not timeline have the manifest's row count. 13,013 rows and 30,055 events are equal. One
+  row N must be Forensicat's row N, every column equal, every FILETIME column give its event, and tables
+  Forensicat does not timeline have the manifest's row count. 13,013 rows and 30,055 events are equal. One
   value differs: `ResponseHeaders` of `Container_13` row 3556 (EntryId 4181) in Plaso's
-  `WebCacheV01_cookies.dat`, a long value in a dirty database with 32 KiB pages. WLP reads 23,926
+  `WebCacheV01_cookies.dat`, a long value in a dirty database with 32 KiB pages. Forensicat reads 23,926
   bytes, and so does libesedb (pyesedb 20260704,
   `get_value_data_as_long_value(...).get_data()`); dissect.esedb returns 25,014 bytes that equal
-  WLP's for the first 16,300 and differ from there, at a long value chunk boundary. Two readers
-  agree with WLP, so the fixture records it as dissect's reading of that value.
+  Forensicat's for the first 16,300 and differ from there, at a long value chunk boundary. Two readers
+  agree with Forensicat, so the fixture records it as dissect's reading of that value.
 - **l2tcsv** against Plaso's own l2tcsv (name `winact` in `tests/fixtures/plaso-l2tcsv-expected.json`):
   every time description's MACB letters are equal, and 8,747 WebCache rows have the same key on both
   sides.

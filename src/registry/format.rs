@@ -1,8 +1,8 @@
-//! WLP's own reading of the registry file format: base blocks, transaction-log
+//! Forensicat's own reading of the registry file format: base blocks, transaction-log
 //! headers and log entries, and the hive-bin / cell layout of a primary file.
 //!
 //! None of this decodes keys or values (that is `notatin`'s job). It exists so
-//! WLP can classify files, refuse logs that must not be replayed, account for
+//! Forensicat can classify files, refuse logs that must not be replayed, account for
 //! exactly which log entries were applied, and report structural damage that
 //! the decoder passes over silently. Field layouts follow the public
 //! specification by Maxim Suhanov:
@@ -21,7 +21,7 @@ pub const HBIN_HEADER_LEN: usize = 32;
 /// Marvin32 seed the hive writer uses for log-entry hashes (spec, "Log entries", note 3).
 pub const LOG_ENTRY_SEED: u64 = 0x82EF_4D88_7A4E_55C5;
 
-/// The fields of a base block (or of a log's partial copy of one) that WLP uses.
+/// The fields of a base block (or of a log's partial copy of one) that Forensicat uses.
 #[derive(Debug, Clone, Serialize)]
 pub struct BaseBlock {
     pub primary_sequence_number: u32,
@@ -193,7 +193,7 @@ pub fn marvin32(seed: u64, data: &[u8]) -> u64 {
     (s0 as u64) | ((s1 as u64) << 32)
 }
 
-/// One `HvLE` entry of a new-format log, as WLP read it.
+/// One `HvLE` entry of a new-format log, as Forensicat read it.
 #[derive(Debug, Clone, Serialize)]
 pub struct LogEntry {
     /// Byte offset of the entry in the log file.
@@ -223,7 +223,7 @@ pub struct LogInventory {
 
 /// Read the log entries of a new-format log. Mirrors what the decoder accepts
 /// as an entry (signature, header, page references and pages present, size not
-/// smaller than what they occupy), so WLP's accounting of what was replayed
+/// smaller than what they occupy), so Forensicat's accounting of what was replayed
 /// matches what was replayed.
 pub fn read_log_entries(p: &Path) -> io::Result<LogInventory> {
     let mut f = File::open(p)?;

@@ -1,22 +1,22 @@
-"""Check every file of a WLP run on a disk image against The Sleuth Kit and libvshadow (test tooling only).
+"""Check every file of a Forensicat run on a disk image against The Sleuth Kit and libvshadow (test tooling only).
 
-usage: python -I tools/disk-image/tsk_check.py <wlp-output-dir> <raw-media>
+usage: python -I tools/disk-image/tsk_check.py <forensicat-output-dir> <raw-media>
 
-<wlp-output-dir> is a run with --image-files all; <raw-media> is the image's
+<forensicat-output-dir> is a run with --image-files all; <raw-media> is the image's
 media as one raw file (the image itself if it is raw, otherwise as qemu-img
 convert or ewfexport wrote it). For every volume the manifest lists, the
 Sleuth Kit's `fls -r -p` lists its allocated files and data streams and
 `icat` reads each one; for every shadow copy, libvshadow (pyvshadow) writes
-the volume as that snapshot recorded it to a temporary file first. WLP's own
+the volume as that snapshot recorded it to a temporary file first. Forensicat's own
 readers are not used.
 
 Every file must be listed by both with the same SHA-256, except these known
 differences, which are each checked and counted rather than skipped:
   hard_link      TSK lists every name of a file with several hard links,
-                 sootmark-disk lists one; the name TSK has and WLP has not
-                 must have the same inode as a name WLP has.
+                 sootmark-disk lists one; the name TSK has and Forensicat has not
+                 must have the same inode as a name Forensicat has.
   badclus_bad    $BadClus:$Bad is a sparse stream as large as the volume:
-                 TSK's icat reads 0 bytes of it, WLP reads its full size,
+                 TSK's icat reads 0 bytes of it, Forensicat reads its full size,
                  which must be all zeros (Plaso's image_export also reads
                  the full size).
 Exit status 1 on any other difference.
@@ -73,15 +73,15 @@ def main():
     if m["input"]["kind"] != "disk_image" or "all" not in m["input"]["selection"]:
         print("needs a run on a disk image with --image-files all")
         return 1
-    wlp = {}
+    forensicat = {}
     for f in m["files"]:
-        wlp[f["relative_path"]] = (f["sha256"], f["size"])
+        forensicat[f["relative_path"]] = (f["sha256"], f["size"])
     bad = 0
     counts = {"same": 0, "hard_link": 0, "badclus_bad": 0}
     tmp = tempfile.mkdtemp()
     for v in m["input"]["volumes"]:
         if v.get("file_system") not in ("ntfs", "fat", "exfat"):
-            print("volume %s: %s, not read by WLP" % (v["label"], v.get("file_system")))
+            print("volume %s: %s, not read by Forensicat" % (v["label"], v.get("file_system")))
             continue
         views = [(v["label"], media, v["offset"] // 512)]
         if v.get("snapshots"):
@@ -112,13 +112,13 @@ def main():
         for label, img, off in views:
             tsk = fls(img, off)
             inode_of = {p: i.split("-")[0] for p, i in tsk.items()}
-            mine = {r[len(label) + 1:]: x for r, x in wlp.items() if r.split("/", 1)[0] == label}
-            wlp_inodes = {inode_of.get(p) for p in mine}
+            mine = {r[len(label) + 1:]: x for r, x in forensicat.items() if r.split("/", 1)[0] == label}
+            forensicat_inodes = {inode_of.get(p) for p in mine}
             for p, inode in sorted(tsk.items()):
                 rel = label + "/" + p
                 if p not in mine:
-                    if inode_of[p] in wlp_inodes:
-                        print("hard link %s (inode %s, listed by WLP under another name)" % (rel, inode_of[p]))
+                    if inode_of[p] in forensicat_inodes:
+                        print("hard link %s (inode %s, listed by Forensicat under another name)" % (rel, inode_of[p]))
                         counts["hard_link"] += 1
                         continue
                     print("ONLY TSK  %s (%s)" % (rel, inode))
@@ -131,12 +131,12 @@ def main():
                 elif p == "$BadClus:$Bad" and n == 0 and ws == zeros_sha(wn):
                     counts["badclus_bad"] += 1
                 else:
-                    print("DIFFERENT %s: TSK %d bytes %s, WLP %d bytes %s" % (rel, n, sha[:16], wn, ws[:16]))
+                    print("DIFFERENT %s: TSK %d bytes %s, Forensicat %d bytes %s" % (rel, n, sha[:16], wn, ws[:16]))
                     bad += 1
             for p in sorted(set(mine) - set(tsk)):
-                print("ONLY WLP  %s/%s" % (label, p))
+                print("ONLY Forensicat  %s/%s" % (label, p))
                 bad += 1
-            print("%-12s TSK %d files, WLP %d files" % (label, len(tsk), len(mine)))
+            print("%-12s TSK %d files, Forensicat %d files" % (label, len(tsk), len(mine)))
     for f in os.listdir(tmp):
         os.remove(os.path.join(tmp, f))
     os.rmdir(tmp)

@@ -55,7 +55,7 @@ pub enum Outcome {
     NotApplicable(String),
 }
 
-/// The metadata WLP reports for a rule document.
+/// The metadata Forensicat reports for a rule document.
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Meta {
     pub id: Option<String>,
@@ -211,7 +211,7 @@ fn item(key: Option<&str>, val: &Yaml, branch: &Branch) -> Result<Item, E> {
                 return Err(E::Unsupported(format!(
                     "modifier `{m}`{}",
                     if *m == "expand" {
-                        " (placeholders need values WLP is not given)"
+                        " (placeholders need values Forensicat is not given)"
                     } else {
                         " (time-part modifiers are not evaluated)"
                     }
@@ -247,7 +247,7 @@ fn item(key: Option<&str>, val: &Yaml, branch: &Branch) -> Result<Item, E> {
     }
     if all && raw.len() < 2 {
         // specification: single item values are not allowed to have `all`;
-        // pySigma accepts it, so WLP reads it as a plain value
+        // pySigma accepts it, so Forensicat reads it as a plain value
     }
     if mods.contains(&"exists") {
         if field.is_none() {
@@ -412,7 +412,7 @@ pub fn compile(doc: &Yaml) -> (Meta, Outcome, Vec<String>) {
             return (
                 m,
                 Outcome::Unsupported(vec![
-                    "Sigma correlation rules are not evaluated by WLP".into()
+                    "Sigma correlation rules are not evaluated by Forensicat".into(),
                 ]),
                 notes,
             )
@@ -421,9 +421,9 @@ pub fn compile(doc: &Yaml) -> (Meta, Outcome, Vec<String>) {
             return (
                 m,
                 Outcome::Unsupported(vec![
-                    "Sigma filters (meta rules that change other rules) are not applied by WLP"
-                        .into(),
-                ]),
+                "Sigma filters (meta rules that change other rules) are not applied by Forensicat"
+                    .into(),
+            ]),
                 notes,
             )
         }

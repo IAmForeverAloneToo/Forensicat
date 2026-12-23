@@ -1,13 +1,13 @@
-"""Compare WLP's Prefetch, LNK, jump list and Recycle Bin events with Eric
+"""Compare Forensicat's Prefetch, LNK, jump list and Recycle Bin events with Eric
 Zimmerman's PECmd, LECmd, JLECmd and RBCmd (test tooling only: the tools are
-a reference, never run or linked by WLP).
+a reference, never run or linked by Forensicat).
 
 usage:
-  python -I tools/shell-eval/ez_compare.py stage <sample tree> <wlp out> <stage dir>
-  python -I tools/shell-eval/ez_compare.py compare <wlp out> <stage dir> <csv dir>
+  python -I tools/shell-eval/ez_compare.py stage <sample tree> <forensicat out> <stage dir>
+  python -I tools/shell-eval/ez_compare.py compare <forensicat out> <stage dir> <csv dir>
         [--expect expected.json] [--observed observed.json]
 
-`stage` copies every file of the tree that WLP decoded as one of the four
+`stage` copies every file of the tree that Forensicat decoded as one of the four
 artifacts, or whose name either tool set selects on (.pf, .lnk,
 *Destinations-ms, $I*, INFO2*), to <stage>/<tool>/<n>/<name>, adding the
 extension the tool selects on when the name lacks it (the EZ tools pick files
@@ -125,7 +125,7 @@ def staged_key(path):
 
 
 def ez_time(v):
-    """'2001-02-21 16:33:49.2300000' (or ...+00:00) as WLP writes it."""
+    """'2001-02-21 16:33:49.2300000' (or ...+00:00) as Forensicat writes it."""
     v = (v or "").strip()
     if not v:
         return None
@@ -137,7 +137,7 @@ def ez_time(v):
     return f"{m.group(1)}T{m.group(2)}.{(m.group(3) or '').ljust(7, '0')}Z"
 
 
-def wlp_time(v):
+def forensicat_time(v):
     # A link's target_times attribute writes an unset time as "0 (FILETIME is
     # zero (unset))"; the EZ tools leave the column empty.
     if v is None or v.startswith("0 ("):
@@ -157,7 +157,7 @@ def ez_local_path(r):
 
 
 def ez_network_path(r):
-    # LECmd's NetworkPath is the share name alone; WLP writes the share, a
+    # LECmd's NetworkPath is the share name alone; Forensicat writes the share, a
     # separator and the common path suffix.
     net, common = s(r.get("NetworkPath")), s(r.get("CommonPath"))
     if not net:
@@ -177,7 +177,7 @@ def read_csvs(path, suffix=None):
     return rows
 
 
-def wlp_events(out):
+def forensicat_events(out):
     ev = collections.defaultdict(list)
     with open(os.path.join(out, "timeline.jsonl"), encoding="utf-8") as fh:
         for line in fh:
@@ -196,13 +196,13 @@ class Tally:
         if example is not None and len(self.examples[cat]) < 5:
             self.examples[cat].append(example)
 
-    def field(self, tool, fld, ez, wlp, rel, reason=None):
-        if ez == wlp:
+    def field(self, tool, fld, ez, forensicat, rel, reason=None):
+        if ez == forensicat:
             # Count agreement on an empty or unset value apart, so a field
             # that neither side ever fills can't pass as a match.
             self.add(f"{tool}:{fld}:equal" if ez not in (None, "", [], ()) else f"{tool}:{fld}:both_empty")
         else:
-            self.add(f"{tool}:{fld}:{reason or 'differs'}", {"file": rel, "ez": ez, "wlp": wlp})
+            self.add(f"{tool}:{fld}:{reason or 'differs'}", {"file": rel, "ez": ez, "forensicat": forensicat})
 
 
 def first(evs, key):
@@ -216,7 +216,7 @@ def tracker_time(evs, art, kind):
     for e in evs:
         b = e.get(art) or {}
         if b.get("kind") == kind and "droid_file" in (b.get("uuid_roles") or []):
-            return wlp_time(e["time"].get("value"))
+            return forensicat_time(e["time"].get("value"))
     return None
 
 
@@ -232,7 +232,7 @@ def compare_pecmd(t, rows, files, ev):
         evs = ev.get(rel, [])
         p = first(evs, "prefetch") or {}
         runs = sorted(
-            (e["prefetch"]["run_slot"], wlp_time(e["time"].get("value")))
+            (e["prefetch"]["run_slot"], forensicat_time(e["time"].get("value")))
             for e in evs
             if e.get("prefetch", {}).get("kind") == "run"
         )
@@ -244,7 +244,7 @@ def compare_pecmd(t, rows, files, ev):
         t.field("pecmd", "hash", s(r.get("Hash")).upper(), h[2:].lstrip("0").upper() if h.startswith("0x") else h, rel)
         t.field("pecmd", "run_count", s(r.get("RunCount")), s(p.get("run_count")), rel)
         vols = [
-            (e["prefetch"]["volume"].get("device_path"), wlp_time(e["time"].get("value")))
+            (e["prefetch"]["volume"].get("device_path"), forensicat_time(e["time"].get("value")))
             for e in evs
             if e.get("prefetch", {}).get("kind") == "volume_created"
         ]
@@ -260,10 +260,10 @@ def compare_pecmd(t, rows, files, ev):
         named = {s(r.get("Volume0Name")), s(r.get("Volume1Name"))}
         for d, v in vols:
             if d not in named:
-                t.add("pecmd:volume_past_ez_csv_columns", {"file": rel, "device": d, "wlp": v, "ez_note": s(r.get("Note"))})
+                t.add("pecmd:volume_past_ez_csv_columns", {"file": rel, "device": d, "forensicat": v, "ez_note": s(r.get("Note"))})
     for n, f in files.items():
         if n not in seen:
-            t.add("pecmd:file_without_ez_row", {"file": f["relative_path"], "wlp": f["disposition"]})
+            t.add("pecmd:file_without_ez_row", {"file": f["relative_path"], "forensicat": f["disposition"]})
 
 
 LNK_FIELDS = [
@@ -282,7 +282,7 @@ LNK_STRINGS = [
 def lnk_compare(t, tool, r, body, tracker, rel, strings=True):
     tt = (body or {}).get("target_times") or {}
     for col, k in (("TargetCreated", "created"), ("TargetModified", "modified"), ("TargetAccessed", "accessed")):
-        t.field(tool, "target_" + k, ez_time(r.get(col)), wlp_time(tt.get(k)), rel)
+        t.field(tool, "target_" + k, ez_time(r.get(col)), forensicat_time(tt.get(k)), rel)
     t.field(tool, "tracker_time", ez_time(r.get("TrackerCreatedOn")), tracker, rel)
     tr = (body or {}).get("tracker") or {}
     t.field(tool, "machine_id", s(r.get("MachineID")), s(tr.get("machine_id")), rel)
@@ -311,7 +311,7 @@ def compare_lecmd(t, rows, files, ev):
         lnk_compare(t, "lecmd", r, body, tracker_time(evs, "lnk", "tracker_created"), rel)
     for n, f in files.items():
         if n not in seen:
-            t.add("lecmd:file_without_ez_row", {"file": f["relative_path"], "wlp": f["disposition"]})
+            t.add("lecmd:file_without_ez_row", {"file": f["relative_path"], "forensicat": f["disposition"]})
 
 
 def compare_jlecmd(t, auto, custom, files, ev):
@@ -333,7 +333,7 @@ def compare_jlecmd(t, auto, custom, files, ev):
         dl = [e for e in mine if e["jump_list"]["kind"] == "destlist_entry"]
         tag = f"{rel}#{num:x}"
         t.field("jlecmd_auto", "last_used", ez_time(r.get("LastModified")),
-                wlp_time(dl[0]["time"].get("value")) if len(dl) == 1 else (len(dl) or None), tag)
+                forensicat_time(dl[0]["time"].get("value")) if len(dl) == 1 else (len(dl) or None), tag)
         t.field("jlecmd_auto", "tracker_time", ez_time(r.get("CreationTime")),
                 tracker_time(mine, "jump_list", "destlist_tracker_created"), tag)
         jb = dl[0]["jump_list"] if dl else first(mine, "jump_list") or {}
@@ -346,7 +346,7 @@ def compare_jlecmd(t, auto, custom, files, ev):
                 break
         tt = (link or {}).get("target_times") or {}
         for col, kk in (("TargetCreated", "created"), ("TargetModified", "modified"), ("TargetAccessed", "accessed")):
-            t.field("jlecmd_auto", "target_" + kk, ez_time(r.get(col)), wlp_time(tt.get(kk)), tag)
+            t.field("jlecmd_auto", "target_" + kk, ez_time(r.get(col)), forensicat_time(tt.get(kk)), tag)
     # Custom jump lists: CSV rows carry no link index, so compare per file as
     # multisets of what identifies a link.
     ez_c = collections.defaultdict(collections.Counter)
@@ -361,7 +361,7 @@ def compare_jlecmd(t, auto, custom, files, ev):
                     ez_local_path(r))] += 1
     for n, f in files.items():
         if n not in seen:
-            t.add("jlecmd:file_without_ez_row", {"file": f["relative_path"], "wlp": f["disposition"]})
+            t.add("jlecmd:file_without_ez_row", {"file": f["relative_path"], "forensicat": f["disposition"]})
             continue
         if n not in ez_c:
             continue
@@ -374,7 +374,7 @@ def compare_jlecmd(t, auto, custom, files, ev):
         wl = collections.Counter()
         for b in links.values():
             tt = b.get("target_times") or {}
-            wl[(wlp_time(tt.get("created")), wlp_time(tt.get("modified")), wlp_time(tt.get("accessed")),
+            wl[(forensicat_time(tt.get("created")), forensicat_time(tt.get("modified")), forensicat_time(tt.get("accessed")),
                 s(b.get("file_size")), s(b.get("local_path")))] += 1
         for key in set(ez_c[n]) | set(wl):
             a, b = ez_c[n][key], wl[key]
@@ -385,7 +385,7 @@ def compare_jlecmd(t, auto, custom, files, ev):
                 cat = "jlecmd_custom:link:only_in_ez" + (":no_times" if key[:3] == (None, None, None) else "")
                 t.add(cat, {"file": rel, "ez": key})
             for _ in range(b - both):
-                t.add("jlecmd_custom:link:only_in_wlp", {"file": rel, "wlp": key})
+                t.add("jlecmd_custom:link:only_in_forensicat", {"file": rel, "forensicat": key})
 
 
 def compare_rbcmd(t, rows, files, ev):
@@ -399,11 +399,11 @@ def compare_rbcmd(t, rows, files, ev):
     for n, f in files.items():
         rel = f["relative_path"]
         if n not in ez_c:
-            t.add("rbcmd:file_without_ez_row", {"file": rel, "wlp": f["disposition"]})
+            t.add("rbcmd:file_without_ez_row", {"file": rel, "forensicat": f["disposition"]})
             continue
         wl = collections.Counter(
             (s(e["recycle_bin"].get("original_path")), s(e["recycle_bin"].get("file_size")),
-             wlp_time(e["time"].get("value")))
+             forensicat_time(e["time"].get("value")))
             for e in ev.get(rel, [])
             if "recycle_bin" in e
         )
@@ -415,12 +415,12 @@ def compare_rbcmd(t, rows, files, ev):
             for _ in range(a - both):
                 t.add("rbcmd:entry:only_in_ez", {"file": rel, "ez": key})
             for _ in range(b - both):
-                t.add("rbcmd:entry:only_in_wlp", {"file": rel, "wlp": key})
+                t.add("rbcmd:entry:only_in_forensicat", {"file": rel, "forensicat": key})
 
 
 def compare(out, dest, csvdir, expect=None, observed=None):
     mapping = json.load(open(os.path.join(dest, "map.json"), encoding="utf-8"))
-    ev = wlp_events(out)
+    ev = forensicat_events(out)
     t = Tally()
     compare_pecmd(t, read_csvs(os.path.join(csvdir, "pecmd")), mapping["pecmd"], ev)
     compare_lecmd(t, read_csvs(os.path.join(csvdir, "lecmd")), mapping["lecmd"], ev)

@@ -1,10 +1,10 @@
-"""Independent check of WLP's analyst pivots (test tooling, not used by WLP).
+"""Independent check of Forensicat's analyst pivots (test tooling, not used by Forensicat).
 
 usage:
   python -I tools/verify_pivots.py <output-dir> <rules.json>
   python -I tools/verify_pivots.py --cases <cases.jsonl> <rules.json>
 
-Written separately from WLP's Rust code, from the rule semantics in
+Written separately from Forensicat's Rust code, from the rule semantics in
 docs/pivots.md. With an output directory it:
   - checks that the rule file's SHA-256 is the one the manifest names;
   - re-evaluates every rule on every line of timeline.jsonl and rebuilds each
@@ -133,7 +133,7 @@ def label(f):
 
 def expected_row(rules, pivot, matched, n, sha, ev):
     row = {
-        "wlp_schema": "wlp.pivot/1",
+        "forensicat_schema": "forensicat.pivot/1",
         "pivot": pivot,
         "rules": [r["id"] for r in matched],
         "timeline_line": n,

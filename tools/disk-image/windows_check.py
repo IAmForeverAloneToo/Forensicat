@@ -1,22 +1,22 @@
-"""Check a WLP run on the VHDX tools/disk-image/windows-vhdx.ps1 made against what Windows recorded (test tooling only).
+"""Check a Forensicat run on the VHDX tools/disk-image/windows-vhdx.ps1 made against what Windows recorded (test tooling only).
 
-usage: python -I tools/disk-image/windows_check.py <wlp-output-dir> <work-dir>
+usage: python -I tools/disk-image/windows_check.py <forensicat-output-dir> <work-dir>
 
 <work-dir> holds before.json, after.json, shadow.json and usn.csv from
-windows-vhdx.ps1; <wlp-output-dir> is `wlp timeline <work-dir>/win.vhdx`
+windows-vhdx.ps1; <forensicat-output-dir> is `forensicat timeline <work-dir>/win.vhdx`
 with the default selection. Windows is the reference here:
 
   - the image has one NTFS volume, p1, with exactly one shadow copy, p1-vss1,
     whose shadow copy ID is the ID Win32_ShadowCopy gave and whose creation
     time is within 60 seconds of its InstallDate
-  - every file WLP read from p1-vss1 has the SHA-256 Get-FileHash gave before
+  - every file Forensicat read from p1-vss1 has the SHA-256 Get-FileHash gave before
     the snapshot (before.json), every file it read from p1 the SHA-256 after
     the changes (after.json), and the files are exactly those of each list
     (plus the volume's $MFT and $Extend/$UsnJrnl:$J): the deleted Prefetch
     file is in the snapshot only, the new one in the live volume only, and
     the firewall log differs between them
   - every update sequence number fsutil usn readjournal printed is a USN
-    record WLP read from the live $J, and any record WLP has beyond them is
+    record Forensicat read from the live $J, and any record Forensicat has beyond them is
     later than the last one fsutil printed; every record in the snapshot's
     $J is also in the live $J, with the same reasons and file name
 Exit status 1 on any difference.
@@ -55,16 +55,16 @@ def main():
     shadow = load(work, "shadow.json")
     snaps = v.get("snapshots") or []
     if len(snaps) != 1:
-        bad.append("expected 1 shadow copy, WLP found %d" % len(snaps))
+        bad.append("expected 1 shadow copy, Forensicat found %d" % len(snaps))
     else:
         s = snaps[0]
         want_id = shadow["id"].strip("{}").lower()
         got_id = (s.get("shadow_copy_id") or "").lower()
-        print("shadow copy ID: Windows %s, WLP %s" % (want_id, got_id))
+        print("shadow copy ID: Windows %s, Forensicat %s" % (want_id, got_id))
         if got_id != want_id:
             bad.append("shadow copy ID differs")
         dt = abs((iso(s["created_utc"]) - iso(shadow["created_utc"])).total_seconds())
-        print("created: Windows %s, WLP %s (%.3f s apart)" % (shadow["created_utc"], s["created_utc"], dt))
+        print("created: Windows %s, Forensicat %s (%.3f s apart)" % (shadow["created_utc"], s["created_utc"], dt))
         if dt > 60:
             bad.append("shadow copy creation time differs by %.0f s" % dt)
         if s["label"] != "p1-vss1" or s["evidence_instance"] != m["evidence_instance"] + "@p1-vss1":
@@ -81,13 +81,13 @@ def main():
         for p, h in ref.items():
             f = got.get(p)
             if f is None:
-                bad.append("%s/%s: on the volume (Windows) but not read by WLP" % (label, p))
+                bad.append("%s/%s: on the volume (Windows) but not read by Forensicat" % (label, p))
             elif f["sha256"] != h:
-                bad.append("%s/%s: Windows %s, WLP %s" % (label, p, h[:16], f["sha256"][:16]))
+                bad.append("%s/%s: Windows %s, Forensicat %s" % (label, p, h[:16], f["sha256"][:16]))
             else:
                 same += 1
         for p in sorted(set(got) - set(ref) - own):
-            bad.append("%s/%s: read by WLP but not in %s" % (label, p, ref_name))
+            bad.append("%s/%s: read by Forensicat but not in %s" % (label, p, ref_name))
         print("%-8s %d of %d files with Windows' SHA-256" % (label, same, len(ref)))
         if label == "p1" and got.get("Windows/Prefetch/CMD.EXE-4A81B364.pf"):
             bad.append("the deleted Prefetch file is in the live volume")
@@ -118,13 +118,13 @@ def main():
             win.append(int(v, 16) if v.lower().startswith("0x") else int(v))
     missing = [x for x in win if x not in usn["p1"]]
     later = [x for x in usn["p1"] if x not in set(win)]
-    print("USN: fsutil printed %d records, WLP read %d from p1 and %d from p1-vss1" % (len(win), len(usn["p1"]), len(usn["p1-vss1"])))
+    print("USN: fsutil printed %d records, Forensicat read %d from p1 and %d from p1-vss1" % (len(win), len(usn["p1"]), len(usn["p1-vss1"])))
     if not win:
         bad.append("fsutil printed no USN records")
     if missing:
-        bad.append("%d USN record(s) fsutil printed are not in WLP's p1 $J, first %s" % (len(missing), missing[:5]))
+        bad.append("%d USN record(s) fsutil printed are not in Forensicat's p1 $J, first %s" % (len(missing), missing[:5]))
     if win and any(x < max(win) for x in later):
-        bad.append("WLP has USN records fsutil did not print, before its last one: %s" % sorted(x for x in later if x < max(win))[:5])
+        bad.append("Forensicat has USN records fsutil did not print, before its last one: %s" % sorted(x for x in later if x < max(win))[:5])
     if not usn["p1-vss1"]:
         bad.append("no USN records read from the snapshot's $J")
     for x, rec in usn["p1-vss1"].items():

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Compare WLP's outlook_pst events with the libpff reference, field by field.
+"""Compare Forensicat's outlook_pst events with the libpff reference, field by field.
 
-    python3 -I tools/pst-eval/compare.py <wlp-out-dir> <relative-path>=<reference.jsonl> ...
+    python3 -I tools/pst-eval/compare.py <forensicat-out-dir> <relative-path>=<reference.jsonl> ...
 
-For each file: WLP's events are grouped by message (locator node_id); every
+For each file: Forensicat's events are grouped by message (locator node_id); every
 event of one message must carry the same body apart from `kind`, one event
 per time the message records (or one `no_time` event). Each message is then
 compared with the reference's (tools/pst-eval/pypff_pst.py): folder path,
-every property WLP writes, each time as a raw FILETIME, appointment start,
+every property Forensicat writes, each time as a raw FILETIME, appointment start,
 end and location, each attachment and each recipient. Prints a JSON summary
 (per file: messages on each side, and every difference, by field) and exits
 1 if anything differs that is not listed in --expected.
@@ -43,7 +43,7 @@ def ft_of(t):
 
 
 def ft_text(ft):
-    """A FILETIME written the way WLP writes one inside an event body."""
+    """A FILETIME written the way Forensicat writes one inside an event body."""
     if ft is None:
         return None
     try:
@@ -53,7 +53,7 @@ def ft_text(ft):
     return d.strftime("%Y-%m-%dT%H:%M:%S") + ".%07dZ" % (ft % 10_000_000)
 
 
-def load_wlp(out, rel):
+def load_forensicat(out, rel):
     msgs = {}
     problems = []
     with open(f"{out}/timeline.jsonl", encoding="utf-8") as fh:
@@ -77,7 +77,7 @@ def load_wlp(out, rel):
 
 
 def checked(w):
-    """How many values one WLP message puts up for comparison (non-empty only),
+    """How many values one Forensicat message puts up for comparison (non-empty only),
     so a run that compares nothing cannot pass unnoticed."""
     b = w["body"]
     n = sum(1 for f in list(TEXT) + list(INTS) if b[f] not in (None, ""))
@@ -90,7 +90,7 @@ def checked(w):
 
 
 def compare(w, r):
-    """Differences between one WLP message and its reference: [(field, wlp, ref)]."""
+    """Differences between one Forensicat message and its reference: [(field, forensicat, ref)]."""
     d = []
     b = w["body"]
     p = r["props"]
@@ -130,7 +130,7 @@ def compare(w, r):
         for k, f in (("3007", "PidTagCreationTime"), ("3008", "PidTagLastModificationTime")):
             want_t = ft_text(y.get(k))
             if want_t is None and y.get(k) is not None:
-                # Out of WLP's range: WLP writes the raw value and a reason.
+                # Out of Forensicat's range: Forensicat writes the raw value and a reason.
                 ok = str(x.get(f, "")).startswith(str(y[k]) + " (")
             else:
                 ok = x.get(f) == want_t
@@ -159,7 +159,7 @@ def main():
     bad = False
     for pair in a.pairs:
         rel, ref_path = pair.split("=", 1)
-        wlp, problems = load_wlp(a.out, rel)
+        forensicat, problems = load_forensicat(a.out, rel)
         ref = {}
         for line in open(ref_path, encoding="utf-8"):
             o = json.loads(line)
@@ -167,19 +167,19 @@ def main():
         fields = collections.Counter()
         examples = {}
         values = 0
-        for nid in sorted(set(wlp) & set(ref)):
-            values += checked(wlp[nid])
-            for f, x, y in compare(wlp[nid], ref[nid]):
+        for nid in sorted(set(forensicat) & set(ref)):
+            values += checked(forensicat[nid])
+            for f, x, y in compare(forensicat[nid], ref[nid]):
                 fields[f] += 1
                 examples.setdefault(f, [nid, x, y])
-        only_wlp = sorted(set(wlp) - set(ref))
-        only_ref = sorted(set(ref) - set(wlp))
-        s = {"wlp_messages": len(wlp), "reference_messages": len(ref), "values_compared": values, "only_wlp": only_wlp[:20],
+        only_forensicat = sorted(set(forensicat) - set(ref))
+        only_ref = sorted(set(ref) - set(forensicat))
+        s = {"forensicat_messages": len(forensicat), "reference_messages": len(ref), "values_compared": values, "only_forensicat": only_forensicat[:20],
              "only_reference": only_ref[:20], "consistency_problems": problems[:20],
              "differences": dict(sorted(fields.items())), "examples": examples}
         summary[rel] = s
         exp = expected.get(rel, {})
-        if only_wlp or only_ref or problems or dict(fields) != exp or (wlp and not values):
+        if only_forensicat or only_ref or problems or dict(fields) != exp or (forensicat and not values):
             bad = True
     print(json.dumps(summary, indent=1, ensure_ascii=False, default=str))
     sys.exit(1 if bad else 0)

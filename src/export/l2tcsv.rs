@@ -4,13 +4,13 @@
 //! output; no viewer (such as Timeline Explorer) was used to check it.
 //!
 //! What the format forces:
-//! - `date` is `MM/DD/YYYY` and `time` `HH:MM:SS`: whole seconds. WLP
+//! - `date` is `MM/DD/YYYY` and `time` `HH:MM:SS`: whole seconds. Forensicat
 //!   truncates (the second the instant falls in, as Plaso does) and keeps the
 //!   full 100 ns value in `extra` (`time_utc`, `time_filetime`).
-//! - Fields are not quoted. Like Plaso, WLP replaces every comma, carriage
+//! - Fields are not quoted. Like Plaso, Forensicat replaces every comma, carriage
 //!   return and line feed in a value with a space and prefixes a value that
 //!   starts with `=`, `+`, `-` or `@` (and is longer than one character) with
-//!   an apostrophe, so a spreadsheet does not run it as a formula. WLP also
+//!   an apostrophe, so a spreadsheet does not run it as a formula. Forensicat also
 //!   replaces the other control characters (U+0000 to U+001F, U+007F) with a
 //!   space, which Plaso does not. `timeline.jsonl` keeps the exact values.
 //! - An event with no valid time is written as Plaso writes one: date
@@ -40,7 +40,7 @@ pub const FIELDS: [&str; 17] = [
     "extra",
 ];
 
-/// The only time zone WLP writes in the `timezone` column.
+/// The only time zone Forensicat writes in the `timezone` column.
 pub const TIME_ZONE: &str = "UTC";
 pub const NO_DATE: &str = "00/00/0000";
 /// `--:--:--` after Plaso's sanitizer, which is what Plaso writes.
@@ -74,7 +74,7 @@ fn or_dash(v: Option<&str>) -> String {
 }
 
 /// `key: value` pairs joined with `; `, provenance first. Plaso sorts its
-/// extra attributes by name; WLP keeps `source_id` first so a reader can find
+/// extra attributes by name; Forensicat keeps `source_id` first so a reader can find
 /// it without parsing the rest.
 pub fn extra(row: &Row) -> String {
     let mut parts: Vec<String> = row
@@ -156,7 +156,7 @@ pub fn line(row: &Row) -> String {
             .map(|i| i.to_string())
             .unwrap_or_else(|| "-".into()),
         or_dash(notes(row).as_deref()),
-        or_dash(Some(&format!("wlp/{}", row.artifact))),
+        or_dash(Some(&format!("forensicat/{}", row.artifact))),
         or_dash(Some(&extra(row))),
     ];
     fields.join(",")
@@ -218,9 +218,9 @@ mod tests {
 
     #[test]
     fn parse_round_trip() {
-        let l = "01/02/2003,04:05:06,UTC,...B,EVT,WinEVTX,Creation Time,-,-,s,d,2,a/b.evtx,-,-,wlp/evtx,source_id: wlp-src-0123456789abcdef; relative_path: a/b.evtx";
+        let l = "01/02/2003,04:05:06,UTC,...B,EVT,WinEVTX,Creation Time,-,-,s,d,2,a/b.evtx,-,-,forensicat/evtx,source_id: forensicat-src-0123456789abcdef; relative_path: a/b.evtx";
         let r = parse(l).unwrap();
-        assert_eq!(r.source_id, "wlp-src-0123456789abcdef");
+        assert_eq!(r.source_id, "forensicat-src-0123456789abcdef");
         assert_eq!(r.filename, "a/b.evtx");
         assert!(parse("a,b").is_err());
         assert!(parse(&l.replace("source_id: ", "sid: ")).is_err());

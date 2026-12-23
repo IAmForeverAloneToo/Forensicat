@@ -12,11 +12,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use forensicat::sigma::event::Event;
+use forensicat::sigma::rule::{compile, Outcome};
 use serde_json::{json, Value};
-use wlp::sigma::event::Event;
-use wlp::sigma::rule::{compile, Outcome};
 
-/// A timeline line shaped as WLP writes EVTX events.
+/// A timeline line shaped as Forensicat writes EVTX events.
 fn evtx_line(
     channel: &str,
     provider: &str,
@@ -245,7 +245,7 @@ fn rule_dispositions_and_outputs_on_a_tree_without_event_logs() {
     .collect();
     assert_eq!(got, want);
     for r in &rows {
-        assert_eq!(r["wlp_schema"], "wlp.sigma.rule/1");
+        assert_eq!(r["forensicat_schema"], "forensicat.sigma.rule/1");
         assert_eq!(r["matches"], 0);
         if r["disposition"] != "evaluated" {
             assert!(!r["reasons"].as_array().unwrap().is_empty(), "{r}");
@@ -307,9 +307,9 @@ fn an_unreadable_rules_path_stops_the_run_before_it_starts() {
 /// timeline itself, two worker counts with identical Sigma output, and every
 /// hit pointing at the timeline line it names.
 #[test]
-#[ignore = "needs WLP_SAMPLES (scripts/fetch-samples.sh)"]
+#[ignore = "needs FORENSICAT_SAMPLES (scripts/fetch-samples.sh)"]
 fn synthetic_rules_on_the_pinned_samples() {
-    let samples = std::env::var("WLP_SAMPLES").expect("WLP_SAMPLES");
+    let samples = std::env::var("FORENSICAT_SAMPLES").expect("FORENSICAT_SAMPLES");
     let base = tmp("sigma-samples");
     let rules = base.join("rules");
     write(&rules, "logon.yml", "title: Logon\nid: 10000000-0000-0000-0000-000000000001\nlogsource:\n  product: windows\n  service: security\ndetection:\n  s:\n    EventID: 4624\n  condition: s\n");
@@ -384,7 +384,7 @@ fn synthetic_rules_on_the_pinned_samples() {
         let line = tl[n - 1];
         assert_eq!(
             h["timeline_line_sha256"],
-            wlp::discover::hex(&sha2::Sha256::digest(line.as_bytes()))
+            forensicat::discover::hex(&sha2::Sha256::digest(line.as_bytes()))
         );
         let v: Value = serde_json::from_str(line).unwrap();
         assert_eq!(h["source"], v["source"]);

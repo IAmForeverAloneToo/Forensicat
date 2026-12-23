@@ -1,8 +1,8 @@
-"""Independent check of WLP's l2tcsv and body file exports (test tooling, not used by WLP).
+"""Independent check of Forensicat's l2tcsv and body file exports (test tooling, not used by Forensicat).
 
 usage: python -I tools/verify_exports.py <output-dir> [--require l2tcsv,bodyfile]
 
-Written separately from WLP's own read-back (src/export). For every export
+Written separately from Forensicat's own read-back (src/export). For every export
 the manifest lists, it reads the export and timeline.jsonl side by side and
 checks, row by row:
   - l2tcsv: the exact 17-field Plaso header; 17 comma-separated fields per row;
@@ -53,7 +53,7 @@ def sanitize(s):
 
 
 def caret(s):
-    """Control characters as TSK's fls (and WLP's body file) write them."""
+    """Control characters as TSK's fls (and Forensicat's body file) write them."""
     return "".join("^" if (ord(c) < 0x20 or 0x7F <= ord(c) < 0xA0) else c for c in s).replace("\\", "/")
 
 
@@ -102,11 +102,11 @@ def expected_macb(o):
         return "...."  # Recorded, Initial Detection, Last Threat Status Change, Remediation Time
     if a == "srum":
         # Plaso's SRUM plugin: "Recorded Time" (no letter) and "Last
-        # Connection Time" (.A..); WLP's "Start Time" is .A.., "End Time" and
+        # Connection Time" (.A..); Forensicat's "Start Time" is .A.., "End Time" and
         # EventTimestamp no letter (docs/srum.md)
         return ".A.." if o["srum"]["event"] in ("ConnectStartTime", "StartTime") else "...."
     if a == "etl":
-        # WLP's own rows (Plaso has no ETL parser, docs/etl.md): the trace's
+        # Forensicat's own rows (Plaso has no ETL parser, docs/etl.md): the trace's
         # "Start Time" is .A.., "End Time" and a record's "Recorded Time"
         # carry no letter, under the mediator rules above
         return ".A.." if o["etl"]["kind"] == "trace_start" else "...."
@@ -224,7 +224,7 @@ def digest_lines(path):
 
 
 def locator_text(loc):
-    # JSON true/false as WLP writes them
+    # JSON true/false as Forensicat writes them
     return " ".join("%s=%s" % (k, str(v).lower() if isinstance(v, bool) else v)
                     for k, v in loc.items() if v is not None)
 

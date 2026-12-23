@@ -308,7 +308,7 @@ pub enum CmpOp {
 pub enum ValueError {
     /// The rule breaks the specification (or pySigma refuses it).
     Invalid(String),
-    /// Valid Sigma that WLP does not evaluate.
+    /// Valid Sigma that Forensicat does not evaluate.
     Unsupported(String),
 }
 
@@ -321,7 +321,7 @@ fn as_text(v: &Val) -> Option<SStr> {
     }
 }
 
-/// The value modifiers WLP knows, by name, and how it treats each.
+/// The value modifiers Forensicat knows, by name, and how it treats each.
 pub fn modifier_status(m: &str) -> Option<&'static str> {
     Some(match m {
         "contains" | "startswith" | "endswith" | "all" | "neq" | "cased" | "exists" | "re"
@@ -597,7 +597,7 @@ pub fn compile(v: Val, cased: bool) -> Result<Matcher, ValueError> {
                 .build()
                 .map_err(|e| {
                     ValueError::Unsupported(format!(
-                        "regular expression {pattern:?} is not accepted by WLP's regex engine (Rust `regex`, no look-around or back-references): {}",
+                        "regular expression {pattern:?} is not accepted by Forensicat's regex engine (Rust `regex`, no look-around or back-references): {}",
                         e.to_string().lines().last().unwrap_or("")
                     ))
                 })?;

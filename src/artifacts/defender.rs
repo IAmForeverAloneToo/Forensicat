@@ -13,7 +13,7 @@
 //! dtformats marks the meaning of several values as unconfirmed: the
 //! three times in a resource set (values 6, 18 and 20, which it calls
 //! LastThreatStatusChangeTime?, InitialDetectionTime? and
-//! RemediationTime?) and most of the integers in set 2. WLP names the
+//! RemediationTime?) and most of the integers in set 2. Forensicat names the
 //! three times as Plaso does and says on each event that the meaning is
 //! dtformats' unconfirmed reading. Every value of set 2 is kept by index.
 

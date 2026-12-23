@@ -110,7 +110,10 @@ jobs:
           exit $code
 
       - name: The runner itself, with made-up evidence planted
-        run: sudo sh tools/linux-collector/live.sh "target/$TARGET/release/pounce" target/debug/forensicat "$RUNNER_TEMP/r"
+        run: |
+          # not under /home/runner, which other users cannot enter
+          sudo mkdir /var/lib/pounce-ci
+          sudo sh tools/linux-collector/live.sh "target/$TARGET/release/pounce" target/debug/forensicat /var/lib/pounce-ci
 
       - uses: actions/upload-artifact@v4
         with:

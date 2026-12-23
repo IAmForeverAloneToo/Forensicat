@@ -144,7 +144,7 @@ fetch a public sample; everything after it can run with the network off.
    | with SRUM, before the Outlook PST/OST reader (v0.1.0) | `cdb4f09ee05cd2217155f22640b866dd2d265a089e65b299afcad8583bcb310b` |
    | with the PST/OST reader, before ETL trace logs | `367a831a26fdb5a96272364e49280a249cecbc59315b1c64df1da4763a9cd270` |
    | the last builds named `wlp` | `12498065e5ee933aa54170dcb011ed7e30beb080860fb62abb5e038b4e364833` |
-| the first builds named `forensicat`, before the systemd journal reader | `f188c7279d628139eb3dc8a74a54e850d118a7c9802c175b6fca62eb74b453fc` |
+   | the first builds named `forensicat`, before the systemd journal reader | `f188c7279d628139eb3dc8a74a54e850d118a7c9802c175b6fca62eb74b453fc` |
 6. Send back the Windows edition, version and architecture from the last command, the exit
    status and the two hashes. Matching hashes mean the PC produced byte-for-byte the output that
    Linux and the CI Windows runners produce. Delete `$HOME\forensicat-check` afterwards.

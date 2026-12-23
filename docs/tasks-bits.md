@@ -143,18 +143,18 @@ call the first of the two in the middle the modification time. Windows does not:
 modification time differs from theirs, and `job_accessed` is the time they call modification. Two
 things show it:
 
-- On the Windows Server 2025 runner, `compare_windows.py` compares every job. Two of
-  them had finished. `bitsadmin /list /verbose` was run 12 seconds later, and 3 seconds before BITS was
-  stopped to copy the file. In the file the first time is the moment of the `bitsadmin` run, to a tenth of
-  a second. The second is the completion time, which is what Windows reports, before and after.
+- On the Windows Server 2025 runner, `compare_windows.py` compares every job. Two of them had finished
+  when `bitsadmin /list /verbose` and `Get-BitsTransfer` listed the queue, 3 seconds apart. In the file the
+  first time is the moment of whichever listing came last, to within 0.2 seconds; both orders were tried.
+  The second is the completion time, which is what Windows reports, before and after.
 - BITS cancels a job after 90 days with no
   [transfer progress or property change](https://learn.microsoft.com/en-us/windows/win32/bits/group-policies).
   In the public samples the expiry date in the record is 90 days after the second time in 423 of 427
   job records. The other 4 are failed jobs and fit neither. Of the 77 records where the two times are
   clearly apart, none expires 90 days after the first.
 
-No Microsoft page describes the first time. "Last read" is what the runner shows for `bitsadmin`; other
-actions that leave a job unchanged may move it too. A list of all jobs moves it on every finished job, so
+No Microsoft page describes the first time. "Last read" is what the runner shows for those two programs;
+other actions that leave a job unchanged may move it too. A list of all jobs moves it on every finished job, so
 several jobs that share one such time say when somebody, or a tool, listed the queue.
 
 ### The body

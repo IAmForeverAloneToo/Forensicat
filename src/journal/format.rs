@@ -7,6 +7,8 @@ use std::fmt;
 
 /// `HEADER_SIGNATURE`.
 pub const SIGNATURE: &[u8; 8] = b"LPKSHHRH";
+/// `OBJECT_ENTRY`.
+pub const ENTRY_TYPE: u8 = 3;
 /// The header up to `tail_entry_monotonic`, its size before systemd 187; no
 /// journal has a smaller one.
 pub const HEADER_MIN: u64 = 208;
@@ -151,7 +153,7 @@ impl Kind {
         Some(match b {
             1 => Kind::Data,
             2 => Kind::Field,
-            3 => Kind::Entry,
+            ENTRY_TYPE => Kind::Entry,
             4 => Kind::DataHashTable,
             5 => Kind::FieldHashTable,
             6 => Kind::EntryArray,
@@ -338,6 +340,28 @@ impl<'a> File<'a> {
 /// The offset after an object: its end, rounded up to 8.
 pub fn after(offset: u64, o: &Object) -> u64 {
     (offset + o.bytes.len() as u64).next_multiple_of(8)
+}
+
+/// Why the links of a DATA object to other objects cannot be right, by the
+/// rules of systemd's `check_object` (journal-file.c), or `None`. sd-journal
+/// treats such an object as unreadable, though its payload may be whole.
+pub fn bad_links(offset: u64, o: &Object) -> Option<&'static str> {
+    let at = |i| u64_at(o.bytes, i).unwrap_or_default();
+    let (next_hash, next_field, entry, array, n) = (at(24), at(32), at(40), at(48), at(56));
+    if (entry == 0) != (n == 0) {
+        Some("its number of entries and its first entry do not agree")
+    } else if [next_hash, next_field, entry, array]
+        .iter()
+        .any(|x| !x.is_multiple_of(8))
+    {
+        Some("an offset in it is not a multiple of 8")
+    } else if next_hash > 0 && next_hash <= offset {
+        Some("its hash chain leads backwards")
+    } else if next_field >= offset {
+        Some("its field chain leads forwards")
+    } else {
+        None
+    }
 }
 
 /// CLOCK_BOOTTIME minus CLOCK_MONOTONIC in microseconds, from an ENTRY

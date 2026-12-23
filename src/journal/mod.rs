@@ -141,6 +141,9 @@ struct Field {
     jenkins: Option<u64>,
     /// The payload's hash is the one stored with it (`None`: not checked).
     intact: Option<bool>,
+    /// What is wrong with the object's links to others. journalctl leaves
+    /// out such a field without a word.
+    bad_links: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -174,6 +177,7 @@ struct Reader<'a, 'e, 's, S: Sink> {
     /// DATA objects an entry points to, and those already reported.
     referenced: Offsets,
     reported: HashSet<u64>,
+    reported_links: HashSet<u64>,
     boots: HashMap<[u8; 16], Boot>,
     boots_omitted: u64,
     /// Of the last entry in the chain.
@@ -245,6 +249,7 @@ fn decode<S: Sink>(
         cached: 0,
         referenced: Offsets::new(data.len()),
         reported: HashSet::new(),
+        reported_links: HashSet::new(),
         boots: HashMap::new(),
         boots_omitted: 0,
         last_seqnum: None,
@@ -254,9 +259,12 @@ fn decode<S: Sink>(
         header,
     };
     r.check_header()?;
-    let (entries, fields) = r.scan()?;
+    let (mut entries, fields) = r.scan()?;
     let mut seen = Offsets::new(data.len());
     r.chain(&mut seen)?;
+    if !r.by_code.is_empty() {
+        r.sweep(&mut entries);
+    }
     r.recover(&entries, &seen)?;
     r.unreferenced(&fields)?;
     r.finish()
@@ -450,7 +458,38 @@ impl<S: Sink> Reader<'_, '_, '_, S> {
         Ok(())
     }
 
-    /// Emits the entries only the walk over the whole file found.
+    /// Looks for entries at every offset of a damaged file: an object whose
+    /// size was changed hides the ones it now seems to cover from the walk.
+    /// Only an entry whose every item leads to a DATA object counts.
+    fn sweep(&self, entries: &mut Offsets) {
+        let mut tries = self.file.data.len();
+        let start = self.file.first.next_multiple_of(8);
+        for at in (start..self.file.data.len() as u64).step_by(8) {
+            if self.file.data[at as usize] != format::ENTRY_TYPE || entries.contains(at) {
+                continue;
+            }
+            let Ok(o) = self.file.expect(at, Kind::Entry) else {
+                continue;
+            };
+            let items = o.bytes[File::ENTRY_ITEMS..].chunks_exact(self.file.entry_item());
+            if !self.file.plausible(at) || items.len() > ENTRY_FIELDS_MAX {
+                continue;
+            }
+            // in a hostile file entries can overlap
+            tries = tries.saturating_sub(items.len());
+            if tries == 0 {
+                break;
+            }
+            if items
+                .map(|i| self.file.item_offset(i))
+                .all(|d| self.file.expect(d, Kind::Data).is_ok())
+            {
+                entries.insert(at);
+            }
+        }
+    }
+
+    /// Emits the entries only the walk or the sweep found.
     fn recover(&mut self, entries: &Offsets, seen: &Offsets) -> io::Result<()> {
         let mut first = None;
         for at in entries.iter().filter(|o| !seen.contains(*o)) {
@@ -561,6 +600,12 @@ impl<S: Sink> Reader<'_, '_, '_, S> {
             };
             if f.intact == Some(false) {
                 notes.push(format!("{} does not match the hash stored with it: its bytes changed after journald wrote them", f.name));
+            }
+            if f.bad_links.is_some() {
+                notes.push(format!(
+                    "journalctl does not show {}, because the links of its object are damaged",
+                    f.name
+                ));
             }
             match (&mut hashes, f.jenkins, f.intact) {
                 (Some(h), Some(j), Some(true)) => h.push(j),
@@ -692,8 +737,10 @@ impl<S: Sink> Reader<'_, '_, '_, S> {
         }
         let r = match self.file.expect(offset, Kind::Data) {
             Ok(o) => {
-                self.referenced.insert(offset);
-                self.decode_field(offset, &o)
+                // counted once, though it is decoded again when the cache
+                // was emptied in between
+                let first_time = self.referenced.insert(offset);
+                self.decode_field(offset, &o, first_time)
             }
             Err(why) => Err(match why {
                 Damage::Other(_) => format!("no field: {why}"),
@@ -717,6 +764,26 @@ impl<S: Sink> Reader<'_, '_, '_, S> {
             )?,
             _ => {}
         }
+        if let Ok(Field {
+            name,
+            intact,
+            bad_links: Some(why),
+            ..
+        }) = &r
+        {
+            if self.reported_links.insert(offset) {
+                let value = match intact {
+                    Some(true) => "; the value matches its hash and is kept",
+                    _ => "; the value is kept",
+                };
+                self.problem(
+                    Severity::Warning,
+                    "journal.field_links_damaged",
+                    Some(offset),
+                    format!("journalctl does not show the {name} field first seen in the entry at offset {entry}, because the links of its object are damaged: {why}{value}"),
+                )?;
+            }
+        }
         let cost = 128 + r.as_ref().map_or(0, |f| f.inline + f.name.len());
         if self.cached + cost > CACHE_BYTES {
             self.cache.clear();
@@ -728,11 +795,10 @@ impl<S: Sink> Reader<'_, '_, '_, S> {
         Ok(r)
     }
 
-    fn decode_field(&mut self, offset: u64, o: &Object) -> Result<Field, String> {
+    fn decode_field(&mut self, offset: u64, o: &Object, first_time: bool) -> Result<Field, String> {
         let codec = Codec::from_flags(o.flags)
             .ok_or_else(|| format!("its compression flags 0x{:02x} do not exist", o.flags))?;
         let stored = &o.bytes[self.file.payload()..];
-        let first_time = !self.reported.contains(&offset);
         if first_time {
             *self.n.codecs.entry(codec.name()).or_default() += 1;
         }
@@ -833,6 +899,7 @@ impl<S: Sink> Reader<'_, '_, '_, S> {
             }
         };
         Ok(Field {
+            bad_links: format::bad_links(offset, o),
             name,
             value: shown,
             inline,

@@ -89,12 +89,17 @@ hashes were checked and how many did not match, and every boot with its first an
   stopped without closing it. They are read like any other: every entry that is complete is kept.
 - **Entries nothing points to.** After following the chain, Forensicat walks the whole file object by
   object. An entry found only that way is kept and marked `linked: false`, and the file gets one
-  `journal.entries_recovered` warning. journalctl does not show such entries.
+  `journal.entries_recovered` warning. journalctl does not show such entries. When anything in the
+  file is damaged, every offset is tried as well, because an object whose size was changed hides the
+  ones behind it; there only an entry whose every field can be found counts.
 - **A broken chain or a damaged object** costs only what it covers. The walk finds the next valid
   object and continues; each gap is a `journal.object_damaged` error with its offset.
 - **Changed bytes.** journald stores a hash with every field and one over every entry's fields.
   Forensicat recomputes both. A field that no longer matches is reported as `journal.field_hash_mismatch`,
   an entry as `journal.entry_hash_mismatch`, with the offset. The event is kept.
+- **Fields that journalctl hides.** Each field's object also holds links to other objects, which no hash
+  covers. When one of them cannot be right, journalctl leaves the field out of the entry without a
+  word. Forensicat keeps the value, notes it on the event and reports `journal.field_links_damaged`.
 - **What the hashes do not cover.** An entry's sequence number, times and boot ID are in no hash, so
   a changed time cannot be detected from the entry alone. Forensicat checks the two parts that something
   else in the file repeats: the boot ID against the `_BOOT_ID` field, and the sequence number against
@@ -112,6 +117,7 @@ hashes were checked and how many did not match, and every boot with its first an
 | `journal.object_damaged`, `journal.entry_array_broken` | error | a stretch of the file, or the chain, is unusable from an offset on |
 | `journal.entry_unreadable`, `journal.field_unreadable` | error | one entry or one field is lost |
 | `journal.field_hash_mismatch`, `journal.entry_hash_mismatch`, `journal.entry_inconsistent` | error | changed after it was written |
+| `journal.field_links_damaged` | warning | a field that journalctl leaves out because its object's links are damaged; kept here |
 | `journal.entry_too_many_fields` | error | more than 16,384 fields in one entry; the rest are not read |
 | `journal.entry_count` | error or warning | fewer entries than the header counts (error), or more (warning) |
 | `journal.entries_recovered`, `journal.unreferenced_fields` | warning | entries outside the chain; field values that no entry points to |
@@ -137,7 +143,7 @@ Run locally on Linux on 2026-12-23 and by `.github/workflows/journal.yml` on eve
 | The same files against Plaso 20261027, one Plaso run per file | 15,359 entries, 10,898 source times and 471,100 attributes equal, none different. Only in Forensicat: 27 recovered entries, and 5 with a field that cannot be decoded |
 | The same files against `sootmark-journal` (`tests/journal_samples.rs`) | every entry it reads is equal |
 | 72 journals written by Debian 12 (sealed), Ubuntu 22.04, Amazon Linux 2023, Rocky Linux 8, CentOS 7 and Fedora in containers (`tools/journal-eval/make_journals.sh`): rotated, still open, and set aside after journald was killed | 2,314 entries and 46,910 fields equal to what each system's own journalctl exported. Plaso reads the same 2,314 entries, 2,256 source times and 76,836 attributes |
-| 210 damaged copies of those: flipped bytes, zeroed blocks, cut ends, broken chains (`tools/journal-eval/damage.py`) | all 9,250 entries that the damage did not reach are read unchanged; all 1,341 with changed fields are flagged; 1,230 are lost |
+| 210 damaged copies of those: flipped bytes, zeroed blocks, cut ends, broken chains (`tools/journal-eval/damage.py`) | all 9,250 entries that the damage did not reach are read unchanged; all 1,341 with changed fields are flagged; 1,230 are lost. The same check on 14,280 further copies, each damaged at random in its own way, found nothing that was lost or changed without a word |
 | 620 files of systemd's own fuzzing corpus | no crash, and every run ends within the limits |
 | 400,000 entries in 6 files (202 MiB) | all 4,000,000 fields equal to journalctl's; the same output with 1 and 4 workers. On 4 cores the whole run, exports and pivots included, took 31 seconds and 603 MiB. One of the files (31,800 entries) took 3.1 seconds, and Plaso's `log2timeline` alone 32 seconds on the same file. The workflow does this with 100,000 entries |
 | `tools/verify_output.py` | every event read again from its own offset in the file by separate code |

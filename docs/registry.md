@@ -133,7 +133,7 @@ class names (not output), and value last-write times (the format has none).
 ## The evidence time zone
 
 All Forensicat times are UTC. The time zone is recorded, and applied only to convert the times that
-SetupAPI logs, the Windows Firewall log and PowerShell transcripts write in local time
+SetupAPI logs, the Windows Firewall log, PowerShell transcripts and scheduled task files write in local time
 ([text-logs.md](text-logs.md#local-times)); it is never taken from the analysis host. For every hive that has a `Select` key or `ControlSetNNN\Control\TimeZoneInformation`
 keys (a SYSTEM hive), Forensicat takes the control set named by `Select\Current`, reads its
 `TimeZoneInformation` and writes the result to `manifest.json` under `time_zone` and to the

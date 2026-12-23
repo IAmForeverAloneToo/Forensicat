@@ -104,6 +104,22 @@ pub fn select(path: &[String], stream: Option<&str>) -> Option<&'static str> {
     if parent == "webcache" && (name.starts_with("webcachev") || name.starts_with("v01")) {
         return Some("webcache");
     }
+    // Scheduled tasks: the XML files under System32\Tasks (SysWOW64\Tasks for
+    // 32-bit) in the task folders, and Windows\Tasks\*.job
+    if l.windows(2)
+        .any(|w| w[1] == "tasks" && matches!(w[0], "system32" | "syswow64"))
+        || (parent == "tasks" && name.ends_with(".job"))
+    {
+        return Some("scheduled_task");
+    }
+    // BITS: qmgr.db with the ESE files beside it, qmgr0.dat and qmgr1.dat
+    // (ProgramData, or All Users\Application Data on Windows XP)
+    if parent == "downloader"
+        && (name.starts_with("qmgr") || name.starts_with("edb"))
+        && l.contains(&"network")
+    {
+        return Some("bits");
+    }
     // Outlook data files are usually under AppData\Local\Microsoft\Outlook
     // or Documents\Outlook Files, but a PST can be saved anywhere, so the
     // extension decides wherever the file is. In a
@@ -283,6 +299,19 @@ mod tests {
             s("Users/a/AppData/Local/Microsoft/Windows/WebCache/other.dat"),
             None
         );
+        assert_eq!(
+            s("Windows/System32/Tasks/Microsoft/Windows/Defrag/ScheduledDefrag"),
+            Some("scheduled_task")
+        );
+        assert_eq!(s("Windows/SysWOW64/Tasks/x"), Some("scheduled_task"));
+        assert_eq!(s("Windows/Tasks/At1.job"), Some("scheduled_task"));
+        assert_eq!(s("Windows/Tasks/SA.DAT"), None);
+        assert_eq!(s("Users/a/Tasks/x"), None);
+        for n in ["qmgr.db", "edb.log", "edb.chk", "qmgr.jfm", "qmgr0.dat"] {
+            let p = format!("ProgramData/Microsoft/Network/Downloader/{n}");
+            assert_eq!(s(&p), Some("bits"), "{p}");
+        }
+        assert_eq!(s("ProgramData/Other/Downloader/qmgr.db"), None);
         assert_eq!(
             s("Users/a/AppData/Local/Microsoft/Outlook/a@example.com.ost"),
             Some("outlook_pst")

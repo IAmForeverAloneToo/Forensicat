@@ -9,8 +9,9 @@ Bin), `tests/fixtures/logs-samples.lock` (PCA, SetupAPI, firewall log, transcrip
 and `tests/fixtures/srum-samples.lock` (SRUM databases), `tests/fixtures/pst-samples.lock`
 (Outlook PST and OST files), `tests/fixtures/etl-samples.lock` (ETL trace logs),
 `tests/fixtures/image-samples.lock` (disk images), `tests/fixtures/image-tree.lock` (samples
-laid out as a Windows volume, for disk images) and `tests/fixtures/winact-samples.lock` (Windows
-Timeline, push notification and WebCache databases),
+laid out as a Windows volume, for disk images), `tests/fixtures/winact-samples.lock` (Windows
+Timeline, push notification and WebCache databases) and `tests/fixtures/linux-samples.lock` (Linux
+login records, logs and shell histories),
 each described in its own section below, pin every sample to an
 upstream commit, path, size and SHA-256, and `scripts/fetch-samples.sh` downloads them
 from that commit and refuses any file whose hash differs. Tests and CI use the fetched copies.
@@ -467,3 +468,19 @@ committed. Each file's terms are those of its own section above.
 dfVFS's repository is Apache-2.0 and states no separate terms for `test_data/`; as with the other
 sets, none of these files is committed. What Forensicat reads from them and how the output is checked is
 in [disk-images.md](disk-images.md).
+
+## Linux samples
+
+`tests/fixtures/linux-samples.lock` pins 33 files, fetched with `bash scripts/fetch-samples.sh
+.samples-linux tests/fixtures/linux-samples.lock`. All are from
+[log2timeline/plaso](https://github.com/log2timeline/plaso) `34d63daad1beee52006f93de75ff17934700e3af`,
+`test_data/` (Apache-2.0): login records of x86-64, aarch64 and s390x, one of them damaged; four audit
+logs and an SELinux log; syslog files in every format of [linux-logs.md](linux-logs.md) with sshd,
+sudo and cron lines; bash, zsh and fish histories; dpkg and apt logs. As with the other sets, a code
+licence does not state terms for the sample files, so none is committed. None of them comes with its
+system's time zone, so their local times stay local.
+
+`tools/linux-eval/make_samples.py` makes the rest at test time with the programs that write these
+files; nothing it writes is committed. `tests/fixtures/linux-tools.lock` pins, by SHA-256, the Debian
+13 packages with `lastlog2` and `wtmpdb` that it runs, from
+[snapshot.debian.org](https://snapshot.debian.org/).

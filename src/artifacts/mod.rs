@@ -487,6 +487,10 @@ pub struct Stats {
     /// (`crate::pst`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pst: Option<serde_json::Value>,
+    /// Linux logs: compression, time zone and what supplied a missing year
+    /// (`crate::linux`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linux: Option<Box<serde_json::Value>>,
     #[serde(skip)]
     pub first_time: Option<i64>,
     #[serde(skip)]

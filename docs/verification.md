@@ -414,6 +414,16 @@ with Plaso (all 27,433 Plaso events, every value), each difference in a counted 
 CI only: the native Windows runs and the comparison with SrumECmd (all 41,239 of its rows, every
 compared value equal), which needs Windows' ESE.
 
+## Linux login records and text logs
+
+The checks and their results are in [linux-logs.md](linux-logs.md#verification). Run locally on
+Linux: `tests/linux.rs`, the sample test (`tests/linux_samples.rs`), the independent output check
+(`tools/verify_output.py`, all 361 public events and all 5,026 of the made systems read back), the
+export check (l2tcsv and body file), and `tools/linux-eval/run.sh`: `last`, `lastb`, `lastlog`,
+`lastlog2`, `wtmpdb`, `utmpdump`, `ausearch`, bash, zsh, fish and Plaso, with every difference in a
+counted category. Run in CI only: the tests on Windows. Not verified:
+[linux-logs.md](linux-logs.md#not-verified).
+
 ## Windows Timeline, push notifications and WebCache
 
 The checks and their results on the 28 pinned files are in

@@ -440,8 +440,10 @@ name = "forensicat"
 version = "0.1.0"
 dependencies = [
  "evtx",
+ "flate2",
  "forensicat-core",
  "jiff",
+ "liblzma",
  "mft",
  "notatin",
  "outlook-pst-ost",
@@ -467,6 +469,7 @@ dependencies = [
  "windows-sys",
  "yaml-rust2",
  "zip",
+ "zstd",
 ]
 
 [[package]]
@@ -675,6 +678,7 @@ checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
 dependencies = [
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",

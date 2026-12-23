@@ -374,7 +374,15 @@ with section("kernel, modules"):
     _, files, _ = read(folder, "files")
     hashes = {low(f["path"]): f.get("sha256") for f in files}
     theirs = {low(f["path"]): f["sha256"] for f in before["files"]}
-    fails, n, only, links = [], 0, 0, 0
+    fails, n, only, links, reused = [], 0, 0, 0, 0
+
+    def image_size(path):  # what the file itself says it takes up when loaded
+        try:
+            with pefile.PE(path, fast_load=True) as pe:
+                return pe.OPTIONAL_HEADER.SizeOfImage
+        except (OSError, pefile.PEFormatError):
+            return None
+
     for m in before["modules"]:
         if m["pid"] not in alive:
             continue
@@ -388,8 +396,12 @@ with section("kernel, modules"):
         if o["size_bytes"] == m["size"] and hashes.get(low(o["path"])) and hashes[low(o["path"])] == theirs.get(low(m["path"])):
             links += low(o["path"]) != low(m["path"])  # one file, two names
         elif o["size_bytes"] != m["size"] or os.path.basename(low(o["path"]).replace("\\", "/")) != os.path.basename(low(m["path"]).replace("\\", "/")):
+            # unloaded, and another module now has its address: pounce's record has to fit that file
+            if low(o["path"]) != low(m["path"]) and o["size_bytes"] == image_size(o["path"]):
+                n, only, reused = n - 1, only + 1, reused + 1
+                continue
             fails.append("%s, PowerShell %s" % (o, m))
-    print("  modules equal: %d; of these under another name of the same content: %d; unloaded between the two: %d" % (n, links, only))
+    print("  modules equal: %d; of these under another name of the same content: %d; unloaded between the two: %d, %d of them with another module at the address since" % (n, links, only, reused))
     if only > n // 50 or not n:
         fail("modules: %d of PowerShell's are missing" % only)
     report("modules", fails)

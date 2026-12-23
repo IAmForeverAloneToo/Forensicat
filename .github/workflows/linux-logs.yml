@@ -15,6 +15,11 @@ on:
 permissions:
   contents: read
 
+# A newer commit on a pull request replaces the run of the older one (as in ci.yml).
+concurrency:
+  group: linux-logs-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: never
 
@@ -40,8 +45,7 @@ jobs:
       - name: Install the pinned Rust toolchain and the reference programs
         run: |
           rustup show active-toolchain || rustup toolchain install
-          sudo apt-get update -q
-          sudo apt-get install -y -q auditd rsyslog bash zsh fish login util-linux bsdutils zstd
+          bash scripts/ci/apt.sh auditd rsyslog bash zsh fish login util-linux bsdutils zstd
           for t in last lastb utmpdump lastlog script zsh fish; do command -v "$t"; done
           for t in ausearch rsyslogd; do sudo which "$t"; done
 

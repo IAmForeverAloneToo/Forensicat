@@ -313,6 +313,7 @@ pub fn from_event(v: &Value) -> Result<Row, String> {
         "defender_detection" => defender_detection(v, &mut row),
         "srum" => srum(v, &mut row),
         "etl" => etl(v, &mut row),
+        crate::journal::ARTIFACT => systemd_journal(v, &mut row),
         crate::pst::ARTIFACT => outlook_pst(v, &mut row),
         crate::browser::WINDOWS_TIMELINE => windows_timeline(v, &mut row),
         crate::browser::PUSH_NOTIFICATIONS => push_notification(v, &mut row),
@@ -1116,6 +1117,67 @@ fn srum(v: &Value, row: &mut Row) {
     row.desc = desc;
     row.label = format!("SRUM {}", p["kind"].as_str().unwrap_or(""));
     if let Some(o) = p.as_object() {
+        flatten("", o, &[], &mut row.extra);
+    }
+}
+
+/// A journal field as text: its first value when the entry has several, the
+/// readable form of one that is cut or not UTF-8.
+fn journal_field(fields: &Value, name: &str) -> Option<String> {
+    let v = match &fields[name] {
+        Value::Array(a) => a.first()?,
+        v => v,
+    };
+    match v {
+        Value::Object(o) => ["text", "escaped", "hex"]
+            .iter()
+            .find_map(|k| o.get(*k).and_then(Value::as_str))
+            .map(str::to_string),
+        v => text_of(v),
+    }
+}
+
+/// systemd journals: Plaso data type `systemd:journal`, whose written time is
+/// "Content Modification Time". The text is Plaso's:
+/// `SEVERITYhost [reporter, pid: N] message`, with a space it leaves out.
+fn systemd_journal(v: &Value, row: &mut Row) {
+    let b = &v["systemd_journal"];
+    let f = |n: &str| journal_field(&b["fields"], n);
+    row.source_short = "LOG";
+    row.source_long = "Systemd journal".into();
+    row.descriptions = vec![DESC_MODIFICATION.into()];
+    row.host = f("_HOSTNAME");
+    let mut desc = String::new();
+    if let Some(p) = f("PRIORITY") {
+        let names = [
+            "EMERG", "ALERT", "CRIT", "ERR", "WARNING", "NOTICE", "INFO", "DEBUG",
+        ];
+        let name = p.parse::<usize>().ok().and_then(|n| names.get(n));
+        desc.push_str(name.unwrap_or(&"Unknown"));
+        desc.push(' ');
+    }
+    if let Some(h) = &row.host {
+        desc.push_str(h);
+        desc.push(' ');
+    }
+    let reporter = f("SYSLOG_IDENTIFIER").or_else(|| f("_COMM"));
+    desc.push('[');
+    desc.push_str(reporter.as_deref().unwrap_or(""));
+    if reporter.as_deref().is_some_and(|r| r != "kernel") {
+        if let Some(pid) = f("_PID").or_else(|| f("SYSLOG_PID")) {
+            desc.push_str(&format!(", pid: {pid}"));
+        }
+    }
+    desc.push_str("] ");
+    match f("MESSAGE") {
+        Some(m) => desc.push_str(&m),
+        // an entry need not have a message (a core dump has no text)
+        None => desc.push_str("(no message)"),
+    }
+    row.short = desc.clone();
+    row.desc = desc;
+    row.label = format!("journal {}", reporter.as_deref().unwrap_or("entry"));
+    if let Some(o) = b.as_object() {
         flatten("", o, &[], &mut row.extra);
     }
 }

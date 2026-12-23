@@ -91,6 +91,12 @@ pub fn render(r: &ReportInput) -> String {
     );
     let _ = writeln!(
         o,
+        "- systemd journal reader: {} (`{}`)",
+        crate::journal::DECODER,
+        crate::journal::DECODER_SOURCE
+    );
+    let _ = writeln!(
+        o,
         "- Output verification: {}",
         if r.problems.is_empty() {
             "passed (timeline.jsonl and errors.jsonl were read back from disk and reconciled with every file's counts)"

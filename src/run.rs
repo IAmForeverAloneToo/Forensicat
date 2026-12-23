@@ -362,6 +362,7 @@ fn tool_meta() -> Value {
             "srum": {"decoder": crate::srum::DECODER, "source": crate::srum::DECODER_SOURCE},
             "webcache": {"decoder": crate::srum::DECODER, "source": crate::srum::DECODER_SOURCE},
             "etl": {"decoder": crate::etl::DECODER, "source": crate::etl::DECODER_SOURCE},
+            "systemd_journal": {"decoder": crate::journal::DECODER, "source": crate::journal::DECODER_SOURCE},
             "outlook_pst": {"decoder": crate::pst::DECODER, "source": crate::pst::DECODER_SOURCE},
             "browser_sqlite": {
                 "decoder": crate::browser::DECODER,
@@ -1161,6 +1162,7 @@ fn run_inner(
             crate::collector::report_section(&collections),
             crate::registry::report::section(&files, &time_zone),
             crate::export::report_section(&exported),
+            crate::journal::report_section(&files),
             crate::pivots::report_section(&pivots),
             match (&sigma, &sigma_run) {
                 (Some(rs), Some(r)) => crate::sigma::report_section(rs, r),
@@ -1202,6 +1204,7 @@ fn run_inner(
             crate::artifacts::PCA, crate::artifacts::SETUPAPI, crate::artifacts::FIREWALL_LOG,
             crate::artifacts::POWERSHELL_TRANSCRIPT, crate::artifacts::DEFENDER_DETECTION,
             crate::srum::ARTIFACT, crate::webcache::ARTIFACT, crate::etl::ARTIFACT,
+            crate::journal::ARTIFACT,
         ],
         "collections": collections,
         "time_zone": &time_zone,
@@ -1671,6 +1674,11 @@ fn process_one(
         r.input_changed |= r.entry.sha256.as_deref() != Some(&sha_before);
         return Ok(r);
     }
+    if crate::journal::has_signature(&d.abs) || crate::journal::has_journald_name(&d.rel) {
+        let mut r = process_journal(d, ev, sink)?;
+        r.input_changed |= r.entry.sha256.as_deref() != Some(&sha_before);
+        return Ok(r);
+    }
     let is_evtx =
         discover::has_evtx_magic(&d.abs).unwrap_or(false) || discover::has_evtx_extension(&d.rel);
     let mut shell_kind = None;
@@ -1709,7 +1717,7 @@ fn process_one(
                 Ok(k.artifact())
             }
             Ok(crate::artifacts::Detection::Unsupported(why)) => Err(why),
-            _ => Err("not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript or Defender DetectionHistory signature, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline and push notification databases (SQLite, recognised by their tables), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), Outlook PST and OST files (recognised by the !BDN header) and ETL trace logs"),
+            _ => Err("not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript or Defender DetectionHistory signature, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline and push notification databases (SQLite, recognised by their tables), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), Outlook PST and OST files (recognised by the !BDN header), ETL trace logs and systemd journals (recognised by the LPKSHHRH signature)"),
         }
     };
     let artifact = match artifact {
@@ -2145,6 +2153,11 @@ fn reconcile(
             crate::pst::ARTIFACT => {
                 off = loc["item"].as_u64();
                 off.is_some() && loc["node_id"].as_str().is_some()
+            }
+            // systemd journal: the entry object's offset
+            crate::journal::ARTIFACT => {
+                off = loc["item"].as_u64();
+                off.is_some() && loc["file_offset"].as_u64().is_some()
             }
             // browser databases: the table and rowid, and which view
             a if crate::browser::ARTIFACTS.contains(&a) => {
@@ -2877,6 +2890,136 @@ fn process_etl(d: &Discovered, ev: &str, sink: &mut WorkerSink) -> io::Result<Jo
         reason,
         sha.clone(),
         Some(crate::etl::ARTIFACT),
+    );
+    e.events = events;
+    e.errors = errors;
+    e.warnings = warnings;
+    e.first_event_time = stats.first_time.and_then(format_ticks);
+    e.last_event_time = stats.last_time.and_then(format_ticks);
+    e.details = Some(stats);
+    Ok(JobResult {
+        entry: e,
+        input_changed: discover::sha256_file(&d.abs).ok() != sha,
+        collector: None,
+    })
+}
+
+/// One systemd journal file (see `crate::journal`).
+fn process_journal(d: &Discovered, ev: &str, sink: &mut WorkerSink) -> io::Result<JobResult> {
+    use crate::journal::Outcome;
+    sink.reset();
+    let sha = discover::sha256_file(&d.abs).ok();
+    let source_id = discover::source_id(&d.rel, sha.as_deref().unwrap_or("unreadable"));
+    let src = SourceRef {
+        source_id: source_id.clone(),
+        relative_path: d.rel.clone(),
+        evidence_instance: ev.to_string(),
+        artifact: crate::journal::ARTIFACT,
+    };
+    let fail = |sink: &mut WorkerSink, code: &'static str, why: String| -> io::Result<JobResult> {
+        let mut ctx = evtx_source::Ctx {
+            src: &src,
+            sink: &mut *sink,
+            stats: FileStats::default(),
+        };
+        ctx.emit_error(
+            Severity::Error,
+            "read",
+            code,
+            why.clone(),
+            Locator::default(),
+        )?;
+        let mut e = plain_entry(
+            d,
+            ev,
+            source_id.clone(),
+            Disposition::Failed,
+            why,
+            sha.clone(),
+            None,
+        );
+        e.errors = 1;
+        Ok(JobResult {
+            entry: e,
+            input_changed: discover::sha256_file(&d.abs).ok() != sha,
+            collector: None,
+        })
+    };
+    if sha.is_none() {
+        let e = discover::sha256_file(&d.abs)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        return fail(sink, "read.failed", format!("cannot read file: {e}"));
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        crate::journal::process(&d.abs, &src, &mut *sink)
+    }));
+    let (stats, outcome) = match res {
+        Ok(r) => r?,
+        Err(p) => {
+            let msg = p
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_else(|| "unknown panic".into());
+            let mut ctx = evtx_source::Ctx {
+                src: &src,
+                sink: &mut *sink,
+                stats: FileStats::default(),
+            };
+            ctx.emit_error(
+                Severity::Error,
+                "decode",
+                "forensicat.decoder_panic",
+                format!("decoder panicked; file abandoned at this point: {msg}"),
+                Locator::default(),
+            )?;
+            (crate::artifacts::Stats::default(), Outcome::Journal)
+        }
+    };
+    match outcome {
+        Outcome::Unreadable(e) => {
+            return fail(sink, "read.failed", format!("cannot read file: {e}"))
+        }
+        Outcome::TooLarge(why) => return fail(sink, "journal.too_large", why),
+        Outcome::NotJournal(why) => {
+            return fail(
+                sink,
+                "journal.not_a_journal",
+                format!("a systemd journal by its name or signature, but {why}"),
+            )
+        }
+        Outcome::Journal => {}
+    }
+    let (events, errors, warnings) = (sink.n_events, sink.n_errors, sink.n_warnings);
+    let (disposition, reason) = match (errors > 0, events > 0) {
+        (false, true) if warnings > 0 => (
+            Disposition::ParsedWithEvents,
+            format!("decoded with {warnings} warning(s); see errors.jsonl"),
+        ),
+        (false, true) => (Disposition::ParsedWithEvents, "decoded".to_string()),
+        (false, false) => (
+            Disposition::ParsedNoEvents,
+            "decoded; the journal holds no entries".to_string(),
+        ),
+        (true, true) => (
+            Disposition::Partial,
+            format!("decoded with {errors} error(s); see errors.jsonl"),
+        ),
+        (true, false) => (
+            Disposition::Failed,
+            format!("no entry could be read; {errors} error(s)"),
+        ),
+    };
+    let mut e = plain_entry(
+        d,
+        ev,
+        source_id.clone(),
+        disposition,
+        reason,
+        sha.clone(),
+        Some(crate::journal::ARTIFACT),
     );
     e.events = events;
     e.errors = errors;

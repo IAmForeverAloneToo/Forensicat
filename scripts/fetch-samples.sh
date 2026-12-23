@@ -20,10 +20,12 @@
 # against column 6, decompressed (Python's gzip module) and checked against the SHA-256. A repo
 # column lfs:<owner>/<repo> names a file the repository keeps in Git LFS: it is downloaded from
 # media.githubusercontent.com, which serves the LFS object, not the pointer.
+# A 7th column zst:<sha256> is the same for a Zstandard-compressed file (decompressed with the zstd command).
 # For Windows Timeline, push notification and WebCache databases:
 #                       scripts/fetch-samples.sh .samples-winact tests/fixtures/winact-samples.lock
 # For PCA, SetupAPI, firewall, transcript and Defender samples:
 #                       scripts/fetch-samples.sh .samples-logs tests/fixtures/logs-samples.lock
+# For systemd journals: scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock
 # The samples are NOT committed to this repository; see docs/samples.md for why.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -47,6 +49,8 @@ while IFS=$'\t' read -r local repo commit path bytes want unxz; do
   member=""; archive=""
   if [[ "$unxz" == gz:* ]]; then
     archive=gz; unxz="${unxz#gz:}"
+  elif [[ "$unxz" == zst:* ]]; then
+    archive=zst; unxz="${unxz#zst:}"
   elif [[ "$unxz" == zip:* || "$unxz" == 7z:* ]]; then
     archive="${unxz%%:*}"; member="${unxz#*:}"; unxz="${member##*|}"; member="${member%|*}"
   fi
@@ -82,6 +86,15 @@ while IFS=$'\t' read -r local repo commit path bytes want unxz; do
       echo "HASH MISMATCH after gzip decompression $local: got $got want $unxz" >&2; fail=1; rm -f "$out.gunzip"; continue
     fi
     mv "$out.gunzip" "$out"
+  elif [[ "$archive" == zst ]]; then
+    if ! command -v zstd >/dev/null; then echo "fetch-samples: $local is Zstandard-compressed upstream and needs the zstd command" >&2; fail=1; rm -f "$out.tmp"; continue; fi
+    zstd -dqcf < "$out.tmp" > "$out.unzst" || true
+    rm -f "$out.tmp"
+    got="$(sha "$out.unzst")"
+    if [[ "$got" != "$unxz" ]]; then
+      echo "HASH MISMATCH after zstd decompression $local: got $got want $unxz" >&2; fail=1; rm -f "$out.unzst"; continue
+    fi
+    mv "$out.unzst" "$out"
   elif [[ "$archive" == 7z ]]; then
     if ! command -v 7z >/dev/null; then echo "fetch-samples: $local is inside a 7-Zip archive upstream and needs the 7z command" >&2; fail=1; rm -f "$out.tmp"; continue; fi
     mkdir -p "$dest/.zip-cache"; [[ -f "$cache" ]] || cp "$out.tmp" "$cache"

@@ -428,6 +428,15 @@ in the fixture) and with Plaso (every Plaso event joined with every value equal;
 in a named category), and the l2tcsv comparison with Plaso's own. Run in CI only: the native Windows
 runs.
 
+## systemd journals
+
+The checks and their results are in [journal.md](journal.md#verification). They run in the
+`journal` workflow: every field of 24 pinned public journals compared with journalctl and Plaso, the
+same for journals that six distributions write during the run, damaged copies of those, systemd's
+own fuzzing corpus, a 100,000 entry journal within a memory limit, and the tests and samples
+natively on Windows. Not verified: the seals of sealed files, and big-endian machines (the format is
+little endian everywhere, but no journal from such a machine was available).
+
 ## ETL
 
 The checks and their results on the 8 pinned ETL files are in [etl.md](etl.md#verification). Run

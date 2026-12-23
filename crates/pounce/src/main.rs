@@ -44,8 +44,9 @@ USAGE
 COLLECT OPTIONS
   --profile quick|standard|full    what to take (default: standard)
   --out <dir>                      where the collection goes (default: beside pounce)
-  --sensitive include|exclude      targets that hold secrets (SSH keys, cloud tokens,
-                                   credential files, DPAPI): exclude (default) or include
+  --sensitive include|exclude      private keys, cloud tokens, credential files and DPAPI
+                                   material: exclude (default) records each file's path,
+                                   owner, size, times and SHA-256; include takes contents
   --compression zstd|xz            zstd (default, level 3) or xz (preset 9, extreme)
   --case <id>, --operator <name>   recorded in the manifest and the custody log
   --include <name>                 add an opt-in target group (search_index,
@@ -565,9 +566,9 @@ fn collect(
         log.info(&format!(
             "sensitive targets {}: {}",
             if sel.sensitive {
-                "included (--sensitive include)"
+                "with their contents (--sensitive include)"
             } else {
-                "left out (--sensitive include adds them)"
+                "recorded without the secrets' contents (--sensitive include takes them)"
             },
             ids.join(", ")
         ));
@@ -765,6 +766,7 @@ fn collect(
     let Engine {
         w,
         files,
+        sensitive_files,
         targets: tres,
         phases,
         status,
@@ -878,6 +880,15 @@ fn collect(
     log.info(&format!(
         "finished: {complete} complete, {partial} partial, {failed} failed file(s); {tgt_problems} target(s) partial or failed"
     ));
+    let left_out = sensitive_files
+        .iter()
+        .filter(|f| f.stored_as.is_none())
+        .count();
+    if left_out > 0 {
+        log.info(&format!(
+            "{left_out} secret file(s) found and recorded without their contents; the manifest lists each under sensitive_files"
+        ));
+    }
     let manifest = Manifest {
         format: FORMAT.into(),
         format_version: FORMAT_VERSION,
@@ -926,6 +937,7 @@ fn collect(
         segments: Vec::new(),
         final_segment_offset: 0,
         files,
+        sensitive_files,
         targets: tres,
         phases,
         snapshots,
@@ -1394,10 +1406,14 @@ fn cmd_targets(args: &[String]) -> i32 {
     for t in &list {
         let (take, why) = match decide(t, &sel) {
             Decision::Run => ("take", String::new()),
+            Decision::Record => (
+                "record",
+                "secrets recorded without their contents; --sensitive include takes them".into(),
+            ),
             Decision::Skip(w) => ("skip", w),
         };
         text.push_str(&format!(
-            "{take:<4}  {:<48} {:<16} {:<13} {}{}\n",
+            "{take:<6}  {:<48} {:<16} {:<13} {}{}\n",
             t.id,
             t.phase,
             format!("{:?}", t.kind).to_lowercase(),

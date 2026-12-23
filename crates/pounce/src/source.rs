@@ -31,6 +31,11 @@ pub trait Source: Lister {
     fn host_path(&self, path: &str) -> String;
     /// `snapshot`, `live`, `directory` or `image`.
     fn origin(&self) -> &'static str;
+    /// The owner's SID in the file's security descriptor, where the source
+    /// can say (a directory tree on Windows).
+    fn owner_sid(&self, _path: &str) -> Option<String> {
+        None
+    }
 }
 
 // ------------------------------------------------------------------ times
@@ -198,6 +203,17 @@ impl Source for DirSource {
 
     fn origin(&self) -> &'static str {
         self.origin
+    }
+
+    fn owner_sid(&self, path: &str) -> Option<String> {
+        let p = self.os_path(path);
+        // as in `read`: opening a cloud placeholder can download it
+        if crate::win::enumerated_attributes(&p)
+            .is_some_and(|a| a & (RECALL_ON_DATA_ACCESS | RECALL_ON_OPEN) != 0)
+        {
+            return None;
+        }
+        crate::win::owner_sid(&open_for_backup(&p).ok()?)
     }
 }
 

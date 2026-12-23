@@ -133,6 +133,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/selftest"
           ./target/release/pounce.exe selftest-vss --out "$(cygpath -w "$RUNNER_TEMP/selftest")"
 
+      - name: Plant made-up SSH files, to check what the live collection does with them
+        shell: pwsh
+        run: |
+          $d = "$env:USERPROFILE\.ssh"; New-Item -ItemType Directory -Force $d | Out-Null
+          Set-Content -NoNewline "$d\id_citest" "not a real key: a CI marker"
+          Set-Content -NoNewline "$d\id_citest.pub" "ssh-ed25519 AAAA ci-marker"
+          @{ sid = (Get-Acl "$d\id_citest").GetOwner([Security.Principal.SecurityIdentifier]).Value
+             sha256 = (Get-FileHash "$d\id_citest").Hash.ToLower() } | ConvertTo-Json |
+            Set-Content "$env:RUNNER_TEMP\planted.json"
+
       - name: Live collection in the foreground (standard profile, shadow copy)
         run: |
           O="$(cygpath -w "$RUNNER_TEMP/live")"
@@ -147,7 +157,14 @@ jobs:
           L=$(ls "$RUNNER_TEMP"/live/pounce_*.log)
           grep -F "collecting thread in background mode" "$L"
           # no --sensitive flag above: the default leaves these out and says so
-          grep -F "sensitive targets left out" "$L"
+          grep -F "sensitive targets recorded without the secrets' contents" "$L"
+          # the planted key: listed with the owner and hash PowerShell gives, and not stored; its .pub is
+          python -I -c "import json,sys; m=json.load(open(sys.argv[1],encoding='utf-8')); w=json.load(open(sys.argv[2],encoding='utf-8-sig')); \
+            s=[x for x in m['sensitive_files'] if x['source'].endswith('id_citest')]; print(s); print(len(m['sensitive_files']), 'secrets recorded'); \
+            assert len(s)==1 and s[0]['owner_sid']==w['sid'] and s[0]['sha256']==w['sha256'] and s[0]['stored_as'] is None; \
+            assert not any(f['sha256']==w['sha256'] for f in m['files']); \
+            assert any(f['path'].endswith('.ssh/id_citest.pub') and f['status']=='complete' for f in m['files'])" \
+            "$(ls "$RUNNER_TEMP"/live/pounce_*.manifest.json)" "$RUNNER_TEMP/planted.json"
           grep -F "for raw NTFS reads" "$L"
           grep -E "raw NTFS reads from .*opened in [0-9.]+ s" "$L"
           python -I -c "import json,sys; m=json.load(open(sys.argv[1],encoding='utf-8')); \

@@ -215,6 +215,7 @@ fn builtin_list_parses_and_every_target_names_its_upstream() {
         [
             "userdata.credentials",
             "userdata.dpapi",
+            "persistence.openssh_host_keys",
             "userdata.ssh",
             "userdata.cloud_cli_dirs",
             "userdata.credential_files"
@@ -222,51 +223,139 @@ fn builtin_list_parses_and_every_target_names_its_upstream() {
     );
 }
 
-/// SSH keys, cloud tokens and stored credentials are left out unless asked
-/// for, and the manifest, the log and `pounce targets` say so either way.
+/// Private keys, tokens and credential files are recorded without their
+/// contents unless asked for; the SSH files that hold no secret are always
+/// taken; and the manifest, the log and `pounce targets` say so.
 #[test]
-fn sensitive_targets_are_left_out_unless_asked_for() {
-    const SENSITIVE: [&str; 5] = [
-        "userdata.credentials",
-        "userdata.dpapi",
-        "userdata.ssh",
-        "userdata.cloud_cli_dirs",
-        "userdata.credential_files",
-    ];
+fn secrets_are_recorded_and_taken_only_when_asked_for() {
     let src = tmp("sens-src");
     windows_tree(&src);
-    for (flag, value, source) in [
-        (None, "exclude", "default"),
-        (Some("exclude"), "exclude", "flag"),
-        (Some("include"), "include", "flag"),
-    ] {
-        let out = tmp(&format!("sens-out-{value}-{source}"));
-        let mut c = Command::new(BIN);
-        c.args(["--source"]).arg(&src).args(["--out"]).arg(&out);
-        c.arg("--foreground");
-        if let Some(f) = flag {
-            c.args(["--sensitive", f]);
-        }
-        let r = c.output().unwrap();
-        assert_eq!(
-            r.status.code(),
-            Some(0),
-            "{}",
-            String::from_utf8_lossy(&r.stderr)
-        );
+    let ssh = "Users/bob/.ssh";
+    put(
+        &src,
+        &format!("{ssh}/authorized_keys"),
+        b"ssh-ed25519 AAAA a",
+    );
+    put(
+        &src,
+        &format!("{ssh}/known_hosts.old"),
+        b"host ssh-ed25519 AA",
+    );
+    put(&src, &format!("{ssh}/config"), b"Host jump");
+    put(
+        &src,
+        &format!("{ssh}/id_ed25519.pub"),
+        b"ssh-ed25519 AAAA b",
+    );
+    // a private key saved under a public key's name is still a secret
+    let misnamed = b"-----BEGIN OPENSSH PRIVATE KEY-----\nTESTONLY";
+    put(&src, &format!("{ssh}/backup.pub"), misnamed);
+    put(&src, "Users/bob/.aws/credentials", b"[default] test");
+    put(&src, "Users/bob/.git-credentials", b"https://test");
+    let public = [
+        "authorized_keys",
+        "known_hosts.old",
+        "config",
+        "id_ed25519.pub",
+    ];
+    const DC: &str = "05_UserData/bob/DeveloperCredentials";
+    let host_key = "07_Persistence/OpenSSH_Server/ssh_host_ed25519_key";
+    // source, collection path, target, content
+    let secrets: Vec<(&str, String, &str, &[u8])> = vec![
+        (
+            r"C:\Users\bob\.ssh\id_ed25519",
+            format!("{DC}/.ssh/id_ed25519"),
+            "userdata.ssh",
+            b"PRIVATE USER KEY",
+        ),
+        (
+            r"C:\Users\bob\.ssh\backup.pub",
+            format!("{DC}/.ssh/backup.pub"),
+            "userdata.ssh",
+            misnamed,
+        ),
+        (
+            r"C:\Users\bob\.aws\credentials",
+            format!("{DC}/.aws/credentials"),
+            "userdata.cloud_cli_dirs",
+            b"[default] test",
+        ),
+        (
+            r"C:\Users\bob\.git-credentials",
+            format!("{DC}/.git-credentials"),
+            "userdata.credential_files",
+            b"https://test",
+        ),
+        (
+            r"C:\ProgramData\ssh\ssh_host_ed25519_key",
+            host_key.into(),
+            "persistence.openssh_host_keys",
+            b"PRIVATE HOST KEY",
+        ),
+    ];
+    for (n, (args, value, source)) in [
+        (&[][..], "exclude", "default"),
+        (&["--sensitive", "exclude"][..], "exclude", "flag"),
+        (&["--sensitive", "include"][..], "include", "flag"),
+        // the quick profile covers SSH, cloud and credential files too
+        (&["--profile", "quick"][..], "exclude", "default"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let quick = n == 3;
+        let out = tmp(&format!("sens-out-{n}"));
+        let r = Command::new(BIN)
+            .arg("--source")
+            .arg(&src)
+            .arg("--out")
+            .arg(&out)
+            .arg("--foreground")
+            .args(args)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&r.stderr);
+        assert_eq!(r.status.code(), Some(0), "{err}");
         let (mpath, m, _) = manifest_of(&out);
         assert_eq!(m.settings["sensitive"].value, value);
         assert_eq!(m.settings["sensitive"].source, source);
-        let stored = files_by_path(&m).keys().any(|k| k.contains(".ssh"));
-        assert_eq!(stored, value == "include", "{flag:?}");
-        for id in SENSITIVE {
-            let t = m.targets.iter().find(|t| t.id == id).unwrap();
-            assert_eq!(
-                t.status == TargetStatus::Skipped,
-                value == "exclude",
-                "{id} {:?}",
-                t.status
-            );
+        let include = value == "include";
+        let f = files_by_path(&m);
+        for p in public {
+            assert!(f.contains_key(&format!("{DC}/.ssh/{p}")), "{args:?} {p}");
+        }
+        for (from, path, target, data) in &secrets {
+            if quick && *target == "persistence.openssh_host_keys" {
+                continue;
+            }
+            assert_eq!(f.contains_key(path), include, "{args:?} {path}");
+            let s = m
+                .sensitive_files
+                .iter()
+                .find(|s| s.source == *from)
+                .unwrap_or_else(|| panic!("{args:?} {from} not recorded"));
+            assert_eq!(s.target, *target);
+            assert_eq!(s.stored_as.as_deref(), include.then_some(path.as_str()));
+            assert_eq!(s.size, Some(data.len() as u64));
+            assert_eq!(s.sha256.as_deref(), Some(sha(data).as_str()));
+            assert!(s.modified_utc.is_some() && s.error.is_none(), "{s:?}");
+            let t = m.targets.iter().find(|t| t.id == *target).unwrap();
+            let want = if include {
+                TargetStatus::Collected
+            } else {
+                TargetStatus::Recorded
+            };
+            assert_eq!(t.status, want, "{}", t.id);
+        }
+        // the public files are not listed as secrets, and no secret is
+        // stored under another name
+        assert!(m
+            .sensitive_files
+            .iter()
+            .all(|s| !public.iter().any(|p| s.source.ends_with(p))));
+        if !include {
+            let hashes: Vec<_> = m.sensitive_files.iter().map(|s| &s.sha256).collect();
+            assert!(!m.files.iter().any(|f| hashes.contains(&&f.sha256)));
         }
         let log =
             fs::read_to_string(mpath.to_string_lossy().replace(".manifest.json", ".log")).unwrap();
@@ -274,26 +363,52 @@ fn sensitive_targets_are_left_out_unless_asked_for() {
             .lines()
             .find(|l| l.contains("sensitive targets "))
             .expect("the log names the sensitive targets");
-        let word = if value == "include" {
-            "included"
-        } else {
-            "left out"
-        };
-        assert!(line.contains(word), "{line}");
-        assert!(SENSITIVE.iter().all(|id| line.contains(id)), "{line}");
+        assert!(line.contains("userdata.ssh"), "{line}");
+        assert_eq!(line.contains("without the secrets' contents"), !include);
+        assert_eq!(
+            log.contains("recorded without their contents; the manifest lists"),
+            !include
+        );
         fs::remove_dir_all(&out).unwrap();
     }
     let r = Command::new(BIN).arg("targets").output().unwrap();
     let text = String::from_utf8_lossy(&r.stdout);
-    for id in SENSITIVE {
-        let l = text
-            .lines()
-            .find(|l| l.contains(&format!(" {id} ")))
-            .unwrap();
-        assert!(l.starts_with("skip"), "{l}");
-        assert!(l.contains("--sensitive include adds it"), "{l}");
-    }
+    let l = text.lines().find(|l| l.contains(" userdata.ssh ")).unwrap();
+    assert!(l.starts_with("record"), "{l}");
     fs::remove_dir_all(&src).unwrap();
+}
+
+/// A secret that cannot be read is still recorded, with the reason.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_secret_is_recorded_with_its_error() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+    let src = tmp("sens-deny-src");
+    windows_tree(&src);
+    let key = src.join("Users/bob/.ssh/id_ed25519");
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o000)).unwrap();
+    let out = tmp("sens-deny-out");
+    fs::set_permissions(&out, fs::Permissions::from_mode(0o777)).unwrap();
+    let mut c = Command::new(BIN);
+    c.arg("--source").arg(&src).arg("--out").arg(&out);
+    c.arg("--foreground");
+    if fs::read(&key).is_ok() {
+        c.uid(65534); // root reads any file, so run the collector as nobody
+    }
+    let r = c.output().unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let (_, m, _) = manifest_of(&out);
+    let s = m
+        .sensitive_files
+        .iter()
+        .find(|s| s.source.ends_with("id_ed25519"))
+        .unwrap();
+    assert!(s.sha256.is_none() && s.error.is_some(), "{s:?}");
+    let t = m.targets.iter().find(|t| t.id == "userdata.ssh").unwrap();
+    assert_eq!(t.status, TargetStatus::Partial);
+    fs::remove_dir_all(&src).unwrap();
+    fs::remove_dir_all(&out).unwrap();
 }
 
 #[test]
@@ -421,12 +536,12 @@ fn directory_source_standard_profile() {
         "10_WindowsOld/Registry/Users/alice/NTUSER.DAT",
         b"regf old alice",
     );
-    // sensitive: skipped, and nothing of theirs stored
+    // sensitive: recorded, and nothing of theirs stored
     assert!(!f
         .keys()
         .any(|k| k.contains("Credentials") || k.contains(".ssh") || k.contains("DPAPI")));
     let t: BTreeMap<_, _> = m.targets.iter().map(|t| (t.id.as_str(), t)).collect();
-    assert_eq!(t["userdata.ssh"].status, TargetStatus::Skipped);
+    assert_eq!(t["userdata.ssh"].status, TargetStatus::Recorded);
     assert_eq!(t["network.ipconfig_all"].status, TargetStatus::Skipped);
     assert_eq!(t["filesystem.ntfs_metadata"].status, TargetStatus::Skipped);
     assert_eq!(

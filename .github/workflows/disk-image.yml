@@ -22,6 +22,7 @@ on:
       - '!docs/**'
       - '!README.md'
       - '!eval/**'
+      - '!scripts/ci/scope*.py'
       - '!.github/workflows/**'
       - .github/workflows/disk-image.yml
   push:

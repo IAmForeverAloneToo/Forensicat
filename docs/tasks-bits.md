@@ -14,8 +14,7 @@ output is checked is [below](#verification).
 | `bits` | `qmgr0.dat` and `qmgr1.dat` in the same folder (before Windows 10) | `bits` |
 
 The registry's own copy of the tasks (`Schedule\TaskCache` in the SOFTWARE hive) is not decoded into
-tasks; its keys are on the timeline as registry keys. That matters: some tasks have no file. See
-[Not covered](#not-covered).
+tasks; its keys are on the timeline as registry keys.
 
 ## Scheduled tasks
 
@@ -208,9 +207,7 @@ The Linux and Windows output for the samples is compared byte for byte.
 
 ## Not covered
 
-- `Schedule\TaskCache` in the SOFTWARE hive is not decoded into tasks. On a new Windows Server 2025
-  runner the Task Scheduler listed 218 tasks and 13 of them had no file under `System32\Tasks`, all
-  Microsoft's own. A task whose file was deleted would look the same, so a task missing here is not
-  proof that it does not exist.
+- `Schedule\TaskCache` in the SOFTWARE hive is not decoded into tasks. A task whose
+  file was deleted is therefore not found.
 - ESE logs are not replayed, so a job written only to `edb.log` is not found.
 - The BITS peer cache (`Downloader\Cache`) is not read.

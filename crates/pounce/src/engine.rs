@@ -6,12 +6,16 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use forensicat_core::manifest::{FileRecord, FileStatus, Phase, TargetResult, TargetStatus};
+use forensicat_core::manifest::{
+    FileRecord, FileStatus, Phase, SensitiveFile, TargetResult, TargetStatus,
+};
 use forensicat_core::status::Status;
 use forensicat_core::targets::{
     self, expand, fill, glob_match, tree, Cached, Kind, Match, Meta, Scope, Sidecars, Target,
 };
 use forensicat_core::writer::CollectionWriter;
+
+use sha2::{Digest as _, Sha256};
 
 use crate::command::{self, Outcome};
 use crate::log::{now_utc, Log};
@@ -56,6 +60,9 @@ pub struct Selection {
 
 pub enum Decision {
     Run,
+    /// A sensitive target: take what holds no secret, and record the rest
+    /// without its contents.
+    Record,
     Skip(String),
 }
 
@@ -83,20 +90,15 @@ pub fn decide(t: &Target, sel: &Selection) -> Decision {
         }
     }
     if t.sensitive && !sel.sensitive {
-        return Decision::Skip("marked sensitive; --sensitive include adds it".into());
+        return Decision::Record;
     }
     Decision::Run
 }
 
-/// Targets marked sensitive that the selection takes, or would take with
-/// `--sensitive include`.
+/// Targets marked sensitive that the selection takes or records.
 pub fn sensitive_selected<'t>(list: &'t [Target], sel: &Selection) -> Vec<&'t Target> {
-    let probe = Selection {
-        sensitive: true,
-        ..sel.clone()
-    };
     list.iter()
-        .filter(|t| t.sensitive && matches!(decide(t, &probe), Decision::Run))
+        .filter(|t| t.sensitive && !matches!(decide(t, sel), Decision::Skip(_)))
         .collect()
 }
 
@@ -107,7 +109,41 @@ struct Acc {
     partial: u64,
     failed: u64,
     matched: u64,
+    /// Secrets recorded without their contents.
+    recorded: u64,
     notes: Vec<String>,
+}
+
+/// What reading a file through, without keeping it, says about it.
+struct Digest {
+    size: u64,
+    sha256: String,
+    private_key: bool,
+    meta: Meta,
+}
+
+/// Finds a private key in a stream: an OpenSSH, PKCS#8 or PEM one, or
+/// PuTTY's. NUL bytes are dropped first, so UTF-16 text matches too.
+#[derive(Default)]
+struct KeyScan {
+    tail: Vec<u8>,
+    found: bool,
+}
+
+impl KeyScan {
+    const MARKS: [&'static [u8]; 2] = [b"PRIVATE KEY-----", b"PuTTY-User-Key-File-"];
+
+    fn feed(&mut self, b: &[u8]) {
+        if self.found {
+            return;
+        }
+        self.tail.extend(b.iter().filter(|c| **c != 0));
+        self.found = Self::MARKS
+            .iter()
+            .any(|m| self.tail.windows(m.len()).any(|w| w == *m));
+        let keep = self.tail.len().min(32);
+        self.tail.drain(..self.tail.len() - keep);
+    }
 }
 
 pub struct Engine<'a> {
@@ -121,6 +157,9 @@ pub struct Engine<'a> {
     pub host: &'a HostCtx,
     pub w: CollectionWriter,
     pub files: Vec<FileRecord>,
+    pub sensitive_files: Vec<SensitiveFile>,
+    /// The running target's secrets are recorded, not stored.
+    withhold: bool,
     pub targets: Vec<TargetResult>,
     pub phases: Vec<Phase>,
     stored: HashSet<String>,
@@ -189,6 +228,8 @@ impl<'a> Engine<'a> {
             host,
             w,
             files: Vec::new(),
+            sensitive_files: Vec::new(),
+            withhold: false,
             targets: Vec::new(),
             phases: Vec::new(),
             stored: HashSet::new(),
@@ -504,6 +545,12 @@ impl<'a> Engine<'a> {
                     notes: vec![why],
                 }),
                 Decision::Run => self.run_target(t)?,
+                Decision::Record => {
+                    self.withhold = true;
+                    let r = self.run_target(t);
+                    self.withhold = false;
+                    r?
+                }
             }
         }
         if let Some((name, started)) = current.take() {
@@ -528,15 +575,26 @@ impl<'a> Engine<'a> {
                 None
             }
         };
+        if acc.recorded > 0 {
+            acc.notes.insert(
+                0,
+                format!(
+                    "{} secret file(s) recorded without their contents (--sensitive include takes them)",
+                    acc.recorded
+                ),
+            );
+        }
         let status = if let Some(why) = skipped {
             acc.notes.insert(0, why);
             TargetStatus::Skipped
-        } else if acc.failed > 0 && acc.files == 0 {
+        } else if acc.failed > 0 && acc.files == 0 && acc.recorded == 0 {
             TargetStatus::Failed
         } else if acc.failed > 0 || acc.partial > 0 {
             TargetStatus::Partial
         } else if acc.files == 0 && acc.matched == 0 {
             TargetStatus::Absent
+        } else if acc.recorded > 0 {
+            TargetStatus::Recorded
         } else {
             TargetStatus::Collected
         };
@@ -819,6 +877,138 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    /// Read `path` through for its hash, keeping nothing.
+    fn digest(&mut self, path: &str) -> io::Result<Digest> {
+        let mut out = None;
+        self.src.read(path, &mut |r, _, meta| {
+            let mut h = Sha256::new();
+            let mut scan = KeyScan::default();
+            let mut size = 0u64;
+            let mut buf = vec![0u8; 64 << 10];
+            loop {
+                let n = match r.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e),
+                };
+                h.update(&buf[..n]);
+                scan.feed(&buf[..n]);
+                size += n as u64;
+            }
+            out = Some(Digest {
+                size,
+                sha256: h.finalize().iter().map(|b| format!("{b:02x}")).collect(),
+                private_key: scan.found,
+                meta: meta.clone(),
+            });
+            Ok(())
+        })?;
+        let d = out.ok_or_else(|| io::Error::other("nothing was read"))?;
+        self.bytes_read += d.size;
+        Ok(d)
+    }
+
+    fn owner(&self, path: &str) -> (Option<String>, Option<String>) {
+        let Some(sid) = self.src.owner_sid(path) else {
+            return (None, None);
+        };
+        let name = self
+            .host
+            .users
+            .iter()
+            .find(|u| u.sid.as_deref() == Some(sid.as_str()))
+            .map(|u| u.name.clone())
+            .or_else(|| crate::win::builtin_account(&sid));
+        (Some(sid), name)
+    }
+
+    /// A file of a sensitive target. One that holds no secret is stored
+    /// like any other; a secret is stored only with `--sensitive include`,
+    /// and is listed in `sensitive_files` either way.
+    fn sensitive_file(
+        &mut self,
+        t: &Target,
+        path: &str,
+        listed: (u64, &Meta),
+        dest: &str,
+        acc: &mut Acc,
+    ) -> Result<(), Fatal> {
+        let leaf = path.rsplit('/').next().unwrap_or(path);
+        let named_public = t.public.iter().any(|g| glob_match(g, leaf));
+        let host_path = self.src.host_path(path);
+        let digest = if self.withhold || named_public {
+            Some(self.digest(path))
+        } else {
+            None
+        };
+        if named_public {
+            match &digest {
+                Some(Ok(d)) if d.private_key => acc.notes.push(format!(
+                    "{host_path} contains a private key: treated as a secret"
+                )),
+                // unreadable: let the store record the failure
+                _ => {
+                    self.store(self.src, path, dest, &t.id, "api", acc)?;
+                    return Ok(());
+                }
+            }
+        }
+        let (owner_sid, owner_name) = self.owner(path);
+        let mut rec = SensitiveFile {
+            source: host_path.clone(),
+            target: t.id.clone(),
+            origin: self.src.origin().into(),
+            stored_as: None,
+            owner_sid,
+            owner_name,
+            size: Some(listed.0),
+            sha256: None,
+            created_utc: listed.1.created_utc.clone(),
+            modified_utc: listed.1.modified_utc.clone(),
+            accessed_utc: listed.1.accessed_utc.clone(),
+            error: None,
+        };
+        if !self.withhold {
+            let st = self.store(self.src, path, dest, &t.id, "api", acc)?;
+            if let Some(f) = self.files.last() {
+                if st != FileStatus::Failed {
+                    rec.stored_as = Some(f.path.clone());
+                    rec.size = f.size;
+                    // a partial file's hash is of what was stored, not of
+                    // the file on the host
+                    if st == FileStatus::Complete {
+                        rec.sha256 = f.sha256.clone();
+                    }
+                    rec.created_utc = f.created_utc.clone();
+                    rec.modified_utc = f.modified_utc.clone();
+                    rec.accessed_utc = f.accessed_utc.clone();
+                }
+                rec.error = f.error.clone();
+            }
+        } else {
+            acc.recorded += 1;
+            match digest.expect("read above when withholding") {
+                Ok(d) => {
+                    rec.size = Some(d.size);
+                    rec.sha256 = Some(d.sha256);
+                    rec.created_utc = d.meta.created_utc;
+                    rec.modified_utc = d.meta.modified_utc;
+                    rec.accessed_utc = d.meta.accessed_utc;
+                }
+                Err(e) => {
+                    acc.failed += 1;
+                    acc.notes
+                        .push(format!("{host_path} recorded without a hash: {e}"));
+                    rec.error = Some(e.to_string());
+                }
+            }
+        }
+        self.sensitive_files.push(rec);
+        self.progress(None, Some(&t.id), false);
+        Ok(())
+    }
+
     fn one_file(
         &mut self,
         t: &Target,
@@ -836,6 +1026,9 @@ impl<'a> Engine<'a> {
                 ));
                 return Ok(());
             }
+        }
+        if t.sensitive {
+            return self.sensitive_file(t, &m.path, (m.size, &m.meta), dest, acc);
         }
         let st = self.store(self.src, &m.path, dest, &t.id, "api", acc)?;
         if st == FileStatus::Failed && self.host.live {
@@ -920,6 +1113,11 @@ impl<'a> Engine<'a> {
                     ));
                     continue;
                 }
+            }
+            if t.sensitive {
+                let d = format!("{dest}/{}", e.path);
+                self.sensitive_file(t, &p, (e.size, &e.meta), &d, acc)?;
+                continue;
             }
             self.store(
                 self.src,
@@ -1453,6 +1651,23 @@ mod tests {
         assert_eq!(p.read(&mut buf).unwrap(), 4096);
         assert_eq!(Status::read(&path).unwrap().bytes_read, 7 + 4096);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn private_keys_are_found_in_any_chunking() {
+        let pem = b"x\n-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA".to_vec();
+        let utf16: Vec<u8> = pem.iter().flat_map(|b| [*b, 0]).collect();
+        let ppk = b"PuTTY-User-Key-File-3: ssh-ed25519".to_vec();
+        for data in [&pem, &utf16, &ppk] {
+            for n in [1, 7, 4096] {
+                let mut s = KeyScan::default();
+                data.chunks(n).for_each(|c| s.feed(c));
+                assert!(s.found, "chunks of {n}");
+            }
+        }
+        let mut s = KeyScan::default();
+        s.feed(b"ssh-ed25519 AAAAC3Nz user@host\n-----BEGIN PUBLIC KEY-----");
+        assert!(!s.found);
     }
 
     #[test]

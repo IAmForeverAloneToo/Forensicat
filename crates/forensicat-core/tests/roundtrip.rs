@@ -46,6 +46,7 @@ fn manifest_for(name: &str, codec: Codec, files: Vec<FileRecord>) -> Manifest {
         segments: vec![],
         final_segment_offset: 0,
         files,
+        sensitive_files: vec![],
         targets: vec![],
         phases: vec![],
         snapshots: vec![],

@@ -143,6 +143,7 @@ fn build(dir: &Path, codec: Codec, recorded_problems: bool) -> (PathBuf, Vec<u8>
         segments: vec![],
         final_segment_offset: 0,
         files: recs,
+        sensitive_files: vec![],
         targets: vec![],
         phases: vec![],
         snapshots: vec![],

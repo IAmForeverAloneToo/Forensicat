@@ -7,15 +7,17 @@
 mod imp {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
     use std::ptr::{null, null_mut};
 
     use windows_sys::Win32::Foundation::{
         CloseHandle, GetLastError, ERROR_NOT_ALL_ASSIGNED, HANDLE, LUID, STILL_ACTIVE,
     };
     use windows_sys::Win32::Security::{
-        AdjustTokenPrivileges, GetTokenInformation, LookupPrivilegeValueW, TokenElevation,
-        LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_ELEVATION,
-        TOKEN_PRIVILEGES, TOKEN_QUERY,
+        AdjustTokenPrivileges, GetKernelObjectSecurity, GetSecurityDescriptorOwner,
+        GetTokenInformation, IsValidSid, LookupAccountSidW, LookupPrivilegeValueW, TokenElevation,
+        LUID_AND_ATTRIBUTES, OWNER_SECURITY_INFORMATION, PSID, SE_PRIVILEGE_ENABLED,
+        TOKEN_ADJUST_PRIVILEGES, TOKEN_ELEVATION, TOKEN_PRIVILEGES, TOKEN_QUERY,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FindClose, FindFirstFileW, GetDiskFreeSpaceExW, WIN32_FIND_DATAW,
@@ -153,6 +155,86 @@ mod imp {
             }
             FindClose(h);
             Some(fd.dwFileAttributes)
+        }
+    }
+
+    /// A SID as text (`S-1-5-18`), from its binary form
+    /// (learn.microsoft.com/en-us/openspecs/windows_protocols/ms-dtyp/f992ad60-0fe4-4b87-9fed-beb478836861).
+    unsafe fn sid_text(sid: *const u8) -> String {
+        let count = *sid.add(1) as usize;
+        let auth = (2..8).fold(0u64, |v, i| v << 8 | *sid.add(i) as u64);
+        let mut s = format!("S-{}-{auth}", *sid);
+        for i in 0..count {
+            let p = sid.add(8 + 4 * i) as *const [u8; 4];
+            s.push_str(&format!("-{}", u32::from_le_bytes(*p)));
+        }
+        s
+    }
+
+    /// The owner in an open file's security descriptor.
+    pub fn owner_sid(f: &std::fs::File) -> Option<String> {
+        let h = f.as_raw_handle() as HANDLE;
+        unsafe {
+            let mut need = 0u32;
+            GetKernelObjectSecurity(h, OWNER_SECURITY_INFORMATION, null_mut(), 0, &mut need);
+            if need == 0 {
+                return None;
+            }
+            // u64 elements: the descriptor must be aligned
+            let mut buf = vec![0u64; (need as usize).div_ceil(8)];
+            let sd = buf.as_mut_ptr() as *mut core::ffi::c_void;
+            if GetKernelObjectSecurity(h, OWNER_SECURITY_INFORMATION, sd, need, &mut need) == 0 {
+                return None;
+            }
+            let mut owner: PSID = null_mut();
+            let mut defaulted = 0;
+            if GetSecurityDescriptorOwner(sd, &mut owner, &mut defaulted) == 0
+                || owner.is_null()
+                || IsValidSid(owner) == 0
+            {
+                return None;
+            }
+            Some(sid_text(owner as *const u8))
+        }
+    }
+
+    /// The account name of a well-known or built-in SID (`S-1-5-18`,
+    /// `S-1-5-32-544`). Any other SID is not looked up: once Windows has
+    /// checked its well-known, built-in and local accounts it asks the
+    /// domain, and a collector should not cause that traffic
+    /// (learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-lookupaccountsidw).
+    pub fn builtin_account(sid: &str) -> Option<String> {
+        if !matches!(sid, "S-1-5-18" | "S-1-5-19" | "S-1-5-20") && !sid.starts_with("S-1-5-32-") {
+            return None;
+        }
+        let mut parts = sid.strip_prefix("S-1-")?.split('-');
+        let auth: u64 = parts.next()?.parse().ok()?;
+        let subs: Vec<u32> = parts.map(|p| p.parse().ok()).collect::<Option<_>>()?;
+        let mut b = vec![1u8, subs.len() as u8];
+        b.extend(&auth.to_be_bytes()[2..]);
+        subs.iter().for_each(|s| b.extend(s.to_le_bytes()));
+        // aligned to 4, as a SID is
+        let mut al = vec![0u32; b.len().div_ceil(4)];
+        unsafe {
+            std::ptr::copy_nonoverlapping(b.as_ptr(), al.as_mut_ptr() as *mut u8, b.len());
+            let mut name = [0u16; 257];
+            let mut dom = [0u16; 257];
+            let (mut nl, mut dl, mut kind) = (257u32, 257u32, 0);
+            if LookupAccountSidW(
+                null(),
+                al.as_mut_ptr() as PSID,
+                name.as_mut_ptr(),
+                &mut nl,
+                dom.as_mut_ptr(),
+                &mut dl,
+                &mut kind,
+            ) == 0
+            {
+                return None;
+            }
+            let n = String::from_utf16_lossy(&name[..nl as usize]);
+            let d = String::from_utf16_lossy(&dom[..dl as usize]);
+            Some(if d.is_empty() { n } else { format!("{d}\\{n}") })
         }
     }
 
@@ -433,6 +515,12 @@ mod imp {
         None
     }
     pub fn enumerated_attributes(_: &std::path::Path) -> Option<u32> {
+        None
+    }
+    pub fn owner_sid(_: &std::fs::File) -> Option<String> {
+        None
+    }
+    pub fn builtin_account(_: &str) -> Option<String> {
         None
     }
 }

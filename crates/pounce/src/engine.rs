@@ -6,6 +6,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use forensicat_core::live::List;
 use forensicat_core::manifest::{
     FileRecord, FileStatus, LinkRecord, Phase, SensitiveFile, TargetResult, TargetStatus, UnixMeta,
 };
@@ -42,6 +43,43 @@ pub struct HostCtx {
     pub users: Vec<User>,
     /// Set when the host runs Windows.
     pub windows: crate::windows::Host,
+}
+
+/// The live lists, read from the running system by the platform's own code.
+pub trait LiveData {
+    fn list(&mut self, list: List) -> Result<LiveOutcome, String>;
+}
+
+// Linux has no live data yet
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum LiveOutcome {
+    File(LiveFile),
+    /// The system does not have what the list describes, and why.
+    Absent(String),
+}
+
+/// One list, written in the live-data format.
+pub struct LiveFile {
+    pub bytes: Vec<u8>,
+    pub records: u64,
+    /// Records with a field that could not be read.
+    pub gaps: u64,
+    /// The interface it came from.
+    pub method: String,
+    /// Things missing from it that should have been read.
+    pub problems: u64,
+    /// Things missing from it that the system lets nobody read, or that
+    /// were over first.
+    pub expected_problems: u64,
+}
+
+/// The live lists that will be asked for.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn live_lists(list: &[Target], sel: &Selection) -> BTreeSet<List> {
+    list.iter()
+        .filter(|t| !matches!(decide(t, sel), Decision::Skip(_)))
+        .filter_map(|t| t.live)
+        .collect()
 }
 
 /// Which targets run.
@@ -181,6 +219,8 @@ pub struct Engine<'a> {
     spool_n: u64,
     pub log: &'a mut Log,
     pub status: Option<(Status, PathBuf)>,
+    /// Set on a live run.
+    pub live: Option<Box<dyn LiveData>>,
     pub(crate) last_status: Instant,
     pub bytes_read: u64,
 }
@@ -251,6 +291,7 @@ impl<'a> Engine<'a> {
             spool_n: 0,
             log,
             status: None,
+            live: None,
             last_status: Instant::now() - Duration::from_secs(60),
             bytes_read: 0,
         }
@@ -517,6 +558,19 @@ impl<'a> Engine<'a> {
         target: &str,
         acc: &mut Acc,
     ) -> Result<(), Fatal> {
+        let origin = self.src.origin();
+        self.store_made(bytes, dest, source, origin, target, acc)
+    }
+
+    fn store_made(
+        &mut self,
+        bytes: &[u8],
+        dest: &str,
+        source: &str,
+        origin: &str,
+        target: &str,
+        acc: &mut Acc,
+    ) -> Result<(), Fatal> {
         let dest = self.unique(dest, acc);
         let now = jiff::Timestamp::now().as_second().max(0) as u64;
         let (s, _) = self
@@ -527,7 +581,7 @@ impl<'a> Engine<'a> {
             path: dest,
             source: source.into(),
             method: "generated".into(),
-            origin: self.src.origin().into(),
+            origin: origin.into(),
             target: target.into(),
             status: FileStatus::Complete,
             size: Some(s.size),
@@ -552,6 +606,46 @@ impl<'a> Engine<'a> {
         } else {
             "live"
         }
+    }
+
+    fn t_live(&mut self, t: &Target, acc: &mut Acc) -> Result<Option<String>, Fatal> {
+        let list = t.live.expect("a live target names its list");
+        let Some(live) = self.live.as_mut() else {
+            return Ok(Some(
+                "live data comes from the running host only (this run reads --source)".into(),
+            ));
+        };
+        match live.list(list) {
+            Ok(LiveOutcome::File(f)) => {
+                acc.notes.push(format!("{} record(s)", f.records));
+                if f.gaps > 0 {
+                    acc.notes.push(format!(
+                        "{} of them with a value that could not be read, named in the record",
+                        f.gaps
+                    ));
+                }
+                if f.expected_problems > 0 {
+                    acc.notes.push(format!(
+                        "{} protected, isolated or already ended process(es) could not be read; the file names each",
+                        f.expected_problems
+                    ));
+                }
+                if f.problems > 0 {
+                    acc.partial += 1;
+                    acc.notes.push(format!(
+                        "{} thing(s) could not be read; the file gives each and why",
+                        f.problems
+                    ));
+                }
+                self.store_made(&f.bytes, &t.dest, &f.method, "live", &t.id, acc)?;
+            }
+            Ok(LiveOutcome::Absent(why)) => acc.notes.push(why),
+            Err(e) => {
+                acc.failed += 1;
+                acc.notes.push(e);
+            }
+        }
+        Ok(None)
     }
 
     pub(crate) fn spool_path(&mut self) -> PathBuf {
@@ -610,6 +704,7 @@ impl<'a> Engine<'a> {
             Kind::FilesystemWalk | Kind::DeletedExe | Kind::ShadowSummary => {
                 self.t_linux(t, &mut acc)?
             }
+            Kind::Live => self.t_live(t, &mut acc)?,
             _ => {
                 self.t_paths(t, &mut acc)?;
                 None
@@ -994,7 +1089,8 @@ impl<'a> Engine<'a> {
                         | Kind::NtfsMetadata
                         | Kind::FilesystemWalk
                         | Kind::DeletedExe
-                        | Kind::ShadowSummary => unreachable!("not matched by path"),
+                        | Kind::ShadowSummary
+                        | Kind::Live => unreachable!("not matched by path"),
                     }
                 }
             }

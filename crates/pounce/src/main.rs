@@ -6,6 +6,8 @@ mod engine;
 mod linux;
 mod log;
 mod os;
+#[cfg(any(windows, test))]
+mod pe_version;
 mod run;
 mod source;
 mod windows;
@@ -48,7 +50,8 @@ COLLECT OPTIONS
   --include <name>                 add an opt-in target group (Windows: search_index,
                                    browser_cache, recall_images)
   --skip <name>                    leave out a group (Windows: windows_old,
-                                   credential_hives; Linux: filesystem_walk,
+                                   credential_hives, live_data: process, socket
+                                   and other live lists; Linux: filesystem_walk,
                                    web_content, containers)
   --targets <file.yaml>            add or replace targets (same keys as the built-in list)
   --foreground                     run in this process instead of detaching

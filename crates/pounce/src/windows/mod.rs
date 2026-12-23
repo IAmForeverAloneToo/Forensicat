@@ -4,6 +4,7 @@
 //! only `api` and the live steps differ off Windows, where they refuse.
 
 pub mod api;
+pub mod live;
 pub mod ntfs;
 #[cfg(windows)]
 pub mod selftest;

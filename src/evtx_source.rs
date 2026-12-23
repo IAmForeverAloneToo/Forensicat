@@ -72,7 +72,7 @@ impl<S: Sink> Ctx<'_, S> {
     ) -> io::Result<()> {
         let key = error_sort_key(Some(&self.src.relative_path), &locator, code, &message);
         let line = ErrorLine {
-            wlp_schema: ERROR_SCHEMA,
+            forensicat_schema: ERROR_SCHEMA,
             severity,
             stage,
             code,
@@ -319,7 +319,7 @@ fn record<S: Sink>(
             return ctx.emit_error(
                 Severity::Error,
                 "decode",
-                "wlp.record_xml_unreadable",
+                "forensicat.record_xml_unreadable",
                 e,
                 loc,
             );
@@ -387,7 +387,7 @@ fn record<S: Sink>(
         file_offset.unwrap_or(u64::MAX),
     );
     let line = EventLine {
-        wlp_schema: EVENT_SCHEMA,
+        forensicat_schema: EVENT_SCHEMA,
         time,
         written_time: written,
         source: ctx.src,

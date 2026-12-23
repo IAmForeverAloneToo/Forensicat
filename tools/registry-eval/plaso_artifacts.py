@@ -1,26 +1,26 @@
-"""Compare WLP's registry value-parser events with Plaso's Windows Registry
+"""Compare Forensicat's registry value-parser events with Plaso's Windows Registry
 plugins on the same hives (test tooling only; Plaso is a reference, never run
-or linked by WLP).
+or linked by Forensicat).
 
-usage: python -I tools/registry-eval/plaso_artifacts.py <wlp timeline.jsonl> <plaso json_line> <input-root>
+usage: python -I tools/registry-eval/plaso_artifacts.py <forensicat timeline.jsonl> <plaso json_line> <input-root>
            [--expect expected.json --name NAME]
 
 <plaso json_line> is `psort -a -o json_line` output (-a keeps every event;
 psort drops duplicates otherwise) for `log2timeline --parsers winreg` on
-<input-root>, the directory WLP was given.
+<input-root>, the directory Forensicat was given.
 
 Both sides are joined on exact values, never on text rendering:
   - the hive file (Plaso's path spec location made relative to <input-root>)
   - the time to the 100 ns tick (Plaso's FILETIME integer from its date_time,
     or its microsecond timestamp for POSIX and FAT times, which are whole
     seconds); "none" for an event without a time
-  - the key path (WLP's, relative to the hive root, must end Plaso's, which
+  - the key path (Forensicat's, relative to the hive root, must end Plaso's, which
     adds the hive's mount point such as HKEY_LOCAL_MACHINE\\System)
   - the entry's identity in each plugin's own terms (cache entry and path,
     value name, file path, shell item name, device instance)
-  - the meaning of the time (Plaso's timestamp_desc against WLP's time field)
+  - the meaning of the time (Plaso's timestamp_desc against Forensicat's time field)
 
-Every Plaso event of a compared data type and every WLP value-parser event
+Every Plaso event of a compared data type and every Forensicat value-parser event
 ends up in exactly one named category. With --expect, the counts must equal
 the recorded ones for NAME and every category must have an explanation;
 otherwise the run fails.
@@ -47,7 +47,7 @@ FAMILIES = {
     "windows:registry:bagmru": "bagmru_key",
 }
 
-# WLP time field -> the Plaso timestamp_desc for the same time
+# Forensicat time field -> the Plaso timestamp_desc for the same time
 DESC = {
     "appcompatcache file modification time": "File Last Modification Time",
     "appcompatcache last update time": "Last Time Executed",
@@ -89,8 +89,8 @@ def rel_of(d, root):
     return loc[len(root):] if loc.startswith(root) else loc
 
 
-def suffix_ok(plaso_key, wlp_key):
-    p, w = (plaso_key or "").lower(), wlp_key.lower()
+def suffix_ok(plaso_key, forensicat_key):
+    p, w = (plaso_key or "").lower(), forensicat_key.lower()
     return p == w or p.endswith("\\" + w)
 
 
@@ -103,9 +103,9 @@ class Matcher:
     def add(self, k, keypath, item):
         self.p[k].append([keypath, item, False])
 
-    def take(self, k, wlp_key):
+    def take(self, k, forensicat_key):
         for c in self.p.get(k, []):
-            if not c[2] and (wlp_key is None or c[0] is None or suffix_ok(c[0], wlp_key)):
+            if not c[2] and (forensicat_key is None or c[0] is None or suffix_ok(c[0], forensicat_key)):
                 c[2] = True
                 return c[1]
         return None
@@ -117,7 +117,7 @@ class Matcher:
                     yield k, kp, item
 
 
-def compare(wlp_path, plaso_path, root):
+def compare(forensicat_path, plaso_path, root):
     cat = collections.Counter()
     examples = collections.defaultdict(list)
 
@@ -125,11 +125,11 @@ def compare(wlp_path, plaso_path, root):
     plaso_rels = set()
 
     def note(c, ex=None, n=1):
-        # WLP read a hive with its transaction logs applied, Plaso the primary
+        # Forensicat read a hive with its transaction logs applied, Plaso the primary
         # file alone: the two read different bytes, so the entries that are
         # in one only are named for that
-        if ex is not None and ex[0] not in plaso_rels and "_only_in_wlp" in c:
-            c = c.replace("_only_in_wlp", "_only_in_wlp_hive_not_read_by_plaso", 1)
+        if ex is not None and ex[0] not in plaso_rels and "_only_in_forensicat" in c:
+            c = c.replace("_only_in_forensicat", "_only_in_forensicat_hive_not_read_by_plaso", 1)
         if ex is not None and ex[0] in replayed:
             c = c.replace("_only_in_", "_replayed_hive_only_in_", 1).replace("_not_matched", "_replayed_hive_not_matched", 1)
         cat[c] += n
@@ -151,9 +151,9 @@ def compare(wlp_path, plaso_path, root):
             d["_ticks"] = plaso_ticks(d)
             plaso[fam].append(d)
 
-    wlp = collections.defaultdict(list)
+    forensicat = collections.defaultdict(list)
     keys_lw = {}
-    with open(wlp_path, encoding="utf-8") as f:
+    with open(forensicat_path, encoding="utf-8") as f:
         for line in f:
             o = json.loads(line)
             r = o.get("registry")
@@ -168,7 +168,7 @@ def compare(wlp_path, plaso_path, root):
                 continue
             o["_rel"] = rel
             o["_ticks"] = o["time"].get("filetime") if o["time"]["status"] == "valid" else None
-            wlp[r["event_type"]].append(o)
+            forensicat[r["event_type"]].append(o)
 
     def wkey(o):
         return o["registry"]["key_path"]
@@ -186,25 +186,25 @@ def compare(wlp_path, plaso_path, root):
         else:
             m.add(k + (d["timestamp_desc"],), d.get("key_path"), d)
     seen_entries = set()
-    for o in wlp["appcompatcache_entry"]:
+    for o in forensicat["appcompatcache_entry"]:
         p = o["registry"]["parsed"]
         k = (o["_rel"], o["_ticks"], p.get("path"), p.get("entry_index"))
         if m.take(k + (wdesc(o),), wkey(o)) is not None:
             note("appcompatcache_equal")
         elif p.get("header_first_field") is not None:
-            # the header's first field is not one Plaso knows; WLP found the
+            # the header's first field is not one Plaso knows; Forensicat found the
             # format by the cache entry signature at offset 128
-            note("appcompatcache_only_in_wlp_format_found_by_entry_signature:" + p.get("format", "?"))
+            note("appcompatcache_only_in_forensicat_format_found_by_entry_signature:" + p.get("format", "?"))
         elif o["_ticks"] is None:
-            note("appcompatcache_only_in_wlp_no_time:" + p.get("format", "?"), [o["_rel"], wkey(o), p.get("entry_index"), p.get("path")])
+            note("appcompatcache_only_in_forensicat_no_time:" + p.get("format", "?"), [o["_rel"], wkey(o), p.get("entry_index"), p.get("path")])
         else:
-            note("appcompatcache_only_in_wlp:" + p.get("format", "?"), [o["_rel"], wkey(o), p.get("entry_index"), p.get("path"), o["time"]["value"]])
+            note("appcompatcache_only_in_forensicat:" + p.get("format", "?"), [o["_rel"], wkey(o), p.get("entry_index"), p.get("path"), o["time"]["value"]])
         ent = (o["_rel"], wkey(o).lower(), p.get("entry_index"))
         if ent not in seen_entries:
             seen_entries.add(ent)
             klw = o["registry"]["key_last_write"].get("filetime")
             if lw_rows.take((o["_rel"], klw, p.get("path"), p.get("entry_index")), wkey(o)) is not None:
-                note("appcompatcache_plaso_per_entry_key_time_equals_wlp_key_last_write")
+                note("appcompatcache_plaso_per_entry_key_time_equals_forensicat_key_last_write")
     for k, kp, d in m.left():
         note("appcompatcache_only_in_plaso:" + d["timestamp_desc"], [k[0], kp, k[3], k[2], k[1]])
     for k, kp, d in lw_rows.left():
@@ -214,14 +214,14 @@ def compare(wlp_path, plaso_path, root):
     # Plaso numbers format 5 entries 1, 2, ... in value order, skipping
     # UEME_CTLSESSION (which neither side reports); format 3 entries carry no
     # number, so they are joined on the decoded name, which Plaso does not
-    # rewrite for format 3. WLP's entry_index is the value's position in the
+    # rewrite for format 3. Forensicat's entry_index is the value's position in the
     # key, so its rank among the key's entries gives Plaso's number.
     m = Matcher()
     for d in plaso["userassist"]:
         ident = d.get("entry_index") if d.get("entry_index") is not None else d.get("value_name")
         m.add((d["_rel"], d["_ticks"], ident), d.get("key_path"), d)
     by_key = collections.defaultdict(list)
-    for o in wlp["userassist_entry"]:
+    for o in forensicat["userassist_entry"]:
         by_key[(o["_rel"], wkey(o))].append(o)
     for lst in by_key.values():
         lst.sort(key=lambda o: o["locator"]["entry_index"])
@@ -230,7 +230,7 @@ def compare(wlp_path, plaso_path, root):
             v5 = p.get("format_version") == 5
             d = m.take((o["_rel"], o["_ticks"], rank if v5 else p.get("name")), wkey(o))
             if d is None:
-                note("userassist_only_in_wlp", [o["_rel"], wkey(o), p.get("name"), o["time"].get("value")])
+                note("userassist_only_in_forensicat", [o["_rel"], wkey(o), p.get("name"), o["time"].get("value")])
                 continue
             diffs = []
             if v5:
@@ -264,12 +264,12 @@ def compare(wlp_path, plaso_path, root):
     for d in plaso["bam"]:
         # Plaso's bam events carry no key path: the SID key's name instead
         m.add((d["_rel"], d["_ticks"], d.get("user_identifier"), d.get("path")), None, d)
-    for o in wlp["bam_entry"]:
+    for o in forensicat["bam_entry"]:
         p = o["registry"]["parsed"]
         if m.take((o["_rel"], o["_ticks"], p.get("sid"), p.get("path")), None) is not None:
             note("bam_equal")
         else:
-            note("bam_only_in_wlp:" + p.get("service", "?"), [o["_rel"], wkey(o), p.get("path"), o["time"].get("value")])
+            note("bam_only_in_forensicat:" + p.get("service", "?"), [o["_rel"], wkey(o), p.get("path"), o["time"].get("value")])
     for k, kp, d in m.left():
         note("bam_only_in_plaso", [k[0], k[2], k[3], k[1]])
 
@@ -277,10 +277,10 @@ def compare(wlp_path, plaso_path, root):
     m = Matcher()
     for d in plaso["service"]:
         m.add((d["_rel"], d["_ticks"]), d.get("key_path"), d)
-    for o in wlp["service"]:
+    for o in forensicat["service"]:
         d = m.take((o["_rel"], o["_ticks"]), wkey(o))
         if d is None:
-            note("service_only_in_wlp", [o["_rel"], wkey(o)])
+            note("service_only_in_forensicat", [o["_rel"], wkey(o)])
             continue
         p = o["registry"]["parsed"]
         diffs = [f for f, g in (("service_type", "service_type"), ("start_type", "start_type"),
@@ -302,12 +302,12 @@ def compare(wlp_path, plaso_path, root):
         m.add((d["_rel"], d["_ticks"], "bootexecute"), d.get("key_path"), ("boot_execute", d.get("value")))
     for d in plaso["winlogon"]:
         m.add((d["_rel"], d["_ticks"], (d.get("application") or "").lower()), d.get("key_path"), ("winlogon", d))
-    for o in wlp["autostart_entry"]:
+    for o in forensicat["autostart_entry"]:
         p = o["registry"]["parsed"]
         if m.take((o["_rel"], o["_ticks"], (p.get("name") or "").lower()), wkey(o)) is not None:
             note("autostart_equal:" + p["location"])
         else:
-            note("autostart_only_in_wlp:" + p["location"], [o["_rel"], wkey(o), p.get("name")])
+            note("autostart_only_in_forensicat:" + p["location"], [o["_rel"], wkey(o), p.get("name")])
     for k, kp, d in m.left():
         note("autostart_only_in_plaso:" + d[0], [k[0], kp, k[2]])
 
@@ -315,25 +315,25 @@ def compare(wlp_path, plaso_path, root):
     m = Matcher()
     for d in plaso["amcache_file"]:
         m.add((d["_rel"], d["_ticks"], (d.get("full_path") or "").lower(), d["timestamp_desc"]), None, d)
-    for o in wlp["amcache_file"]:
+    for o in forensicat["amcache_file"]:
         p = o["registry"]["parsed"]
         path = (p.get("path") or p.get("full_path") or "").lower()
         if m.take((o["_rel"], o["_ticks"], path, wdesc(o)), None) is not None:
             note("amcache_file_equal:" + o["time"]["field"])
         else:
-            note("amcache_file_only_in_wlp:%s:%s" % (p.get("format"), o["time"]["field"]),
+            note("amcache_file_only_in_forensicat:%s:%s" % (p.get("format"), o["time"]["field"]),
                  [o["_rel"], wkey(o), path, o["time"].get("value")])
     for k, kp, d in m.left():
         note("amcache_file_only_in_plaso:" + d["timestamp_desc"], [k[0], k[2], k[1]])
     m = Matcher()
     for d in plaso["amcache_program"]:
         m.add((d["_rel"], d["_ticks"], d.get("name")), None, d)
-    for o in wlp["amcache_program"]:
+    for o in forensicat["amcache_program"]:
         p = o["registry"]["parsed"]
         if m.take((o["_rel"], o["_ticks"], p.get("name")), None) is not None:
             note("amcache_program_equal:" + o["time"]["field"])
         else:
-            note("amcache_program_only_in_wlp:%s:%s" % (p.get("format"), o["time"]["field"]),
+            note("amcache_program_only_in_forensicat:%s:%s" % (p.get("format"), o["time"]["field"]),
                  [o["_rel"], wkey(o), p.get("name"), o["time"].get("value")])
     for k, kp, d in m.left():
         note("amcache_program_only_in_plaso", [k[0], k[2], k[1]])
@@ -342,23 +342,23 @@ def compare(wlp_path, plaso_path, root):
     m = Matcher()
     for d in plaso["shellbag_item"]:
         m.add((d["_rel"], d["_ticks"], d.get("long_name") or d.get("name"), d["timestamp_desc"]), d.get("origin"), d)
-    for o in wlp["shellbag_entry"]:
+    for o in forensicat["shellbag_entry"]:
         p = o["registry"]["parsed"]
         items = [i for i in p.get("items", []) if i.get("kind") in ("file_entry", "delegate_file_entry")]
         if o["_ticks"] is None:
-            note("shellbag_no_time_in_wlp:" + ("+".join(sorted({i.get("kind", "?") for i in p.get("items", [])})) or "no_items"), [o["_rel"]])
+            note("shellbag_no_time_in_forensicat:" + ("+".join(sorted({i.get("kind", "?") for i in p.get("items", [])})) or "no_items"), [o["_rel"]])
             continue
         name = (items[-1].get("long_name") or items[-1].get("primary_name")) if items else None
         if m.take((o["_rel"], o["_ticks"], name, wdesc(o)), wkey(o)) is not None:
             note("shellbag_item_time_equal")
         else:
-            note("shellbag_item_time_only_in_wlp", [o["_rel"], wkey(o), o["registry"].get("value_name"), name, o["time"]["field"], o["time"]["value"]])
+            note("shellbag_item_time_only_in_forensicat", [o["_rel"], wkey(o), o["registry"].get("value_name"), name, o["time"]["field"], o["time"]["value"]])
     for k, kp, d in m.left():
         note("shellbag_item_time_only_in_plaso", [k[0], kp, k[2], k[3], k[1]])
     for d in plaso["bagmru_key"]:
         kp = d.get("key_path") or ""
         found = [t for (rel, key), t in keys_lw.items() if rel == d["_rel"] and suffix_ok(kp, key) and t == d["_ticks"]]
-        note("bagmru_plaso_key_row_equals_wlp_key_last_write" if found else "bagmru_plaso_key_row_not_matched",
+        note("bagmru_plaso_key_row_equals_forensicat_key_last_write" if found else "bagmru_plaso_key_row_not_matched",
              [d["_rel"], kp, d["_ticks"]])
 
     # ------------------------------------------------ USB
@@ -368,7 +368,7 @@ def compare(wlp_path, plaso_path, root):
         m.add((d["_rel"], d["_ticks"], "Last Connection Time"), kp, d)
     for d in plaso["usbstor"]:
         m.add((d["_rel"], d["_ticks"], d["timestamp_desc"]), d.get("key_path"), d)
-    for o in wlp["usb_device"]:
+    for o in forensicat["usb_device"]:
         p = o["registry"]["parsed"]
         bus = p.get("bus")
         desc = wdesc(o)
@@ -377,7 +377,7 @@ def compare(wlp_path, plaso_path, root):
         if m.take((o["_rel"], o["_ticks"], desc), wkey(o)) is not None:
             note("usb_equal:%s:%s" % (bus, o["time"]["field"]))
         else:
-            note("usb_only_in_wlp:%s:%s" % (bus, o["time"]["field"]), [o["_rel"], wkey(o), o["time"].get("value")])
+            note("usb_only_in_forensicat:%s:%s" % (bus, o["time"]["field"]), [o["_rel"], wkey(o), o["time"].get("value")])
     for k, kp, d in m.left():
         note("usb_only_in_plaso:%s:%s" % (d["data_type"], d["timestamp_desc"]), [k[0], kp, k[1]])
 
@@ -385,8 +385,8 @@ def compare(wlp_path, plaso_path, root):
 
 
 def main():
-    wlp_path, plaso_path, root = sys.argv[1:4]
-    cat, examples = compare(wlp_path, plaso_path, root)
+    forensicat_path, plaso_path, root = sys.argv[1:4]
+    cat, examples = compare(forensicat_path, plaso_path, root)
     res = {"categories": dict(sorted(cat.items())), "examples": dict(sorted(examples.items()))}
     rc = 0
     if "--expect" in sys.argv:

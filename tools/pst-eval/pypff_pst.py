@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
-"""Independent reference for WLP's Outlook PST/OST reader: libpff (pypff).
+"""Independent reference for Forensicat's Outlook PST/OST reader: libpff (pypff).
 
     python3 -I tools/pst-eval/pypff_pst.py <file.pst|file.ost>  > reference.jsonl
 
 Writes one JSON line per message (libpff's folder tree: every sub-message of
-every folder, then the store's orphan items), with the same properties WLP
+every folder, then the store's orphan items), with the same properties Forensicat
 reads, so tools/pst-eval/compare.py can compare them field by field:
 
 - node_id: the item's descriptor identifier (the NBT node ID, [MS-PST]
   2.2.2.7.7.4), as 0x%08X.
 - folder: the folder names from below the root folder, joined with "/".
-- props: the message's own properties WLP reads, by property ID (hex).
+- props: the message's own properties Forensicat reads, by property ID (hex).
   PtypTime values are the raw FILETIME integer.
 - appointment_start / appointment_end / location: the named properties
   PidLidAppointmentStartWhole, PidLidAppointmentEndWhole and PidLidLocation
   of PSETID_Appointment, resolved here through the store's name-to-ID map
   (property 0x0002 GUID stream and 0x0003 entry stream, [MS-PST] 2.4.7),
-  decoded by this script from the bytes pypff returns, not through WLP.
+  decoded by this script from the bytes pypff returns, not through Forensicat.
 - attachments: each attachment's properties; recipients: each recipient's.
 
-libpff is LGPL-3.0; it is a test reference only and is never linked into WLP.
+libpff is LGPL-3.0; it is a test reference only and is never linked into Forensicat.
 """
 
 import json
@@ -69,7 +69,7 @@ def item_props(item, wanted):
 
 
 def named_ids(f):
-    """{property ID: name} for the PSETID_Appointment numeric names WLP reads."""
+    """{property ID: name} for the PSETID_Appointment numeric names Forensicat reads."""
     m = f.name_to_id_map
     if m is None:
         return {}

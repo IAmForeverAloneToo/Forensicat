@@ -10,11 +10,11 @@
   "ref_error_lines": 0,
   "ref_records": 399,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 399,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 399,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/2-system-Security-dirty.evtx": {
   "diff_counts": {
@@ -27,11 +27,11 @@
   "ref_error_lines": 10,
   "ref_records": 14621,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 14621,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 14621,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/2-vss_0-Microsoft-Windows-RemoteDesktopServices-RdpCoreTS%4Operational.evtx": {
   "diff_counts": {},
@@ -40,11 +40,11 @@
   "ref_error_lines": 2,
   "ref_records": 1910,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 4,
-  "wlp_events": 1910,
-  "wlp_warnings": 2
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 4,
+  "forensicat_events": 1910,
+  "forensicat_warnings": 2
  },
  "omerbenamram-evtx/2-vss_0-Microsoft-Windows-TerminalServices-RemoteConnectionManager%4Operational.evtx": {
   "diff_counts": {},
@@ -53,13 +53,13 @@
   "ref_error_lines": 1,
   "ref_records": 1774,
   "unmatched_ref": 0,
-  "unmatched_wlp": 21,
-  "unmatched_wlp_reasons": {
+  "unmatched_forensicat": 21,
+  "unmatched_forensicat_reasons": {
    "ref-has-no-such-record": 21
   },
-  "wlp_errors": 2,
-  "wlp_events": 1795,
-  "wlp_warnings": 2
+  "forensicat_errors": 2,
+  "forensicat_events": 1795,
+  "forensicat_warnings": 2
  },
  "omerbenamram-evtx/2-vss_7-System.evtx": {
   "diff_counts": {
@@ -77,11 +77,11 @@
   "ref_error_lines": 6,
   "ref_records": 1160,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 1160,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 1160,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/Application.evtx": {
   "diff_counts": {
@@ -98,11 +98,11 @@
   "ref_error_lines": 11,
   "ref_records": 6419,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 6419,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 6419,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/Application_no_crc32.evtx": {
   "diff_counts": {
@@ -115,11 +115,11 @@
   "ref_error_lines": 0,
   "ref_records": 17,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 17,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 17,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/Archive-ForwardedEvents-test.evtx": {
   "diff_counts": {},
@@ -128,13 +128,13 @@
   "ref_error_lines": 653,
   "ref_records": 0,
   "unmatched_ref": 0,
-  "unmatched_wlp": 653,
-  "unmatched_wlp_reasons": {
+  "unmatched_forensicat": 653,
+  "unmatched_forensicat_reasons": {
    "ref-failed-on-this-record": 653
   },
-  "wlp_errors": 0,
-  "wlp_events": 653,
-  "wlp_warnings": 0
+  "forensicat_errors": 0,
+  "forensicat_events": 653,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/E_ShadowCopy6_windows_system32_winevt_logs_Microsoft-Windows-CAPI2%4Operational.evtx": {
   "diff_counts": {},
@@ -143,13 +143,13 @@
   "ref_error_lines": 459,
   "ref_records": 0,
   "unmatched_ref": 0,
-  "unmatched_wlp": 459,
-  "unmatched_wlp_reasons": {
+  "unmatched_forensicat": 459,
+  "unmatched_forensicat_reasons": {
    "ref-failed-on-this-record": 459
   },
-  "wlp_errors": 0,
-  "wlp_events": 459,
-  "wlp_warnings": 0
+  "forensicat_errors": 0,
+  "forensicat_events": 459,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/E_Windows_system32_winevt_logs_Microsoft-Windows-CAPI2%4Operational.evtx": {
   "diff_counts": {},
@@ -158,13 +158,13 @@
   "ref_error_lines": 343,
   "ref_records": 0,
   "unmatched_ref": 0,
-  "unmatched_wlp": 340,
-  "unmatched_wlp_reasons": {
+  "unmatched_forensicat": 340,
+  "unmatched_forensicat_reasons": {
    "ref-failed-on-this-record": 340
   },
-  "wlp_errors": 0,
-  "wlp_events": 340,
-  "wlp_warnings": 0
+  "forensicat_errors": 0,
+  "forensicat_events": 340,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/E_Windows_system32_winevt_logs_Microsoft-Windows-Shell-Core%4Operational.evtx": {
   "diff_counts": {
@@ -176,11 +176,11 @@
   "ref_error_lines": 7,
   "ref_records": 1146,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 1146,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 1146,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/MSExchange_Management_wec.evtx": {
   "diff_counts": {},
@@ -189,13 +189,13 @@
   "ref_error_lines": 1,
   "ref_records": 0,
   "unmatched_ref": 0,
-  "unmatched_wlp": 1,
-  "unmatched_wlp_reasons": {
+  "unmatched_forensicat": 1,
+  "unmatched_forensicat_reasons": {
    "ref-failed-on-this-record": 1
   },
-  "wlp_errors": 0,
-  "wlp_events": 1,
-  "wlp_warnings": 0
+  "forensicat_errors": 0,
+  "forensicat_events": 1,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/Microsoft-Windows-HelloForBusiness%4Operational.evtx": {
   "diff_counts": {
@@ -209,11 +209,11 @@
   "ref_error_lines": 0,
   "ref_records": 6,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 6,
-  "wlp_warnings": 2
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 6,
+  "forensicat_warnings": 2
  },
  "omerbenamram-evtx/Microsoft-Windows-LanguagePackSetup%4Operational.evtx": {
   "diff_counts": {},
@@ -222,13 +222,13 @@
   "ref_error_lines": 1,
   "ref_records": 16,
   "unmatched_ref": 0,
-  "unmatched_wlp": 1,
-  "unmatched_wlp_reasons": {
+  "unmatched_forensicat": 1,
+  "unmatched_forensicat_reasons": {
    "ref-failed-on-this-record": 1
   },
-  "wlp_errors": 0,
-  "wlp_events": 17,
-  "wlp_warnings": 2
+  "forensicat_errors": 0,
+  "forensicat_events": 17,
+  "forensicat_warnings": 2
  },
  "omerbenamram-evtx/Microsoft-Windows-WorkFolders%4WHC.evtx": {
   "diff_counts": {},
@@ -237,11 +237,11 @@
   "ref_error_lines": 0,
   "ref_records": 0,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 0,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 0,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/Security_short_selected.evtx": {
   "diff_counts": {
@@ -252,11 +252,11 @@
   "ref_error_lines": 0,
   "ref_records": 7,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 7,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 7,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/Security_with_size_t.evtx": {
   "diff_counts": {
@@ -269,11 +269,11 @@
   "ref_error_lines": 11,
   "ref_records": 636,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 636,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 636,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/issue_201.evtx": {
   "diff_counts": {},
@@ -282,13 +282,13 @@
   "ref_error_lines": 1,
   "ref_records": 0,
   "unmatched_ref": 0,
-  "unmatched_wlp": 1,
-  "unmatched_wlp_reasons": {
+  "unmatched_forensicat": 1,
+  "unmatched_forensicat_reasons": {
    "ref-failed-on-this-record": 1
   },
-  "wlp_errors": 0,
-  "wlp_events": 1,
-  "wlp_warnings": 0
+  "forensicat_errors": 0,
+  "forensicat_events": 1,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/mta/classic.evtx": {
   "diff_counts": {
@@ -300,11 +300,11 @@
   "ref_error_lines": 0,
   "ref_records": 4,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 4,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 4,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/mta/custom-merged.evtx": {
   "diff_counts": {
@@ -315,11 +315,11 @@
   "ref_error_lines": 0,
   "ref_records": 142,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 142,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 142,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/mta/custom.evtx": {
   "diff_counts": {
@@ -330,11 +330,11 @@
   "ref_error_lines": 0,
   "ref_records": 137,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 137,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 137,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/mta/security-sample.evtx": {
   "diff_counts": {
@@ -347,11 +347,11 @@
   "ref_error_lines": 0,
   "ref_records": 60,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 60,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 60,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/mta/setup-export.evtx": {
   "diff_counts": {},
@@ -360,11 +360,11 @@
   "ref_error_lines": 15,
   "ref_records": 239,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 239,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 239,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/mta/sysmon-sample.evtx": {
   "diff_counts": {
@@ -375,11 +375,11 @@
   "ref_error_lines": 0,
   "ref_records": 20,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 20,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 20,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/mta/system-runner.evtx": {
   "diff_counts": {
@@ -392,11 +392,11 @@
   "ref_error_lines": 0,
   "ref_records": 50,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 50,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 50,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/mta/system-sample.evtx": {
   "diff_counts": {
@@ -414,11 +414,11 @@
   "ref_error_lines": 0,
   "ref_records": 80,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 80,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 80,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/new-user-security.evtx": {
   "diff_counts": {
@@ -430,11 +430,11 @@
   "ref_error_lines": 0,
   "ref_records": 4,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 4,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 4,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/post-Security.evtx": {
   "diff_counts": {
@@ -446,11 +446,11 @@
   "ref_error_lines": 15,
   "ref_records": 126,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 126,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 126,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/sample-with-irregular-bool-values.evtx": {
   "diff_counts": {
@@ -462,11 +462,11 @@
   "ref_error_lines": 13,
   "ref_records": 3028,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 3028,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 3028,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/sample-with-zero-data-size-event.evtx": {
   "diff_counts": {
@@ -484,13 +484,13 @@
   "ref_error_lines": 13,
   "ref_records": 335,
   "unmatched_ref": 0,
-  "unmatched_wlp": 114,
-  "unmatched_wlp_reasons": {
+  "unmatched_forensicat": 114,
+  "unmatched_forensicat_reasons": {
    "ref-has-no-such-record": 114
   },
-  "wlp_errors": 1,
-  "wlp_events": 449,
-  "wlp_warnings": 1
+  "forensicat_errors": 1,
+  "forensicat_events": 449,
+  "forensicat_warnings": 1
  },
  "omerbenamram-evtx/sample_with_a_bad_chunk_magic.evtx": {
   "diff_counts": {
@@ -503,13 +503,13 @@
   "ref_error_lines": 12,
   "ref_records": 270,
   "unmatched_ref": 0,
-  "unmatched_wlp": 31,
-  "unmatched_wlp_reasons": {
+  "unmatched_forensicat": 31,
+  "unmatched_forensicat_reasons": {
    "ref-has-no-such-record": 31
   },
-  "wlp_errors": 3,
-  "wlp_events": 301,
-  "wlp_warnings": 6
+  "forensicat_errors": 3,
+  "forensicat_events": 301,
+  "forensicat_warnings": 6
  },
  "omerbenamram-evtx/security.evtx": {
   "diff_counts": {
@@ -523,11 +523,11 @@
   "ref_error_lines": 7,
   "ref_records": 2261,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 2261,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 2261,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/security_bad_string_cache.evtx": {
   "diff_counts": {
@@ -541,11 +541,11 @@
   "ref_error_lines": 7,
   "ref_records": 2261,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 2261,
-  "wlp_warnings": 1
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 2261,
+  "forensicat_warnings": 1
  },
  "omerbenamram-evtx/security_big_sample.evtx": {
   "diff_counts": {
@@ -557,11 +557,11 @@
   "ref_error_lines": 0,
   "ref_records": 62031,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 62031,
-  "wlp_warnings": 1
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 62031,
+  "forensicat_warnings": 1
  },
  "omerbenamram-evtx/sysmon.evtx": {
   "diff_counts": {
@@ -573,11 +573,11 @@
   "ref_error_lines": 8,
   "ref_records": 358,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 8,
-  "wlp_events": 358,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 8,
+  "forensicat_events": 358,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/system.evtx": {
   "diff_counts": {
@@ -596,11 +596,11 @@
   "ref_error_lines": 2,
   "ref_records": 1881,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 1881,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 1881,
+  "forensicat_warnings": 0
  },
  "omerbenamram-evtx/windows/types.evtx": {
   "diff_counts": {
@@ -613,8 +613,8 @@
    "payload:value:equiv:time-format": 14,
    "payload:value:equiv:xml-newline": 2,
    "payload:value:equiv:zero-filetime": 3,
-   "payload:value:ref-defect:windows-agrees-with-wlp": 13,
-   "payload:value:ref-defect:windows-contradicts-ref;wlp-vs-windows:decoder-diff:bool-rendered-as-integer": 1,
+   "payload:value:ref-defect:windows-agrees-with-forensicat": 13,
+   "payload:value:ref-defect:windows-contradicts-ref;forensicat-vs-windows:decoder-diff:bool-rendered-as-integer": 1,
    "payload:value:ref-loss:control-characters": 4
   },
   "disposition": "parsed_with_events",
@@ -622,13 +622,13 @@
   "ref_error_lines": 28,
   "ref_records": 112,
   "unmatched_ref": 0,
-  "unmatched_wlp": 28,
-  "unmatched_wlp_reasons": {
+  "unmatched_forensicat": 28,
+  "unmatched_forensicat_reasons": {
    "ref-failed-on-this-record": 28
   },
-  "wlp_errors": 0,
-  "wlp_events": 140,
-  "wlp_warnings": 0
+  "forensicat_errors": 0,
+  "forensicat_events": 140,
+  "forensicat_warnings": 0
  },
  "python-evtx/dns_log_malformed.evtx": {
   "diff_counts": {
@@ -639,13 +639,13 @@
   "ref_error_lines": 4,
   "ref_records": 1,
   "unmatched_ref": 0,
-  "unmatched_wlp": 4,
-  "unmatched_wlp_reasons": {
+  "unmatched_forensicat": 4,
+  "unmatched_forensicat_reasons": {
    "ref-failed-on-this-record": 4
   },
-  "wlp_errors": 0,
-  "wlp_events": 5,
-  "wlp_warnings": 0
+  "forensicat_errors": 0,
+  "forensicat_events": 5,
+  "forensicat_warnings": 0
  },
  "python-evtx/issue_38.evtx": {
   "diff_counts": {
@@ -657,11 +657,11 @@
   "ref_error_lines": 0,
   "ref_records": 1,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 1,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 1,
+  "forensicat_warnings": 0
  },
  "python-evtx/issue_39.evtx": {
   "diff_counts": {
@@ -675,11 +675,11 @@
   "ref_error_lines": 5,
   "ref_records": 394,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 394,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 394,
+  "forensicat_warnings": 0
  },
  "python-evtx/issue_43.evtx": {
   "diff_counts": {
@@ -691,13 +691,13 @@
   "ref_error_lines": 11,
   "ref_records": 1729,
   "unmatched_ref": 0,
-  "unmatched_wlp": 1,
-  "unmatched_wlp_reasons": {
+  "unmatched_forensicat": 1,
+  "unmatched_forensicat_reasons": {
    "ref-failed-on-this-record": 1
   },
-  "wlp_errors": 0,
-  "wlp_events": 1730,
-  "wlp_warnings": 0
+  "forensicat_errors": 0,
+  "forensicat_events": 1730,
+  "forensicat_warnings": 0
  },
  "python-evtx/security.evtx": {
   "diff_counts": {
@@ -711,11 +711,11 @@
   "ref_error_lines": 7,
   "ref_records": 2261,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 2261,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 2261,
+  "forensicat_warnings": 0
  },
  "python-evtx/system.evtx": {
   "diff_counts": {
@@ -732,10 +732,10 @@
   "ref_error_lines": 8,
   "ref_records": 1601,
   "unmatched_ref": 0,
-  "unmatched_wlp": 0,
-  "unmatched_wlp_reasons": {},
-  "wlp_errors": 0,
-  "wlp_events": 1601,
-  "wlp_warnings": 0
+  "unmatched_forensicat": 0,
+  "unmatched_forensicat_reasons": {},
+  "forensicat_errors": 0,
+  "forensicat_events": 1601,
+  "forensicat_warnings": 0
  }
 }

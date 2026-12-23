@@ -25,7 +25,7 @@ use sha2::{Digest, Sha256};
 use crate::discover::hex;
 
 pub const RULES_JSON: &str = include_str!("rules.json");
-pub const RULES_SCHEMA: &str = "wlp.pivot-rules/1";
+pub const RULES_SCHEMA: &str = "forensicat.pivot-rules/1";
 
 /// The six pivots, in output order.
 pub const PIVOT_NAMES: [&str; 6] = [

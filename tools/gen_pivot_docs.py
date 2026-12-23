@@ -156,14 +156,14 @@ def main():
      and tests/pivots.rs. Do not edit by hand: change those and regenerate. tests/pivots.rs fails if
      this file differs from the generator's output. -->
 
-Every `wlp timeline` run writes six filtered views of the timeline it has just written:
+Every `forensicat timeline` run writes six filtered views of the timeline it has just written:
 {", ".join("`pivots/%s.jsonl`" % pv["name"] for pv in RULES["pivots"])}.
 Each row points at one timeline line that a pivot rule matched. Rule set version
 **{RULES["version"]}** ({len(rules)} rules, schema `{RULES["schema"]}`).
 
 A pivot row is a lead for an analyst to read, not a detection: most rules select a kind of
 event (a network logon, a service install), and almost all such events are routine. The rules
-are written from public documentation only, cited below for each rule. WLP does not claim
+are written from public documentation only, cited below for each rule. Forensicat does not claim
 compatibility with any private filter set, commercial tool, Sigma rule set, or collector's
 directory layout; it reads the artifacts it finds by content and filters the events it
 decoded. Sigma rules are a separate, optional input: `--sigma`, see [sigma.md](sigma.md).
@@ -175,7 +175,7 @@ decoded. Sigma rules are a separate, optional input: `--sigma`, see [sigma.md](s
 
   | Field | Meaning |
   |---|---|
-  | `wlp_schema` | `wlp.pivot/1` |
+  | `forensicat_schema` | `forensicat.pivot/1` |
   | `pivot` | the pivot's name |
   | `rules` | IDs of every rule of this pivot that matched the event (one event is one row, even when several rules match) |
   | `timeline_line` | 1-based line number in `timeline.jsonl` |
@@ -196,11 +196,11 @@ decoded. Sigma rules are a separate, optional input: `--sigma`, see [sigma.md](s
 
 ### How pivots are built and checked
 
-The pivots are built after the timeline is written and reconciled: WLP streams
+The pivots are built after the timeline is written and reconciled: Forensicat streams
 `timeline.jsonl` from disk one line at a time, evaluates every rule on each line and appends
 rows to the six files (each written to a `.partial` file, flushed and renamed when complete).
 Memory does not grow with the input: the only state is six output buffers and per-rule
-counters. While streaming, WLP hashes the timeline again and refuses to continue if its hash
+counters. While streaming, Forensicat hashes the timeline again and refuses to continue if its hash
 or line count differs from what it wrote.
 
 Then it reads the timeline and all six pivot files back together and checks that every row is
@@ -248,7 +248,7 @@ The rules are data (`src/pivots/rules.json`, compiled into the binary); the sema
   paths have no root name: SOFTWARE keys start `Microsoft\\...`, NTUSER keys `Software\\...`,
   so registry rules use `path_suffix` or `path_within` and match in any hive.
 
-The rule set itself is checked when WLP starts: pivot names and order, unique rule IDs under
+The rule set itself is checked when Forensicat starts: pivot names and order, unique rule IDs under
 their pivot, providers and logs on every EVTX rule, numeric event IDs, conditions on every
 non-EVTX rule, path values starting with `\\`, and that every cited reference exists and every
 reference is cited.
@@ -328,7 +328,7 @@ documentation (some of them still produce rows in the sample runs, recomputed by
         p(f"- {f}: {code(r)} does not match; {why}.")
     p(
         """
-Other limits, by choice or for lack of a public source WLP could verify:
+Other limits, by choice or for lack of a public source Forensicat could verify:
 
 - Named pipes `\\PIPE\\svcctl` (remote service control) and `\\PIPE\\atsvc` (remote task
   scheduling) on `IPC$` have no rule: the Microsoft protocol pages that would name them could

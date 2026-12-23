@@ -6,7 +6,7 @@ An image with no readable imports fails, so the check cannot pass vacuously.
 usage: check_pe_imports.py [--no-network] <exe>...
 --no-network also fails on any networking DLL in the import table (the release
 check; it says nothing about DLLs a program loads at run time, which the release
-smoke test covers by running wlp.exe with its outbound traffic blocked).
+smoke test covers by running forensicat.exe with its outbound traffic blocked).
 Test tooling only; also kept in eval/dependency-proof/tools for the dependency proof."""
 import sys, struct
 

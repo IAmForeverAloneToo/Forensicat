@@ -1,4 +1,4 @@
-# Pinned public registry samples (hives and .LOG1/.LOG2 transaction logs) used by WLP tests.
+# Pinned public registry samples (hives and .LOG1/.LOG2 transaction logs) used by Forensicat tests.
 # Not redistributed in this repository (terms unclear, see docs/samples.md): scripts/fetch-samples.sh
 # downloads them from the pinned upstream commit and checks SHA-256.
 # columns: local_path<TAB>upstream_repo<TAB>commit<TAB>upstream_path<TAB>bytes<TAB>sha256[<TAB>sha256 after xz decompression]

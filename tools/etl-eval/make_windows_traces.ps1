@@ -8,7 +8,7 @@
 #                   MOF events (start, end, rundown, load, unload) written by this Windows build
 #   tracelogging.etl a .NET EventSource in self-describing (TraceLogging) format, with integer,
 #                   string, boolean, GUID and nested-struct fields
-#   powershell.etl  the Microsoft-Windows-PowerShell manifest provider, which WLP does not decode
+#   powershell.etl  the Microsoft-Windows-PowerShell manifest provider, which Forensicat does not decode
 #                   (the header fields are still compared)
 # Every session is stopped before the next one starts. Nothing is read from outside the runner.
 
@@ -40,10 +40,10 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Diagnostics.Tracing;
 
-[EventSource(Name = "WLP-Test-TraceLogging")]
-public sealed class WlpTestSource : EventSource
+[EventSource(Name = "Forensicat-Test-TraceLogging")]
+public sealed class ForensicatTestSource : EventSource
 {
-    public WlpTestSource() : base(EventSourceSettings.EtwSelfDescribingEventFormat) { }
+    public ForensicatTestSource() : base(EventSourceSettings.EtwSelfDescribingEventFormat) { }
 
     public void Emit(int n)
     {
@@ -55,24 +55,24 @@ public sealed class WlpTestSource : EventSource
     }
 }
 '@
-$guid = [System.Diagnostics.Tracing.EventSource]::GetGuid([WlpTestSource])
+$guid = [System.Diagnostics.Tracing.EventSource]::GetGuid([ForensicatTestSource])
 $t = Join-Path $Out 'tracelogging.etl'
-Invoke-Logman start 'wlp-tracelogging' -p "{$guid}" -o $t -ets
+Invoke-Logman start 'forensicat-tracelogging' -p "{$guid}" -o $t -ets
 try {
-    $src = New-Object WlpTestSource
+    $src = New-Object ForensicatTestSource
     for ($i = 1; $i -le 5; $i++) { $src.Emit($i); Start-Sleep -Milliseconds 20 }
     $src.Dispose()
 } finally {
-    Invoke-Logman stop 'wlp-tracelogging' -ets
+    Invoke-Logman stop 'forensicat-tracelogging' -ets
 }
 
-# 3. A manifest-based provider WLP does not decode.
+# 3. A manifest-based provider Forensicat does not decode.
 $p = Join-Path $Out 'powershell.etl'
-Invoke-Logman start 'wlp-powershell' -p 'Microsoft-Windows-PowerShell' -o $p -ets
+Invoke-Logman start 'forensicat-powershell' -p 'Microsoft-Windows-PowerShell' -o $p -ets
 try {
     & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command 'Get-Date | Out-Null' | Out-Null
 } finally {
-    Invoke-Logman stop 'wlp-powershell' -ets
+    Invoke-Logman stop 'forensicat-powershell' -ets
 }
 
 Get-ChildItem $Out -Filter *.etl | ForEach-Object { '{0}  {1} bytes' -f $_.Name, $_.Length }

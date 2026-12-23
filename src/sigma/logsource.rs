@@ -1,7 +1,7 @@
 //! Which timeline events a rule's `logsource` selects, and how field names
 //! change for each kind of event.
 //!
-//! WLP evaluates Sigma rules against Windows event log records (`evtx`
+//! Forensicat evaluates Sigma rules against Windows event log records (`evtx`
 //! events). The mapping follows SigmaHQ's own processing pipelines, pinned in
 //! `docs/sigma.md`:
 //!
@@ -256,9 +256,9 @@ pub fn service_channels(s: &str) -> Option<&'static [&'static str]> {
 #[derive(Debug)]
 pub enum Mapping {
     Branches(Vec<Branch>),
-    /// The product is not Windows (or none is named): WLP holds no such events.
+    /// The product is not Windows (or none is named): Forensicat holds no such events.
     NotApplicable(String),
-    /// A Windows log source WLP has no mapping for.
+    /// A Windows log source Forensicat has no mapping for.
     Unsupported(String),
 }
 
@@ -274,12 +274,13 @@ pub fn map(
         Some("windows") => {}
         Some(p) => {
             return Mapping::NotApplicable(format!(
-                "logsource product {p:?}: WLP evaluates Sigma rules on Windows event logs only"
-            ))
+            "logsource product {p:?}: Forensicat evaluates Sigma rules on Windows event logs only"
+        ))
         }
         None => {
             return Mapping::NotApplicable(
-                "logsource names no product; WLP evaluates rules for product windows only".into(),
+                "logsource names no product; Forensicat evaluates rules for product windows only"
+                    .into(),
             )
         }
     }
@@ -345,7 +346,7 @@ pub fn map(
                 audit: Some(Audit::ProcessTermination),
             }),
             "registry_event" | "registry_set" | "registry_add" => notes.push(
-                "Security event 4657 branch not evaluated: the windows-audit pipeline compares OperationType with rendered text (\"Existing registry value modified\"), while event log records carry an insertion string such as %%1905, which WLP does not resolve".into(),
+                "Security event 4657 branch not evaluated: the windows-audit pipeline compares OperationType with rendered text (\"Existing registry value modified\"), while event log records carry an insertion string such as %%1905, which Forensicat does not resolve".into(),
             ),
             _ => {}
         }

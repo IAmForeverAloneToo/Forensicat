@@ -1,5 +1,5 @@
 //! The Forensicat collection format, shared by the collector (`pounce`) and
-//! the parser (`wlp`, to be renamed `forensicat`).
+//! the parser (`forensicat`).
 //!
 //! A collection is one file, `<name>.tar.zst` (or `.tar.xz`), with
 //! `<name>.manifest.json` beside it. The file is a tar archive written as a

@@ -7,7 +7,7 @@ winshl-kb (https://github.com/libyal/winshl-kb, Apache-2.0, by Joachim Metz) lis
 the shell folder class identifiers observed on Windows versions
 (winshlrc/data/observed_shellfolders.yaml) and the known folder identifiers
 Microsoft defines (winshlrc/data/defined_knownfolders.yaml, from the Windows SDK
-KnownFolders.h and the KNOWNFOLDERID documentation). WLP uses them to name the
+KnownFolders.h and the KNOWNFOLDERID documentation). Forensicat uses them to name the
 root items of shell item lists (shellbags) and the known-folder GUIDs at the
 start of UserAssist entries. Test/build tooling only; the generated table is
 committed, and CI regenerates it from the pinned commit and fails on any difference.

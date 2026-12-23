@@ -1,6 +1,6 @@
 # Disk images as input (src/image, docs/disk-images.md), checked against
-# references that share no code with WLP's readers:
-#   - the same files copied out of the image with The Sleuth Kit: WLP's
+# references that share no code with Forensicat's readers:
+#   - the same files copied out of the image with The Sleuth Kit: Forensicat's
 #     output on the image must be byte-identical to its output on them, in
 #     all nine container forms of one disk (tools/disk-image/make-disk.sh)
 #   - every allocated file and stream against TSK, and every shadow copy
@@ -64,7 +64,7 @@ jobs:
           bash scripts/fetch-samples.sh .samples-image-tree tests/fixtures/image-tree.lock
 
       - name: dfVFS image tests (shadow copies as dfVFS made them, container formats, refusals)
-        run: WLP_IMAGE_SAMPLES="$PWD/.samples-image" cargo test --locked --release --test image_samples -- --include-ignored
+        run: FORENSICAT_IMAGE_SAMPLES="$PWD/.samples-image" cargo test --locked --release --test image_samples -- --include-ignored
 
       - name: A Windows-layout disk in nine container forms equals the same files copied out with TSK
         run: |
@@ -75,13 +75,13 @@ jobs:
           { grep -v '^#' tests/fixtures/image-tree.lock | cut -f1 | sed 's|^|p2/|'; echo 'p2/$MFT'; echo 'p1/Collected/System.evtx'; } > "$RUNNER_TEMP/want.txt"
           python3 -I tools/disk-image/reference_tree.py "$D/disk.raw" "$RUNNER_TEMP/ref/disk" "$RUNNER_TEMP/want.txt"
           set +e
-          ./target/release/wlp timeline "$RUNNER_TEMP/ref/disk" --out "$RUNNER_TEMP/out-ref"
+          ./target/release/forensicat timeline "$RUNNER_TEMP/ref/disk" --out "$RUNNER_TEMP/out-ref"
           rc=$?; set -e
           test $rc -eq 3   # one sample EVTX has unreadable records, as in the folder tests
           fail=0
           for f in disk.E01 disk.001 disk.raw fixed.vhd dyn.vhd dyn.vhdx sparse.vmdk stream.vmdk split.vmdk; do
             set +e
-            ./target/release/wlp timeline "$D/$f" --out "$RUNNER_TEMP/out-$f" --evidence-instance disk >/dev/null
+            ./target/release/forensicat timeline "$D/$f" --out "$RUNNER_TEMP/out-$f" --evidence-instance disk >/dev/null
             rc=$?; set -e
             echo "== $f: exit status $rc"
             [ $rc -eq 3 ] || fail=1
@@ -97,7 +97,7 @@ jobs:
           for off in 8000000 4000000 12000000 2000000; do
             rm -rf "$C"; mkdir -p "$C"; cp "$RUNNER_TEMP"/disk/disk.E0* "$C/"
             python3 -I -c 'import sys; o=int(sys.argv[2]); f=open(sys.argv[1],"r+b"); f.seek(o); b=f.read(1); f.seek(o); f.write(bytes([b[0]^0xff]))' "$C/disk.E02" $off
-            set +e; ./target/release/wlp timeline "$C/disk.E01" --out "$C/out" --evidence-instance disk; rc=$?; set -e
+            set +e; ./target/release/forensicat timeline "$C/disk.E01" --out "$C/out" --evidence-instance disk; rc=$?; set -e
             test $rc -eq 3
             if grep -q '"image.file_unreadable"' "$C/out/errors.jsonl"; then echo "byte $off of disk.E02 flipped"; break; fi
           done
@@ -119,14 +119,14 @@ jobs:
 
       - name: Every file of the Windows-layout disk against TSK (--image-files all)
         run: |
-          ./target/release/wlp timeline "$RUNNER_TEMP/disk/disk.raw" --out "$RUNNER_TEMP/out-all" --image-files all || test $? -eq 3
+          ./target/release/forensicat timeline "$RUNNER_TEMP/disk/disk.raw" --out "$RUNNER_TEMP/out-all" --image-files all || test $? -eq 3
           python3 -I tools/disk-image/tsk_check.py "$RUNNER_TEMP/out-all" "$RUNNER_TEMP/disk/disk.raw"
 
       - name: An NTFS volume with compressed, sparse, fragmented and resident files, streams and a hard link, against TSK
         run: |
           sudo bash eval/disk-image/make-volume.sh "$RUNNER_TEMP/vol"
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/vol"
-          ./target/release/wlp timeline "$RUNNER_TEMP/vol/disk.raw" --out "$RUNNER_TEMP/out-vol" --image-files all
+          ./target/release/forensicat timeline "$RUNNER_TEMP/vol/disk.raw" --out "$RUNNER_TEMP/out-vol" --image-files all
           python3 -I tools/disk-image/tsk_check.py "$RUNNER_TEMP/out-vol" "$RUNNER_TEMP/vol/disk.raw"
 
       - uses: actions/setup-python@v5
@@ -144,7 +144,7 @@ jobs:
       - name: dfVFS's shadow-copy volume, every file of the live volume and both snapshots, against libvshadow + TSK and Plaso's image_export
         run: |
           V=.samples-image/dfvfs/vss.raw
-          ./target/release/wlp timeline "$V" --out "$RUNNER_TEMP/out-vss" --image-files all
+          ./target/release/forensicat timeline "$V" --out "$RUNNER_TEMP/out-vss" --image-files all
           "$RUNNER_TEMP/plaso-venv/bin/python" -I tools/disk-image/tsk_check.py "$RUNNER_TEMP/out-vss" "$V"
           "$RUNNER_TEMP/plaso-venv/bin/image_export" --partitions all --vss_stores all --include_duplicates --unattended -w "$RUNNER_TEMP/ie-vss" "$V" > "$RUNNER_TEMP/ie-vss.log"
           python3 -I tools/disk-image/image_export_check.py "$RUNNER_TEMP/out-vss" "$RUNNER_TEMP/ie-vss"
@@ -155,7 +155,7 @@ jobs:
           python3 -I tools/disk-image/image_export_check.py "$RUNNER_TEMP/out-vol" "$RUNNER_TEMP/ie-vol"
           for f in ntfs-fixed.vhd ntfs-dynamic.vhd ntfs-parent.vhd ntfs-fixed.vhdx ntfs-dynamic.vhdx ntfs-parent.vhdx; do
             echo "== $f"
-            ./target/release/wlp timeline ".samples-image/dfvfs/$f" --out "$RUNNER_TEMP/out-$f" --image-files all
+            ./target/release/forensicat timeline ".samples-image/dfvfs/$f" --out "$RUNNER_TEMP/out-$f" --image-files all
             qemu-img convert -O raw ".samples-image/dfvfs/$f" "$RUNNER_TEMP/$f.raw"
             python3 -I tools/disk-image/tsk_check.py "$RUNNER_TEMP/out-$f" "$RUNNER_TEMP/$f.raw"
             "$RUNNER_TEMP/plaso-venv/bin/image_export" --partitions all --vss_stores all --include_duplicates --unattended -w "$RUNNER_TEMP/ie-$f" ".samples-image/dfvfs/$f" > "$RUNNER_TEMP/ie-$f.log"
@@ -199,18 +199,18 @@ jobs:
           command -v 7z >/dev/null || export PATH="$PATH:/c/Program Files/7-Zip"
           bash scripts/fetch-samples.sh .samples-image-tree tests/fixtures/image-tree.lock
 
-      - name: Make the VHDX with diskpart, take a shadow copy, change the volume, detach (wlp.exe must refuse the live shadow copy)
+      - name: Make the VHDX with diskpart, take a shadow copy, change the volume, detach (forensicat.exe must refuse the live shadow copy)
         shell: pwsh
         run: |
-          & tools\disk-image\windows-vhdx.ps1 -Tree "$PWD\.samples-image-tree" -Work "$env:RUNNER_TEMP\win" -Wlp "$PWD\target\release\wlp.exe"
+          & tools\disk-image\windows-vhdx.ps1 -Tree "$PWD\.samples-image-tree" -Work "$env:RUNNER_TEMP\win" -Forensicat "$PWD\target\release\forensicat.exe"
 
-      - name: wlp.exe on the VHDX, checked against Get-FileHash, Win32_ShadowCopy and fsutil
+      - name: forensicat.exe on the VHDX, checked against Get-FileHash, Win32_ShadowCopy and fsutil
         run: |
           W="$(cygpath -w "$RUNNER_TEMP/win")"
-          ./target/release/wlp.exe timeline "$W\\win.vhdx" --out "$W\\out" --evidence-instance win || test $? -eq 3
+          ./target/release/forensicat.exe timeline "$W\\win.vhdx" --out "$W\\out" --evidence-instance win || test $? -eq 3
           python -I tools/disk-image/windows_check.py "$W\\out" "$W"
           sed -n '/^## Disk image/,/^## Registry/p' "$RUNNER_TEMP/win/out/report.md"
-          ./target/release/wlp.exe timeline "$W\\win.vhdx" --out "$W\\out-all" --evidence-instance win --image-files all || test $? -eq 3
+          ./target/release/forensicat.exe timeline "$W\\win.vhdx" --out "$W\\out-all" --evidence-instance win --image-files all || test $? -eq 3
 
       - uses: actions/upload-artifact@v4
         with:
@@ -255,7 +255,7 @@ jobs:
 
       - name: The Linux build reads the VHDX exactly as the Windows build did
         run: |
-          ./target/release/wlp timeline win/win.vhdx --out "$RUNNER_TEMP/out" --evidence-instance win || test $? -eq 3
+          ./target/release/forensicat timeline win/win.vhdx --out "$RUNNER_TEMP/out" --evidence-instance win || test $? -eq 3
           python3 -I tools/compare_runs.py --input-may-differ win/out "$RUNNER_TEMP/out"
           python3 -I tools/disk-image/windows_check.py "$RUNNER_TEMP/out" win
 
@@ -271,7 +271,7 @@ jobs:
 
       - name: Every file of the live volume and the shadow copy against libvshadow + TSK and Plaso's image_export
         run: |
-          ./target/release/wlp timeline win/win.vhdx --out "$RUNNER_TEMP/out-all" --evidence-instance win --image-files all || test $? -eq 3
+          ./target/release/forensicat timeline win/win.vhdx --out "$RUNNER_TEMP/out-all" --evidence-instance win --image-files all || test $? -eq 3
           python3 -I tools/compare_runs.py --input-may-differ win/out-all "$RUNNER_TEMP/out-all"
           qemu-img convert -O raw win/win.vhdx "$RUNNER_TEMP/win.raw"
           "$RUNNER_TEMP/plaso-venv/bin/python" -I tools/disk-image/tsk_check.py "$RUNNER_TEMP/out-all" "$RUNNER_TEMP/win.raw"

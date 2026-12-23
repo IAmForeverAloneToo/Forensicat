@@ -1,6 +1,6 @@
 # Registry hives, transaction-log replay and the evidence time zone
 
-`wlp timeline` decodes collected registry hives (SYSTEM, SOFTWARE, SAM, SECURITY, NTUSER.DAT,
+`forensicat timeline` decodes collected registry hives (SYSTEM, SOFTWARE, SAM, SECURITY, NTUSER.DAT,
 UsrClass.dat, Amcache.hve and any other file in the `regf` format) together with the `.LOG`,
 `.LOG1` and `.LOG2` transaction logs collected beside them. It writes one `key_last_write` event
 per key, reports what the logs did, and records the time zone that the collected SYSTEM hive
@@ -11,14 +11,14 @@ Decoder: [notatin](https://github.com/strozfriedberg/notatin) 1.0.1 (vendored wi
 `ae3a70611bc37b2ca04637671ceb14ccab9d5a87` (the crates.io release 1.0.1 does not build; see
 [dependency-proof-mft-registry.md](dependency-proof-mft-registry.md) for why notatin and not a Go
 library). Neither notatin nor any other candidate flags structural corruption on its own, so
-WLP adds its own checks (below).
+Forensicat adds its own checks (below).
 
 ## Inputs and dispositions
 
 A file is a hive or log when it starts with the `regf` signature; the file name does not
 matter. Its base block (file type at offset 28) says what it is:
 
-| Kind | How WLP treats it | Disposition |
+| Kind | How Forensicat treats it | Disposition |
 |---|---|---|
 | Primary file (type 0) | Decoded; logs in the same directory whose names are the hive's name plus `.LOG`, `.LOG1` or `.LOG2` (any letter case) are paired with it | `parsed_with_events`, or `partial` with errors |
 | New-format log (type 6, Windows 8.1 and later) paired with a hive | Replayed into the hive in memory when the hive is dirty | `parsed_no_events` (applied, not needed, or empty); `failed` when its base block checksum is wrong |
@@ -36,7 +36,7 @@ are compared before and after every test run.
 
 ## Log replay
 
-WLP builds its own replay plan from the files before the decoder runs, following the rules of
+Forensicat builds its own replay plan from the files before the decoder runs, following the rules of
 the format specification (Suhanov) as notatin implements them:
 
 - The hive is dirty when its primary and secondary sequence numbers differ or its base block
@@ -53,7 +53,7 @@ the format specification (Suhanov) as notatin implements them:
 - A log whose base block checksum is wrong, an old-format log, and an inconsistent log are never
   passed to the decoder. Only the bytes up to the last usable entry are passed.
 
-The decoder reports the sequence number it reached; WLP compares it with its own plan and
+The decoder reports the sequence number it reached; Forensicat compares it with its own plan and
 reports `registry.replay_accounting_mismatch` if they differ. In the manifest each hive has
 `log_replay`:
 
@@ -89,7 +89,7 @@ with `name`, `type`, `type_code`, `size`, `data_length`, `data_sha256`, `data_he
 every type. A REG_DWORD, REG_DWORD_BIG_ENDIAN or REG_QWORD whose declared size is not the 4 or 8
 bytes its type needs gets no `data` number and a note saying what was declared; its bytes are all
 kept. The pinned notatin commit cut such a value to the size of its type (an 8-byte REG_DWORD lost
-its last 4 bytes), so WLP builds from `vendor/notatin`, the commit's source with
+its last 4 bytes), so Forensicat builds from `vendor/notatin`, the commit's source with
 `vendor/notatin.patch`, which returns the data whole. `scripts/check-vendor.sh` (run in CI) fetches
 the commit, applies the patch and requires the result to equal the vendored copy. yarp returns the
 whole data too (`data_raw`), and `yarp_check.py` compares every value's length and SHA-256 with it.
@@ -106,7 +106,7 @@ and their checks against Plaso and regipy are in [registry-artifacts.md](registr
 Out of scope in this release: deleted keys and values (not recovered), security descriptors and
 class names (not output), and value last-write times (the format has none).
 
-## Structural checks WLP adds
+## Structural checks Forensicat adds
 
 | Code | Severity | What |
 |---|---|---|
@@ -124,18 +124,18 @@ class names (not output), and value last-write times (the format has none).
 | `registry.log_old_format_not_applied` | warning | Old-format log of a dirty hive, not replayed |
 | `registry.dirty_hive_not_recovered` | error | Dirty hive read as collected |
 | `registry.log_name_mismatch` | warning | A paired log's base block names a different hive file |
-| `registry.replay_accounting_mismatch` | error | The decoder's replay result differs from WLP's plan |
+| `registry.replay_accounting_mismatch` | error | The decoder's replay result differs from Forensicat's plan |
 | `registry.time_zone_not_derived` | warning | A SYSTEM hive whose time-zone settings could not be derived |
-| `wlp.decoder_panic` | error | The decoder panicked; caught, the hive is `failed` or `partial` |
+| `forensicat.decoder_panic` | error | The decoder panicked; caught, the hive is `failed` or `partial` |
 | `registry.artifact_unparsed` | warning | Value data a value parser could not read; see [registry-artifacts.md](registry-artifacts.md) |
 | `registry.artifact_missing_value` | warning | A `BagMRU` key's `MRUListEx` names a number with no value |
 
 ## The evidence time zone
 
-All WLP times are UTC. The time zone is recorded, and applied only to convert the times that
+All Forensicat times are UTC. The time zone is recorded, and applied only to convert the times that
 SetupAPI logs, the Windows Firewall log and PowerShell transcripts write in local time
 ([text-logs.md](text-logs.md#local-times)); it is never taken from the analysis host. For every hive that has a `Select` key or `ControlSetNNN\Control\TimeZoneInformation`
-keys (a SYSTEM hive), WLP takes the control set named by `Select\Current`, reads its
+keys (a SYSTEM hive), Forensicat takes the control set named by `Select\Current`, reads its
 `TimeZoneInformation` and writes the result to `manifest.json` under `time_zone` and to the
 report's "Evidence time zone" section:
 
@@ -223,17 +223,17 @@ scripts/fetch-samples.sh .samples-registry tests/fixtures/registry-samples.lock
 
 | Check | Command | Result |
 |---|---|---|
-| Full run | `wlp timeline .samples-registry/input --out out --evidence-instance registry-samples` | exit 3; 63 files (40 hives, 22 logs, 1 non-regf file), 350,593 events, 96 error lines, 181 warning lines |
+| Full run | `forensicat timeline .samples-registry/input --out out --evidence-instance registry-samples` | exit 3; 63 files (40 hives, 22 logs, 1 non-regf file), 350,593 events, 96 error lines, 181 warning lines |
 | Dispositions | | hives: 25 `parsed_with_events`, 15 `partial`; logs: 16 `parsed_no_events`, 4 `unsupported` (old format), 2 `failed` (bad checksum); 1 `unsupported` non-regf file |
 | Independent output check | `python3 -I tools/verify_output.py out .samples-registry/input` | ok, 0 problems. Each of the 260,058 events read from a primary file was checked against the file: an allocated `nk` cell at `file_offset`, with the event's name and raw last-write FILETIME. The 90,535 events from recovered images are checked by the yarp comparison instead. |
 | Key-by-key comparison with yarp | `python -I tools/registry-eval/yarp_check.py .samples-registry out tests/fixtures/registry-expected-differences.json` | ok: 40 hives compared, every difference equals an explained entry |
-| Windows' own recovery | (same tool) | NewDirtyHive1 after WLP's in-memory replay is identical, key by key, to the hive Windows 10 recovered |
+| Windows' own recovery | (same tool) | NewDirtyHive1 after Forensicat's in-memory replay is identical, key by key, to the hive Windows 10 recovered |
 | Time zone | (same tool) | 5 SYSTEM hives: key name, bias and both offsets equal yarp's reading of the same values; regipy's SYSTEM also equals the values regipy publishes. `corrupted_system_hive` could not be checked (yarp cannot open it) |
 | Synthetic tests | `cargo test --test registry` | 10 tests (below) |
-| Sample tests | `WLP_SAMPLES=.samples WLP_REGISTRY_SAMPLES=.samples-registry cargo test -- --include-ignored` | 3 registry sample tests (below) |
+| Sample tests | `FORENSICAT_SAMPLES=.samples FORENSICAT_REGISTRY_SAMPLES=.samples-registry cargo test -- --include-ignored` | 3 registry sample tests (below) |
 
 yarp ([msuhanov/yarp](https://github.com/msuhanov/yarp) at `125729d`, GPL-3.0, by the author of
-the format specification) is a test reference only; WLP never runs or links it. The comparison
+the format specification) is a test reference only; Forensicat never runs or links it. The comparison
 covers every key's full path, raw last-write FILETIME, and every value's name, type, data length
 and SHA-256.
 
@@ -242,25 +242,25 @@ and SHA-256.
 | | Keys |
 |---|---:|
 | yarp, all 40 hives (recovering dirty hives from their logs) | 347,126 |
-| WLP events | 350,593 |
-| WLP keys that yarp does not have | 3,471 |
-| yarp keys that WLP does not have | 4 |
+| Forensicat events | 350,593 |
+| Forensicat keys that yarp does not have | 3,471 |
+| yarp keys that Forensicat does not have | 4 |
 | 347,126 + 3,471 − 4 | 350,593 |
 
 Every difference, by hive (from `tests/fixtures/registry-expected-differences.json`):
 
 | Hive | Difference | Why |
 |---|---|---|
-| `regipy/single/corrupted_system_hive` | +1,687 keys | yarp refuses the file (an hbin signature is zero). WLP reads what it can and reports `registry.hive_bin_invalid`, 38 `subkeys_unreadable` and 38 `values_unreadable` errors |
-| `yarp/single/DuplicateSubkeysHive` | +1,108 | yarp stops at the first duplicate subkey; WLP reads on and reports `registry.duplicate_subkey` |
-| `yarp/single/InvalidParentHive` | +665 | yarp stops at the key with the wrong parent; WLP reports `registry.parent_mismatch` |
-| `yarp/single/WrongOrderHive` | +4 | yarp stops at out-of-order lists; WLP reports `registry.subkey_order` |
-| `yarp/single/TruncatedHive` | +2 | yarp cannot open it; WLP reads the root and one key, reports `registry.hive_truncated` |
-| `yarp/single/TruncatedNameHive` | +1 | yarp refuses the key whose name runs past its cell; WLP outputs it and reports `registry.key_name_past_cell` |
-| `yarp/single/BadListHive`, `BadSubkeyHive` | +1 −1 each | A corrupted list puts key 3's subkey under key 2. WLP reports `parent_mismatch` and `subkeys_unreadable` |
-| `yarp/OldDirtyHive`, `yarp/BadBaseBlockHive` | +1 −1 keys, 3 last-write times, 1 value, each | Old-format logs: yarp replays them, WLP does not, and says so (`dirty_hive_not_recovered`). These are exactly the changes held only in the log; against the hive Windows 7 recovered, the same 6 differences |
+| `regipy/single/corrupted_system_hive` | +1,687 keys | yarp refuses the file (an hbin signature is zero). Forensicat reads what it can and reports `registry.hive_bin_invalid`, 38 `subkeys_unreadable` and 38 `values_unreadable` errors |
+| `yarp/single/DuplicateSubkeysHive` | +1,108 | yarp stops at the first duplicate subkey; Forensicat reads on and reports `registry.duplicate_subkey` |
+| `yarp/single/InvalidParentHive` | +665 | yarp stops at the key with the wrong parent; Forensicat reports `registry.parent_mismatch` |
+| `yarp/single/WrongOrderHive` | +4 | yarp stops at out-of-order lists; Forensicat reports `registry.subkey_order` |
+| `yarp/single/TruncatedHive` | +2 | yarp cannot open it; Forensicat reads the root and one key, reports `registry.hive_truncated` |
+| `yarp/single/TruncatedNameHive` | +1 | yarp refuses the key whose name runs past its cell; Forensicat outputs it and reports `registry.key_name_past_cell` |
+| `yarp/single/BadListHive`, `BadSubkeyHive` | +1 −1 each | A corrupted list puts key 3's subkey under key 2. Forensicat reports `parent_mismatch` and `subkeys_unreadable` |
+| `yarp/OldDirtyHive`, `yarp/BadBaseBlockHive` | +1 −1 keys, 3 last-write times, 1 value, each | Old-format logs: yarp replays them, Forensicat does not, and says so (`dirty_hive_not_recovered`). These are exactly the changes held only in the log; against the hive Windows 7 recovered, the same 6 differences |
 
-Every other hive (31) is identical to yarp key by key, including the 6 dirty hives that WLP
+Every other hive (31) is identical to yarp key by key, including the 6 dirty hives that Forensicat
 recovered from new-format logs (`notatin/system` 10 entries, regipy's `SYSTEM_B` 24,
 `UsrClass.dat` 14 and `transactions_NTUSER.DAT` 23, yarp's `NewDirtyHive1` 4 and `NewDirtyHive2`
 3). Ten hives stay dirty and `partial` with `dirty_hive_not_recovered`: regipy's `SYSTEM_2` and
@@ -295,7 +295,7 @@ specification; no samples needed):
 - A hive named `$MFT`, `copy.mft`, `$J` or `$UsnJrnl_$J` is still decoded as a hive: the `regf`
   signature is checked before the name rules of the `$MFT` and USN inputs.
 
-`tests/registry_samples.rs` (pinned samples): WLP's replay of NewDirtyHive1 equals the hive
+`tests/registry_samples.rs` (pinned samples): Forensicat's replay of NewDirtyHive1 equals the hive
 Windows 10 recovered, and differs from the hive read without its logs; a mixed tree of EVTX,
 healthy and dirty hives, old-format logs, a truncated and a damaged SYSTEM copy, an orphan log
 and a text file, with every disposition, every event's and error's source, UTC order across

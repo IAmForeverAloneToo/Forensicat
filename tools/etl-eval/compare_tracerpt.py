@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Compare WLP's ETL events with Windows' own reader, tracerpt.
+"""Compare Forensicat's ETL events with Windows' own reader, tracerpt.
 
-Usage (on Windows): compare_tracerpt.py WLP_OUT_DIR XML_DIR ETL_FILE...
+Usage (on Windows): compare_tracerpt.py FORENSICAT_OUT_DIR XML_DIR ETL_FILE...
 
 For each ETL file, XML_DIR/<file name>.xml must be what
 `tracerpt <file> -of XML -o <xml> -y` wrote. tracerpt reads the file
@@ -10,21 +10,21 @@ renders each event with TDH, so it is an independent reading of the
 container, of the clock conversion and of the payloads, by Microsoft's code.
 
 Events are matched on (provider GUID, event id, opcode, version, process id,
-thread id, time): tracerpt delivers them in time order, WLP in file order,
+thread id, time): tracerpt delivers them in time order, Forensicat in file order,
 so they are compared as multisets. tracerpt reports every record with a
 kernel header (and the log file header) under SystemTraceControlGuid, with
-0xFFFFFFFF for a missing process or thread id, so WLP's kernel events are
+0xFFFFFFFF for a missing process or thread id, so Forensicat's kernel events are
 keyed the same way. tracerpt prints TimeCreated with fewer
-digits than 100 ns on some versions, so WLP's time is cut to the digits
+digits than 100 ns on some versions, so Forensicat's time is cut to the digits
 tracerpt printed before comparing; the number of digits is reported.
 
-For events WLP decodes (TraceLogging, kernel Process and Image), every field
+For events Forensicat decodes (TraceLogging, kernel Process and Image), every field
 both readers name is compared after normalising numbers (decimal and 0x
 hex compare as integers) and booleans; a field tracerpt renders in a form
-WLP does not write (for example an account name in place of a SID) is
+Forensicat does not write (for example an account name in place of a SID) is
 counted as not comparable and listed, never as equal.
 
-The log file header record is compared through WLP's trace_start event.
+The log file header record is compared through Forensicat's trace_start event.
 Exit status 1 when an event or a value differs, or a file has no events in
 common.
 """
@@ -118,7 +118,7 @@ def read_tracerpt(path):
         ed = el.find(NS + "EventData")
 
         def collect(node, prefix):
-            # A TraceLogging struct is a ComplexData element; WLP names its
+            # A TraceLogging struct is a ComplexData element; Forensicat names its
             # members "Struct.Member".
             for d in node:
                 name = d.get("Name")
@@ -155,7 +155,7 @@ def read_tracerpt(path):
 
 
 def filetime_text(ticks):
-    """A FILETIME as WLP writes it: UTC, 7 fraction digits, Z."""
+    """A FILETIME as Forensicat writes it: UTC, 7 fraction digits, Z."""
     secs, frac = divmod(ticks, 10**7)
     d = datetime.datetime(1601, 1, 1) + datetime.timedelta(seconds=secs)
     return d.strftime("%Y-%m-%dT%H:%M:%S") + ".%07dZ" % frac
@@ -167,13 +167,13 @@ def key(guid, event_id, opcode, version, pid, tid, time):
 
 def main():
     out, xml_dir, files = sys.argv[1], sys.argv[2], sys.argv[3:]
-    wlp = collections.defaultdict(list)
+    forensicat = collections.defaultdict(list)
     with open(os.path.join(out, "timeline.jsonl"), encoding="utf-8") as f:
         for line in f:
             v = json.loads(line)
             if v["source"]["artifact"] != "etl" or v["etl"]["kind"] == "trace_end":
                 continue
-            wlp[os.path.basename(v["source"]["relative_path"])].append(v)
+            forensicat[os.path.basename(v["source"]["relative_path"])].append(v)
     bad = 0
     for path in files:
         name = os.path.basename(path)
@@ -194,23 +194,23 @@ def main():
                 g = e["event_guid"]
             trk[key(g, e["event_id"], e["opcode"], e["version"], e["pid"], e["tid"], ts)].append(e)
         matched = 0
-        only_wlp = []
+        only_forensicat = []
         compared = 0
         equal = 0
         not_comparable = collections.Counter()
         diffs = []
-        for v in wlp[name]:
+        for v in forensicat[name]:
             w = v["etl"]
             t = v["time"]
             if t["status"] != "valid":
-                only_wlp.append(f"item {v['locator']['item']}: time {t['status']}")
+                only_forensicat.append(f"item {v['locator']['item']}: time {t['status']}")
                 continue
             base, frac = t["value"][:19], t["value"][20:27]
             ts = base + "." + frac[:prec] if prec else base
             header = w["kind"] == "trace_start"
             # tracerpt reports every record with a kernel header (the log file
             # header among them) under the kernel logger's provider GUID,
-            # SystemTraceControlGuid, where WLP names the event's MOF class;
+            # SystemTraceControlGuid, where Forensicat names the event's MOF class;
             # and a header without process and thread ids as 0xFFFFFFFF.
             kernel = header or w.get("record_type") in KERNEL_RECORDS
             # Kernel events are keyed on their MOF class GUID, which both
@@ -227,26 +227,26 @@ def main():
             k = key(guid, eid, op, ver, pid, tid, ts)
             cands = trk.get(k)
             if not cands and header:
-                # The header's version as tracerpt reports it is not in WLP's
+                # The header's version as tracerpt reports it is not in Forensicat's
                 # trace_start body: match on everything else.
                 for kk, c in trk.items():
                     if c and kk[0] == k[0] and kk[1:3] == k[1:3] and kk[4:] == k[4:]:
                         cands = c
                         break
             if not cands:
-                only_wlp.append(f"item {v['locator']['item']} {w.get('provider', guid)} event {eid} opcode {op} v{ver} pid {w.get('process_id')} tid {w.get('thread_id')} at {t['value']}")
+                only_forensicat.append(f"item {v['locator']['item']} {w.get('provider', guid)} event {eid} opcode {op} v{ver} pid {w.get('process_id')} tid {w.get('thread_id')} at {t['value']}")
                 continue
             e = cands.pop(0)
             matched += 1
             for fld in w.get("fields", []):
                 if fld["name"] not in e["data"]:
-                    not_comparable[f"field only in WLP: {fld['name']}"] += 1
+                    not_comparable[f"field only in Forensicat: {fld['name']}"] += 1
                     continue
                 items = e["data"][fld["name"]]
                 if len(items) == 1:
                     theirs = items[0]
                 elif isinstance(fld["value"], str):
-                    # WLP writes an array of UTF-16 or ANSI characters shown as
+                    # Forensicat writes an array of UTF-16 or ANSI characters shown as
                     # a string (OutType String) as one string; tracerpt as one
                     # Data element per character.
                     theirs = "".join(items)
@@ -280,17 +280,17 @@ def main():
                 if a == b:
                     equal += 1
                 else:
-                    diffs.append(f"item {v['locator']['item']} ({w.get('event_name')}) {fld['name']}: WLP {fld['value']!r}, tracerpt {theirs!r}")
+                    diffs.append(f"item {v['locator']['item']} ({w.get('event_name')}) {fld['name']}: Forensicat {fld['value']!r}, tracerpt {theirs!r}")
         only_tr = [e for c in trk.values() for e in c]
-        ok = not diffs and not only_wlp and not only_tr and matched > 0
-        print(f"{name}: tracerpt {len(tr)} events, WLP {len(wlp[name])}; matched {matched} "
+        ok = not diffs and not only_forensicat and not only_tr and matched > 0
+        print(f"{name}: tracerpt {len(tr)} events, Forensicat {len(forensicat[name])}; matched {matched} "
               f"(time compared to {prec} fraction digits); {compared} field values compared, {equal} equal: "
               + ("OK" if ok else "DIFFERS"))
         if unparsed_times:
             print(f"    {unparsed_times} tracerpt events with an unreadable TimeCreated")
         for k2, n in sorted(not_comparable.items()):
             print(f"    not comparable: {k2} ({n})")
-        for label, items in (("only in WLP", only_wlp), ("only in tracerpt", [
+        for label, items in (("only in Forensicat", only_forensicat), ("only in tracerpt", [
                 f"{e['provider']} {e['guid']} event {e['event_id']} opcode {e['opcode']} v{e['version']} pid {e['pid']} tid {e['tid']} at {e['time']}"
                 for e in only_tr]), ("differs", diffs)):
             for s in items[:15]:

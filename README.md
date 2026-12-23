@@ -1,10 +1,17 @@
-# Windows Log Parser (WLP)
+# Forensicat
 
-A portable, offline Windows x64 command-line tool for incident responders. It reads a directory of
-already-collected Windows artifacts and produces one forensic timeline, structured errors and a
-coverage report. WLP never collects evidence and never reads live host logs, hives, profiles,
-disks or shadow copies. It is one `wlp.exe` file: no installation, admin rights, Python, Docker or
-WSL.
+Portable, offline command-line tools for incident responders, in two programs:
+
+- **`forensicat`**, the parser (this page). It reads a directory of already-collected Windows
+  artifacts and produces one forensic timeline, structured errors and a coverage report. It never
+  collects evidence and never reads live host logs, hives, profiles, disks or shadow copies. It is
+  one Windows x64 file, `forensicat.exe`: no installation, admin rights, Python, Docker or WSL.
+- **`pounce`**, the collector, which copies a Windows host's artifacts into one hashed collection
+  that `forensicat` reads ([docs/pounce.md](docs/pounce.md)).
+
+Forensicat was called Windows Log Parser (WLP), and the parser `wlp`, up to and including the
+v0.1.0 pre-release. Output written by `wlp` has the same content under the old names
+(`wlp_schema`, `wlp.timeline.event/1`, `wlp-src-…`); a file's source ID keeps its 16 digits.
 
 This release decodes Windows event logs (`.evtx`), collected `$MFT` files
 ([docs/mft.md](docs/mft.md)), NTFS USN change journals (`$Extend\$UsnJrnl:$J`, collected as a
@@ -51,20 +58,20 @@ finished, its warnings and errors) are read into `manifest.json` and `report.md`
 It also reads an acquired disk image in place: E01, raw and split raw, VHD, VHDX and VMDK, with
 GPT or MBR partitions and NTFS, FAT and exFAT volumes. Each NTFS volume's Volume Shadow Copies are
 read as separate evidence instances (`p2/...` is partition 2, `p2-vss1/...` its oldest snapshot).
-By default only the files WLP decodes are taken from each volume, chosen by path; nothing is
+By default only the files Forensicat decodes are taken from each volume, chosen by path; nothing is
 written to the image ([docs/disk-images.md](docs/disk-images.md)).
 
 ## Download
 
-Each CI run builds the portable release, `wlp-<version>-windows-x64.zip` (one `wlp.exe`, the docs,
-third-party licenses and SHA-256 sums), as the workflow artifact `wlp-windows-x64-release`, and
+Each CI run builds the portable release, `forensicat-<version>-windows-x64.zip` (one `forensicat.exe`, the docs,
+third-party licenses and SHA-256 sums), as the workflow artifact `forensicat-windows-x64-release`, and
 smoke-tests it on Windows. What is in it, how it is built and checked, what is not verified, and
 how to check it on your own PC: [docs/release.md](docs/release.md).
 
 ## Usage
 
 ```
-wlp timeline <input-directory | collection.zip | disk image> --out <output-directory> [options]
+forensicat timeline <input-directory | collection.zip | disk image> --out <output-directory> [options]
 
   --out <dir>                  output directory (required; must not exist yet or be empty)
   --workers <n>                files decoded in parallel (default: CPU count, max 16)
@@ -74,7 +81,7 @@ wlp timeline <input-directory | collection.zip | disk image> --out <output-direc
   --sort-memory-mb <n>         memory for sorting before spilling to disk (default 256)
   --no-l2tcsv                  do not write timeline.l2t.csv
   --bodyfile                   also write timeline.body (TSK body file, UTC)
-  --image-files <artifacts|all> from a disk image, read the files WLP decodes (default)
+  --image-files <artifacts|all> from a disk image, read the files Forensicat decodes (default)
                                or every allocated file
   --no-vss                     from a disk image, do not read Volume Shadow Copies
   --sigma <file-or-directory>  run the Sigma rules there over the event log records
@@ -82,7 +89,7 @@ wlp timeline <input-directory | collection.zip | disk image> --out <output-direc
   -h, --help / -V, --version
 ```
 
-WLP refuses (exit 64, nothing written) when the output directory is inside the input or the
+Forensicat refuses (exit 64, nothing written) when the output directory is inside the input or the
 other way round, when the output directory is not empty, and when the input is a live system
 location: the Windows directory (`%SystemRoot%`, which holds the live logs and hives), a drive
 root, a shadow-copy or device path, or the user profile root. On Linux and macOS it refuses `/`,
@@ -101,13 +108,13 @@ never followed.
 ## Outputs
 
 Every file is written to a temporary name, flushed to disk and then renamed, and
-`manifest.json` is written last. Before the manifest is written, WLP reads `timeline.jsonl`,
+`manifest.json` is written last. Before the manifest is written, Forensicat reads `timeline.jsonl`,
 `errors.jsonl` and the exports back from disk and reconciles every file's counts; a mismatch fails
 the run.
 
-- **`timeline.jsonl`**: one event per line (schema `wlp.timeline.event/1`), sorted by time, with
+- **`timeline.jsonl`**: one event per line (schema `forensicat.timeline.event/1`), sorted by time, with
   events whose time is missing or invalid last, then by file and record offset.
-- **`errors.jsonl`**: one problem per line (schema `wlp.error/1`), with `severity` `error` or
+- **`errors.jsonl`**: one problem per line (schema `forensicat.error/1`), with `severity` `error` or
   `warning`, a stable `code` such as `evtx.chunk_unreadable`, a message, and where it happened.
 - **`timeline.l2t.csv`** (default; `--no-l2tcsv` turns it off): the timeline in Plaso's 17-field
   `l2tcsv` CSV, in UTC, for CSV timeline viewers. **`timeline.body`** (with `--bodyfile`): a
@@ -139,7 +146,7 @@ not detections. Every rule, its public sources and the evidence it was tested on
 
 ### Sigma rules
 
-With `--sigma <rules>` (a rule file or directory, repeatable), WLP runs the user's Sigma rules over
+With `--sigma <rules>` (a rule file or directory, repeatable), Forensicat runs the user's Sigma rules over
 the event log records of the timeline, offline. `sigma/hits.jsonl` has one row per rule and
 matching event, with the timeline line it came from (number and SHA-256), its source and locator;
 `sigma/rules.jsonl` lists every rule document as `evaluated`, `unsupported` (with the reason),
@@ -151,7 +158,7 @@ logs; every difference is explained in [docs/sigma.md](docs/sigma.md).
 ### Identity and location of every event and error
 
 Every event and error carries `source.source_id`, `source.relative_path` (with `/` separators),
-`source.evidence_instance` and `source.artifact` (`evtx`, `mft`, `usn`, `registry_hive`, `prefetch`, `lnk`, `jump_list`, `recycle_bin`, `pca`, `setupapi`, `firewall_log`, `powershell_transcript` or `defender_detection`). The source ID is `wlp-src-` followed by 16 hex
+`source.evidence_instance` and `source.artifact` (`evtx`, `mft`, `usn`, `registry_hive`, `prefetch`, `lnk`, `jump_list`, `recycle_bin`, `pca`, `setupapi`, `firewall_log`, `powershell_transcript` or `defender_detection`). The source ID is `forensicat-src-` followed by 16 hex
 digits of SHA-256 over the relative path and the file's SHA-256, so it is stable across runs and
 machines and changes when the content does. EVTX events carry `locator.chunk_number`,
 `locator.file_offset` (the byte offset of the record in the file) and `locator.record_number`;
@@ -197,7 +204,7 @@ The analysis host's time zone is never used.
 `event` holds the `System` fields (`provider`, `event_id`, `level`, `channel`, `computer`,
 `event_record_id`, ...), `payload` (every `EventData`/`UserData` value in order, as
 `{path, name, value}`, so repeated and unnamed values are kept), and `elements`, the whole event
-XML as `[path, {attributes}, text]` triples. `notes` lists anything WLP noticed about the record,
+XML as `[path, {attributes}, text]` triples. `notes` lists anything Forensicat noticed about the record,
 such as a chunk checksum mismatch.
 
 ### USN journal input
@@ -250,37 +257,37 @@ cargo build --release --target x86_64-pc-windows-msvc       # on Windows
 cargo build --release --target x86_64-pc-windows-gnu        # cross-build from Linux (MinGW-w64)
 ```
 
-Windows builds link the C runtime statically, so `wlp.exe` imports only Windows system DLLs.
+Windows builds link the C runtime statically, so `forensicat.exe` imports only Windows system DLLs.
 
 ## Testing
 
 ```
 cargo test                                        # unit tests and synthetic CLI tests
 scripts/fetch-samples.sh .samples                 # pinned public samples, SHA-256 checked
-WLP_SAMPLES=.samples cargo test -- --include-ignored
+FORENSICAT_SAMPLES=.samples cargo test -- --include-ignored
 scripts/fetch-samples.sh .usn-samples/fetched tests/fixtures/usn-samples.lock
 scripts/prepare-usn-samples.sh .usn-samples/fetched .usn-samples/tree   # needs qemu-img and icat
-WLP_USN_SAMPLES=.usn-samples/tree cargo test --test usn_samples -- --include-ignored
+FORENSICAT_USN_SAMPLES=.usn-samples/tree cargo test --test usn_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-registry tests/fixtures/registry-samples.lock
-WLP_SAMPLES=.samples WLP_REGISTRY_SAMPLES=.samples-registry cargo test --test registry_samples -- --include-ignored
+FORENSICAT_SAMPLES=.samples FORENSICAT_REGISTRY_SAMPLES=.samples-registry cargo test --test registry_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-shell tests/fixtures/shell-samples.lock
-WLP_SHELL_SAMPLES=.samples-shell cargo test --test shell_samples -- --include-ignored
+FORENSICAT_SHELL_SAMPLES=.samples-shell cargo test --test shell_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-logs tests/fixtures/logs-samples.lock
-WLP_LOGS_SAMPLES=.samples-logs cargo test --test logs_samples -- --include-ignored
+FORENSICAT_LOGS_SAMPLES=.samples-logs cargo test --test logs_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-browser tests/fixtures/browser-samples.lock
-WLP_BROWSER_SAMPLES=.samples-browser cargo test --test browser_samples -- --include-ignored
+FORENSICAT_BROWSER_SAMPLES=.samples-browser cargo test --test browser_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-srum tests/fixtures/srum-samples.lock   # needs 7z
-WLP_SRUM_SAMPLES=.samples-srum cargo test --test srum_samples -- --include-ignored
+FORENSICAT_SRUM_SAMPLES=.samples-srum cargo test --test srum_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-winact tests/fixtures/winact-samples.lock
-WLP_WINACT_SAMPLES=.samples-winact cargo test --test winact_samples -- --include-ignored
+FORENSICAT_WINACT_SAMPLES=.samples-winact cargo test --test winact_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
-WLP_ETL_SAMPLES=.samples-etl cargo test --test etl_samples -- --include-ignored
+FORENSICAT_ETL_SAMPLES=.samples-etl cargo test --test etl_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
-WLP_IMAGE_SAMPLES=.samples-image cargo test --test image_samples -- --include-ignored
-tools/sigma-eval/run-references.sh target/release/wlp .sigma-eval   # Sigma vs Zircolite, Chainsaw, Hayabusa (Linux x64)
+FORENSICAT_IMAGE_SAMPLES=.samples-image cargo test --test image_samples -- --include-ignored
+tools/sigma-eval/run-references.sh target/release/forensicat .sigma-eval   # Sigma vs Zircolite, Chainsaw, Hayabusa (Linux x64)
 scripts/fetch-samples.sh .samples-pst tests/fixtures/pst-samples.lock
 python3 -I tools/pst-eval/mutate.py .samples-pst .samples-pst-mutated 12
-WLP_PST_SAMPLES=.samples-pst WLP_PST_MUTATED=.samples-pst-mutated cargo test --test pst_samples -- --include-ignored
+FORENSICAT_PST_SAMPLES=.samples-pst FORENSICAT_PST_MUTATED=.samples-pst-mutated cargo test --test pst_samples -- --include-ignored
 ```
 
 `.github/workflows/disk-image.yml` builds disk images from the pinned samples and checks image
@@ -292,7 +299,7 @@ to a dedicated small volume (a 64 MiB NTFS VHD on Windows, a 64 MiB tmpfs on Lin
 finds a run that fails in each write phase (see [docs/verification.md](docs/verification.md#disk-full)):
 
 ```
-WLP_SMALL_VOLUME=/mnt/wlp-small WLP_PIVOT_SAMPLES=.samples-pivots cargo test --test disk_full -- --include-ignored --nocapture
+FORENSICAT_SMALL_VOLUME=/mnt/forensicat-small FORENSICAT_PIVOT_SAMPLES=.samples-pivots cargo test --test disk_full -- --include-ignored --nocapture
 ```
 
 `.github/workflows/ci.yml` runs these on Linux and natively on Windows, plus the comparisons in
@@ -307,12 +314,12 @@ WLP_SMALL_VOLUME=/mnt/wlp-small WLP_PIVOT_SAMPLES=.samples-pivots cargo test --t
 - [docs/exports.md](docs/exports.md): the l2tcsv and body file exports, their references and their verification.
 - [docs/shell-artifacts.md](docs/shell-artifacts.md): Prefetch, LNK, jump lists and the Recycle Bin: detection, events, the decoder fixes, and their verification against Plaso and Eric Zimmerman's tools.
 - [docs/shell-decoder-evaluation.md](docs/shell-decoder-evaluation.md): why those decoders are the `sootmark-*` crates.
-- [docs/text-logs.md](docs/text-logs.md): PCA, SetupAPI, the Windows Firewall log, PowerShell transcripts and Defender detection history: why WLP reads them itself, local time conversion, and their verification against Plaso and a second reference.
+- [docs/text-logs.md](docs/text-logs.md): PCA, SetupAPI, the Windows Firewall log, PowerShell transcripts and Defender detection history: why Forensicat reads them itself, local time conversion, and their verification against Plaso and a second reference.
 - [docs/browser.md](docs/browser.md): Chromium-family and Firefox databases: what is read, time encodings, write-ahead logs and hot journals, and their verification against Plaso and Hindsight.
 - [docs/srum.md](docs/srum.md): the SRUM database: why the ESE reader is `sootmark-ese`, what is read, times, names from the SOFTWARE hive, ESE logs, and the verification against Plaso, dissect.esedb and SrumECmd.
 - [docs/windows-sqlite.md](docs/windows-sqlite.md): the Windows Timeline and push notification databases: what is read, times (handler times are UTC), write-ahead logs, Plaso's quirks, and the verification against Plaso and dissect.
 - [docs/webcache.md](docs/webcache.md): `WebCacheV01.dat`: tables and times, dirty and damaged databases, and the verification against Plaso, dissect.esedb and libesedb.
-- [docs/etl.md](docs/etl.md): ETL trace logs: why WLP has its own reader, the source of every structure, times, what is decoded and what is not and why, damage, and the verification against dissect.etl, etl-parser and Windows' tracerpt.
+- [docs/etl.md](docs/etl.md): ETL trace logs: why Forensicat has its own reader, the source of every structure, times, what is decoded and what is not and why, damage, and the verification against dissect.etl, etl-parser and Windows' tracerpt.
 - [docs/sigma.md](docs/sigma.md): Sigma rules: outputs, field names, matching, log sources, and the comparison with Zircolite, Chainsaw and Hayabusa.
 - [docs/pst.md](docs/pst.md): Outlook PST and OST files: the decoder and its patch, what is read, events, damaged and encrypted stores, and the verification against libpff and libpst.
 - [docs/zip-input.md](docs/zip-input.md): reading a collection's ZIP in place, and the collector's metadata and log.

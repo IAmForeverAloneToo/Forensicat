@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Compare WLP's ETL events with dissect.etl, record by record.
+"""Compare Forensicat's ETL events with dissect.etl, record by record.
 
-Usage: compare_dissect.py WLP_OUT_DIR ETL_FILE...
+Usage: compare_dissect.py FORENSICAT_OUT_DIR ETL_FILE...
 
-For every record dissect.etl yields, in file order, the WLP event with the
+For every record dissect.etl yields, in file order, the Forensicat event with the
 same position (events of one file in locator `item` order, the log file
 header's `trace_end` event left out, since it is a second event of the
 header record) must agree on: the raw clock value, the FILETIME it converts
@@ -39,7 +39,7 @@ def guid_text(u):
 
 def main():
     out, files = sys.argv[1], sys.argv[2:]
-    wlp = collections.defaultdict(list)
+    forensicat = collections.defaultdict(list)
     with open(os.path.join(out, "timeline.jsonl"), encoding="utf-8") as f:
         for line in f:
             v = json.loads(line)
@@ -47,11 +47,11 @@ def main():
                 continue
             if v["etl"]["kind"] == "trace_end":
                 continue
-            wlp[os.path.basename(v["source"]["relative_path"])].append(v)
+            forensicat[os.path.basename(v["source"]["relative_path"])].append(v)
     bad = 0
     for path in files:
         name = os.path.basename(path)
-        evs = sorted(wlp.get(name, []), key=lambda v: v["locator"]["item"])
+        evs = sorted(forensicat.get(name, []), key=lambda v: v["locator"]["item"])
         diffs = []
         swapped = 0
         n = 0
@@ -69,7 +69,7 @@ def main():
 
                 def check(what, mine, theirs):
                     if mine != theirs:
-                        diffs.append(f"record {i} ({kind}) {what}: WLP {mine!r}, dissect {theirs!r}")
+                        diffs.append(f"record {i} ({kind}) {what}: Forensicat {mine!r}, dissect {theirs!r}")
 
                 raw = hd.time_delta
                 check("raw timestamp", w.get("raw_timestamp"), raw)
@@ -95,9 +95,9 @@ def main():
                     pid = hd.provider_id
                     check("provider GUID", w.get("provider_guid"), guid_text(pid) if pid else None)
         if n != len(evs):
-            diffs.append(f"record count: WLP {len(evs)} events (log file header once), dissect {n} records")
+            diffs.append(f"record count: Forensicat {len(evs)} events (log file header once), dissect {n} records")
         status = "OK" if not diffs else "DIFFERS"
-        print(f"{name}: {n} records, {len(evs)} WLP events: {status}"
+        print(f"{name}: {n} records, {len(evs)} Forensicat events: {status}"
               + (f" ({swapped} EVENT_HEADER GUIDs re-read as bytes_le)" if swapped else ""))
         for d in diffs[:20]:
             print("   ", d)

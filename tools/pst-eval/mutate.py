@@ -39,7 +39,7 @@ Two sets, both under <out>:
           so a layout misread stops the script.
 
 The random generator is seeded, so the tree is the same on every run and every
-platform. tests/pst_samples.rs and CI run WLP over it and check each edge case
+platform. tests/pst_samples.rs and CI run Forensicat over it and check each edge case
 ends with the expected error, nothing hangs or crashes, and every event still
 passes tools/verify_output.py.
 """

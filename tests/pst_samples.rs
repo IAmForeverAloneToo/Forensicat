@@ -27,7 +27,7 @@ fn tree(var: &str, dir: &str, probe: &str, how: &str) -> PathBuf {
 
 fn samples() -> PathBuf {
     tree(
-        "WLP_PST_SAMPLES",
+        "FORENSICAT_PST_SAMPLES",
         ".samples-pst",
         "go-enron.pst",
         "PST samples missing: run scripts/fetch-samples.sh .samples-pst tests/fixtures/pst-samples.lock",
@@ -36,7 +36,7 @@ fn samples() -> PathBuf {
 
 fn mutated() -> PathBuf {
     tree(
-        "WLP_PST_MUTATED",
+        "FORENSICAT_PST_MUTATED",
         ".samples-pst-mutated",
         "edge/wip-encrypted.pst",
         "damaged PST tree missing: run python -I tools/pst-eval/mutate.py .samples-pst .samples-pst-mutated 12",
@@ -274,7 +274,9 @@ fn damaged_stores_fail_or_decode_partly_without_panicking() {
     assert_eq!(m["verification"]["readback"], "passed");
     let errors = lines(&out.join("errors.jsonl"));
     assert!(
-        errors.iter().all(|e| e["code"] != "wlp.decoder_panic"),
+        errors
+            .iter()
+            .all(|e| e["code"] != "forensicat.decoder_panic"),
         "a decoder panicked"
     );
     for (rel, disp, code, starts) in [

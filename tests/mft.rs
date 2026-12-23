@@ -214,7 +214,7 @@ fn mft_tree_healthy_complete_damage_located() {
         assert!(e[0]["source"]["source_id"]
             .as_str()
             .unwrap()
-            .starts_with("wlp-src-"));
+            .starts_with("forensicat-src-"));
     };
     one("HOST2/C/$MFT", "mft.trailing_partial_record", 100, "error");
     let r = inode("Users/alice/Documents/resident.txt") as u64;
@@ -457,7 +457,7 @@ fn mft_outputs_identical_across_workers_memory_and_cwd() {
     ];
     let mut results = Vec::new();
     for (cwd, input, outp, extra) in &variants {
-        let o = wlp()
+        let o = forensicat()
             .current_dir(cwd)
             .arg("timeline")
             .arg(input)
@@ -489,7 +489,7 @@ fn mft_timeline_write_failure_is_surfaced() {
     let o = std::process::Command::new("sh")
         .arg("-c")
         .arg("trap '' XFSZ; ulimit -f 2048; exec \"$0\" \"$@\"")
-        .arg(env!("CARGO_BIN_EXE_wlp"))
+        .arg(env!("CARGO_BIN_EXE_forensicat"))
         .arg("timeline")
         .arg(&inp)
         .args(["--workers", "1", "--sort-memory-mb", "1", "--out"])
@@ -541,7 +541,7 @@ fn mft_random_damage_never_panics() {
         assert!(f["events"].as_u64().unwrap() > 2000, "{f}");
     }
     let errs = fs::read_to_string(out.join("errors.jsonl")).unwrap();
-    assert!(!errs.contains("wlp.decoder_panic"));
+    assert!(!errs.contains("forensicat.decoder_panic"));
     fs::remove_dir_all(&base).unwrap();
 }
 

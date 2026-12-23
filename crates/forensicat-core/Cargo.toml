@@ -3,7 +3,7 @@ name = "forensicat-core"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
-description = "The Forensicat collection format (segments, manifest, SHA-256), its verifier, the status file and the target list schema, shared by the collector (pounce) and the parser (wlp)"
+description = "The Forensicat collection format (segments, manifest, SHA-256), its verifier, the status file and the target list schema, shared by the collector (pounce) and the parser (forensicat)"
 publish = false
 
 [dependencies]
@@ -11,7 +11,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 jiff = "0.2"
-# Target lists are YAML (docs/pounce.md). Exact version, the one WLP already
+# Target lists are YAML (docs/pounce.md). Exact version, the one Forensicat already
 # uses for Sigma rules; default features off drops encoding_rs.
 yaml-rust2 = { version = "=0.13.2", default-features = false }
 # Segment compression. zstd (BSD-3-Clause) is the default codec; liblzma

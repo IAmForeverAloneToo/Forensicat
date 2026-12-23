@@ -1,4 +1,4 @@
-# Pinned public Prefetch, LNK, jump list and Recycle Bin samples used by WLP's tests and by the
+# Pinned public Prefetch, LNK, jump list and Recycle Bin samples used by Forensicat's tests and by the
 # Plaso comparison in CI. Not redistributed in this repository (see docs/samples.md):
 # scripts/fetch-samples.sh .samples-shell tests/fixtures/shell-samples.lock downloads them from the
 # pinned upstream commits and checks SHA-256. Licences: log2timeline/plaso Apache-2.0;

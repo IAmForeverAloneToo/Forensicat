@@ -1,4 +1,4 @@
-module wlpeval/gomft
+module forensicat-eval/gomft
 
 go 1.25
 

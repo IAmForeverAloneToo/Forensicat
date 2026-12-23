@@ -1,5 +1,5 @@
-"""Check that Plaso's bodyfile parser reads every line of WLP's body file with the
-right time (test tooling only; Plaso is never run or linked by WLP).
+"""Check that Plaso's bodyfile parser reads every line of Forensicat's body file with the
+right time (test tooling only; Plaso is never run or linked by Forensicat).
 
 usage: python -I tools/export-eval/plaso_bodyfile_check.py <timeline.body> <plaso l2tcsv of it>
 

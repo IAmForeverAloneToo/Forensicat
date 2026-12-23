@@ -1,7 +1,7 @@
 //! Which transaction logs are handed to the decoder, and exactly which of their
 //! log entries it applies.
 //!
-//! WLP decides what may be replayed (never an old-format log, a log whose base
+//! Forensicat decides what may be replayed (never an old-format log, a log whose base
 //! block checksum is wrong, or a log whose file type and contents disagree),
 //! then predicts, entry by entry, what `notatin` will apply by following the
 //! same rules it follows (its `Parser::apply_transaction_logs` and
@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use super::format::{BaseBlock, LogInventory, RegfKind, Replaced};
 
-/// What WLP found in one transaction-log file next to a hive.
+/// What Forensicat found in one transaction-log file next to a hive.
 #[derive(Debug, Clone)]
 pub struct LogCandidate {
     pub rel: String,
@@ -34,7 +34,7 @@ pub enum LogStatus {
     NotApplied,
     /// Zero-length file.
     Empty,
-    /// Old-format (Windows XP to 8.0) log: WLP's decoder does not replay this format.
+    /// Old-format (Windows XP to 8.0) log: Forensicat's decoder does not replay this format.
     OldFormatNotReplayed,
     /// Not a usable transaction log (bad base block, unknown type, inconsistent contents).
     Invalid,
@@ -53,7 +53,7 @@ pub struct LogOutcome {
     /// Problems with individual entries (hash mismatch, sequence gap, ...): warnings.
     #[serde(skip)]
     pub entry_warnings: Vec<(u64, &'static str, String)>,
-    /// Passed to the decoder (with only the bytes WLP read as entries).
+    /// Passed to the decoder (with only the bytes Forensicat read as entries).
     #[serde(skip)]
     pub passed: bool,
     /// Bytes of the log handed to the decoder.
@@ -130,7 +130,7 @@ pub fn plan(hive: &BaseBlock, logs: &[LogCandidate]) -> ReplayPlan {
                 (Some(_), Some(RegfKind::LogOldFormat)) => outcome(
                     LogStatus::OldFormatNotReplayed,
                     format!(
-                        "old-format transaction log (Windows XP to 8.0){}; WLP's registry decoder does not replay this format, so it was not applied",
+                        "old-format transaction log (Windows XP to 8.0){}; Forensicat's registry decoder does not replay this format, so it was not applied",
                         l.kind_problem.as_ref().map(|p| format!(" ({p})")).unwrap_or_default()
                     ),
                     0,
@@ -187,7 +187,7 @@ pub fn plan(hive: &BaseBlock, logs: &[LogCandidate]) -> ReplayPlan {
     }
     if !hive.checksum_ok {
         for &i in &usable {
-            outs[i].detail = "not applied: the hive's own base block checksum is wrong; recovering a base block from a log is not supported by WLP's registry decoder".into();
+            outs[i].detail = "not applied: the hive's own base block checksum is wrong; recovering a base block from a log is not supported by Forensicat's registry decoder".into();
         }
         plan.logs = outs;
         return plan;

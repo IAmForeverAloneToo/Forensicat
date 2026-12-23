@@ -4,7 +4,7 @@
 # downloads them from the pinned upstream commits and checks every SHA-256. Licences:
 # log2timeline/plaso Apache-2.0 (test_data); AndrewRathbun/DFIRArtifactMuseum MIT
 # (Windows/WindowsTimeline, Windows/WindowsNotificationDB); fox-it/dissect.target AGPL-3.0
-# (tests/_data, kept in Git LFS; read here, never copied into WLP). The -wal and -shm files are
+# (tests/_data, kept in Git LFS; read here, never copied into Forensicat). The -wal and -shm files are
 # collected beside their databases; the Win11 RathbunVM database keeps its whole schema in its WAL.
 # columns: local repo commit path bytes sha256 [gz:<sha256 decompressed>]
 plaso/ActivitiesCache.db	log2timeline/plaso	34d63daad1beee52006f93de75ff17934700e3af	test_data/windows/ActivitiesCache.db	1048576	95811eebd1ea3ec0244bda5c5200266861cfcf405eed687dce96af8589836888

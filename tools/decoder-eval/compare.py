@@ -1,7 +1,7 @@
 """Compare a candidate decoder's per-record output with the python-evtx reference.
 
 Test tooling only. usage:
-  python -I compare.py <ref.jsonl> <candidate-kind: rust-xml|velocidex|wlp> <candidate-file> [--detail N]
+  python -I compare.py <ref.jsonl> <candidate-kind: rust-xml|velocidex|forensicat> <candidate-file> [--detail N]
 
 Prints one JSON summary. Every reference record is either matched or listed as
 unmatched, every candidate record likewise, and every field difference is
@@ -175,8 +175,8 @@ def read_velocidex(path):
     return recs, errs
 
 
-def read_wlp(path, source_rel=None):
-    """WLP timeline.jsonl; with source_rel, only that input file's events."""
+def read_forensicat(path, source_rel=None):
+    """Forensicat timeline.jsonl; with source_rel, only that input file's events."""
     recs, errs = [], []
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -461,9 +461,9 @@ def main():
                 ref_errs.append(o)
             else:
                 ref.append(from_ref(o))
-    reader = {"rust-xml": read_rust_xml, "velocidex": read_velocidex, "wlp": read_wlp}[kind]
-    if kind == "wlp" and "--source" in sys.argv:
-        cand, cerrs = read_wlp(cand_path, sys.argv[sys.argv.index("--source") + 1])
+    reader = {"rust-xml": read_rust_xml, "velocidex": read_velocidex, "forensicat": read_forensicat}[kind]
+    if kind == "forensicat" and "--source" in sys.argv:
+        cand, cerrs = read_forensicat(cand_path, sys.argv[sys.argv.index("--source") + 1])
     else:
         cand, cerrs = reader(cand_path)
     out = compare(ref, cand, detail)

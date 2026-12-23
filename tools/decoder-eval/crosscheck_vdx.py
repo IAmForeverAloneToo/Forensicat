@@ -1,9 +1,9 @@
 """Second-opinion check for records python-evtx could not decode.
 
 Test tooling only. usage:
-  python -I crosscheck_vdx.py <fixture-comparison-dir-unused> <wlp-timeline.jsonl> <samples-dir> <vdxdump-binary> <rel-path>...
+  python -I crosscheck_vdx.py <fixture-comparison-dir-unused> <forensicat-timeline.jsonl> <samples-dir> <vdxdump-binary> <rel-path>...
 
-For each listed sample, every WLP event whose record number python-evtx did not
+For each listed sample, every Forensicat event whose record number python-evtx did not
 produce is compared with Velocidex/evtx's output for the same record number:
 event ID, provider, channel, computer and TimeCreated (Velocidex keeps times
 as float seconds, so they are compared to within 2 microseconds).
@@ -27,9 +27,9 @@ def main():
         refp = os.path.join(sys.argv[1], rel.replace("/", "__") + ".ref.jsonl")
         if os.path.exists(refp):
             ref_ids = collections.Counter(json.loads(l)["record_id"] for l in open(refp, encoding="utf-8") if '"leaves"' in l)
-        wlp, _ = compare.read_wlp(tl, rel)
+        forensicat, _ = compare.read_forensicat(tl, rel)
         un = []
-        for r in wlp:
+        for r in forensicat:
             if ref_ids is not None and ref_ids.get(r["record_id"], 0) > 0:
                 ref_ids[r["record_id"]] -= 1
                 continue
@@ -56,9 +56,9 @@ def main():
                 t_ok = True
             res["agree" if same and t_ok else "disagree"] += 1
             if not (same and t_ok) and len(ex) < 5:
-                ex.append({"wlp": {k: r[k] for k in ("record_id", "event_id", "provider", "channel", "computer", "time")},
+                ex.append({"forensicat": {k: r[k] for k in ("record_id", "event_id", "provider", "channel", "computer", "time")},
                            "vdx": {k: v[k] for k in ("record_id", "event_id", "provider", "channel", "computer", "time")}})
-        out[rel] = {"wlp_records_without_python_reference": len(un), **res, "examples": ex}
+        out[rel] = {"forensicat_records_without_python_reference": len(un), **res, "examples": ex}
         os.remove(tmp)
     print(json.dumps(out, indent=1))
 

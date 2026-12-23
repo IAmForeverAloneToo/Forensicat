@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Run WLP's Sigma evaluation and three reference tools (Zircolite, Chainsaw,
+# Run Forensicat's Sigma evaluation and three reference tools (Zircolite, Chainsaw,
 # Hayabusa) on the same pinned rules and EVTX samples, and check that every
 # difference is the documented one (tests/fixtures/sigma-expected-differences.json).
-# Test tooling only: none of these tools is shipped with or run by WLP.
+# Test tooling only: none of these tools is shipped with or run by Forensicat.
 #
-# usage: tools/sigma-eval/run-references.sh <wlp-binary> <work-dir> [python]
+# usage: tools/sigma-eval/run-references.sh <forensicat-binary> <work-dir> [python]
 #   python: a Python 3.13 interpreter for Zircolite (default: python3)
 # Linux x86-64 only (the Chainsaw and Hayabusa release binaries are the Linux builds).
 # Every download is pinned: git commits are checked after cloning, release
 # assets by SHA-256, the EVTX samples by tests/fixtures/sigma-samples.lock.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
-wlp="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+forensicat="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 work="$2"
 py="${3:-python3}"
 mkdir -p "$work"
@@ -47,14 +47,14 @@ evtx="$work/samples/eas"
 clone https://github.com/SigmaHQ/sigma.git "$SIGMA_TAG" "$SIGMA_COMMIT" "$work/sigma"
 SIGMA_DIRS=(rules rules-threat-hunting rules-emerging-threats rules-dfir rules-compliance rules-placeholder)
 
-echo "== WLP on the SigmaHQ rules"
+echo "== Forensicat on the SigmaHQ rules"
 # relative arguments, run from the work directory, so that the outputs do not
 # depend on where the work directory is (CI compares them with a native Windows run)
-rm -rf "$work/wlp-sigmahq"
+rm -rf "$work/forensicat-sigmahq"
 args=()
 for d in "${SIGMA_DIRS[@]}"; do args+=(--sigma "sigma/$d"); done
-(cd "$work" && "$wlp" timeline samples/eas --out wlp-sigmahq "${args[@]}")
-sed -n '/^## Sigma rules/,/^### Rules with hits/p' "$work/wlp-sigmahq/report.md"
+(cd "$work" && "$forensicat" timeline samples/eas --out forensicat-sigmahq "${args[@]}")
+sed -n '/^## Sigma rules/,/^### Rules with hits/p' "$work/forensicat-sigmahq/report.md"
 
 echo "== Zircolite $ZIRCOLITE_TAG (pySigma) on the same rules"
 clone https://github.com/wagga40/Zircolite.git "$ZIRCOLITE_TAG" "$ZIRCOLITE_COMMIT" "$work/zircolite"
@@ -84,7 +84,7 @@ for d in rules rules-threat-hunting rules-emerging-threats rules-compliance rule
 "$cs" hunt "$evtx" "${csrules[@]}" --mapping "$work/chainsaw-src/mappings/sigma-event-logs-all.yml" \
   --jsonl -o "$work/chainsaw/hits.jsonl" --skip-errors -q
 
-echo "== Hayabusa 4.5.2 on its own converted Sigma rules, and WLP on the same rules"
+echo "== Hayabusa 4.5.2 on its own converted Sigma rules, and Forensicat on the same rules"
 mkdir -p "$work/hayabusa"
 fetch "$HAYABUSA_URL" "$HAYABUSA_SHA256" "$work/hayabusa/hayabusa.zip"
 rm -rf "$work/hayabusa/x" && mkdir -p "$work/hayabusa/x"
@@ -96,12 +96,12 @@ cp -r "$work/hayabusa/x/rules/config" "$work/hayabusa/config"
 : > "$work/hayabusa/config/exclude_rules.txt"
 (cd "$work/hayabusa/x" && "$hb" dfir-timeline -d "$evtx" -r rules/sigma -c "$work/hayabusa/config" \
    -w -n -u -D -A -a -U -O -C -q -K -N -o "$work/hayabusa/hits.jsonl" -t jsonl -p verbose > "$work/hayabusa/stdout.txt")
-rm -rf "$work/wlp-hayabusa-rules"
-"$wlp" timeline "$evtx" --out "$work/wlp-hayabusa-rules" --sigma "$work/hayabusa/x/rules/sigma" > /dev/null
+rm -rf "$work/forensicat-hayabusa-rules"
+"$forensicat" timeline "$evtx" --out "$work/forensicat-hayabusa-rules" --sigma "$work/hayabusa/x/rules/sigma" > /dev/null
 
 echo "== comparisons"
 rc=0
-"$py" -I "$compare" zircolite "$work/wlp-sigmahq" "$work/zircolite-out/z_sysmon.json" "$work/zircolite-out/z_audit.json" "$expected" || rc=1
-"$py" -I "$compare" chainsaw "$work/wlp-sigmahq" "$work/chainsaw/hits.jsonl" "$expected" || rc=1
-"$py" -I "$compare" hayabusa "$work/wlp-hayabusa-rules" "$work/hayabusa/hits.jsonl" "$expected" || rc=1
+"$py" -I "$compare" zircolite "$work/forensicat-sigmahq" "$work/zircolite-out/z_sysmon.json" "$work/zircolite-out/z_audit.json" "$expected" || rc=1
+"$py" -I "$compare" chainsaw "$work/forensicat-sigmahq" "$work/chainsaw/hits.jsonl" "$expected" || rc=1
+"$py" -I "$compare" hayabusa "$work/forensicat-hayabusa-rules" "$work/hayabusa/hits.jsonl" "$expected" || rc=1
 exit $rc

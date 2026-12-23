@@ -1,4 +1,4 @@
-# Pinned public EVTX samples used by WLP's tests. Not redistributed in this repository:
+# Pinned public EVTX samples used by Forensicat's tests. Not redistributed in this repository:
 # scripts/fetch-samples.sh downloads them from the pinned upstream commit and checks SHA-256.
 # columns: local_path<TAB>upstream_repo<TAB>commit<TAB>upstream_path<TAB>bytes<TAB>sha256
 omerbenamram-evtx/2-system-Microsoft-Windows-LiveId%4Operational.evtx	omerbenamram/evtx	b8f839c0e655d7b8235c846ca2e442c48e346abe	samples/2-system-Microsoft-Windows-LiveId%4Operational.evtx	1052672	ac8cc0aadaccb9358a2c459e3e3c22e8f7ee6d2962a2bf46ba12688252e6a7db

@@ -16,6 +16,13 @@ Forensicat's timeline.jsonl:
   it is marked `linked: false`, or the file has an error or warning that says
   why the two differ (counted and printed, never silent).
 
+For damaged copies made by damage.py, --originals is the folder they were made
+from. It is the control: damage explains a missing entry only if this machine's
+journalctl shows every entry of the undamaged journal. Where it does not, the
+file is counted as `journalctl_cannot_read_the_original`, with journalctl's own
+reason, and says nothing about Forensicat (damage.py check still compares every
+entry of that copy with the original).
+
 Standard library only. A journal can have `<name>.export` in --exports,
 written by the journalctl of the system that made it; that is used instead.
 """
@@ -135,11 +142,33 @@ def compare(entry, e, seqnum_id):
     return bad, n
 
 
+def journalctl(path, **env):
+    return subprocess.run(
+        ["journalctl", "--file", path, "-o", "export", "--all", "--no-pager", "-q"],
+        capture_output=True,
+        env={**os.environ, **env},
+    )
+
+
+def refused(path):
+    """Why this journalctl does not show every entry of an undamaged journal,
+    or None when it does."""
+    with open(path, "rb") as f:
+        (entries,) = struct.unpack_from("<Q", f.read(160), 152)  # the header's n_entries
+    r = journalctl(path, SYSTEMD_LOG_LEVEL="debug")
+    shown = len(list(parse_export(r.stdout)))
+    if shown == entries:
+        return None
+    log = " | ".join(r.stderr.decode("utf-8", "replace").splitlines()[-6:])
+    return f"shows {shown} of {entries} entries, exit status {r.returncode}: {log}"
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument("--out", required=True, help="Forensicat's output folder")
     a.add_argument("--input", required=True, help="the folder it read")
     a.add_argument("--exports", help="folder with <relative path>.export files")
+    a.add_argument("--originals", help="the folder damage.py made the --input copies from")
     a.add_argument("--expect", action="append", default=[], metavar="NAME=N")
     a = a.parse_args()
 
@@ -160,6 +189,7 @@ def main():
             if e.get("source"):
                 problems[e["source"]["relative_path"]].append(e)
 
+    made_from = json.load(open(a.input.rstrip("/") + ".json")) if a.originals else {}
     total = collections.Counter()
     wrong = []
     for rel, f in sorted(files.items()):
@@ -169,10 +199,7 @@ def main():
             b = open(export, "rb").read()
             total["from_own_export"] += 1
         else:
-            r = subprocess.run(
-                ["journalctl", "--file", path, "-o", "export", "--all", "--no-pager", "-q"],
-                capture_output=True,
-            )
+            r = journalctl(path)
             b = r.stdout
             if r.returncode:
                 total["journalctl_failed"] += 1
@@ -214,7 +241,13 @@ def main():
             n = len(extra) - recovered
             total["only_ours_linked"] += n
             if not problems[rel]:
-                wrong.append(f"{rel}: {n} entries journalctl does not show, and no problem is reported for the file")
+                original = os.path.join(a.originals, made_from[rel]) if a.originals else None
+                why = original and refused(original)
+                if why:
+                    total["journalctl_cannot_read_the_original"] += 1
+                    print(f"{rel}: this journalctl cannot read the undamaged {made_from[rel]} either: {why}")
+                else:
+                    wrong.append(f"{rel}: {n} entries journalctl does not show, and no problem is reported for the file")
         if extra:
             print(f"{rel}: journalctl {len(theirs)}, Forensicat {len(mine)} ({recovered} recovered)")
     print(json.dumps(dict(sorted(total.items()))))

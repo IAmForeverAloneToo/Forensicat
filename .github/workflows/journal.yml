@@ -171,7 +171,7 @@ jobs:
           rc=0; ./target/release/forensicat timeline "$RUNNER_TEMP/damaged" --out "$RUNNER_TEMP/out-damaged" || rc=$?
           test "$rc" = 3
           python3 -I tools/journal-eval/damage.py check --input "$RUNNER_TEMP/made" --original "$RUNNER_TEMP/out-made" --mutants "$RUNNER_TEMP/damaged" --out "$RUNNER_TEMP/out-damaged"
-          python3 -I tools/journal-eval/compare_journalctl.py --out "$RUNNER_TEMP/out-damaged" --input "$RUNNER_TEMP/damaged"
+          python3 -I tools/journal-eval/compare_journalctl.py --out "$RUNNER_TEMP/out-damaged" --input "$RUNNER_TEMP/damaged" --originals "$RUNNER_TEMP/made"
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-damaged" "$RUNNER_TEMP/damaged"
 
       - uses: actions/setup-python@v5
@@ -189,6 +189,19 @@ jobs:
         run: |
           bash tools/journal-eval/run_plaso.sh "$RUNNER_TEMP/plaso-venv/bin" "$RUNNER_TEMP/made" "$RUNNER_TEMP/plaso-made"
           python3 -I tools/journal-eval/compare_plaso.py --out "$RUNNER_TEMP/out-made" --input "$RUNNER_TEMP/made" --plaso "$RUNNER_TEMP/plaso-made/all.jsonl"
+
+      # Each run writes other journals, so a failure can only be looked into with these.
+      # They hold what the script logged in its containers.
+      - name: Keep the journals when a check failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: journals-of-a-failed-run
+          path: |
+            ${{ runner.temp }}/made
+            ${{ runner.temp }}/damaged
+            ${{ runner.temp }}/damaged.json
+          retention-days: 7
 
   windows:
     name: Journals on Windows

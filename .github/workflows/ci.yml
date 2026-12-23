@@ -93,6 +93,7 @@ jobs:
           bash scripts/fetch-samples.sh .samples-browser tests/fixtures/browser-samples.lock
           bash scripts/fetch-samples.sh .samples-browser-schema tests/fixtures/browser-schema.lock
           bash scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
+          bash scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock
           bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
           # Some SRUM samples are inside 7-Zip archives upstream (each member pinned by SHA-256)
           command -v 7z >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q 7zip; }
@@ -980,6 +981,7 @@ jobs:
           bash scripts/fetch-samples.sh .samples-logs tests/fixtures/logs-samples.lock
           bash scripts/fetch-samples.sh .samples-browser tests/fixtures/browser-samples.lock
           bash scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
+          bash scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock
           bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
           # 7-Zip ships on the Windows runner images; its folder may not be on Git Bash's PATH
           command -v 7z >/dev/null || export PATH="$PATH:/c/Program Files/7-Zip"

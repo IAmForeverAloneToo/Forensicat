@@ -143,6 +143,11 @@ jobs:
           test $rc -eq 0 -o $rc -eq 3
           C=$(ls "$RUNNER_TEMP"/live/pounce_*.tar.zst)
           ./target/release/pounce.exe verify "$(cygpath -w "$C")" > "$RUNNER_TEMP/live/verify.json" || test $? -eq 3
+          # thread background mode took (not the process mode), and the raw open is logged with its time
+          L=$(ls "$RUNNER_TEMP"/live/pounce_*.log)
+          grep -F "collecting thread in background mode" "$L"
+          grep -F "for raw NTFS reads" "$L"
+          grep -E "raw NTFS reads from .*opened in [0-9.]+ s" "$L"
           python -I -c "import json,sys; m=json.load(open(sys.argv[1],encoding='utf-8')); \
             snaps=[(s.get('id'), s['state']) for s in m['snapshots']]; print('snapshots', snaps); \
             ok=[f for f in m['files'] if f['status']=='complete']; bad=[f for f in m['files'] if f['status']!='complete']; \

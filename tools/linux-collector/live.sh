@@ -16,8 +16,9 @@ sh "$here/plant.sh"
 cp /bin/cat /usr/local/bin/cap-cat
 setcap cap_net_raw,cap_dac_read_search+ep /usr/local/bin/cap-cat
 cp "$(readlink -f "$(command -v sh)")" /tmp/gone
-/tmp/gone -c "sleep 300; :" &
+/tmp/gone -c "sleep 1800; :" > /dev/null 2>&1 &
 gone=$!
+until [ "$(readlink /proc/$gone/exe)" = /tmp/gone ]; do sleep 0.1; done
 rm /tmp/gone
 sh "$here/reference.sh" "$res/reference"
 

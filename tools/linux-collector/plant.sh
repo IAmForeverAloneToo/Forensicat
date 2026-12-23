@@ -3,7 +3,7 @@
 # histories, keys, web scripts, persistence, container and cloud-init data.
 # For a throwaway container or CI runner, as root. Runs under any POSIX shell
 # with coreutils or BusyBox. Nothing here is a real secret; every secret holds
-# the word CANARY so that a test can look for it.
+# the word POUNCE_CANARY so that a test can look for it.
 set -eu
 [ "$(id -u)" = 0 ] || { echo "plant.sh: needs root" >&2; exit 1; }
 
@@ -13,7 +13,7 @@ put() { # put <path> <content>
 }
 pem="-----BEGIN OPENSSH PRIVATE"
 pem="$pem KEY-----
-MADE-UP-CANARY"
+MADE-UP-POUNCE_CANARY"
 
 # accounts written straight into passwd: minimal images have no useradd
 add_user() { # name uid home
@@ -24,7 +24,7 @@ add_user() { # name uid home
 add_user ann 4001 /home/ann
 add_user svcweb 401 /var/www
 [ -f /etc/shadow ] || : > /etc/shadow
-grep -q '^ann:' /etc/shadow || echo 'ann:$6$CANARY$MADEUPHASH:20000:0:99999:7:::' >> /etc/shadow
+grep -q '^ann:' /etc/shadow || echo 'ann:$6$POUNCE_CANARY$MADEUPHASH:20000:0:99999:7:::' >> /etc/shadow
 
 for h in /root /home/ann; do
     put "$h/.bash_history" "whoami # $h"
@@ -36,14 +36,14 @@ for h in /root /home/ann; do
     put "$h/.ssh/known_hosts" "host ssh-ed25519 AAAAMADEUP"
     put "$h/.ssh/id_ed25519.pub" "ssh-ed25519 AAAAMADEUP"
     put "$h/.ssh/id_ed25519" "$pem $h"
-    put "$h/.aws/credentials" "aws_secret = CANARY $h"
-    put "$h/.kube/config" "token: CANARY $h"
-    put "$h/.docker/config.json" "{\"auths\":\"CANARY $h\"}"
-    put "$h/.config/gcloud/credentials.db" "CANARY gcloud $h"
-    put "$h/.netrc" "machine x password CANARY-$h"
-    put "$h/.gitconfig" "[user] name = CANARY $h"
+    put "$h/.aws/credentials" "aws_secret = POUNCE_CANARY $h"
+    put "$h/.kube/config" "token: POUNCE_CANARY $h"
+    put "$h/.docker/config.json" "{\"auths\":\"POUNCE_CANARY $h\"}"
+    put "$h/.config/gcloud/credentials.db" "POUNCE_CANARY gcloud $h"
+    put "$h/.netrc" "machine x password POUNCE_CANARY-$h"
+    put "$h/.gitconfig" "[user] name = POUNCE_CANARY $h"
     put "$h/.gnupg/pubring.kbx" "public $h"
-    put "$h/.gnupg/private-keys-v1.d/ABC.key" "CANARY gnupg $h"
+    put "$h/.gnupg/private-keys-v1.d/ABC.key" "POUNCE_CANARY gnupg $h"
     put "$h/.config/systemd/user/evil.service" "[Service]"
     put "$h/.config/autostart/evil.desktop" "[Desktop Entry]"
     put "$h/.local/share/recently-used.xbel" "<xbel/>"
@@ -57,13 +57,13 @@ for h in /root /home/ann; do
     put "$h/.vscode-server/data/logs/20261223T000000/remoteagent.log" "remote $h"
     put "$h/.vscode-server/extensions/extensions.json" "[]"
     put "$h/.vscode/cli/code_tunnel.json" "{\"name\":\"tunnel\"}"
-    put "$h/.vscode/cli/token.json" "CANARY token $h"
+    put "$h/.vscode/cli/token.json" "POUNCE_CANARY token $h"
     put "$h/Downloads/invoice.txt" "x"
 done
 chown -R 4001:4001 /home/ann
 
 put /etc/cron.d/evil "* * * * * root /tmp/.x"
-put /etc/NetworkManager/system-connections/wifi.nmconnection "psk=CANARY"
+put /etc/NetworkManager/system-connections/wifi.nmconnection "psk=POUNCE_CANARY"
 put /etc/ssh/ssh_host_made_up_key "$pem host"
 put /etc/app/deploy.conf "$pem app"
 put "/etc/app/odd|name" "pipe in the name"
@@ -92,7 +92,7 @@ put /etc/nginx/conf.d/site.conf "server {
 put /var/lib/docker/containers/abc/config.v2.json "{\"Name\":\"/web\"}"
 put /var/lib/docker/containers/abc/abc-json.log "{\"log\":\"hi\"}"
 put /var/lib/cloud/instance/user-data.txt "#cloud-config"
-put /var/lib/cloud/instances/i-1/obj.pkl "CANARY pickle"
+put /var/lib/cloud/instances/i-1/obj.pkl "POUNCE_CANARY pickle"
 put /opt/app/bin/run.sh "#!/bin/sh"
 put /tmp/dropped "x"
 chmod 666 /tmp/dropped

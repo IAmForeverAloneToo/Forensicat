@@ -140,9 +140,10 @@ if a.planted:
             bad.append(f"planted secret not recorded as one: {f}")
     if "/var/www/html/logo.png" in have:
         bad.append("logo.png is not a script and was taken")
-    r = subprocess.run(["sh", "-c", 'tar --zstd -xOf "$1" | grep -ac CANARY', "sh", col], capture_output=True, text=True)
-    if r.stdout.strip() != "0":
-        bad.append(f"a made-up secret is in the collection ({r.stdout.strip()} lines)")
+    r = subprocess.run(["tar", "--zstd", "-xf", col, "--to-command",
+                        'if grep -a POUNCE_CANARY > /dev/null; then printf "%s\\n" "$TAR_FILENAME"; fi'],
+                       capture_output=True, text=True, check=True)
+    bad += [f"a made-up secret is in the collection: {f}" for f in r.stdout.splitlines()]
     listing = lambda n: list(csv.DictReader(io.StringIO(member(f"01_FileSystem/{n}").decode("utf-8-sig"), newline="")))
     for n, f in (("suid_sgid.csv", "/usr/local/bin/suid-cat"), ("world_writable.csv", "/tmp/dropped"),
                  ("owner_not_in_passwd.csv", "/tmp/nobodys"), ("recent_binaries.csv", "/usr/local/bin/suid-cat")):

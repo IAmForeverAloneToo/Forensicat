@@ -46,6 +46,13 @@ inside() {
   journald=$(ls /usr/lib/systemd/systemd-journald /lib/systemd/systemd-journald 2> /dev/null | head -1)
   echo "$(. /etc/os-release; echo "$PRETTY_NAME"): $(journalctl --version | head -1)"
 
+  # systemd 219 looks up its own cgroup in the "name=systemd" hierarchy and
+  # stops without a word when there is none, as on every cgroup v2 host
+  if [ "$NAME" = centos7 ] && ! grep -q :name=systemd: /proc/1/cgroup; then
+    echo "1:name=systemd:/" > /run/cgroup
+    mount --bind /run/cgroup /proc/1/cgroup
+  fi
+
   id=$(tr -dc 0-9a-f < /dev/urandom | head -c 32) || true
   echo "$id" > /etc/machine-id
   dir=/var/log/journal/$id
@@ -64,6 +71,7 @@ inside() {
     for _ in $(seq 100); do [ -S /run/systemd/journal/stdout ] && { [ -S /run/systemd/journal/dev-log ] || [ -S /dev/log ]; } && break; sleep 0.1; done
     [ -e /dev/log ] || ln -s /run/systemd/journal/dev-log /dev/log # systemd 219 makes /dev/log itself
     sleep 0.5
+    kill -0 $pid || { wait $pid || echo "journald stopped with status $?"; exit 1; }
   }
   synced() { # until the last message is in the files
     logger -t forensicat-test "sync $1"
@@ -138,12 +146,14 @@ status=0
 pids=()
 for name in "$@"; do
   [ ! -e "$out/$name" ] || { echo "$out/$name exists"; exit 1; }
+  [ "$name" != centos7 ] || mount_right="--cap-add SYS_ADMIN --security-opt apparmor=unconfined"
   # shellcheck disable=SC2086
   docker run --rm -i --hostname "test-$name" -e NAME="$name" -e BEFORE -e OWNER="$(id -u):$(id -g)" \
-    -e SEAL="$([ "$name" = debian12 ] && echo 1)" ${DOCKER_RUN_ARGS:-} \
+    -e SEAL="$([ "$name" = debian12 ] && echo 1)" ${mount_right:-} ${DOCKER_RUN_ARGS:-} \
     -v "$out:/out" -v "$exports:/exports" "${image[$name]}" \
     bash -c "$(declare -f inside); inside" > "$exports/$name.log" 2>&1 &
   pids+=($!)
+  mount_right=
 done
 for p in "${pids[@]}"; do wait "$p" || status=1; done
 for name in "$@"; do cat "$exports/$name.log"; done

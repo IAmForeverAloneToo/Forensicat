@@ -105,6 +105,17 @@ def expected_macb(o):
         # Connection Time" (.A..); Forensicat's "Start Time" is .A.., "End Time" and
         # EventTimestamp no letter (docs/srum.md)
         return ".A.." if o["srum"]["event"] in ("ConnectStartTime", "StartTime") else "...."
+    if a == "scheduled_task":
+        # Plaso's winjob: "Last Time Executed" is .A..; "Scheduled to
+        # start/end" have no letter, nor has "Last Registered Time"
+        # (docs/tasks-bits.md)
+        return ".A.." if o[a]["kind"] == "last_run" else "...."
+    if a == "bits":
+        # Forensicat's own rows (docs/tasks-bits.md): "Creation Time" ...B,
+        # "Content Modification Time" M...; "Second Modification Time" and
+        # "End Time" have no letter
+        return {"job_modified": "M...", "file_source_modified": "M...", "job_second_modified": "....",
+                "job_completed": "...."}.get(o[a]["event"], "...B")
     if a == "etl":
         # Forensicat's own rows (Plaso has no ETL parser, docs/etl.md): the trace's
         # "Start Time" is .A.., "End Time" and a record's "Recorded Time"

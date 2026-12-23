@@ -188,6 +188,37 @@ def srum(kind, event, columns, table, field):
             "locator": {"table": table, "row": N[0], "page": 40, "item": N[0]}, "srum": b}
 
 
+def task(kind, fmt, **body):
+    """A timeline event line for a scheduled task file, shaped like Forensicat's output for the pinned samples."""
+    N[0] += 1
+    b = {"kind": kind, "format": fmt, "uri": "\\Updater" if fmt == "xml" else None, "author": "HOST1\\alice",
+         "commands": ["C:\\Users\\Public\\u.exe /q"], "run_as": ["S-1-5-18"] if fmt == "xml" else [], "enabled": True}
+    b.update(body)
+    loc = {"element": "RegistrationInfo/Date"} if fmt == "xml" else {"file_offset": 52}
+    return {"forensicat_schema": "forensicat.timeline.event/1", "time": {**TIME, "field": "Task RegistrationInfo/Date"},
+            "source": {"source_id": "forensicat-src-ta%02x" % (N[0] % 256),
+                       "relative_path": "07_Persistence/Tasks/Updater" + ("" if fmt == "xml" else ".job"),
+                       "evidence_instance": "synthetic", "artifact": "scheduled_task"},
+            "locator": {**loc, "item": 0}, "scheduled_task": b}
+
+
+def bits_queue(record, event, **body):
+    """A timeline event line for a job or file of the BITS queue, shaped like Forensicat's output for the pinned samples."""
+    N[0] += 1
+    b = {"record": record, "event": event, "recovered": False, "job_id": "{266504AC-0000-0000-0000-000000000001}", "name": "Job"}
+    if record == "job":
+        b.update({"type": "download", "priority": "normal", "state": "transferred", "owner_sid": "S-1-5-21-1-2-3-1001",
+                  "created_by": "C:\\Windows\\System32\\bitsadmin.exe", "has_notify_command": False, "notify_command": None,
+                  "notify_arguments": None, "urls": ["http://198.51.100.7/u.exe"], "local_files": ["C:\\Users\\Public\\u.exe"]})
+    else:
+        b.update({"local_file": "C:\\Users\\Public\\u.exe", "remote_url": "http://198.51.100.7/u.exe"})
+    b.update(body)
+    return {"forensicat_schema": "forensicat.timeline.event/1", "time": {**TIME, "field": "BITS job creation time"},
+            "source": {"source_id": "forensicat-src-bi%02x" % (N[0] % 256), "relative_path": "07_Persistence/BITS_qmgr/qmgr.db",
+                       "evidence_instance": "synthetic", "artifact": "bits"},
+            "locator": {"table": "Jobs", "row": N[0], "page": 31, "item": N[0]}, "bits": b}
+
+
 SRUM_NET = "{973F5D5C-1D90-4944-BE8E-24B94231A174}"
 SRUM_CONN = "{DD6636C4-8929-4683-974E-22C046A43763}"
 SRUM_APP = "{D10CA2FE-6FCF-4F6D-848E-B2E99266FA89}"
@@ -629,6 +660,19 @@ case("SRUM application resource usage record", srum("app_resource_usage", "recor
      "CPU and disk use of the same application, not network use; and no execution rule (docs/srum.md)")
 case("SRUDB.dat in USN", usn("\\Windows\\System32\\sru\\SRUDB.dat", ("DATA_EXTEND",)), [],
      ["network.srum_network_usage", "network.srum_network_connectivity"], "a file-system record of the database is not its content")
+TASK_RULE = "persistence.scheduled_task_file"
+case("Task XML registered", task("registered", "xml"), [TASK_RULE])
+case(".job file last run", task("last_run", "job"), [TASK_RULE])
+case("Task XML trigger start", task("trigger_start", "xml", trigger={"type": "TimeTrigger"}), [], [TASK_RULE],
+     "one pivot row per task file, not one per trigger")
+case("Task file created in $MFT", mft("\\Windows\\System32\\Tasks\\Updater"), [], [TASK_RULE],
+     "a file-system record of the task file is not its content")
+case("BITS job created", bits_queue("job", "job_created"), ["network.bits_job"], ["persistence.bits_notify_command"],
+     "a job without a notify command")
+case("BITS job with a notify command", bits_queue("job", "job_completed", has_notify_command=True,
+     notify_command="C:\\Users\\Public\\u.exe", notify_arguments="u.exe /q"), ["network.bits_job", "persistence.bits_notify_command"])
+case("BITS file source time", bits_queue("file", "file_source_modified"), [], ["network.bits_job", "persistence.bits_notify_command"],
+     "the last write time of the transferred file at its source, not a transfer")
 
 if __name__ == "__main__":
     # bytes, so the output is UTF-8 with \n line ends on every platform

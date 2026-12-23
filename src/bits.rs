@@ -1014,16 +1014,20 @@ fn write<S: Sink>(q: &Queue, em: &mut Emitter<'_, S>) -> io::Result<Value> {
         b["event"] = json!(kind);
         em.event(time, place.locator(), kind, Value::Object(b), notes)
     };
-    let owner = |id: Option<[u8; 16]>| {
-        let id = id?;
-        q.jobs
-            .iter()
-            .find(|f| f.job.file_ids.contains(&id))
-            .map(|f| &f.job)
-    };
+    // the first job that lists each file
+    let mut owners: BTreeMap<[u8; 16], usize> = BTreeMap::new();
+    for (i, f) in q.jobs.iter().enumerate() {
+        for id in &f.job.file_ids {
+            owners.entry(*id).or_insert(i);
+        }
+    }
     let mut earlier = 0u64;
     for (i, f) in q.files.iter().enumerate() {
-        let job = used.contains(&i).then(|| owner(f.rec.id)).flatten();
+        let job = used
+            .contains(&i)
+            .then(|| owners.get(&f.rec.id?))
+            .flatten()
+            .map(|&j| &q.jobs[j].job);
         // an undated version that no job event shows
         if job.is_some() && f.rec.source_modified.is_none() && !shown.contains(&i) {
             earlier += 1;

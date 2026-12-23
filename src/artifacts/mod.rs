@@ -26,6 +26,7 @@ pub mod prefetch;
 pub mod recycle;
 pub mod setupapi;
 pub mod shell_links;
+pub mod task;
 pub mod text;
 pub mod transcript;
 
@@ -50,8 +51,9 @@ pub const SETUPAPI: &str = "setupapi";
 pub const FIREWALL_LOG: &str = "firewall_log";
 pub const POWERSHELL_TRANSCRIPT: &str = "powershell_transcript";
 pub const DEFENDER_DETECTION: &str = "defender_detection";
+pub const SCHEDULED_TASK: &str = "scheduled_task";
 /// Every artifact type this module writes.
-pub const ARTIFACTS: [&str; 9] = [
+pub const ARTIFACTS: [&str; 10] = [
     PREFETCH,
     LNK,
     JUMP_LIST,
@@ -61,12 +63,18 @@ pub const ARTIFACTS: [&str; 9] = [
     FIREWALL_LOG,
     POWERSHELL_TRANSCRIPT,
     DEFENDER_DETECTION,
+    SCHEDULED_TASK,
 ];
 /// The artifacts whose times may be local (converted with the input's
 /// time zone, or kept local).
-pub const LOCAL_TIME_ARTIFACTS: [&str; 3] = [SETUPAPI, FIREWALL_LOG, POWERSHELL_TRANSCRIPT];
+pub const LOCAL_TIME_ARTIFACTS: [&str; 4] = [
+    SETUPAPI,
+    FIREWALL_LOG,
+    POWERSHELL_TRANSCRIPT,
+    SCHEDULED_TASK,
+];
 
-pub const DECODERS: [(&str, &str, &str); 5] = [
+pub const DECODERS: [(&str, &str, &str); 7] = [
     (
         "sootmark-prefetch 0.1.1",
         "registry+https://github.com/rust-lang/crates.io-index#sootmark-prefetch@0.1.1",
@@ -91,6 +99,16 @@ pub const DECODERS: [(&str, &str, &str); 5] = [
         "Forensicat DetectionHistory reader (src/artifacts/defender.rs, after libyal dtformats)",
         "this repository",
         DEFENDER_DETECTION,
+    ),
+    (
+        "Forensicat scheduled task reader (src/artifacts/task.rs, after [MS-TSCH])",
+        "this repository",
+        SCHEDULED_TASK,
+    ),
+    (
+        crate::bits::DECODER,
+        "this repository",
+        crate::bits::ARTIFACT,
     ),
 ];
 
@@ -120,6 +138,10 @@ pub enum Kind {
     FirewallLog,
     PowerShellTranscript,
     DefenderDetection,
+    TaskXml,
+    TaskJob,
+    /// `qmgr0.dat` or `qmgr1.dat` (`crate::bits`).
+    BitsQueue,
 }
 
 impl Kind {
@@ -134,6 +156,8 @@ impl Kind {
             Kind::FirewallLog => FIREWALL_LOG,
             Kind::PowerShellTranscript => POWERSHELL_TRANSCRIPT,
             Kind::DefenderDetection => DEFENDER_DETECTION,
+            Kind::TaskXml | Kind::TaskJob => SCHEDULED_TASK,
+            Kind::BitsQueue => crate::bits::ARTIFACT,
         }
     }
 }
@@ -176,6 +200,10 @@ fn u64_at(b: &[u8], at: usize) -> Option<u64> {
 /// - Recycle Bin: a name starting `$I` with a version 1 header and exactly 544
 ///   bytes, or version 2 and exactly 28 + 2 × the recorded path length; an
 ///   a name starting `INFO2` (as Plaso requires) with 800-byte records.
+/// - Scheduled tasks: XML that names the task schema's namespace, whatever
+///   the name; a .job file by its fixed section (known product version, file
+///   version 1), or a `.job` name and file version 1.
+/// - BITS queues before Windows 10: the queue's GUID within the first bytes.
 pub fn detect(rel: &str, size: u64, head: &[u8], tail: &[u8]) -> Detection {
     let name = base_name_lower(rel);
     if head.len() >= 20 && head[..20] == LNK_HEADER {
@@ -257,6 +285,32 @@ pub fn detect(rel: &str, size: u64, head: &[u8], tail: &[u8]) -> Detection {
                 "named like INFO2 but its records are not 800 bytes (Windows XP's Recycle Bin index); not decoded",
             )
         };
+    }
+    if task::xml_head_fits(head) {
+        return Detection::Found(Kind::TaskXml);
+    }
+    if task::job_head_known(head) || (name.ends_with(".job") && task::job_head_fits(head)) {
+        return Detection::Found(Kind::TaskJob);
+    }
+    if crate::bits::legacy_head_fits(head) {
+        return Detection::Found(Kind::BitsQueue);
+    }
+    if crate::bits::is_legacy_name(rel) {
+        return Detection::Unsupported(
+            "named like a BITS queue file (qmgr0.dat, qmgr1.dat) but the queue's GUID is not at its start; not decoded",
+        );
+    }
+    if name.ends_with(".job") {
+        return Detection::Unsupported(
+            "named like a scheduled task (*.job) but it does not start with a .job file's fixed section (file version 1, application name at offset 70); not decoded",
+        );
+    }
+    if task::in_task_folder(rel) {
+        return Detection::Unsupported(if size == 0 {
+            "in a scheduled tasks folder but empty; no task to decode"
+        } else {
+            "in a scheduled tasks folder but neither task XML (it does not name the task schema) nor a .job file; not decoded"
+        });
     }
     Detection::No
 }
@@ -479,6 +533,10 @@ pub struct Stats {
     /// WebCache databases: the ESE header and each table (`crate::webcache`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub webcache: Option<serde_json::Value>,
+    /// BITS databases and queue files: jobs and files, live and recovered
+    /// (`crate::bits`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bits: Option<serde_json::Value>,
     /// ETL files: the log file header, the buffers read and each provider
     /// with what was decoded (`crate::etl`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -642,6 +700,9 @@ pub fn process<S: Sink>(
         Kind::FirewallLog => firewall::decode(&data, zone, &mut em)?,
         Kind::PowerShellTranscript => transcript::decode(&data, zone, &mut em)?,
         Kind::DefenderDetection => defender::decode(&data, &mut em)?,
+        Kind::TaskXml => task::decode_xml(&data, zone, &mut em)?,
+        Kind::TaskJob => task::decode_job(&data, zone, &mut em)?,
+        Kind::BitsQueue => crate::bits::decode_legacy(&data, &mut em)?,
     }
     Ok(em.stats)
 }

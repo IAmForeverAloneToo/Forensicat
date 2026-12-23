@@ -61,6 +61,8 @@ pub fn render(r: &ReportInput) -> String {
             "pca, setupapi, firewall_log, powershell_transcript" => {
                 "PCA, SetupAPI, Windows Firewall log and PowerShell transcript"
             }
+            "scheduled_task" => "Scheduled task (task XML and .job files)",
+            "bits" => "BITS job",
             other => other,
         };
         let _ = writeln!(o, "- {what} decoder: {decoder} (`{source}`)");
@@ -74,6 +76,12 @@ pub fn render(r: &ReportInput) -> String {
     let _ = writeln!(
         o,
         "- SRUM database reader (SRUDB.dat, ESE; names from the SOFTWARE hive): {} (`{}`)",
+        crate::srum::DECODER,
+        crate::srum::DECODER_SOURCE
+    );
+    let _ = writeln!(
+        o,
+        "- BITS database container reader (qmgr.db, ESE): {} (`{}`)",
         crate::srum::DECODER,
         crate::srum::DECODER_SOURCE
     );

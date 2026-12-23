@@ -61,6 +61,9 @@ recorded as `failed`.
 stored as zeros (they compress to almost nothing). Sparse tar entries are
 not used yet.
 
+`09_LiveData/live/` holds what the running system reported about itself, as
+JSON Lines in a format of its own: [live-data-format.md](live-data-format.md).
+
 ## Compression
 
 zstd level 3 by default (`--compression zstd`), xz preset 9 extreme with

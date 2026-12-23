@@ -40,7 +40,8 @@ COLLECT OPTIONS
   --case <id>, --operator <name>   recorded in the manifest and the custody log
   --include <name>                 add an opt-in target group (search_index,
                                    browser_cache, recall_images)
-  --skip <name>                    leave out a group (windows_old, credential_hives)
+  --skip <name>                    leave out a group (windows_old, credential_hives,
+                                   live_data: process, socket and other live lists)
   --targets <file.yaml>            add or replace targets (same keys as the built-in list)
   --foreground                     run in this process instead of detaching
   --no-vss                         read the live volume, no snapshot (locked files fail;

@@ -23,6 +23,8 @@
 # A 7th column zst:<sha256> is the same for a Zstandard-compressed file (decompressed with the zstd command).
 # For Windows Timeline, push notification and WebCache databases:
 #                       scripts/fetch-samples.sh .samples-winact tests/fixtures/winact-samples.lock
+# For scheduled task files and BITS databases:
+#                       scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
 # For PCA, SetupAPI, firewall, transcript and Defender samples:
 #                       scripts/fetch-samples.sh .samples-logs tests/fixtures/logs-samples.lock
 # For systemd journals: scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock

@@ -109,9 +109,11 @@ pub fn head_is_etl(b: &[u8]) -> bool {
 
 /// Named like an ETL file (`*.etl`, compared ignoring case).
 pub fn has_etl_name(rel: &str) -> bool {
+    // `get`, not an index: a name can have a character of several bytes here
     rel.rsplit(['/', '\\'])
         .next()
-        .is_some_and(|n| n.len() > 4 && n[n.len() - 4..].eq_ignore_ascii_case(".etl"))
+        .and_then(|n| n.get(n.len().checked_sub(4)?..).filter(|_| n.len() > 4))
+        .is_some_and(|x| x.eq_ignore_ascii_case(".etl"))
 }
 
 /// What reading the file found.

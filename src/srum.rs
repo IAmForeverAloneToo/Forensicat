@@ -206,13 +206,22 @@ pub fn sidecar_kind(rel: &str) -> Option<&'static str> {
 /// sidecar. One job reads them all, so a byte-identical copy (a collector
 /// that keeps `SRUDB.dat` and the whole `sru` folder) is read once.
 pub fn pair(found: &[Discovered]) -> BTreeMap<usize, Vec<usize>> {
+    pair_named(found, is_database_name, |rel| sidecar_kind(rel).is_some())
+}
+
+/// As [`pair`], for the databases and ESE files the two functions name.
+pub fn pair_named(
+    found: &[Discovered],
+    is_database: impl Fn(&str) -> bool,
+    is_sidecar: impl Fn(&str) -> bool,
+) -> BTreeMap<usize, Vec<usize>> {
     use crate::discover::Kind;
     let dbs: Vec<usize> = found
         .iter()
         .enumerate()
         .filter(|(_, d)| {
             d.kind == Kind::File
-                && is_database_name(&d.rel)
+                && is_database(&d.rel)
                 && !crate::discover::has_partial_copy_marker(&d.rel)
         })
         .map(|(i, _)| i)
@@ -230,7 +239,7 @@ pub fn pair(found: &[Discovered]) -> BTreeMap<usize, Vec<usize>> {
     let mut members: Vec<usize> = dbs.iter().copied().filter(|&i| i != main).collect();
     for (i, d) in found.iter().enumerate() {
         if d.kind == Kind::File
-            && sidecar_kind(&d.rel).is_some()
+            && is_sidecar(&d.rel)
             && dirs.contains(&parent(&d.rel).to_lowercase())
         {
             members.push(i);
@@ -578,6 +587,8 @@ pub enum Outcome {
     Srum,
     /// Read as WebCache (`crate::webcache`; events and errors written).
     WebCache,
+    /// Read as BITS (`crate::bits`; events and errors written).
+    Bits,
 }
 
 /// The paired SOFTWARE hive, or why there is none.
@@ -620,6 +631,13 @@ pub fn process<S: Sink>(
         let mut em = Emitter::new(&wsrc, sink);
         crate::webcache::decode(&db, sidecars, &mut em)?;
         return Ok((em.stats, Outcome::WebCache));
+    }
+    if db.table(ID_MAP_TABLE).is_none() && crate::bits::is_bits(&db) {
+        let mut bsrc = src.clone();
+        bsrc.artifact = crate::bits::ARTIFACT;
+        let mut em = Emitter::new(&bsrc, sink);
+        crate::bits::decode(&db, &data, sidecars, &mut em)?;
+        return Ok((em.stats, Outcome::Bits));
     }
     if db.table(ID_MAP_TABLE).is_none() {
         let names = db

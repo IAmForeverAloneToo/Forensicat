@@ -3,6 +3,7 @@
 //! It reads copies only; see `guard` for the locations it refuses.
 
 pub mod artifacts;
+pub mod bits;
 pub mod browser;
 pub mod collection_input;
 pub mod collector;

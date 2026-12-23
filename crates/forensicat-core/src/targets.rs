@@ -14,6 +14,8 @@ use std::io;
 
 use yaml_rust2::{Yaml, YamlLoader};
 
+use crate::live::List;
+
 /// Run order: the script's order of volatility, credential hives last.
 pub const PHASES: &[&str] = &[
     "network",
@@ -42,7 +44,7 @@ pub enum Scope {
     WindowsOld,
     /// Each profile folder under `Windows.old/Users`.
     WindowsOldUser,
-    /// Commands that are not tied to a folder.
+    /// Commands and live data, which are not tied to a folder.
     Host,
 }
 
@@ -62,6 +64,8 @@ pub enum Kind {
     Command,
     /// The Recycle Bin: whole under `cap`, else its `$I` records only.
     RecycleBin,
+    /// One list of live data (docs/live-data-format.md).
+    Live,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -136,6 +140,8 @@ pub struct Target {
     pub cap_bytes: Option<u64>,
     /// Recycle Bin: where its listing goes.
     pub listing_dest: Option<String>,
+    /// Live: which list.
+    pub live: Option<List>,
 }
 
 #[derive(Debug)]
@@ -177,6 +183,7 @@ const KEYS: &[&str] = &[
     "timeout_secs",
     "cap_bytes",
     "listing_dest",
+    "live",
 ];
 
 fn err(id: &str, msg: impl std::fmt::Display) -> TargetError {
@@ -295,12 +302,13 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         Some("listing") => Kind::Listing,
         Some("command") => Kind::Command,
         Some("recycle_bin") => Kind::RecycleBin,
+        Some("live") => Kind::Live,
         o => {
             return Err(err(
                 &id,
                 format!(
-                    "kind {o:?} is not file, dir, ntfs_metadata, listing, command or recycle_bin"
-                ),
+                "kind {o:?} is not file, dir, ntfs_metadata, listing, command, recycle_bin or live"
+            ),
             ))
         }
     };
@@ -396,6 +404,16 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         },
         cap_bytes: size("cap_bytes")?,
         listing_dest: get("listing_dest"),
+        live: match get("live") {
+            None => None,
+            Some(n) => Some(List::from_name(&n).ok_or_else(|| {
+                let names: Vec<_> = List::ALL.iter().map(|l| l.name()).collect();
+                err(
+                    &id,
+                    format!("live {n:?} is not one of {}", names.join(", ")),
+                )
+            })?),
+        },
         id: id.clone(),
     };
     // what each kind needs
@@ -425,6 +443,10 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         _ if !t.public.is_empty() && !t.sensitive => {
             return Err(err(&id, "public applies to a sensitive target only"))
         }
+        Kind::Live if t.live.is_none() => return Err(err(&id, "kind live needs live: <list>")),
+        _ if t.live.is_some() && t.kind != Kind::Live => {
+            return Err(err(&id, "live applies to kind live only"))
+        }
         Kind::RecycleBin if t.listing_dest.is_none() => {
             return Err(err(&id, "a recycle_bin needs listing_dest"))
         }
@@ -449,8 +471,11 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
             rest = &rest[a + b + 1..];
         }
     }
-    if t.kind != Kind::Command && t.scope == Scope::Host {
-        return Err(err(&id, "only commands have scope host"));
+    if t.scope == Scope::Host && !matches!(t.kind, Kind::Command | Kind::Live) {
+        return Err(err(&id, "only commands and live data have scope host"));
+    }
+    if t.kind == Kind::Live && t.scope != Scope::Host {
+        return Err(err(&id, "live data has scope host"));
     }
     if t.dest.starts_with('/') || t.dest.split('/').any(|c| c == "..") || t.dest.contains('\\') {
         return Err(err(

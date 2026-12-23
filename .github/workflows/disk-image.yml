@@ -21,6 +21,11 @@ on:
 permissions:
   contents: read
 
+# A newer commit on a pull request replaces the run of the older one (as in ci.yml).
+concurrency:
+  group: disk-image-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: never
 
@@ -48,8 +53,7 @@ jobs:
       - name: Install the pinned Rust toolchain and the image tools (test references only)
         run: |
           rustup show active-toolchain || rustup toolchain install
-          sudo apt-get update -q
-          sudo apt-get install -y -q ntfs-3g fuse3 dosfstools mtools fdisk qemu-utils ewf-tools sleuthkit attr 7zip
+          bash scripts/ci/apt.sh ntfs-3g fuse3 dosfstools mtools fdisk qemu-utils ewf-tools sleuthkit attr 7zip
           for t in mkntfs ntfs-3g mkfs.vfat mcopy sfdisk qemu-img ewfacquire ewfexport fls icat mmls; do command -v $t; done
 
       - name: Build
@@ -243,7 +247,7 @@ jobs:
       - name: Install the pinned Rust toolchain and the image tools
         run: |
           rustup show active-toolchain || rustup toolchain install
-          sudo apt-get update -q && sudo apt-get install -y -q qemu-utils sleuthkit
+          bash scripts/ci/apt.sh qemu-utils sleuthkit
 
       - uses: actions/download-artifact@v4
         with:

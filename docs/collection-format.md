@@ -23,7 +23,9 @@ pounce, kept in the status file and at the end of the log) are what to keep.
 
 The archive holds the collected files under the same folders the DFIR
 collector script 1.34.0 used (`01_FileSystem` to `10_WindowsOld`, no
-top-level folder), then `collection.log` and `manifest.json`.
+top-level folder), or for a Linux host under `rootfs/` at their own paths with
+pounce's listings in numbered folders
+([pounce-linux.md](pounce-linux.md#where-files-go)), then `collection.log` and `manifest.json`.
 
 It is written as a run of **segments**. Each is one stand-alone compressed
 stream (a zstd frame, or an xz stream) holding whole tar entries. A segment
@@ -59,7 +61,9 @@ recorded as `failed`.
 
 `$UsnJrnl:$J` is stored at its full logical size: its sparse ranges are
 stored as zeros (they compress to almost nothing). Sparse tar entries are
-not used yet.
+not used. On Linux, a sparse file of 256 MiB or more that is less than half
+allocated is stored as its data extents one after another, and the record's
+`sparse` map says where each belongs.
 
 ## Compression
 
@@ -94,6 +98,16 @@ from `liblzma` (built from its bundled source, statically).
   sensitive target matched: its host path, target, `origin`, `stored_as` (its
   path in the collection, or null when its contents were left out), owner SID
   and name, size, SHA-256, times, and what could not be read of it;
+- on Linux, more about each file: `unix` (owner and group with their names,
+  mode, inode, device and `changed_utc`), `link_target` when the path is a
+  symbolic link, `sparse` (`logical_size` and the `[offset, length]` of each
+  stored extent; everything else reads as zeros), and `changed_while_read`
+  when the file's size or times moved during the read. `created_utc` is the
+  birth time, where the file system keeps one. `source` is the real path, with
+  a byte that is not text as `\xFF`; `path` writes what Windows cannot store
+  as `%5C` and so on;
+- `links` (Linux): each symbolic link met in a folder that was taken whole,
+  with where it points, its owner and its own modification time;
 - `targets`: each target's outcome (`collected`, `recorded`, `partial`,
   `absent`, `failed`, `skipped`) with file and byte counts and notes.
   `recorded` means it matched secrets that are listed in `sensitive_files`
@@ -121,8 +135,8 @@ exactly `collection.log` and `manifest.json`, that its manifest is
 byte-identical to the one beside it, and that nothing follows the
 end-of-archive marker.
 
-Exit status: **0** intact and every file complete; **3** intact, but the
-collector recorded partial or failed files (listed under
+Exit status: **0** intact and every file and target complete; **3** intact,
+but the collector recorded partial or failed files or targets (listed under
 `recorded_problems`); **2** not intact; **64** usage.
 
 Problem codes (any of them means not intact): `collection.unreadable`,
@@ -135,7 +149,7 @@ Problem codes (any of them means not intact): `collection.unreadable`,
 `file.hash_mismatch`, `file.unlisted`, `file.missing`, `final.undecodable`,
 `final.unexpected_entries`, `final.no_end_marker`, `final.trailing_data`,
 `visit.failed`. Recorded (not a fault of the file): `file.partial`,
-`file.failed`.
+`file.failed`, `target.incomplete`.
 
 The damage tests in `crates/forensicat-core/tests/roundtrip.rs` flip a byte,
 truncate inside a data segment and inside the final segment, edit a hash in

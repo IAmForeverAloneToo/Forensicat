@@ -371,7 +371,10 @@ fn secrets_are_recorded_and_taken_only_when_asked_for() {
         );
         fs::remove_dir_all(&out).unwrap();
     }
-    let r = Command::new(BIN).arg("targets").output().unwrap();
+    let r = Command::new(BIN)
+        .args(["targets", "--os", "windows"])
+        .output()
+        .unwrap();
     let text = String::from_utf8_lossy(&r.stdout);
     let l = text.lines().find(|l| l.contains(" userdata.ssh ")).unwrap();
     assert!(l.starts_with("record"), "{l}");
@@ -397,7 +400,13 @@ fn an_unreadable_secret_is_recorded_with_its_error() {
         c.uid(65534); // root reads any file, so run the collector as nobody
     }
     let r = c.output().unwrap();
-    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    // the run finished, and says that something is missing
+    assert_eq!(
+        r.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&r.stderr)
+    );
     let (_, m, _) = manifest_of(&out);
     let s = m
         .sensitive_files

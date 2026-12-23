@@ -1,17 +1,17 @@
 //! Runs the target list against a source and writes the collection.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use forensicat_core::manifest::{
-    FileRecord, FileStatus, Phase, SensitiveFile, TargetResult, TargetStatus,
+    FileRecord, FileStatus, LinkRecord, Phase, SensitiveFile, TargetResult, TargetStatus, UnixMeta,
 };
 use forensicat_core::status::Status;
 use forensicat_core::targets::{
-    self, expand, fill, glob_match, tree, Cached, Kind, Match, Meta, Scope, Sidecars, Target,
+    self, expand_with, fill, glob_match, tree, Cached, Kind, Match, Meta, Scope, Sidecars, Target,
 };
 use forensicat_core::writer::CollectionWriter;
 
@@ -107,6 +107,14 @@ pub(crate) struct Acc {
     pub(crate) matched: u64,
     /// Secrets recorded without their contents.
     pub(crate) recorded: u64,
+    /// Links recorded.
+    links: u64,
+    /// Files another target had already taken, by that target.
+    already: BTreeMap<String, u64>,
+    /// Sockets, pipes and devices, which are never read.
+    special: u64,
+    /// Stored files that changed while they were read.
+    changed: u64,
     pub(crate) notes: Vec<String>,
 }
 
@@ -154,8 +162,18 @@ pub struct Engine<'a> {
     pub w: CollectionWriter,
     pub files: Vec<FileRecord>,
     pub sensitive_files: Vec<SensitiveFile>,
-    /// The running target's secrets are recorded, not stored.
+    /// Secrets are recorded, not stored.
     withhold: bool,
+    /// What the target list says is secret whichever target finds it, and
+    /// the home folders its `~/` stands for (Linux).
+    pub secrets: targets::List,
+    homes: Vec<String>,
+    pub links: Vec<LinkRecord>,
+    seen_links: HashSet<String>,
+    /// Linux: each host path stored or recorded, and by which target.
+    taken: HashMap<String, String>,
+    #[cfg(target_os = "linux")]
+    pub linux: Option<(&'a crate::linux::LinuxSource, &'a crate::linux::Host)>,
     pub targets: Vec<TargetResult>,
     pub phases: Vec<Phase>,
     pub(crate) stored: HashSet<String>,
@@ -219,6 +237,13 @@ impl<'a> Engine<'a> {
             files: Vec::new(),
             sensitive_files: Vec::new(),
             withhold: false,
+            secrets: targets::List::default(),
+            homes: host.users.iter().map(|u| u.rel.clone()).collect(),
+            links: Vec::new(),
+            seen_links: HashSet::new(),
+            taken: HashMap::new(),
+            #[cfg(target_os = "linux")]
+            linux: None,
             targets: Vec::new(),
             phases: Vec::new(),
             stored: HashSet::new(),
@@ -275,6 +300,14 @@ impl<'a> Engine<'a> {
     }
 
     pub(crate) fn unique(&mut self, dest: &str, acc: &mut Acc) -> String {
+        #[cfg(target_os = "linux")]
+        let safe = if self.src.unix() {
+            crate::linux::names::stored(dest)
+        } else {
+            dest.to_string()
+        };
+        #[cfg(target_os = "linux")]
+        let dest = safe.as_str();
         if self.stored.insert(dest.to_lowercase()) {
             return dest.to_string();
         }
@@ -368,6 +401,7 @@ impl<'a> Engine<'a> {
         if let Some(e) = fatal {
             return Err(Fatal(e));
         }
+        let changed = src.changed_while_read();
         let rec = match (res, out) {
             (_, Some((s, meta))) => FileRecord {
                 path: dest.clone(),
@@ -385,8 +419,13 @@ impl<'a> Engine<'a> {
                 sha256: Some(s.sha256),
                 segment: Some(s.segment),
                 error: s.source_error,
+                link_target: shown_link(&meta),
+                changed_while_read: changed.then_some(true),
+                sparse: meta.unix.as_ref().and_then(|u| u.sparse.clone()),
+                unix: unix_of(&meta),
                 created_utc: meta.created_utc,
                 modified_utc: meta.modified_utc,
+
                 accessed_utc: meta.accessed_utc,
                 mft_record: meta.mft_record,
             },
@@ -408,6 +447,9 @@ impl<'a> Engine<'a> {
             ),
         };
         let st = rec.status;
+        if rec.changed_while_read == Some(true) {
+            acc.changed += 1;
+        }
         if st == FileStatus::Failed {
             // nothing went into the collection under that name
             self.stored.remove(&dest.to_lowercase());
@@ -444,7 +486,7 @@ impl<'a> Engine<'a> {
             path: dest,
             source: source.into(),
             method: method.into(),
-            origin: "live".into(),
+            origin: self.src_origin(method).into(),
             target: target.into(),
             status: if s.source_error.is_some() {
                 FileStatus::Partial
@@ -460,6 +502,7 @@ impl<'a> Engine<'a> {
             modified_utc: None,
             accessed_utc: None,
             mft_record: None,
+            ..FileRecord::default()
         };
         let st = rec.status;
         self.record(rec, acc);
@@ -496,9 +539,19 @@ impl<'a> Engine<'a> {
             modified_utc: None,
             accessed_utc: None,
             mft_record: None,
+            ..FileRecord::default()
         };
         self.record(rec, acc);
         Ok(())
+    }
+
+    /// A listing comes from what was read; a command's output from the host.
+    fn src_origin(&self, method: &str) -> &'static str {
+        if method == "generated" {
+            self.src.origin()
+        } else {
+            "live"
+        }
     }
 
     pub(crate) fn spool_path(&mut self) -> PathBuf {
@@ -511,6 +564,7 @@ impl<'a> Engine<'a> {
     /// Run every target of `list` that `sel` selects, in phase order.
     pub fn run_all(&mut self, list: &[Target], sel: &Selection) -> Result<(), Fatal> {
         let mut current: Option<(String, String)> = None;
+        self.withhold = !sel.sensitive;
         for t in list {
             if current.as_ref().map(|c| c.0.as_str()) != Some(t.phase.as_str()) {
                 if let Some((name, started)) = current.take() {
@@ -533,13 +587,7 @@ impl<'a> Engine<'a> {
                     bytes: 0,
                     notes: vec![why],
                 }),
-                Decision::Run => self.run_target(t)?,
-                Decision::Record => {
-                    self.withhold = true;
-                    let r = self.run_target(t);
-                    self.withhold = false;
-                    r?
-                }
+                Decision::Run | Decision::Record => self.run_target(t)?,
             }
         }
         if let Some((name, started)) = current.take() {
@@ -559,11 +607,18 @@ impl<'a> Engine<'a> {
         let skipped = match t.kind {
             Kind::Command => self.t_command(t, &mut acc)?,
             Kind::NtfsMetadata => self.t_ntfs(t, &mut acc)?,
+            Kind::FilesystemWalk | Kind::DeletedExe | Kind::ShadowSummary => {
+                self.t_linux(t, &mut acc)?
+            }
             _ => {
                 self.t_paths(t, &mut acc)?;
                 None
             }
         };
+        for f in self.cache.take_followed() {
+            self.link(&f.path, &f.meta, &t.id, &mut acc);
+        }
+        self.explain(&mut acc);
         if acc.recorded > 0 {
             acc.notes.insert(
                 0,
@@ -581,6 +636,9 @@ impl<'a> Engine<'a> {
         } else if acc.failed > 0 || acc.partial > 0 {
             TargetStatus::Partial
         } else if acc.files == 0 && acc.matched == 0 {
+            if acc.notes.is_empty() {
+                acc.notes.push(self.nothing_there(t));
+            }
             TargetStatus::Absent
         } else if acc.recorded > 0 {
             TargetStatus::Recorded
@@ -612,6 +670,88 @@ impl<'a> Engine<'a> {
             notes: acc.notes,
         });
         Ok(())
+    }
+
+    /// Notes for what a target met besides the files it stored.
+    fn explain(&self, acc: &mut Acc) {
+        let mut add = |s: String| acc.notes.push(s);
+        for (by, n) in &acc.already {
+            add(format!("{n} file(s) already taken by {by}"));
+        }
+        if acc.links > 0 {
+            add(format!(
+                "{} symbolic link(s) recorded (manifest `links`)",
+                acc.links
+            ));
+        }
+        if acc.special > 0 {
+            add(format!(
+                "{} socket(s), pipe(s) or device(s) not read",
+                acc.special
+            ));
+        }
+        if acc.changed > 0 {
+            add(format!(
+                "{} file(s) changed while being read (manifest `changed_while_read`)",
+                acc.changed
+            ));
+        }
+    }
+
+    /// Why a target that matched nothing is absent.
+    fn nothing_there(&self, t: &Target) -> String {
+        let base = self.bases(t.scope).into_iter().next();
+        let mut at: Vec<String> = base
+            .map(|(b, u)| self.patterns(t, &b, u.as_ref()))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect();
+        let more = at.len().saturating_sub(4);
+        at.truncate(4);
+        let mut at = at.join(", ");
+        if more > 0 {
+            at.push_str(&format!(" and {more} more"));
+        }
+        match t.scope {
+            Scope::User if self.host.users.is_empty() => "no user profiles".into(),
+            Scope::WebRoot => "no web root on this host".into(),
+            Scope::DockerRoot => "no Docker data folder on this host".into(),
+            Scope::User => format!("nothing at {at} under any user's folder"),
+            _ => format!("nothing at {at}"),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn t_linux(&mut self, t: &Target, acc: &mut Acc) -> Result<Option<String>, Fatal> {
+        let Some((src, _)) = self.linux else {
+            return Ok(Some("needs a Linux source".into()));
+        };
+        match t.kind {
+            Kind::FilesystemWalk => self.filesystem_walk(t, src, acc).map(|()| None),
+            Kind::DeletedExe => self.deleted_exe(t, src, acc),
+            Kind::ShadowSummary => self.shadow_summary(t, src, acc).map(|()| None),
+            _ => unreachable!("run_target sends only these"),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn t_linux(&mut self, _: &Target, _: &mut Acc) -> Result<Option<String>, Fatal> {
+        Ok(Some("runs on Linux only".into()))
+    }
+
+    fn link(&mut self, path: &str, meta: &Meta, target: &str, acc: &mut Acc) {
+        let source = self.src.host_path(path);
+        if !self.seen_links.insert(source.clone()) {
+            return;
+        }
+        acc.links += 1;
+        self.links.push(LinkRecord {
+            source,
+            link_target: shown_link(meta).unwrap_or_default(),
+            target: target.to_string(),
+            modified_utc: meta.modified_utc.clone(),
+            unix: unix_of(meta),
+        });
     }
 
     pub(crate) fn base_vars(&self) -> BTreeMap<&'static str, String> {
@@ -649,6 +789,23 @@ impl<'a> Engine<'a> {
                 .iter()
                 .map(|u| (u.rel.clone(), Some(u.clone())))
                 .collect(),
+            #[cfg(target_os = "linux")]
+            Scope::WebRoot | Scope::DockerRoot => {
+                let roots = self.linux.map(|(_, h)| {
+                    if scope == Scope::WebRoot {
+                        &h.web_roots
+                    } else {
+                        &h.docker_roots
+                    }
+                });
+                roots
+                    .into_iter()
+                    .flatten()
+                    .map(|r| (r.clone(), None))
+                    .collect()
+            }
+            #[cfg(not(target_os = "linux"))]
+            Scope::WebRoot | Scope::DockerRoot => Vec::new(),
         }
     }
 
@@ -741,7 +898,19 @@ impl<'a> Engine<'a> {
             "name",
             m.path.rsplit('/').next().unwrap_or(&m.path).to_string(),
         );
+        v.insert("path", m.path.clone());
         let d = fill(&t.dest, &v);
+        // a Linux name may itself hold a brace, so look at the template only
+        if self.src.unix() {
+            let known: BTreeMap<&str, String> = v.keys().map(|k| (*k, String::new())).collect();
+            return match fill(&t.dest, &known).find('{') {
+                Some(_) => Err(format!(
+                    "dest {:?}: a placeholder has no value here",
+                    t.dest
+                )),
+                None => Ok(d),
+            };
+        }
         if let Some(a) = d.find('{') {
             let end = d[a..].find('}').map(|b| &d[a..=a + b]).unwrap_or(&d[a..]);
             return Err(format!("dest {:?}: {end} has no value here", t.dest));
@@ -758,7 +927,8 @@ impl<'a> Engine<'a> {
         let mut listings: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
         for (base, user) in self.bases(t.scope) {
             for (pattern, vars) in self.patterns(t, &base, user.as_ref()) {
-                let (hits, fails) = expand(&self.cache, &base, &pattern, want_dir);
+                let (hits, fails) =
+                    expand_with(&self.cache, &base, &pattern, want_dir, t.ignore_case);
                 for f in fails {
                     acc.failed += 1;
                     acc.notes.push(format!(
@@ -782,15 +952,24 @@ impl<'a> Engine<'a> {
                         Kind::Dir => self.one_dir(t, &m, &dest, acc)?,
                         Kind::RecycleBin => self.recycle_bin(t, &m, &dest, acc)?,
                         Kind::Listing => {
+                            let unix = self.src.unix();
+                            let row = |full: &str, is_dir: bool, size: u64, m: &Meta| {
+                                if unix {
+                                    unix_row(full, is_dir, size, m)
+                                } else {
+                                    row(full, is_dir, size, m)
+                                }
+                            };
                             let rows = listings.entry(dest).or_default();
-                            if t.list_matches {
+                            if t.list_matches || unix {
                                 rows.push(row(
                                     &self.src.host_path(&m.path),
                                     m.is_dir,
                                     m.size,
                                     &m.meta,
                                 ));
-                            } else {
+                            }
+                            if !t.list_matches {
                                 let (all, fails) = tree(&self.cache, &m.path, &[], t.depth, true);
                                 for f in fails {
                                     acc.failed += 1;
@@ -811,14 +990,22 @@ impl<'a> Engine<'a> {
                                 }
                             }
                         }
-                        Kind::Command | Kind::NtfsMetadata => unreachable!(),
+                        Kind::Command
+                        | Kind::NtfsMetadata
+                        | Kind::FilesystemWalk
+                        | Kind::DeletedExe
+                        | Kind::ShadowSummary => unreachable!("not matched by path"),
                     }
                 }
             }
         }
         for (dest, rows) in listings {
             let n = rows.len();
-            let csv = csv(&LISTING_HEADER, &rows);
+            let csv = if self.src.unix() {
+                csv(&UNIX_LISTING_HEADER, &rows)
+            } else {
+                csv(&LISTING_HEADER, &rows)
+            };
             self.store_bytes(
                 &csv,
                 &dest,
@@ -862,7 +1049,10 @@ impl<'a> Engine<'a> {
         Ok(d)
     }
 
-    fn owner(&self, path: &str) -> (Option<String>, Option<String>) {
+    fn owner(&self, path: &str, meta: &Meta) -> (Option<String>, Option<String>) {
+        if let Some(u) = &meta.unix {
+            return (None, u.meta.user.clone());
+        }
         let Some(sid) = self.src.owner_sid(path) else {
             return (None, None);
         };
@@ -882,13 +1072,14 @@ impl<'a> Engine<'a> {
     fn sensitive_file(
         &mut self,
         t: &Target,
+        public: &[String],
         path: &str,
         listed: (u64, &Meta),
         dest: &str,
         acc: &mut Acc,
     ) -> Result<(), Fatal> {
         let leaf = path.rsplit('/').next().unwrap_or(path);
-        let named_public = t.public.iter().any(|g| glob_match(g, leaf));
+        let named_public = public.iter().any(|g| glob_match(g, leaf));
         let host_path = self.src.host_path(path);
         let digest = if self.withhold || named_public {
             Some(self.digest(path))
@@ -907,7 +1098,7 @@ impl<'a> Engine<'a> {
                 }
             }
         }
-        let (owner_sid, owner_name) = self.owner(path);
+        let (owner_sid, owner_name) = self.owner(path, listed.1);
         let mut rec = SensitiveFile {
             source: host_path.clone(),
             target: t.id.clone(),
@@ -920,6 +1111,8 @@ impl<'a> Engine<'a> {
             created_utc: listed.1.created_utc.clone(),
             modified_utc: listed.1.modified_utc.clone(),
             accessed_utc: listed.1.accessed_utc.clone(),
+            unix: unix_of(listed.1),
+            link_target: shown_link(listed.1),
             error: None,
         };
         if !self.withhold {
@@ -936,6 +1129,7 @@ impl<'a> Engine<'a> {
                     rec.created_utc = f.created_utc.clone();
                     rec.modified_utc = f.modified_utc.clone();
                     rec.accessed_utc = f.accessed_utc.clone();
+                    rec.unix = f.unix.clone();
                 }
                 rec.error = f.error.clone();
             }
@@ -945,8 +1139,10 @@ impl<'a> Engine<'a> {
                 Ok(d) => {
                     rec.size = Some(d.size);
                     rec.sha256 = Some(d.sha256);
+                    rec.unix = unix_of(&d.meta).or(rec.unix);
                     rec.created_utc = d.meta.created_utc;
                     rec.modified_utc = d.meta.modified_utc;
+
                     rec.accessed_utc = d.meta.accessed_utc;
                 }
                 Err(e) => {
@@ -962,6 +1158,112 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    /// One file of a Linux source: stored once whichever targets match it,
+    /// under the rules for secrets, with its database's sidecars.
+    fn unix_file(
+        &mut self,
+        t: &Target,
+        path: &str,
+        listed: (u64, &Meta),
+        dest: &str,
+        acc: &mut Acc,
+    ) -> Result<(), Fatal> {
+        let (mut size, meta) = listed;
+        if meta.special().is_some() {
+            acc.special += 1;
+            return Ok(());
+        }
+        let mut real = path.to_string();
+        if meta.link().is_some() {
+            // a link a target names: what it leads to is stored under the
+            // link's name, when that is an ordinary file
+            self.link(path, meta, &t.id, acc);
+            let shown = self.src.host_path(path);
+            let to = shown_link(meta).unwrap_or_default();
+            let why = match self.src.resolve(path) {
+                Ok((r, e)) => {
+                    let system = ["proc/", "sys/", "dev/"]
+                        .iter()
+                        .any(|d| r.starts_with(d) && !path.starts_with(d));
+                    size = e.size;
+                    real = r;
+                    if e.is_dir {
+                        Some("a folder".to_string())
+                    } else if let Some(s) = e.meta.special() {
+                        Some(format!("a {s}"))
+                    } else if system {
+                        Some("a system file".to_string())
+                    } else {
+                        None
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Some("nothing".into()),
+                Err(e) => {
+                    acc.failed += 1;
+                    acc.notes.push(format!("{shown} links to {to}: {e}"));
+                    return Ok(());
+                }
+            };
+            if let Some(w) = why {
+                acc.notes
+                    .push(format!("{shown} is a link to {to}, {w}: not read"));
+                return Ok(());
+            }
+        }
+        if let Some(by) = self.taken.get(path) {
+            if *by != t.id {
+                *acc.already.entry(by.clone()).or_default() += 1;
+            }
+            return Ok(());
+        }
+        if let Some(max) = t.max_file_bytes {
+            if size > max {
+                acc.notes.push(format!(
+                    "{} not taken: {size} bytes, over the {max}-byte limit",
+                    self.src.host_path(path)
+                ));
+                return Ok(());
+            }
+        }
+        self.taken.insert(path.to_string(), t.id.clone());
+        let rule = self
+            .secrets
+            .secret(path, &self.homes)
+            .or_else(|| self.secrets.secret(&real, &self.homes))
+            .map(|s| s.public.clone());
+        if let Some(public) = rule {
+            return self.sensitive_file(t, &public, path, (size, meta), dest, acc);
+        }
+        if t.sensitive {
+            return self.sensitive_file(t, &t.public, path, (size, meta), dest, acc);
+        }
+        if t.scan_keys && self.digest(path).is_ok_and(|d| d.private_key) {
+            acc.notes.push(format!(
+                "{} contains a private key: treated as a secret",
+                self.src.host_path(path)
+            ));
+            return self.sensitive_file(t, &[], path, (size, meta), dest, acc);
+        }
+        let st = self.store(self.src, path, dest, &t.id, "api", acc)?;
+        if st != FileStatus::Failed && t.sidecars == Sidecars::Sqlite {
+            for suf in ["-wal", "-shm", "-journal"] {
+                let p = format!("{path}{suf}");
+                if self.taken.contains_key(&p) {
+                    continue;
+                }
+                let Ok(e) = self.cache.lookup(&p) else {
+                    continue;
+                };
+                if e.is_dir || e.meta.link().is_some() || e.meta.special().is_some() {
+                    continue;
+                }
+                self.taken.insert(p.clone(), t.id.clone());
+                self.store(self.src, &p, &format!("{dest}{suf}"), &t.id, "api", acc)?;
+            }
+        }
+        Ok(())
+    }
+
     fn one_file(
         &mut self,
         t: &Target,
@@ -970,6 +1272,9 @@ impl<'a> Engine<'a> {
         user: Option<&User>,
         acc: &mut Acc,
     ) -> Result<(), Fatal> {
+        if self.src.unix() {
+            return self.unix_file(t, &m.path, (m.size, &m.meta), dest, acc);
+        }
         if let Some(max) = t.max_file_bytes {
             if m.size > max {
                 acc.notes.push(format!(
@@ -981,7 +1286,7 @@ impl<'a> Engine<'a> {
             }
         }
         if t.sensitive {
-            return self.sensitive_file(t, &m.path, (m.size, &m.meta), dest, acc);
+            return self.sensitive_file(t, &t.public, &m.path, (m.size, &m.meta), dest, acc);
         }
         let st = self.store(self.src, &m.path, dest, &t.id, "api", acc)?;
         if st == FileStatus::Failed && self.host.live {
@@ -1057,6 +1362,17 @@ impl<'a> Engine<'a> {
         }
         for e in all {
             let p = format!("{}/{}", m.path, e.path);
+            if self.src.unix() {
+                if e.meta.link().is_some() {
+                    // as an archive of the folder would: the link, not what
+                    // it leads to
+                    self.link(&p, &e.meta, &t.id, acc);
+                } else {
+                    let d = format!("{dest}/{}", e.path);
+                    self.unix_file(t, &p, (e.size, &e.meta), &d, acc)?;
+                }
+                continue;
+            }
             if let Some(max) = t.max_file_bytes {
                 if e.size > max {
                     acc.notes.push(format!(
@@ -1069,7 +1385,7 @@ impl<'a> Engine<'a> {
             }
             if t.sensitive {
                 let d = format!("{dest}/{}", e.path);
-                self.sensitive_file(t, &p, (e.size, &e.meta), &d, acc)?;
+                self.sensitive_file(t, &t.public, &p, (e.size, &e.meta), &d, acc)?;
                 continue;
             }
             self.store(
@@ -1113,7 +1429,27 @@ pub(crate) fn failed_record(
         modified_utc: None,
         accessed_utc: None,
         mft_record: None,
+        ..FileRecord::default()
     }
+}
+
+/// The Unix side of a source's metadata, for a record.
+fn unix_of(m: &Meta) -> Option<UnixMeta> {
+    m.unix.as_ref().map(|u| u.meta.clone())
+}
+
+/// A link's target as people read it.
+fn shown_link(m: &Meta) -> Option<String> {
+    m.link().map(shown)
+}
+
+#[cfg(target_os = "linux")]
+fn shown(s: &str) -> String {
+    crate::linux::names::shown(s)
+}
+#[cfg(not(target_os = "linux"))]
+fn shown(s: &str) -> String {
+    s.to_string()
 }
 
 pub fn write_status(st: &Status, path: &Path) -> io::Result<()> {
@@ -1155,18 +1491,63 @@ pub(crate) fn row(full: &str, is_dir: bool, size: u64, m: &Meta) -> Vec<String> 
     ]
 }
 
+/// The columns of a listing of a Linux host. The first six are the Windows
+/// ones; `Attributes` holds the mode as `ls -l` writes it.
+pub const UNIX_LISTING_HEADER: [&str; 15] = [
+    "FullName",
+    "Attributes",
+    "Length",
+    "CreationTimeUtc",
+    "LastWriteTimeUtc",
+    "LastAccessTimeUtc",
+    "ChangeTimeUtc",
+    "Mode",
+    "Uid",
+    "User",
+    "Gid",
+    "Group",
+    "Inode",
+    "HardLinks",
+    "LinkTarget",
+];
+
+pub(crate) fn unix_row(full: &str, is_dir: bool, size: u64, m: &Meta) -> Vec<String> {
+    let mut r = row(full, is_dir, size, m);
+    let u = m.unix.as_deref().cloned().unwrap_or_default();
+    #[cfg(target_os = "linux")]
+    {
+        r[1] = crate::linux::mode_string(u.st_mode);
+    }
+    r.extend([
+        u.meta.changed_utc.unwrap_or_default(),
+        u.meta.mode,
+        u.meta.uid.to_string(),
+        u.meta.user.unwrap_or_default(),
+        u.meta.gid.to_string(),
+        u.meta.group.unwrap_or_default(),
+        u.meta.inode.to_string(),
+        u.links.to_string(),
+        shown_link(m).unwrap_or_default(),
+    ]);
+    r
+}
+
 /// UTF-8 with a byte order mark, every field quoted, CRLF: what Windows
 /// PowerShell 5.1's `Export-Csv -NoTypeInformation -Encoding UTF8` writes.
 pub fn csv(header: &[&str], rows: &[Vec<String>]) -> Vec<u8> {
     let mut s = String::from("\u{feff}");
-    let q = |f: &str| format!("\"{}\"", f.replace('"', "\"\""));
-    s.push_str(&header.iter().map(|h| q(h)).collect::<Vec<_>>().join(","));
-    s.push_str("\r\n");
+    s.push_str(&csv_line(header));
     for r in rows {
-        s.push_str(&r.iter().map(|f| q(f)).collect::<Vec<_>>().join(","));
-        s.push_str("\r\n");
+        s.push_str(&csv_line(r));
     }
     s.into_bytes()
+}
+
+pub(crate) fn csv_line<S: AsRef<str>>(fields: &[S]) -> String {
+    let q = |f: &S| format!("\"{}\"", f.as_ref().replace('"', "\"\""));
+    let mut s = fields.iter().map(q).collect::<Vec<_>>().join(",");
+    s.push_str("\r\n");
+    s
 }
 
 #[cfg(test)]

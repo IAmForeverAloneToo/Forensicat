@@ -1,13 +1,15 @@
 # pounce: the Forensicat collector
 
-`pounce` is the collector half of Forensicat. It copies a Windows host's
-artifacts into one compressed, hashed collection that `forensicat` reads directly.
+`pounce` is the collector half of Forensicat. It copies a Windows or Linux
+host's artifacts into one compressed, hashed collection that `forensicat` reads directly.
 This is phase 1: the Windows target lists, a manifest with a SHA-256 for every
 file, a chain-of-custody log, a detached run with a status file, and verify.
 The collection format is in [collection-format.md](collection-format.md).
+This page is written for Windows; [pounce-linux.md](pounce-linux.md) says what
+differs on Linux.
 
 Not in phase 1, on purpose: deduplication, the clock check, the fast priority
-mode, memory acquisition, Linux collection, upload, encryption and chunked
+mode, memory acquisition, upload, encryption and chunked
 parts. The design doc has the plan for each.
 
 ## Running it
@@ -32,13 +34,13 @@ pounce_<HOST>_<yyyymmddThhmmssZ>.log                the chain-of-custody log
 
 `pounce status [file-or-folder]` prints the newest status file in a folder
 (default: pounce's own) and returns 0 complete, 3 complete with partial or
-failed files, 5 still running, 1 failed or interrupted. A run whose state says
+failed files or targets, 5 still running, 1 failed or interrupted. A run whose state says
 running but whose process is gone is reported as interrupted, with the
 segments that were written whole before it stopped.
 
 `pounce verify <collection>` checks a collection against its manifest and
-prints the result as JSON: 0 intact and complete, 3 intact with files the
-collector recorded as partial or failed, 2 not intact. `forensicat verify` runs the
+prints the result as JSON: 0 intact and complete, 3 intact with files or
+targets the collector recorded as partial or failed, 2 not intact. `forensicat verify` runs the
 same check.
 
 `--foreground` runs the collection in the calling process instead, which is
@@ -57,6 +59,7 @@ what a test or a script that waits for the result wants.
 | `--targets <file.yaml>` | Add targets, or replace built-in ones with the same `id`. |
 | `--out <dir>` | Where the collection goes. If it is on the volume being collected, the manifest and log say so. |
 | `--no-vss` | Read the live volume without a snapshot. Locked files fail and hives fall back to `reg save`. |
+| `--os windows\|linux` | What `--source` holds (worked out from it by default), or whose list `pounce targets` prints. |
 | `--source <dir\|ntfs-image>`, `--volume X:` | Read a copied tree or an NTFS image instead of this host. No commands run and no snapshot is taken. Used by the tests. |
 
 `pounce targets [same options]` prints every target with `take`, `record`
@@ -129,8 +132,8 @@ run.
 
 ## Targets
 
-The built-in list is `crates/pounce/targets/windows.yaml`, compiled into the
-binary. Every target names its `upstream`: the list it was ported from and
+The built-in lists are `crates/pounce/targets/windows.yaml` and `linux.yaml`,
+compiled into the binary. Every target names its `upstream`: the list it was ported from and
 the commit. Keys:
 
 | Key | Meaning |
@@ -138,9 +141,9 @@ the commit. Keys:
 | `id`, `description` | Name (`phase.what`) and a sentence. |
 | `upstream` | Where it was ported from, with the commit. |
 | `phase` | The run phase it belongs to; phases run in a fixed order, credential hives last. |
-| `scope` | `system`, `user` (each profile), `windows_old`, `windows_old_user`, `host` (commands). |
-| `kind` | `file`, `dir`, `ntfs_metadata`, `listing`, `command`, `recycle_bin`. |
-| `path`, `items`, `roots` | What to match. `*` and `?` match within one path component and `{a,b}` is an alternation within one component (an alternation containing `/` is refused; use `items`). |
+| `scope` | `system`, `user` (each profile), `windows_old`, `windows_old_user`, `host` (commands). Linux: `system`, `user`, `web_root`, `docker_root`. |
+| `kind` | `file`, `dir`, `ntfs_metadata`, `listing`, `command`, `recycle_bin`. Linux: `file`, `dir`, `listing`, `filesystem_walk`, `deleted_exe`, `shadow_summary`. |
+| `path`, `items`, `roots` | What to match. `*` and `?` match within one path component and `{a,b}` is an alternation within one component (an alternation containing `/` is refused; use `items`). `**` stands for any number of folders. Case matters on Linux only. |
 | `dest` | Where it goes in the collection. |
 | `exclude` | Globs left out of a `dir` target. |
 | `sidecars` | `hive_logs` (`.LOG`, `.LOG1`, `.LOG2`) or `sqlite` (`-wal`, `-shm`, `-journal`, 512 MiB at most each). |
@@ -148,9 +151,16 @@ the commit. Keys:
 | `profiles`, `opt_in`, `unless_included`, `skip_option` | Selection, as above. |
 | `sensitive` | Holds secrets, which are recorded without their contents unless `--sensitive include` is given (`file` and `dir` targets only). Six targets carry it: `userdata.credentials`, `userdata.dpapi`, `userdata.ssh`, `userdata.cloud_cli_dirs`, `userdata.credential_files`, `persistence.openssh_host_keys`. |
 | `public` | On a sensitive target: globs of file names that hold no secret and are always collected. |
+| `scan_keys` | Look for a private key inside each file; one that holds a key is treated as a secret (Linux). |
+| `ignore_case` | Match without regard to case (Linux; Windows always does). |
 | `fallback_reg_save` | On a live run, `reg save` this key when the hive file could not be copied. |
 | `depth`, `list_matches` | Listing depth, and whether to list the matches rather than their content. |
 | `exe`, `runs`, `runs_per_sid`, `capture_file`, `timeout_secs` | Commands: the program in `System32`, its argument lists, lists repeated for each loaded user hive, and whether it writes `{outfile}` itself. |
+
+A list can also start with `secrets:`, rules that apply to every target: a
+`path` pattern (`~/` is any user's home) and optional `public` globs of names
+that hold no secret. The first rule that matches a path decides. `linux.yaml`
+uses it.
 
 Placeholders are listed at the top of `windows.yaml`.
 

@@ -10,7 +10,7 @@ use forensicat_core::manifest::{
     FORMAT_VERSION,
 };
 use forensicat_core::status::{State, Status, STATUS_FORMAT};
-use forensicat_core::targets::Target;
+use forensicat_core::targets::List;
 use forensicat_core::writer::{
     sha256_bytes, sha256_file, Codec, CollectionWriter, DEFAULT_SEGMENT_TARGET,
 };
@@ -21,7 +21,7 @@ use crate::log::{now_utc, Log};
 use crate::os;
 use crate::source::Source;
 use crate::windows::{self, Opened};
-use crate::{exe_dir, load_targets, parse_opts, selection, usage_err, Opts, VERSION};
+use crate::{exe_dir, load_targets, os_of, parse_opts, selection, usage_err, Opts, Os, VERSION};
 
 fn sanitise(s: &str) -> String {
     let t: String = s
@@ -83,16 +83,21 @@ pub fn cmd_collect(args: &[String]) -> i32 {
         Ok(x) => x,
         Err(e) => return usage_err(&e),
     };
-    let sel = match selection(&o, &list) {
+    let sel = match selection(&o, &list.targets) {
         Ok(s) => s,
         Err(e) => return usage_err(&e),
     };
     let live = o.source.is_none();
     if live {
-        if !cfg!(windows) {
-            return usage_err("collecting this host works on Windows only; use --source to read a copied tree or an NTFS image");
+        if !cfg!(any(windows, target_os = "linux")) {
+            return usage_err("collecting this host works on Windows and Linux only; use --source to read a copied tree or an NTFS image");
         }
-        if !os::is_elevated() {
+        if o.os.is_some() {
+            return usage_err(
+                "--os goes with --source or `pounce targets`: this host is what it is",
+            );
+        }
+        if cfg!(windows) && !os::is_elevated() {
             return usage_err(
                 "run as administrator (or SYSTEM): the snapshot and the protected files need it",
             );
@@ -102,6 +107,20 @@ pub fn cmd_collect(args: &[String]) -> i32 {
             return usage_err(&format!("--source {}: not found", s.display()));
         }
     }
+    let linux = os_of(&o) == Os::Linux;
+    if linux {
+        if !cfg!(target_os = "linux") {
+            return usage_err("a Linux tree can be read on Linux only: Windows loses its links, owners and permissions");
+        }
+        if o.no_vss || o.volume.is_some() {
+            return usage_err("--no-vss and --volume are for Windows");
+        }
+        if o.source.as_ref().is_some_and(|s| !s.is_dir()) {
+            return usage_err("--source for Linux is a folder: mount a disk image read-only and give its mount point");
+        }
+    }
+    #[cfg(target_os = "linux")]
+    crate::linux::private_output();
     let out = o.out.clone().unwrap_or_else(exe_dir);
     if let Err(e) = std::fs::create_dir_all(&out) {
         eprintln!("pounce: cannot create {}: {e}", out.display());
@@ -111,7 +130,14 @@ pub fn cmd_collect(args: &[String]) -> i32 {
         .map(windows::strip_verbatim)
         .unwrap_or(out);
     let host_name = if live {
-        std::env::var("COMPUTERNAME").unwrap_or_default()
+        live_host_name()
+    } else if let Some(n) = o.source.as_ref().filter(|_| linux).and_then(|s| {
+        // the name the copied system gives itself
+        let t = std::fs::read_to_string(s.join("etc/hostname")).ok()?;
+        let n = t.lines().map(str::trim).find(|l| !l.is_empty())?;
+        Some(n.to_string())
+    }) {
+        n
     } else {
         o.source
             .as_ref()
@@ -151,6 +177,15 @@ pub fn cmd_collect(args: &[String]) -> i32 {
         );
     }
     launch(args, &name, &p)
+}
+
+#[cfg(target_os = "linux")]
+fn live_host_name() -> String {
+    crate::linux::host_name()
+}
+#[cfg(not(target_os = "linux"))]
+fn live_host_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
 }
 
 fn new_status(name: &str, p: &Paths, state: State) -> Status {
@@ -222,7 +257,11 @@ fn launch(args: &[String], name: &str, p: &Paths) -> i32 {
             use std::os::windows::process::CommandExt;
             c.creation_flags(flags);
         }
-        #[cfg(unix)]
+        // on Linux the child starts a session of its own instead, which the
+        // leader of a process group may not
+        #[cfg(target_os = "linux")]
+        let _ = flags;
+        #[cfg(all(unix, not(target_os = "linux")))]
         {
             use std::os::unix::process::CommandExt;
             let _ = flags;
@@ -239,7 +278,7 @@ fn launch(args: &[String], name: &str, p: &Paths) -> i32 {
         if cfg!(windows) {
             "detached: own process group, no console, broken away from any job object"
         } else {
-            "detached: own process group, no terminal"
+            "detached: own session, no terminal"
         },
     ) {
         Ok(c) => c,
@@ -286,7 +325,7 @@ fn launch(args: &[String], name: &str, p: &Paths) -> i32 {
 #[allow(clippy::too_many_arguments)]
 fn collect(
     o: &Opts,
-    list: &[Target],
+    list: &List,
     target_notes: Vec<String>,
     targets_sha: Option<String>,
     sel: &Selection,
@@ -296,6 +335,9 @@ fn collect(
     host_name: &str,
 ) -> i32 {
     let started = now_utc();
+    let linux = os_of(o) == Os::Linux;
+    #[cfg(target_os = "linux")]
+    let session = o.run_id.is_some().then(crate::linux::leave_session);
     let mut st = Status::read(&p.status).unwrap_or_else(|_| new_status(name, p, State::Running));
     st.state = State::Running;
     st.pid = Some(std::process::id());
@@ -330,7 +372,13 @@ fn collect(
         "arguments: {}",
         std::env::args().skip(1).collect::<Vec<_>>().join(" ")
     ));
-    let sens = sensitive_selected(list, sel);
+    #[cfg(target_os = "linux")]
+    if let Some(Err(e)) = session {
+        log.warn(&format!(
+            "still in the launcher's session ({e}): this run may end with it"
+        ));
+    }
+    let sens = sensitive_selected(&list.targets, sel);
     if !sens.is_empty() {
         let ids = sens.iter().map(|t| t.id.as_str()).collect::<Vec<_>>();
         log.info(&format!(
@@ -341,6 +389,12 @@ fn collect(
                 "recorded without the secrets' contents (--sensitive include takes them)"
             },
             ids.join(", ")
+        ));
+    }
+    if !list.secrets.is_empty() {
+        log.info(&format!(
+            "{} rules for secrets apply to every target",
+            list.secrets.len()
         ));
     }
     if let Some(c) = &o.case {
@@ -365,12 +419,25 @@ fn collect(
     ));
     let free_before = os::free_space(p.collection.parent().unwrap_or(Path::new(".")));
 
-    let volume = o
-        .volume
-        .clone()
-        .unwrap_or_else(|| windows::default_volume(live));
+    let mut warnings: Vec<String> = Vec::new();
+    let volume = if linux {
+        "/".to_string()
+    } else {
+        o.volume
+            .clone()
+            .unwrap_or_else(|| windows::default_volume(live))
+    };
     if live {
-        windows::prepare_live(&mut log);
+        #[cfg(target_os = "linux")]
+        crate::linux::prepare_live(&mut log);
+        if !linux {
+            windows::prepare_live(&mut log);
+        }
+    }
+    if live && linux && !os::is_elevated() {
+        let w = "not run as root: files and processes of other users are out of reach, and are reported as failed";
+        log.warn(w);
+        warnings.push(w.into());
     }
     if let Err(e) = std::fs::create_dir_all(&p.work) {
         return fail_early(
@@ -381,7 +448,29 @@ fn collect(
     }
 
     // ---------------------------------------------------------- the source
+    #[cfg(target_os = "linux")]
+    let linux_src = linux.then(|| {
+        crate::linux::LinuxSource::new(
+            o.source
+                .as_ref()
+                .map(|s| std::fs::canonicalize(s).unwrap_or_else(|_| s.clone()))
+                .unwrap_or_else(|| PathBuf::from("/")),
+            live,
+            p.collection
+                .parent()
+                .map(|d| (d.to_path_buf(), format!("{name}."))),
+        )
+    });
     let opened = match &o.source {
+        _ if linux => Opened {
+            kind: if live { "live" } else { "directory" },
+            dir: None,
+            ntfs: None,
+            raw_note: None,
+            raw_error: None,
+            snapshots: Vec::new(),
+            shadow_id: None,
+        },
         None => windows::open_live(o.no_vss, &volume, &mut st, &p.status, &mut log),
         Some(s) => match windows::open_given(s, &volume, &mut log) {
             Ok(x) => x,
@@ -397,13 +486,28 @@ fn collect(
         mut snapshots,
         mut shadow_id,
     } = opened;
-    let src: &dyn Source = match (&dir, &ntfs) {
-        (Some(d), _) => d,
-        (None, Some(n)) => n,
+    #[cfg(target_os = "linux")]
+    let linux_view: Option<&dyn Source> = linux_src.as_ref().map(|s| s as &dyn Source);
+    #[cfg(not(target_os = "linux"))]
+    let linux_view: Option<&dyn Source> = None;
+    let src: &dyn Source = match (linux_view, &dir, &ntfs) {
+        (Some(l), _, _) => l,
+        (None, Some(d), _) => d,
+        (None, None, Some(n)) => n,
         _ => unreachable!("open_live and open_given open one of the two"),
     };
 
     // ---------------------------------------------------------- the host
+    #[cfg(target_os = "linux")]
+    let (host, linux_host) = match &linux_src {
+        Some(l) => {
+            let (ctx, h, notes) = crate::linux::host_ctx(l, &mut log);
+            warnings.extend(notes);
+            (ctx, Some(h))
+        }
+        None => (windows::host_ctx(src, live, &volume, &mut log), None),
+    };
+    #[cfg(not(target_os = "linux"))]
     let host = windows::host_ctx(src, live, &volume, &mut log);
     log.info(&format!(
         "{} user profile(s): {}",
@@ -430,15 +534,21 @@ fn collect(
         }
     };
     let mut engine = Engine::new(src, &host, writer, p.work.clone(), &mut log);
+    engine.secrets = list.clone();
+    #[cfg(target_os = "linux")]
+    {
+        engine.linux = linux_src.as_ref().zip(linux_host.as_ref());
+    }
     engine.raw = ntfs.as_ref();
     engine.raw_note = raw_note;
     engine.raw_error = raw_error;
     engine.status = Some((st, p.status.clone()));
-    let result = engine.run_all(list, sel);
+    let result = engine.run_all(&list.targets, sel);
     let Engine {
         w,
         files,
         sensitive_files,
+        links,
         targets: tres,
         phases,
         status,
@@ -504,7 +614,10 @@ fn collect(
             .map(|x| x.to_string_lossy().into_owned())),
         o.out.is_some(),
     );
-    set(&mut settings, "vss", json!(!o.no_vss && live), o.no_vss);
+    if !linux {
+        set(&mut settings, "vss", json!(!o.no_vss && live), o.no_vss);
+    }
+    set(&mut settings, "os", json!(os_of(o).name()), o.os.is_some());
     set(
         &mut settings,
         "source",
@@ -529,13 +642,7 @@ fn collect(
         json!(o.run_id.is_some()),
         o.foreground,
     );
-    let mut warnings: Vec<String> = Vec::new();
-    if live
-        && p.collection
-            .to_string_lossy()
-            .to_ascii_uppercase()
-            .starts_with(&volume.to_ascii_uppercase())
-    {
+    if live && on_collected_volume(&p.collection, &volume) {
         warnings.push(format!(
             "the collection was written to {volume}, the volume it was collected from: its writes can overwrite deleted data there"
         ));
@@ -610,6 +717,7 @@ fn collect(
         final_segment_offset: 0,
         files,
         sensitive_files,
+        links,
         targets: tres,
         phases,
         snapshots,
@@ -639,6 +747,7 @@ fn collect(
             st.exit_code = Some(1);
             st.finished_utc = Some(now_utc());
             let _ = write_status(&st, &p.status);
+            let _ = std::fs::remove_dir_all(&p.work);
             return 1;
         }
     };
@@ -705,6 +814,21 @@ fn collect(
         println!("verify      {verdict}");
     }
     code
+}
+
+/// Whether the collection sits on the volume it was taken from.
+#[cfg(not(target_os = "linux"))]
+fn on_collected_volume(collection: &Path, volume: &str) -> bool {
+    collection
+        .to_string_lossy()
+        .to_ascii_uppercase()
+        .starts_with(&volume.to_ascii_uppercase())
+}
+#[cfg(target_os = "linux")]
+fn on_collected_volume(collection: &Path, volume: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let dev = |p: &Path| std::fs::metadata(p).map(|m| m.dev()).ok();
+    dev(collection).is_some() && dev(collection) == dev(Path::new(volume))
 }
 
 fn fail_early(st: &mut Status, p: &Paths, msg: &str) -> i32 {

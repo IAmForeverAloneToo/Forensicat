@@ -4,26 +4,34 @@
 #[cfg(windows)]
 pub use crate::windows::api::{free_space, is_elevated, os_description, pid_alive};
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub use crate::linux::{free_space, is_root as is_elevated, os_description};
+
+/// Whether process `pid` exists, when the system can say.
+#[cfg(target_os = "linux")]
+pub fn pid_alive(pid: u32) -> Option<bool> {
+    let proc = std::path::Path::new("/proc");
+    proc.join("self")
+        .exists()
+        .then(|| proc.join(pid.to_string()).exists())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod imp {
     use std::path::Path;
 
-    /// Whether this process may read everything a live collection needs.
     pub fn is_elevated() -> bool {
         false
     }
-    /// Whether process `pid` exists, when the system can say.
-    pub fn pid_alive(pid: u32) -> Option<bool> {
-        cfg!(target_os = "linux").then(|| Path::new(&format!("/proc/{pid}")).exists())
+    pub fn pid_alive(_: u32) -> Option<bool> {
+        None
     }
-    /// Bytes free for this user on the volume holding `path`.
     pub fn free_space(_: &Path) -> Option<u64> {
         None
     }
-    /// The OS name and version.
     pub fn os_description() -> Option<String> {
         None
     }
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub use imp::*;

@@ -1,9 +1,8 @@
 # pounce on Linux (docs/pounce-linux.md): the static programs for x64 and arm64,
 # each built and run on its own architecture.
 #   live:     made-up evidence planted on the runner, collected as root, as an
-#             ordinary user, detached, without statx, and with a mount that
-#             refuses root; checked against find,
-#             sha256sum, readlink and getcap.
+#             ordinary user, detached, without statx, and next to a mount that
+#             refuses root; checked against find, sha256sum, readlink and getcap.
 #   minimal:  a container that holds nothing but pounce.
 #   distros:  the same checks in a container of each distribution in scope.
 # The comparison with the old shell script cannot run here: that script is in a
@@ -18,6 +17,11 @@ on:
 
 permissions:
   contents: read
+
+# A newer commit on a pull request replaces the run of the older one (as in ci.yml).
+concurrency:
+  group: linux-collector-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: never
@@ -54,8 +58,7 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add "$TARGET"
-          sudo apt-get update -q
-          sudo apt-get install -y -q musl-tools zstd xz-utils libcap2-bin strace bindfs
+          bash scripts/ci/apt.sh musl-tools zstd xz-utils libcap2-bin strace bindfs
 
       - name: Build the static pounce, and forensicat
         run: |

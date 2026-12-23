@@ -495,8 +495,8 @@ and a short last job compares their outputs:
 | `package`, `release-smoke` | `windows-checks`; `linux-checks` | the release zip, and a run of the program in it on clean machines |
 | `ez-reference` | | Eric Zimmerman's tools |
 
-The collector, ETL and disk image checks have workflows of their own (`collector.yml`, `etl.yml`,
-`disk-image.yml`).
+The collector, ETL and disk image checks have workflows of their own (`collector.yml`,
+`linux-collector.yml`, `etl.yml`, `disk-image.yml`).
 
 To add a check, write it as a shell function in the script of its artifact and start it with
 `par "name" function` next to the others. `scripts/ci/par.sh` runs as many at once as the runner has

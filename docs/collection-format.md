@@ -90,8 +90,14 @@ from `liblzma` (built from its bundled source, statically).
   `partial`, `failed`), size, bytes read, SHA-256 of the stored bytes, its
   segment, the error, and the source's created, modified and accessed times
   and MFT record number where known;
-- `targets`: each target's outcome (`collected`, `partial`, `absent`,
-  `failed`, `skipped`) with file and byte counts and notes;
+- `sensitive_files`: one record per private key, token or credential file a
+  sensitive target matched: its host path, target, `origin`, `stored_as` (its
+  path in the collection, or null when its contents were left out), owner SID
+  and name, size, SHA-256, times, and what could not be read of it;
+- `targets`: each target's outcome (`collected`, `recorded`, `partial`,
+  `absent`, `failed`, `skipped`) with file and byte counts and notes.
+  `recorded` means it matched secrets that are listed in `sensitive_files`
+  without their contents;
 - `phases` with their times, `snapshots` (volume, ID, device, created, and
   `removed`, `still present` or `not created`), free space on the output
   before and after, and `warnings`.

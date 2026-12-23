@@ -1233,6 +1233,15 @@ targets:
     path: ProgramData/ssh
     exclude: ["ssh_host_*_key"]
     dest: 07_Persistence/OpenSSH_Server
+  - id: persistence.openssh_host_keys
+    description: The OpenSSH server's host private keys
+    upstream: gap analysis 2026-12-14 (Microsoft Learn, OpenSSH key management)
+    phase: persistence
+    scope: system
+    kind: file
+    sensitive: true
+    path: "ProgramData/ssh/ssh_host_*_key"
+    dest: "07_Persistence/OpenSSH_Server/{name}"
   - id: execution.intune_logs
     description: Intune Management Extension logs
     upstream: gap analysis 2026-12-14 (Microsoft Learn, Intune management extension)
@@ -1298,12 +1307,14 @@ targets:
     path: "ProgramData/ScreenConnect Client*/user.config"
     dest: "04_Execution/RemoteAccess/ScreenConnect/{1}/user.config"
   - id: userdata.ssh
-    description: The user's .ssh folder, private keys included
+    description: The user's .ssh folder; private keys are secrets, the public files are always taken
     upstream: KapeFiles 38c09d3 Targets/Apps/OpenSSHClient.tkape (whole folder here)
     phase: userdata
     scope: user
     kind: dir
+    profiles: [quick, standard, full]
     sensitive: true
+    public: ["authorized_keys*", "known_hosts*", config, "*.pub"]
     path: .ssh
     dest: "05_UserData/{user}/DeveloperCredentials/.ssh"
   - id: userdata.cloud_cli_dirs
@@ -1312,6 +1323,7 @@ targets:
     phase: userdata
     scope: user
     kind: dir
+    profiles: [quick, standard, full]
     sensitive: true
     path: "{.aws,.azure}"
     dest: "05_UserData/{user}/DeveloperCredentials/{1}"
@@ -1321,6 +1333,7 @@ targets:
     phase: userdata
     scope: user
     kind: file
+    profiles: [quick, standard, full]
     sensitive: true
     path: "{item}"
     items: [.kube/config, .docker/config.json, .gitconfig, .git-credentials, AppData/Roaming/rclone/rclone.conf]

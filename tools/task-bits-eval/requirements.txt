@@ -1,0 +1,18 @@
+# Test-only packages for tools/task-bits-eval/compare_bits.py: construct (MIT), which ANSSI's
+# bits_parser is written with, and Fox-IT's dissect.esedb, an independent ESE reader (Apache-2.0). Never shipped or run by Forensicat. Pinned by
+# version and SHA-256 (hashes from PyPI), so pip runs in hash-checking mode and refuses any other
+# file. BitsParser and bits_parser themselves are pinned in tests/fixtures/bits-reference.lock.
+construct==2.10.70 \
+    --hash=sha256:c80be81ef595a1a821ec69dc16099550ed22197615f4320b57cc9ce2a672cb30 \
+    --hash=sha256:4d2472f9684731e58cc9c56c463be63baa1447d674e0d66aeb5627b22f512c29
+dissect.esedb==3.18 \
+    --hash=sha256:34e366b6d9373810388d73a1531a72a6a8521e69aef6caf4741f8657fc10681b \
+    --hash=sha256:be64c3b1137849f94c2bc6b2bcaa1305e8b831e6208ef7dd5fd2e11b1473b6aa
+dissect.cstruct==4.7 \
+    --hash=sha256:0427621ce67baa3106df2dc63a320d0a7f5c2da88ba3faf2ef5886a1a6b458fd \
+    --hash=sha256:4bf821a381312b9b2fdefea307f7e33548158d39d7d154f1b3007472c51a1fc4
+dissect.util==3.24 \
+    --hash=sha256:edca81239873a3bd6b5f0a702fc0fde453e9b3c2cce37f2c166cdd5e235ccd20 \
+    --hash=sha256:5bc368d495afeb867b8bf5711f752bd023ae22334b474b375f5ac9a326fea89c \
+    --hash=sha256:031f91d7523818a3aced4d17594996bcc39bc4d93ffacc0b15a7b718c9b437cb \
+    --hash=sha256:56ae08decaf4112d7fa9b9a575e5203b6dc85d9efe9a56d74ba34e0c2878c575

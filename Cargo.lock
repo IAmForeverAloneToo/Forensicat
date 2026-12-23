@@ -442,6 +442,7 @@ dependencies = [
  "evtx",
  "forensicat-core",
  "jiff",
+ "memchr",
  "mft",
  "notatin",
  "outlook-pst-ost",

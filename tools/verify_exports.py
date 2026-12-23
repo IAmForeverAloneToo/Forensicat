@@ -112,9 +112,9 @@ def expected_macb(o):
         return ".A.." if o[a]["kind"] == "last_run" else "...."
     if a == "bits":
         # Forensicat's own rows (docs/tasks-bits.md): "Creation Time" ...B,
-        # "Content Modification Time" M...; "Second Modification Time" and
-        # "End Time" have no letter
-        return {"job_modified": "M...", "file_source_modified": "M...", "job_second_modified": "....",
+        # "Content Modification Time" M..., "Last Access Time" .A..;
+        # "End Time" has no letter
+        return {"job_modified": "M...", "file_source_modified": "M...", "job_accessed": ".A..",
                 "job_completed": "...."}.get(o[a]["event"], "...B")
     if a == "etl":
         # Forensicat's own rows (Plaso has no ETL parser, docs/etl.md): the trace's

@@ -78,7 +78,7 @@ fn public_samples_decode_with_exact_counts() {
     );
 
     let events = lines(&out.join("timeline.jsonl"));
-    assert_eq!(events.len(), 837);
+    assert_eq!(events.len(), 854);
     let (mut per, mut kinds, mut jobs) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
     let mut seen = std::collections::BTreeSet::new();
     for e in &events {
@@ -130,12 +130,12 @@ fn public_samples_decode_with_exact_counts() {
         want(&[
             ("artemis-win10/Downloader/qmgr.db", 139),
             ("artemis-win11/Downloader/qmgr.db", 40),
-            ("artemis-win81/Downloader/qmgr0.dat", 69),
+            ("artemis-win81/Downloader/qmgr0.dat", 74),
             ("jobs/At1.job", 2),
             ("jobs/AtTask.job", 9),
             ("jobs/wintask.job", 2),
-            ("server2019/Downloader/qmgr.db", 65),
-            ("server2025/Downloader/qmgr.db", 95),
+            ("server2019/Downloader/qmgr.db", 68),
+            ("server2025/Downloader/qmgr.db", 104),
             ("velociraptor/Downloader/qmgr.db", 163),
         ])
     );
@@ -161,10 +161,10 @@ fn public_samples_decode_with_exact_counts() {
         want(&[
             ("bits file missing", 44),
             ("bits file_source_modified valid", 117),
+            ("bits job_accessed valid", 34),
             ("bits job_completed valid", 38),
             ("bits job_created valid", 118),
-            ("bits job_modified valid", 239),
-            ("bits job_second_modified valid", 15),
+            ("bits job_modified valid", 237),
             // no SYSTEM hive in the samples, so local times stay local
             ("job last_run local", 2),
             ("job last_run missing", 1),
@@ -310,6 +310,6 @@ fn damaged_queues_fail_or_decode_partly_without_panicking() {
     }
     let whole = file("whole/qmgr.db");
     assert_eq!(whole["disposition"], "parsed_with_events");
-    assert_eq!(whole["events"], 65);
+    assert_eq!(whole["events"], 68);
     fs::remove_dir_all(&base).unwrap();
 }

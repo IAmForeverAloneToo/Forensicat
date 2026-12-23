@@ -673,7 +673,7 @@ def check_bits_event(h, o, f):
     if t["status"] == "valid":
         if struct.pack("<Q", t["filetime"]) not in area:
             probs.append("the event's FILETIME is not in the record")
-        key = {"job_created": "created", "job_modified": "modified", "job_second_modified": "second_modified",
+        key = {"job_created": "created", "job_modified": "modified", "job_accessed": "accessed",
                "job_completed": "completed", "file_source_modified": "source_modified"}.get(b["event"])
         if key is None or b[key] != t["value"]:
             probs.append("the event time is not the record's %s" % key)

@@ -186,17 +186,17 @@ function Get-Jobs {
     }
     $list
 }
-# @() because ConvertTo-Json writes an array taken from a function's output as {value, Count}
 # Each step is given its own few seconds and its time is kept, so that a time in the database can be
 # put down to one of them.
 $steps = [ordered]@{}
 function Step($name) { Start-Sleep -Seconds 3; $steps[$name] = [DateTime]::UtcNow.ToFileTimeUtc() }
 Step 'first_listing'
+# @() because ConvertTo-Json writes an array taken from a function's output as {value, Count}
 $before = @(Get-Jobs)
-Step 'second_listing'
-$again = @(Get-Jobs)
 Step 'bitsadmin'
 Invoke-Tool bitsadmin.exe /nowrap /list /allusers /verbose | Out-File -Encoding utf8 (Join-Path $truth 'bitsadmin.txt')
+Step 'second_listing'
+$again = @(Get-Jobs)
 Step 'stop'
 Stop-Service BITS -Force
 (Get-Service BITS).WaitForStatus('Stopped', '00:01:00')

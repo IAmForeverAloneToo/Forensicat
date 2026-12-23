@@ -7,10 +7,12 @@ OUT is Forensicat's output for OUT_DIR/input of make_windows_data.ps1, TRUTH_DIR
 
 Tasks: the XML the Task Scheduler service gives for every task has its registration date, author,
 commands, accounts and each trigger's start and end; Get-ScheduledTaskInfo gives the last and next
-run times as Windows works them out, which settles whether a time in the file is local. A task the service knows and that has no file is
-counted: it exists only in the registry. An author kept in the file as a reference to a text in a
+run times as Windows works them out, which settles whether a time in the file is local. A task the
+service knows and that has no file is counted, and so is a file that no task in the registry belongs to. An author kept in the file as a reference to a text in a
 program file (`$(@program,-number)`) is counted too, because Windows shows the text.
 BITS: Get-BitsTransfer gives every job's state, owner, times and files, bitsadmin the program it runs.
+Get-BitsTransfer is read again once BITS was stopped, its database copied, and BITS started; that
+listing is the one compared, and what differs from the one before is printed.
 
 A task or job Windows lists and Forensicat does not, or the reverse, is a difference. Exits 1 on
 any difference, or when fewer tasks or jobs than asked for were compared.
@@ -22,6 +24,7 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
+sys.stdout.reconfigure(encoding="utf-8")  # a job here is named in Japanese
 NS = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
 STATES = {"Queued": "queued", "Connecting": "connecting", "Transferring": "transferring", "Suspended": "suspended",
           "Error": "error", "TransientError": "transient_error", "Transferred": "transferred",
@@ -163,11 +166,28 @@ def bits(events, truth, admin, bad):
                 deleted.add(b["job_id"])
             else:
                 jobs[b["job_id"]] = b
-    for w in truth["before"]:
+    # BITS reads its own file when it starts, so the listing after the restart is what the file says.
+    # It does not save every change at once: one it had not saved is in the listing before only.
+    before = {w["job_id"]: w for w in truth["before"]}
+    for w in truth["after"]:
         b = jobs.pop(w["job_id"], None)
         if b is None:
             bad.append("job %s: Windows lists it, Forensicat does not" % w["job_id"])
             continue
+        was = before.pop(w["job_id"], None)
+        if was is None:
+            bad.append("job %s: listed after the restart only" % w["job_id"])
+        for k in was or {}:
+            if was[k] != w[k]:
+                print("job %s: %s was %r before BITS stopped and is %r after" % (w["job_id"], k, was[k], w[k]))
+        if b["accessed"] != b["modified"]:
+            last = exact(b["accessed"])
+            since = {k: round((last - v) / TICKS, 2) for k, v in truth["steps"].items()}
+            print("job %s (%s): accessed, seconds after each step: %s" % (w["job_id"], b["state"], since))
+            if not truth["steps"]["bitsadmin"] <= last <= truth["steps"]["stopped"]:
+                bad.append("job %s: accessed %s is not between the bitsadmin listing and the stop" % (w["job_id"], b["accessed"]))
+        elif b["state"] == "transferred":
+            bad.append("job %s: finished and listed, but its access time did not move" % w["job_id"])
 
         err = (b["error"] or {}).get("code")
         pairs = [
@@ -196,19 +216,23 @@ def bits(events, truth, admin, bad):
         ours = " ".join(x for x in (b["notify_command"], b["notify_arguments"]) if x) or None
         if (cmd or "").replace("'", "").split() != (ours or "").replace("'", "").split():
             bad.append("job %s: notify command: bitsadmin %r, Forensicat %r" % (w["job_id"], cmd, ours))
+    bad += ["job %s: gone after the restart" % k for k in before]
     bad += ["job %s (%s): Forensicat reads it as live, Windows does not list it" % (k, b["name"]) for k, b in jobs.items()]
     if truth["cancelled"] in jobs:
         bad.append("the cancelled job is read as live")
     print("the cancelled job %s recovered" % ("is" if truth["cancelled"] in deleted else "is not"))
-    return len(truth["before"])
+    return len(truth["after"])
+
+
+def exact(s):
+    """FILETIME of a time as Forensicat writes it."""
+    d = datetime.datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S") - datetime.datetime(1601, 1, 1)
+    return (d.days * 86400 + d.seconds) * TICKS + int(s[20:27])
 
 
 def filetime(s):
-    """FILETIME of a time as Forensicat writes it, cut to the millisecond as Get-BitsTransfer does."""
-    if s is None:
-        return None
-    d = datetime.datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S") - datetime.datetime(1601, 1, 1)
-    return (d.days * 86400 + d.seconds) * TICKS + int(s[20:23]) * 10**4
+    """The same cut to the millisecond, as Get-BitsTransfer gives it."""
+    return None if s is None else exact(s) // 10**4 * 10**4
 
 
 def main():

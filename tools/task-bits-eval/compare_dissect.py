@@ -59,7 +59,7 @@ def main():
             theirs = (r.name or None, r.desc or None, r.callback_cmd or None, r.callback_args or None, r.user_id,
                       when(r.job_ctime), when(r.job_mtime), when(r.job_mtime_bis), when(r.job_completion_time), bool(r.has_error))
             mine = (j["name"], j["description"], j["notify_command"], j["notify_arguments"], j["owner_sid"],
-                    cut(j["created"]), cut(j["modified"]), cut(j["second_modified"]), cut(j["completed"]), j["error"] is not None)
+                    cut(j["created"]), cut(j["accessed"]), cut(j["modified"]), cut(j["completed"]), j["error"] is not None)
             if theirs != mine:
                 bad.append("%s: job %s:\n  dissect    %r\n  forensicat %r" % (rel, r.job_id, theirs, mine))
             for k in ("type", "state", "priority"):

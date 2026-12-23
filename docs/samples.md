@@ -8,6 +8,7 @@ Bin), `tests/fixtures/logs-samples.lock` (PCA, SetupAPI, firewall log, transcrip
 `tests/fixtures/browser-samples.lock` with `tests/fixtures/browser-schema.lock` (browser databases)
 and `tests/fixtures/srum-samples.lock` (SRUM databases), `tests/fixtures/pst-samples.lock`
 (Outlook PST and OST files), `tests/fixtures/etl-samples.lock` (ETL trace logs),
+`tests/fixtures/journal-samples.lock` and `tests/fixtures/journal-fuzzed.lock` (systemd journals),
 `tests/fixtures/image-samples.lock` (disk images), `tests/fixtures/image-tree.lock` (samples
 laid out as a Windows volume, for disk images) and `tests/fixtures/winact-samples.lock` (Windows
 Timeline, push notification and WebCache databases),
@@ -423,6 +424,25 @@ reads the same number of records from every file ([etl.md](etl.md#verification))
 As with the other sets, a code licence does not state terms for the sample files, so none is
 committed. The Windows CI job also records three fresh traces on the runner
 ([etl.md](etl.md#verification)); they are kept as a workflow artifact, not committed.
+## systemd journal samples
+
+`tests/fixtures/journal-samples.lock` pins 24 journals, fetched with `bash scripts/fetch-samples.sh
+.samples-journal tests/fixtures/journal-samples.lock` (it needs the `zstd` command: most of them are
+compressed upstream, and the lock pins the file as downloaded and as decompressed).
+`tests/fixtures/journal-fuzzed.lock` pins one archive with the 620 broken files that fuzzing systemd
+produced.
+
+| Local path | Upstream repository and commit, path | Code licence | What it covers |
+|---|---|---|---|
+| `plaso/` (4 files) | [log2timeline/plaso](https://github.com/log2timeline/plaso) `34d63daad1beee52006f93de75ff17934700e3af`, `test_data/systemd/journal/` | Apache-2.0 | a system and a user journal, one with LZ4, and one set aside after a crash (`.journal~`) |
+| `systemd/no-rtc/` (7) | [systemd/systemd](https://github.com/systemd/systemd) `a5a28b920e9e90a463558b181ea090a183fe316d`, `test/test-journals/no-rtc/` | LGPL-2.1-or-later | a machine without a real-time clock; five of the files were set aside (`.journal~`) |
+| `systemd/corrupted/` (3), and the archive | the same, `test/test-journals/` | LGPL-2.1-or-later | broken files from systemd's own regression tests |
+| `sootmark/` (10) | [Sootmark/journal](https://github.com/Sootmark/journal) `d0b3bfc8e055d20017fe2f3cd5b06d6db15783cc`, `tests/fixtures/generated/` | MIT OR Apache-2.0 | one small journal in each form: regular, compact, unkeyed hashes, XZ, LZ4, Zstandard, online, cut short, damaged |
+
+None states separate terms for its test data, so, as with the other sets, no file is committed. The
+workflow also has six distributions write fresh journals; they hold only what the script logs and are
+not kept.
+
 ## Outlook PST and OST samples
 
 `tests/fixtures/pst-samples.lock` pins 10 stores, fetched with `bash scripts/fetch-samples.sh

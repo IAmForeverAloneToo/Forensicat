@@ -64,8 +64,12 @@ the reason, or `ask` for a sensitive target when `--sensitive` is missing.
 
 ## How a live run reads the host
 
-1. Checks it is elevated, enables `SeBackupPrivilege`, and lowers its own I/O
-   and CPU priority (`PROCESS_MODE_BACKGROUND_BEGIN`).
+1. Checks it is elevated, enables `SeBackupPrivilege`, and puts its collecting
+   thread in background mode (`THREAD_MODE_BACKGROUND_BEGIN`, which in
+   Microsoft's words "lowers the resource scheduling priorities of the
+   thread"). It does not use the process-wide
+   `PROCESS_MODE_BACKGROUND_BEGIN`, which in a field test capped the
+   collector's working set so low that opening the volume paged for minutes.
 2. Creates a shadow copy of the system volume with `Win32_ShadowCopy.Create`
    (context `ClientAccessible`) and reads files from its device path with
    backup semantics. If the snapshot cannot be made, it reads the live volume

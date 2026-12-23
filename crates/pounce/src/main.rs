@@ -635,6 +635,9 @@ fn collect(
                 format!(r"\\.\{volume}"),
             )
         } else {
+            st.phase = Some("snapshot".into());
+            st.updated_utc = now_utc();
+            let _ = write_status(&st, &p.status);
             match create_snapshot(&volume, &mut log) {
                 Ok((id, device, created)) => {
                     st.notes.push(format!(
@@ -679,9 +682,20 @@ fn collect(
             ));
         }
         dir_src = Some(ds);
+        // Opening the volume reads its whole $MFT index, which can take a
+        // while on a large volume: say so first, so the wait is visible.
+        log.info(&format!("opening {device} for raw NTFS reads"));
+        st.phase = Some("opening the volume for raw NTFS reads".into());
+        st.updated_utc = now_utc();
+        let _ = write_status(&st, &p.status);
+        let t_raw = Instant::now();
         match open_raw(&device, &volume, origin) {
             Ok(n) => {
-                log.info(&format!("raw NTFS reads from {device}: {}", n.description));
+                log.info(&format!(
+                    "raw NTFS reads from {device}: {} (opened in {:.1} s)",
+                    n.description,
+                    t_raw.elapsed().as_secs_f64()
+                ));
                 ntfs_src = Some(n);
             }
             Err(e) => {
@@ -1033,7 +1047,7 @@ fn prepare_live(log: &mut Log) {
         Err(e) => log.warn(&format!("SeBackupPrivilege not enabled: {e}")),
     }
     match win::background_mode() {
-        Ok(()) => log.info("running at background priority (CPU, I/O and memory)"),
+        Ok(()) => log.info("collecting thread in background mode (THREAD_MODE_BACKGROUND_BEGIN)"),
         Err(e) => log.warn(&format!("background priority not set: {e}")),
     }
 }

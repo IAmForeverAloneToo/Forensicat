@@ -25,8 +25,8 @@ mod imp {
         HKEY_USERS, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
     };
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken, SetPriorityClass,
-        PROCESS_MODE_BACKGROUND_BEGIN, PROCESS_QUERY_LIMITED_INFORMATION,
+        GetCurrentProcess, GetCurrentThread, GetExitCodeProcess, OpenProcess, OpenProcessToken,
+        SetThreadPriority, PROCESS_QUERY_LIMITED_INFORMATION, THREAD_MODE_BACKGROUND_BEGIN,
     };
 
     fn wide(s: &str) -> Vec<u16> {
@@ -94,11 +94,24 @@ mod imp {
         }
     }
 
-    /// Low CPU, I/O and memory priority for this process (not its children).
+    /// Low CPU, I/O and memory priority for the calling thread, which does
+    /// all of the collecting (pounce starts no worker threads; commands run
+    /// as child processes at their own priority).
+    ///
+    /// Thread mode, not `PROCESS_MODE_BACKGROUND_BEGIN`: in a field test
+    /// the process mode left the collector with a working set capped far
+    /// below what opening a volume's `$MFT` index needs, and it paged for
+    /// minutes; the thread mode did not. Microsoft documents both
+    /// modes as lowering "resource scheduling priorities" and says nothing
+    /// of the working set:
+    /// learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setthreadpriority
     pub fn background_mode() -> Result<(), String> {
         unsafe {
-            if SetPriorityClass(GetCurrentProcess(), PROCESS_MODE_BACKGROUND_BEGIN) == 0 {
-                return Err(format!("SetPriorityClass failed: error {}", GetLastError()));
+            if SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) == 0 {
+                return Err(format!(
+                    "SetThreadPriority failed: error {}",
+                    GetLastError()
+                ));
             }
         }
         Ok(())

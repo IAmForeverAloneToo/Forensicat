@@ -1,0 +1,447 @@
+//! Everything that is about Windows: finding the profiles, the snapshot, raw
+//! NTFS reads, the Windows-only target kinds, and the calls into the OS.
+//! Reading a copied Windows tree or an NTFS image works on any system, so
+//! only `api` and the live steps differ off Windows, where they refuse.
+
+pub mod api;
+pub mod ntfs;
+#[cfg(windows)]
+pub mod selftest;
+mod targets;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use forensicat_core::manifest::Snapshot;
+use forensicat_core::status::Status;
+use forensicat_core::targets as core_targets;
+
+use crate::engine::{write_status, HostCtx, User};
+use crate::log::{now_utc, Log};
+use crate::source::{open_for_backup, DirSource, Source};
+use ntfs::{Aligned, NtfsSource};
+pub use targets::attributes_text;
+
+pub const TARGETS: &str = include_str!("../../targets/windows.yaml");
+
+/// What a run knows about a Windows host beyond its user profiles.
+#[derive(Debug, Default)]
+pub struct Host {
+    /// The Windows folder relative to the volume root (`Windows`).
+    pub windir: String,
+    /// The profiles under `Windows.old/Users`.
+    pub old_users: Vec<User>,
+    /// SIDs of the user hives loaded under HKEY_USERS.
+    pub hku_sids: Vec<String>,
+    /// Where the programs are (`C:\Windows\System32`), live runs only.
+    pub system32: Option<PathBuf>,
+}
+
+#[cfg(windows)]
+pub fn strip_verbatim(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(r) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{r}"))
+    } else if let Some(r) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(r)
+    } else {
+        p
+    }
+}
+#[cfg(not(windows))]
+pub fn strip_verbatim(p: PathBuf) -> PathBuf {
+    p
+}
+
+#[cfg(windows)]
+pub fn prepare_live(log: &mut Log) {
+    match api::enable_privilege("SeBackupPrivilege") {
+        Ok(()) => log.info("SeBackupPrivilege enabled"),
+        Err(e) => log.warn(&format!("SeBackupPrivilege not enabled: {e}")),
+    }
+    match api::background_mode() {
+        Ok(()) => log.info("collecting thread in background mode (THREAD_MODE_BACKGROUND_BEGIN)"),
+        Err(e) => log.warn(&format!("background priority not set: {e}")),
+    }
+}
+#[cfg(not(windows))]
+pub fn prepare_live(_: &mut Log) {}
+
+#[cfg(windows)]
+fn create_snapshot(volume: &str, log: &mut Log) -> Result<(String, String, String), String> {
+    let t = Instant::now();
+    let s = api::create_shadow(volume)?;
+    let created = now_utc();
+    log.info(&format!(
+        "snapshot {} of {volume} created in {:.1} s: {}",
+        s.id,
+        t.elapsed().as_secs_f64(),
+        s.device
+    ));
+    Ok((s.id, s.device, created))
+}
+#[cfg(not(windows))]
+fn create_snapshot(_: &str, _: &mut Log) -> Result<(String, String, String), String> {
+    Err("snapshots are Windows only".into())
+}
+
+pub fn remove_snapshot(id: &mut Option<String>, snaps: &mut [Snapshot], log: &mut Log) {
+    let Some(i) = id.take() else { return };
+    #[cfg(windows)]
+    let r = api::delete_shadow(&i);
+    #[cfg(not(windows))]
+    let r: Result<(), String> = Err("snapshots are Windows only".into());
+    let s = snaps
+        .iter_mut()
+        .find(|s| s.id.as_deref() == Some(i.as_str()));
+    match r {
+        Ok(()) => {
+            log.info(&format!("snapshot {i} removed"));
+            if let Some(s) = s {
+                s.state = "removed".into();
+            }
+        }
+        Err(e) => {
+            log.error(&format!("snapshot {i} NOT removed: {e}; remove it with: vssadmin delete shadows /shadow={i}"));
+            if let Some(s) = s {
+                s.state = "still present".into();
+                s.notes.push(e);
+            }
+        }
+    }
+}
+
+/// What a run reads from, once opened: a directory tree, an NTFS volume, or
+/// (live) both, the tree for files and the volume for its metadata.
+pub struct Opened {
+    /// `live`, `directory` or `ntfs_image`, for the manifest.
+    pub kind: &'static str,
+    pub dir: Option<DirSource>,
+    pub ntfs: Option<NtfsSource>,
+    /// Why the metadata is not read (a directory source has none).
+    pub raw_note: Option<String>,
+    /// Why the volume could not be opened for raw reads (a failure).
+    pub raw_error: Option<String>,
+    pub snapshots: Vec<Snapshot>,
+    /// The shadow copy to delete when the run ends.
+    pub shadow_id: Option<String>,
+}
+
+/// The system drive of this host; `C:` for a `--source`.
+pub fn default_volume(live: bool) -> String {
+    live.then(|| std::env::var("SystemDrive").ok())
+        .flatten()
+        .unwrap_or_else(|| "C:".into())
+}
+
+fn set_phase(st: &mut Status, path: &Path, phase: &str) {
+    st.phase = Some(phase.into());
+    st.updated_utc = now_utc();
+    let _ = write_status(st, path);
+}
+
+fn no_snapshot(volume: &str, note: String) -> Snapshot {
+    Snapshot {
+        volume: volume.into(),
+        id: None,
+        device: None,
+        created_utc: None,
+        state: "not created".into(),
+        notes: vec![note],
+    }
+}
+
+/// Snapshot the live volume (unless `no_vss`), and open the snapshot, or the
+/// live volume when there is none, for file reads and raw NTFS reads.
+pub fn open_live(
+    no_vss: bool,
+    volume: &str,
+    st: &mut Status,
+    status_path: &Path,
+    log: &mut Log,
+) -> Opened {
+    let mut snapshots = Vec::new();
+    let mut shadow_id = None;
+    let live = || {
+        (
+            PathBuf::from(format!("{volume}\\")),
+            "live",
+            format!(r"\\.\{volume}"),
+        )
+    };
+    let (root, origin, device) = if no_vss {
+        log.warn("--no-vss: reading the live volume; files in use will fail to copy");
+        snapshots.push(no_snapshot(volume, "--no-vss".into()));
+        live()
+    } else {
+        set_phase(st, status_path, "snapshot");
+        match create_snapshot(volume, log) {
+            Ok((id, device, created)) => {
+                st.notes.push(format!(
+                    "snapshot {id} ({device}) created for this run; if the run is killed, remove it with: vssadmin delete shadows /shadow={id}"
+                ));
+                let _ = write_status(st, status_path);
+                shadow_id = Some(id.clone());
+                snapshots.push(Snapshot {
+                    volume: volume.into(),
+                    id: Some(id),
+                    device: Some(device.clone()),
+                    created_utc: Some(created),
+                    state: "present".into(),
+                    notes: Vec::new(),
+                });
+                (PathBuf::from(format!("{device}\\")), "snapshot", device)
+            }
+            Err(e) => {
+                log.error(&format!("snapshot of {volume} failed: {e}"));
+                log.warn("continuing on the live volume: files in use will fail to copy");
+                snapshots.push(no_snapshot(volume, e));
+                live()
+            }
+        }
+    };
+    let ds = DirSource::new(root, volume, origin);
+    if let Err(e) = core_targets::Lister::list(&ds, "") {
+        log.error(&format!(
+            "cannot list the root of {}: {e}",
+            ds.os_path("").display()
+        ));
+    }
+    // Opening the volume reads its whole $MFT index, which can take a
+    // while on a large volume: say so first, so the wait is visible.
+    log.info(&format!("opening {device} for raw NTFS reads"));
+    set_phase(st, status_path, "opening the volume for raw NTFS reads");
+    let t_raw = Instant::now();
+    let mut ntfs = None;
+    let mut raw_error = None;
+    match open_raw(&device, volume, origin) {
+        Ok(n) => {
+            log.info(&format!(
+                "raw NTFS reads from {device}: {} (opened in {:.1} s)",
+                n.description,
+                t_raw.elapsed().as_secs_f64()
+            ));
+            ntfs = Some(n);
+        }
+        Err(e) => {
+            log.error(&format!("cannot read {device} as NTFS: {e}"));
+            raw_error = Some(format!("cannot read {device} as NTFS: {e}"));
+        }
+    }
+    Opened {
+        kind: "live",
+        dir: Some(ds),
+        ntfs,
+        raw_note: None,
+        raw_error,
+        snapshots,
+        shadow_id,
+    }
+}
+
+/// Open what `--source` names: a copied tree, or an NTFS image.
+pub fn open_given(path: &Path, volume: &str, log: &mut Log) -> io::Result<Opened> {
+    let mut o = Opened {
+        kind: "directory",
+        dir: None,
+        ntfs: None,
+        raw_note: None,
+        raw_error: None,
+        snapshots: Vec::new(),
+        shadow_id: None,
+    };
+    if path.is_dir() {
+        o.dir = Some(DirSource::new(path.to_path_buf(), volume, "directory"));
+        o.raw_note = Some("a directory source holds no NTFS metadata".into());
+    } else {
+        o.kind = "ntfs_image";
+        let n = NtfsSource::open_image(path, volume)?;
+        log.info(&format!("source {}: {}", path.display(), n.description));
+        o.ntfs = Some(n);
+    }
+    Ok(o)
+}
+
+/// Open a volume device for raw NTFS reads (metadata only).
+fn open_raw(device: &str, volume: &str, origin: &'static str) -> io::Result<NtfsSource> {
+    let mut f = open_for_backup(Path::new(device))?;
+    let mut head = vec![0u8; 4096];
+    f.seek(SeekFrom::Start(0))?;
+    f.read_exact(&mut head)?;
+    let len =
+        ntfs::ntfs_size_from_boot(&head).ok_or_else(|| io::Error::other("no NTFS boot sector"))?;
+    let disk = Aligned::new(f, 4096, 1 << 20, len);
+    NtfsSource::open_volume(
+        Box::new(disk),
+        0,
+        len,
+        volume,
+        origin,
+        format!("NTFS volume of {len} bytes"),
+        false,
+    )
+}
+
+// ------------------------------------------------------------------ host
+
+fn is_skipped_profile(name: &str) -> bool {
+    ["Public", "Default", "Default User", "All Users"]
+        .iter()
+        .any(|x| x.eq_ignore_ascii_case(name))
+}
+
+/// The script's rule: two profiles with the same folder name are both kept,
+/// each as `<name>_<SID>`.
+fn dedupe_names(users: &mut [User], log: &mut Log) {
+    let mut by: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, u) in users.iter().enumerate() {
+        by.entry(u.name.to_lowercase()).or_default().push(i);
+    }
+    for idx in by.values().filter(|v| v.len() > 1) {
+        let mut taken = BTreeSet::new();
+        log.warn(&format!(
+            "{} profiles share the folder name {}; each is collected as <name>_<SID>",
+            idx.len(),
+            users[idx[0]].name
+        ));
+        for (n, &i) in idx.iter().enumerate() {
+            let sid = users[i].sid.clone().unwrap_or_else(|| "nosid".into());
+            let mut new = format!("{}_{sid}", users[i].name);
+            if !taken.insert(new.to_lowercase()) {
+                new = format!("{}_{sid}_{}", users[i].name, n + 1);
+                taken.insert(new.to_lowercase());
+            }
+            users[i].name = new;
+        }
+    }
+}
+
+fn folder_users(src: &dyn Source, dir: &str) -> Vec<User> {
+    let Ok(list) = core_targets::Lister::list(src, dir) else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter(|e| e.is_dir && !is_skipped_profile(&e.name))
+        .map(|e| User {
+            name: e.name.clone(),
+            rel: if dir.is_empty() {
+                e.name.clone()
+            } else {
+                format!("{dir}/{}", e.name)
+            },
+            sid: None,
+        })
+        .collect()
+}
+
+pub fn host_ctx(src: &dyn Source, live: bool, volume: &str, log: &mut Log) -> HostCtx {
+    let root = core_targets::Lister::list(src, "").unwrap_or_default();
+    let find = |n: &str| {
+        root.iter()
+            .find(|e| e.is_dir && e.name.eq_ignore_ascii_case(n))
+            .map(|e| e.name.clone())
+    };
+    let windir = if live {
+        std::env::var("SystemRoot")
+            .ok()
+            .and_then(|r| {
+                let v = format!("{}\\", volume.to_ascii_uppercase());
+                r.to_ascii_uppercase()
+                    .starts_with(&v)
+                    .then(|| r[v.len()..].replace('\\', "/"))
+            })
+            .unwrap_or_else(|| "Windows".into())
+    } else {
+        find("Windows").unwrap_or_else(|| "Windows".into())
+    };
+    let users_dir = find("Users").unwrap_or_else(|| "Users".into());
+    let mut users = Vec::new();
+    #[cfg(windows)]
+    if live {
+        let mut seen = BTreeSet::new();
+        let mut list = api::profile_list();
+        list.sort_by_key(|(sid, _)| sid.ends_with(".bak"));
+        let prefix = format!("{}\\", volume.to_ascii_uppercase());
+        for (sid, path) in list {
+            let base_sid = sid.trim_end_matches(".bak");
+            if matches!(base_sid, "S-1-5-18" | "S-1-5-19" | "S-1-5-20") {
+                continue;
+            }
+            let lower = path.to_lowercase();
+            if lower.ends_with("\\systemprofile")
+                || lower.ends_with("\\localservice")
+                || lower.ends_with("\\networkservice")
+            {
+                continue;
+            }
+            if !path.to_ascii_uppercase().starts_with(&prefix) {
+                log.warn(&format!(
+                    "profile {path} ({sid}) is not on {volume}; not collected"
+                ));
+                continue;
+            }
+            let rel = path[prefix.len()..]
+                .trim_end_matches('\\')
+                .replace('\\', "/");
+            if !seen.insert(rel.to_lowercase()) {
+                log.warn(&format!(
+                    "ProfileList holds more than one key for {path}; ignoring {sid}"
+                ));
+                continue;
+            }
+            let (parent, leaf) = match rel.rfind('/') {
+                Some(i) => (rel[..i].to_string(), rel[i + 1..].to_string()),
+                None => (String::new(), rel.clone()),
+            };
+            let exists = core_targets::Lister::list(src, &parent)
+                .map(|l| {
+                    l.iter()
+                        .any(|e| e.is_dir && e.name.eq_ignore_ascii_case(&leaf))
+                })
+                .unwrap_or(false);
+            if !exists {
+                log.warn(&format!(
+                    "profile path not present (roaming or unmounted?): {path}"
+                ));
+                continue;
+            }
+            users.push(User {
+                name: leaf,
+                rel,
+                sid: Some(sid),
+            });
+        }
+    }
+    if !live {
+        users = folder_users(src, &users_dir);
+    }
+    dedupe_names(&mut users, log);
+    let old_root = find("Windows.old");
+    let mut old_users = match &old_root {
+        Some(r) => {
+            let ou = format!("{r}/Users");
+            folder_users(src, &ou)
+        }
+        None => Vec::new(),
+    };
+    dedupe_names(&mut old_users, log);
+    #[cfg(windows)]
+    let hku_sids = if live { api::hku_sids() } else { Vec::new() };
+    #[cfg(not(windows))]
+    let hku_sids = Vec::new();
+    let system32 =
+        live.then(|| PathBuf::from(format!("{volume}\\{}\\System32", windir.replace('/', "\\"))));
+    HostCtx {
+        live,
+        volume: volume.into(),
+        users,
+        windows: Host {
+            windir,
+            old_users,
+            hku_sids,
+            system32,
+        },
+    }
+}

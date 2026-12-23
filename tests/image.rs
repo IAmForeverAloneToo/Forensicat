@@ -2,7 +2,7 @@
 //! FAT12 volume in an MBR partition, written byte by byte from Microsoft's
 //! FAT specification, then wrapped as a raw image, a fixed VHD and a
 //! monolithicFlat VMDK. The run on each must equal the run on the same files
-//! as a folder (`p1/...`), and the images WLP must refuse are refused with
+//! as a folder (`p1/...`), and the images Forensicat must refuse are refused with
 //! the reason. The NTFS, shadow copy, E01, VHDX and sparse VMDK cases need
 //! images made by other tools; they are in .github/workflows/disk-image.yml
 //! (tools/disk-image) and tests/image_samples.rs.
@@ -38,7 +38,7 @@ fn fat12(sectors: usize, files: &[(&str, &[u8])]) -> Vec<u8> {
     v[36] = 0x80;
     v[38] = 0x29;
     v[39..43].copy_from_slice(&0x1234_5678u32.to_le_bytes());
-    v[43..54].copy_from_slice(b"WLPTEST    ");
+    v[43..54].copy_from_slice(b"FCATTEST   ");
     v[54..62].copy_from_slice(b"FAT12   ");
     v[510] = 0x55;
     v[511] = 0xAA;
@@ -150,7 +150,7 @@ fn fixed_vhd(disk: &[u8], bad_checksum: bool) -> Vec<u8> {
     f[8..12].copy_from_slice(&2u32.to_be_bytes()); // features: reserved bit
     f[12..16].copy_from_slice(&0x0001_0000u32.to_be_bytes()); // version 1.0
     f[16..24].copy_from_slice(&u64::MAX.to_be_bytes()); // data offset: none (fixed)
-    f[28..32].copy_from_slice(b"wlp ");
+    f[28..32].copy_from_slice(b"fcat");
     f[32..36].copy_from_slice(&0x0001_0000u32.to_be_bytes());
     f[36..40].copy_from_slice(b"Wi2k");
     let size = disk.len() as u64;
@@ -305,11 +305,11 @@ fn raw_vhd_and_vmdk_equal_the_folder_run() {
         "{report}"
     );
     // nothing is left in the work directory
-    assert!(!ro.join(".wlp-work").exists());
+    assert!(!ro.join(".forensicat-work").exists());
 
     assert_eq!(
         file(&m, "p1/FIREWALL/OLD.LOG")["sha256"],
-        wlp::discover::sha256_file(&folder.join("p1/FIREWALL/OLD.LOG")).unwrap()
+        forensicat::discover::sha256_file(&folder.join("p1/FIREWALL/OLD.LOG")).unwrap()
     );
     let o = run(&folder, &fo, &[]);
     assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
@@ -374,9 +374,9 @@ fn raw_vhd_and_vmdk_equal_the_folder_run() {
 }
 
 fn sha_hex(b: &[u8]) -> String {
-    let p = std::env::temp_dir().join(format!("wlp-it-{}-sha", std::process::id()));
+    let p = std::env::temp_dir().join(format!("forensicat-it-{}-sha", std::process::id()));
     fs::write(&p, b).unwrap();
-    let h = wlp::discover::sha256_file(&p).unwrap();
+    let h = forensicat::discover::sha256_file(&p).unwrap();
     let _ = fs::remove_file(&p);
     h
 }
@@ -389,12 +389,12 @@ fn refused(input: &Path, root: &Path, want: &str) {
     let o = run(input, &out, &[]);
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
     match code(&o) {
-        // not an image WLP reads: a usage error, nothing written
+        // not an image Forensicat reads: a usage error, nothing written
         64 => {
             assert!(err.contains(want), "{}: {err}", input.display());
             assert!(!out.exists());
         }
-        // an image WLP opened and cannot read: a complete run that says why
+        // an image Forensicat opened and cannot read: a complete run that says why
         3 => {
             let errs = lines(&out.join("errors.jsonl"));
             assert_eq!(errs.len(), 1, "{errs:?}");
@@ -402,14 +402,14 @@ fn refused(input: &Path, root: &Path, want: &str) {
             let msg = errs[0]["message"].as_str().unwrap();
             assert!(msg.contains(want), "{}: {msg}", input.display());
             assert!(manifest(&out)["files"].as_array().unwrap().is_empty());
-            assert!(!out.join(".wlp-work").exists());
+            assert!(!out.join(".forensicat-work").exists());
         }
         c => panic!("{}: exit status {c}: {err}", input.display()),
     }
 }
 
 #[test]
-fn images_wlp_does_not_read_are_refused_with_the_reason() {
+fn images_forensicat_does_not_read_are_refused_with_the_reason() {
     let root = tmp("image-refused");
     let d = disk();
     // Ex01 (EWF2) and L01 (logical evidence)
@@ -444,7 +444,7 @@ fn images_wlp_does_not_read_are_refused_with_the_reason() {
         ),
     )
     .unwrap();
-    // (vmdk-core refuses it itself, before WLP's own check of the same rule)
+    // (vmdk-core refuses it itself, before Forensicat's own check of the same rule)
     refused(
         &vd.join("escape.vmdk"),
         &root,
@@ -492,7 +492,7 @@ fn images_wlp_does_not_read_are_refused_with_the_reason() {
 }
 
 /// Device and live shadow copy paths are refused by the path as given,
-/// before WLP opens anything (it reads an image's header to detect it).
+/// before Forensicat opens anything (it reads an image's header to detect it).
 #[test]
 fn device_and_shadow_copy_paths_are_refused_before_anything_is_opened() {
     let root = tmp("image-device");
@@ -514,7 +514,7 @@ fn device_and_shadow_copy_paths_are_refused_before_anything_is_opened() {
 }
 
 #[test]
-fn a_volume_without_a_file_system_wlp_reads_is_reported_and_the_rest_is_read() {
+fn a_volume_without_a_file_system_forensicat_reads_is_reported_and_the_rest_is_read() {
     let root = tmp("image-unknown-fs");
     // partition 1: the FAT volume; partition 2: 1 MiB of 0xEE (no file system)
     let fat = fat12(2048, &[("FIREWALL/PFW.LOG", FIREWALL.as_bytes())]);

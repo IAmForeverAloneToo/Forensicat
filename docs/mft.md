@@ -1,8 +1,8 @@
 # Collected `$MFT` input
 
-`wlp timeline` decodes collected `$MFT` files alongside EVTX logs. They go into the same
+`forensicat timeline` decodes collected `$MFT` files alongside EVTX logs. They go into the same
 `timeline.jsonl`, `errors.jsonl`, `report.md` and `manifest.json`, with the same source IDs,
-dispositions, read-back reconciliation and exit codes. WLP reads a copy of the `$MFT` that a
+dispositions, read-back reconciliation and exit codes. Forensicat reads a copy of the `$MFT` that a
 collector already wrote to disk; it never opens a volume.
 
 Decoder: the Rust [`mft`](https://crates.io/crates/mft) crate, version 0.11.0 exactly (MIT OR
@@ -44,9 +44,9 @@ which in a standalone `$MFT` cannot always be read (a non-resident list lives in
 the MFT).
 
 ```json
-{"wlp_schema":"wlp.timeline.event/1",
+{"forensicat_schema":"forensicat.timeline.event/1",
  "time":{"status":"valid","value":"2024-03-15T10:21:30.1234568Z","filetime":133550004901234568,"field":"$STANDARD_INFORMATION"},
- "source":{"source_id":"wlp-src-…","relative_path":"C/$MFT","evidence_instance":"case-7","artifact":"mft"},
+ "source":{"source_id":"forensicat-src-…","relative_path":"C/$MFT","evidence_instance":"case-7","artifact":"mft"},
  "locator":{"file_offset":72704,"mft_entry":71,"mft_sequence":1},
  "event":{"attribute":"$STANDARD_INFORMATION","attribute_instance":0,"macb":"M...",
           "timestamps":["modified"],"path":"\\Users\\alice\\Documents\\resident.txt",
@@ -68,13 +68,13 @@ the MFT).
 | `event.logical_size`, `event.allocated_size` | `$FN` only, as of the last time the name was updated. |
 | `event.usn`, `event.security_id` | `$SI` only. |
 | `event.link_count`, `event.lsn` | Record header: hard link count and `$LogFile` sequence number. |
-| `notes` | Anything WLP noticed: a fixup mismatch, an extension record, an unresolved path, unpaired UTF-16 surrogates in a name (with the stored name in hex). |
+| `notes` | Anything Forensicat noticed: a fixup mismatch, an extension record, an unresolved path, unpaired UTF-16 surrogates in a name (with the stored name in hex). |
 
 ### Times
 
 `time.filetime` is the raw FILETIME, read from the attribute value that the crate located and
 bounds-checked, and `time.value` is its UTC text at full 100 ns precision. The crate itself turns
-0 into 1601-01-01 and clamps values past year 9999 to a sentinel, so WLP does not use its
+0 into 1601-01-01 and clamps values past year 9999 to a sentinel, so Forensicat does not use its
 timestamps; it checks instead that the crate's decoding equals the raw value wherever the value
 is a valid time (`mft.decoder_disagreement` otherwise).
 

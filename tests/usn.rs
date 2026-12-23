@@ -192,7 +192,7 @@ fn v2_v3_v4_after_a_sparse_start_and_page_padding() {
 
     let ev = events_of(&out, "C/$Extend/$J");
     let e = at(&ev, a);
-    assert_eq!(e["wlp_schema"], "wlp.timeline.event/1");
+    assert_eq!(e["forensicat_schema"], "forensicat.timeline.event/1");
     assert_eq!(e["time"]["status"], "valid");
     assert_eq!(e["time"]["value"], "2024-03-15T05:00:30.1234567Z");
     assert_eq!(e["time"]["filetime"], T0);
@@ -550,7 +550,7 @@ fn outputs_identical_across_workers_and_working_directory() {
         .enumerate()
     {
         let out = root.join(format!("out{k}"));
-        let o = wlp()
+        let o = forensicat()
             .current_dir(cwd)
             .arg("timeline")
             .arg(&input)

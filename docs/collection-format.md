@@ -1,6 +1,6 @@
 # The Forensicat collection format
 
-pounce (the collector, `crates/pounce`) writes it; wlp (the parser) and
+pounce (the collector, `crates/pounce`) writes it; forensicat (the parser) and
 `pounce verify` read it. The code is in `crates/forensicat-core`, which both
 binaries link. Format name `forensicat.collection`, version 1.
 
@@ -108,7 +108,7 @@ inside with the copy beside, and with a hash you give it.
 
 ## Verify
 
-`pounce verify <collection>` and `wlp verify <collection>` run the same
+`pounce verify <collection>` and `forensicat verify <collection>` run the same
 check (`forensicat_core::verify`), and pounce runs it at the end of every
 collection. `--manifest-sha256 <hex>` also checks the manifest against the
 hash recorded at collection time.
@@ -141,10 +141,10 @@ The damage tests in `crates/forensicat-core/tests/roundtrip.rs` flip a byte,
 truncate inside a data segment and inside the final segment, edit a hash in
 the manifest and remove the manifest, and check each is caught.
 
-## Reading a collection with wlp
+## Reading a collection with forensicat
 
-`wlp timeline <name>.tar.zst --out <dir>` verifies the collection while it
-unpacks it into the output's work folder (`.wlp-work/collection`), then
+`forensicat timeline <name>.tar.zst --out <dir>` verifies the collection while it
+unpacks it into the output's work folder (`.forensicat-work/collection`), then
 reads the unpacked folder as it would any collection folder, and removes it
 at the end. Only entries verify has just hashed are written, in the same
 pass, and that includes the collection log and the manifest from the final

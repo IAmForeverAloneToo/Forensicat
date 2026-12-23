@@ -1,6 +1,6 @@
 # Dependency proof harnesses ($MFT and registry log replay)
 
-Throwaway evaluation code, not WLP product code. The findings are in
+Throwaway evaluation code, not Forensicat product code. The findings are in
 `docs/dependency-proof-mft-registry.md`.
 
 | Dir | What |
@@ -22,8 +22,8 @@ Quick run (Linux or Windows, with Go 1.25 and Rust 1.97):
 (cd go-reg && go build -o ../../../bin/goreg .)
 cargo build --locked --release --manifest-path rs-mft/Cargo.toml
 cargo build --locked --release --manifest-path rs-reg/Cargo.toml
-python3 -I tools/fetch_samples.py /tmp/wlp-samples
-python3 -I tools/ci_cases.py /tmp/wlp-samples ../../bin/gomft rs-mft/target/release/rsmft ../../bin/goreg rs-reg/target/release/rsreg
+python3 -I tools/fetch_samples.py /tmp/forensicat-samples
+python3 -I tools/ci_cases.py /tmp/forensicat-samples ../../bin/gomft rs-mft/target/release/rsmft ../../bin/goreg rs-reg/target/release/rsreg
 ```
 
 The full Linux evaluation (synthetic volume, TSK, DFXML, 37 registry cases, damaged inputs) needs

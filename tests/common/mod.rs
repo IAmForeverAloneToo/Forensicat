@@ -4,19 +4,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-pub fn wlp() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_wlp"))
+pub fn forensicat() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_forensicat"))
 }
 
 pub fn tmp(name: &str) -> PathBuf {
-    let p = std::env::temp_dir().join(format!("wlp-it-{}-{}", std::process::id(), name));
+    let p = std::env::temp_dir().join(format!("forensicat-it-{}-{}", std::process::id(), name));
     let _ = fs::remove_dir_all(&p);
     fs::create_dir_all(&p).unwrap();
     p
 }
 
 pub fn run(input: &Path, out: &Path, extra: &[&str]) -> Output {
-    let mut c = wlp();
+    let mut c = forensicat();
     c.arg("timeline")
         .arg(input)
         .arg("--out")
@@ -64,7 +64,7 @@ pub fn snapshot(root: &Path) -> BTreeMap<String, (String, std::time::SystemTime)
             if md.is_dir() {
                 stack.push(e.path());
             } else if md.is_file() {
-                let h = wlp::discover::sha256_file(&e.path()).unwrap();
+                let h = forensicat::discover::sha256_file(&e.path()).unwrap();
                 m.insert(
                     e.path()
                         .strip_prefix(root)

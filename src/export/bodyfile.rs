@@ -4,7 +4,7 @@
 //! `bodyfile` parser read it (see docs/exports.md).
 //!
 //! What the format forces:
-//! - Times are whole seconds since 1970-01-01 UTC. WLP writes the second the
+//! - Times are whole seconds since 1970-01-01 UTC. Forensicat writes the second the
 //!   instant falls in (rounded toward the past, so 1969-12-31T23:59:59.5Z is
 //!   -1) and keeps the full 100 ns UTC value in `name`. `mactime -z UTC`
 //!   shows the times in UTC; without `-z` it uses the analysis host's zone.
@@ -19,7 +19,7 @@
 //!   the others are 0.
 //!
 //! `name`: `mactime` splits lines on every `|` and decodes `%XX` in every
-//! field, so WLP writes `%` as `%25` and `|` as `%7C` (it decodes them back).
+//! field, so Forensicat writes `%` as `%25` and `|` as `%7C` (it decodes them back).
 //! `mactime` drops an entry whose name holds a line break, so control
 //! characters (U+0000 to U+001F, U+007F to U+009F) become `^`, as TSK's own
 //! `fls` writes them. Plaso's bodyfile parser decodes `\\`, `\|` and `\xNN`, so
@@ -30,7 +30,7 @@
 use super::row::Row;
 
 pub const FIELDS: usize = 11;
-pub const SOURCE_ID_LEN: usize = "wlp-src-".len() + 16;
+pub const SOURCE_ID_LEN: usize = "forensicat-src-".len() + 16;
 const SUFFIX: &str = "source_id=";
 
 /// Why an event has no body file line.
@@ -98,7 +98,7 @@ pub fn name(row: &Row) -> String {
         p.push(format!("time_utc={t}"));
     }
     p.push(format!("{SUFFIX}{}", row.source_id));
-    format!("{} (wlp: {})", row.label, p.join("; "))
+    format!("{} (forensicat: {})", row.label, p.join("; "))
 }
 
 /// The line for a row, or why it has none.
@@ -150,12 +150,12 @@ pub fn parse(line: &str) -> Result<ReadLine, String> {
     let name = unescape(&fields.swap_remove(1))?;
     let tail = name
         .strip_suffix(')')
-        .ok_or("name does not end with the WLP provenance")?;
+        .ok_or("name does not end with the Forensicat provenance")?;
     let sid = tail
         .len()
         .checked_sub(SOURCE_ID_LEN)
         .and_then(|i| tail.get(i..))
-        .filter(|s| s.starts_with("wlp-src-"))
+        .filter(|s| s.starts_with("forensicat-src-"))
         .ok_or("name does not end with a source ID")?;
     if !tail[..tail.len() - SOURCE_ID_LEN].ends_with(SUFFIX) {
         return Err("name does not end with source_id=".into());
@@ -174,7 +174,7 @@ mod tests {
 
     fn row(macb: [bool; 4], ft: Option<i64>, label: &str) -> Row {
         Row {
-            source_id: "wlp-src-0123456789abcdef".into(),
+            source_id: "forensicat-src-0123456789abcdef".into(),
             relative_path: "C/$MFT".into(),
             evidence_instance: "case".into(),
             artifact: "mft".into(),
@@ -213,8 +213,11 @@ mod tests {
         .unwrap();
         let r = parse(&l).unwrap();
         assert_eq!(r.times, [0, 1468001571, 0, 1468001571]);
-        assert_eq!(r.source_id, "wlp-src-0123456789abcdef");
-        assert!(l.starts_with("0|/a.txt (wlp: relative_path=C/$MFT;"), "{l}");
+        assert_eq!(r.source_id, "forensicat-src-0123456789abcdef");
+        assert!(
+            l.starts_with("0|/a.txt (forensicat: relative_path=C/$MFT;"),
+            "{l}"
+        );
         assert!(l.contains("|42|0|0|0|7|"), "{l}");
         // no MACB letter: mtime
         let l = line(&row([false; 4], Some(131124751716816408), "x")).unwrap();
@@ -241,18 +244,19 @@ mod tests {
 
     #[test]
     fn escaping_round_trips() {
-        let nasty = "a|b\\c%41\u{1}d\u{85}e\n (wlp: source_id=wlp-src-ffffffffffffffff)";
+        let nasty =
+            "a|b\\c%41\u{1}d\u{85}e\n (forensicat: source_id=forensicat-src-ffffffffffffffff)";
         let l = line(&row([true; 4], Some(131124751716816408), nasty)).unwrap();
         assert_eq!(l.matches('|').count(), 10);
         assert!(!l.contains('\n'));
-        assert!(l.starts_with("0|a%7Cb/c%2541^d^e^ (wlp: "), "{l}");
+        assert!(l.starts_with("0|a%7Cb/c%2541^d^e^ (forensicat: "), "{l}");
         let r = parse(&l).unwrap();
         assert!(r
             .name
             .starts_with(&controls_to_caret(nasty).replace('\\', "/")));
-        assert_eq!(r.source_id, "wlp-src-0123456789abcdef");
+        assert_eq!(r.source_id, "forensicat-src-0123456789abcdef");
         assert!(parse("0|x|0|0|0|0|0|1|1|1").is_err());
-        assert!(parse("0|x (wlp: source_id=nope)|0|0|0|0|0|1|1|1|1").is_err());
+        assert!(parse("0|x (forensicat: source_id=nope)|0|0|0|0|0|1|1|1|1").is_err());
         assert!(unescape("%4").is_err());
     }
 }

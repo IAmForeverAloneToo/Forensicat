@@ -1,29 +1,29 @@
-"""Check every value WLP wrote for Windows Timeline, push notification and
+"""Check every value Forensicat wrote for Windows Timeline, push notification and
 WebCache databases against Fox-IT's dissect readers (test tooling only; never
-run or linked by WLP).
+run or linked by Forensicat).
 
-usage: python -I tools/winact-eval/dissect_winact.py <wlp out dir> <input root>
+usage: python -I tools/winact-eval/dissect_winact.py <forensicat out dir> <input root>
            [--expect expected.json]
 
 WebCache: dissect.esedb (an independent ESE reader, as tools/srum-eval uses)
-opens each database WLP read as `webcache` and walks every table, deleted
-catalog and leaf entries skipped as ESE does. Row N of a table must be WLP's
+opens each database Forensicat read as `webcache` and walks every table, deleted
+catalog and leaf entries skipped as ESE does. Row N of a table must be Forensicat's
 row N (locator `row`), and every column value must equal the event body's:
 integers, text, booleans and GUIDs as such, binary in hex, except HTTP
 headers and a cookie's name and value, which are UTF-8 text (a trailing NUL
-removed) when they decode. Each FILETIME column WLP times must give one event
+removed) when they decode. Each FILETIME column Forensicat times must give one event
 at exactly its value when it is neither 0 (unset) nor 0x7FFFFFFFFFFFFFFF
 (never), and a row with no such value one event with a missing time. A table
-WLP does not time must have the manifest's row count.
+Forensicat does not time must have the manifest's row count.
 
 SQLite (Timeline, notifications): dissect.database.sqlite3, a pure-Python
 SQLite reader, reads the database file alone (no WAL): every row of
 Activity, ActivityOperation, Notification and NotificationHandler must be a
-WLP event in the views `file`, `file_and_wal` or `file_superseded_by_wal`
+Forensicat event in the views `file`, `file_and_wal` or `file_superseded_by_wal`
 with every column equal (BLOBs: UTF-8 text in the text columns, hex
 otherwise), and the other way round. The state with the WAL applied is read
-with Python's sqlite3 module on a copy (SQLite itself, like WLP's bundled
-SQLite: the same engine, so this checks WLP's reading of it, not SQLite's
+with Python's sqlite3 module on a copy (SQLite itself, like Forensicat's bundled
+SQLite: the same engine, so this checks Forensicat's reading of it, not SQLite's
 WAL replay) and compared the same way with the views `file_and_wal` and
 `wal`.
 """
@@ -52,7 +52,7 @@ SQLITE_TABLES = {
     "windows_push_notifications": ["Notification", "NotificationHandler"],
 }
 
-# WebCache: table kind -> FILETIME columns WLP times (src/webcache.rs TABLE_KINDS)
+# WebCache: table kind -> FILETIME columns Forensicat times (src/webcache.rs TABLE_KINDS)
 TIMES = {
     "Containers": ["LastAccessTime", "LastScavengeTime"],
     "Container": ["SyncTime", "CreationTime", "ExpiryTime", "ModifiedTime", "AccessedTime", "PostCheckTime"],
@@ -82,7 +82,7 @@ def table_kind(name):
 
 
 def ese_expected(col, v, kind, out):
-    """A dissect.esedb value as WLP writes it (src/webcache.rs column_value)."""
+    """A dissect.esedb value as Forensicat writes it (src/webcache.rs column_value)."""
     name = col.name
     if v is None:
         out[name] = None
@@ -145,7 +145,7 @@ def check_webcache(rel, f, path, events, cats, problems):
             evs = events.pop((rel, name, n), [])
             n += 1
             if not evs:
-                problems.append(f"{rel} {name} row {n - 1}: no WLP event")
+                problems.append(f"{rel} {name} row {n - 1}: no Forensicat event")
                 continue
             want = {}
             for c in t.columns:
@@ -209,8 +209,8 @@ def compare_rows(rel, table, rows, events, views, art, label, cats, problems):
     for rowid, values in rows.items():
         evs = [e for e in events.get((rel, table, rowid), []) if e["locator"]["view"] in views]
         if not evs:
-            problems.append(f"{rel} {label} {table} rowid {rowid}: no WLP event")
-            cats[f"{art} {label}: row with no WLP event"] += 1
+            problems.append(f"{rel} {label} {table} rowid {rowid}: no Forensicat event")
+            cats[f"{art} {label}: row with no Forensicat event"] += 1
             continue
         seen.add(rowid)
         want = {}
@@ -233,8 +233,8 @@ def compare_rows(rel, table, rows, events, views, art, label, cats, problems):
             cats[f"{art} {label}: events checked"] += len(evs)
     for (r, t, rowid), evs in events.items():
         if r == rel and t == table and rowid not in seen and any(e["locator"]["view"] in views for e in evs):
-            problems.append(f"{rel} {label} {table} rowid {rowid}: WLP event, no row")
-            cats[f"{art} {label}: WLP event with no row"] += 1
+            problems.append(f"{rel} {label} {table} rowid {rowid}: Forensicat event, no row")
+            cats[f"{art} {label}: Forensicat event with no row"] += 1
 
 
 def main(argv):
@@ -272,7 +272,7 @@ def main(argv):
                     # dissect keeps a column name's SQL quoting ([Id], "Order")
                     rows[r._cell.key] = {unquote(c.name): r.get(c.name) for c in t.columns}
             compare_rows(rel, table, rows, sql_events, OLD_VIEWS, a, "file alone", cats, problems)
-        # with the WAL applied, when WLP applied one
+        # with the WAL applied, when Forensicat applied one
         if not any(e["locator"]["view"] in WAL_VIEWS for (r, _, _), evs in sql_events.items() if r == rel for e in evs):
             continue
         with tempfile.TemporaryDirectory() as d:
@@ -292,8 +292,8 @@ def main(argv):
                 compare_rows(rel, table, rows, sql_events, WAL_VIEWS, a, "with WAL", cats, problems)
             con.close()
     for k, evs in ese_events.items():
-        problems.append(f"WLP webcache event with no dissect row: {k}")
-        cats["webcache: WLP event with no row"] += len(evs)
+        problems.append(f"Forensicat webcache event with no dissect row: {k}")
+        cats["webcache: Forensicat event with no row"] += len(evs)
     for k, n in sorted(cats.items()):
         print(f"{n:7d}  {k}")
     for p in problems[:40]:

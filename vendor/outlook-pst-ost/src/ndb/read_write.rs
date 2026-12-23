@@ -634,7 +634,7 @@ where
     fn new(encoding: NdbCryptMethod, data: Vec<u8>, trailer: Self::Trailer) -> NdbResult<Self>;
 
     fn read<R: PstReader>(f: &mut R, size: u16, encoding: NdbCryptMethod) -> io::Result<Self> {
-        // wlp: a damaged entry can carry any size; refuse one block_size would assert on.
+        // forensicat: a damaged entry can carry any size; refuse one block_size would assert on.
         if size > MAX_BLOCK_SIZE - Self::Trailer::SIZE {
             return Err(NdbError::InvalidBlockSize(size).into());
         }
@@ -738,7 +738,7 @@ where
     ) -> NdbResult<Self>;
 
     fn read<R: PstReader>(f: &mut R, header: Self::Header, size: u16) -> io::Result<Self> {
-        // wlp: refuse a size block_size would assert on, or too small for the header.
+        // forensicat: refuse a size block_size would assert on, or too small for the header.
         if size > MAX_BLOCK_SIZE - Self::Trailer::SIZE || size < Self::Header::HEADER_SIZE {
             return Err(NdbError::InvalidBlockSize(size).into());
         }
@@ -748,7 +748,7 @@ where
 
         let entry_count = header.entry_count();
 
-        // wlp: in usize, so a large entry count cannot overflow u16.
+        // forensicat: in usize, so a large entry count cannot overflow u16.
         if usize::from(entry_count) * usize::from(Self::Entry::ENTRY_SIZE)
             > usize::from(size - Self::Header::HEADER_SIZE)
         {

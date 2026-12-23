@@ -2,7 +2,7 @@
 
 Not product code: a throwaway harness that reads the same images with every candidate Rust
 library and prints sizes and SHA-256s in one line format, and `reference.py`, which prints the same
-from libyal's Python bindings and The Sleuth Kit. WLP links only the libraries chosen here
+from libyal's Python bindings and The Sleuth Kit. Forensicat links only the libraries chosen here
 (see [docs/disk-images.md](../../docs/disk-images.md)).
 
 ```
@@ -33,11 +33,11 @@ with `make-volume.sh`, converted to every container format with `qemu-img conver
 | Differencing VHD and VHDX | vhd-core, sootmark-vhdx, vhdx-core | all refuse explicitly; libvhdi fails without the parent |
 | VHDX media: `ntfs-fixed.vhdx`, `ntfs-dynamic.vhdx`, `ext2.vhdx`, the generated disk as dynamic and fixed VHDX | sootmark-vhdx 0.1.4, vhdx-core 0.4.1 | both equal libvhdi |
 | VMDK media: `ext2.vmdk`, the generated disk as monolithic sparse, stream-optimized, split sparse and monolithic flat | vmdk-core 0.8.4 | equal to libvmdk and to the raw disk |
-| VMDK delta `ext2-differential.vmdk` on `ext2.vmdk` | vmdk-core `VmdkFileReader`, `VmdkChainReader` | **the file reader alone silently returns the delta without its parent**; the chain reader equals libvmdk with the parent set and `qemu-img convert`. WLP uses the chain reader, and checks each parent's CID itself |
+| VMDK delta `ext2-differential.vmdk` on `ext2.vmdk` | vmdk-core `VmdkFileReader`, `VmdkChainReader` | **the file reader alone silently returns the delta without its parent**; the chain reader equals libvmdk with the parent set and `qemu-img convert`. Forensicat uses the chain reader, and checks each parent's CID itself |
 | NTFS files: the generated volume (compressed, sparse, fragmented, resident, ADS, hard link, Unicode, 300-file folder), dfVFS `ntfs.raw` and `vss.raw` | sootmark-disk 0.5.0, ntfs 0.4.0 | sootmark-disk equals TSK on every file except two known differences (a hard link's second name is not listed; `$BadClus:$Bad` is read at full size as zeros where `icat` reads 0 bytes). **ntfs returns wrong bytes for LZNT1-compressed files, `$Boot` and the shadow copy store files** |
 | Shadow copies: dfVFS `vss.raw`, both stores | sootmark-vss 0.1.0, vsc-core 0.2.2 | sootmark-vss equals libvshadow on both stores (no problems reported); **vsc-core gives a wrong view of store 1** |
 | Memory: listing a generated 1 GB volume of 200,000 small files with sootmark-disk | | 440 MB peak RSS, 6.4 s (GNU time) |
 
 Not used, and why: `vshadow` and `evidencefs` are AGPL; libvshadow and the other libyal libraries
-are LGPL C libraries (WLP is a single static Rust binary); `keramics` was an experimental
+are LGPL C libraries (Forensicat is a single static Rust binary); `keramics` was an experimental
 pre-release at the time and was not tested.

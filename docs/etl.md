@@ -3,7 +3,7 @@
 Event Tracing for Windows (ETW) sessions write their events to Event Trace Log files (`*.etl`).
 A collection picks them up beside other artifacts: the WDI boot and shutdown performance traces,
 ReadyBoot's trace beside Prefetch, traces kept by Windows Error Reporting, and traces an
-administrator or a tool recorded. WLP reads every record of every buffer of an ETL file and puts
+administrator or a tool recorded. Forensicat reads every record of every buffer of an ETL file and puts
 one event per record on the timeline, at the record's own time. What the event carries depends on
 what the file itself says about the record: self-describing (TraceLogging) events and the kernel's
 Process and Image events are decoded field by field; every other record keeps its header and its
@@ -18,11 +18,11 @@ No existing reader could be used:
 | Candidate | Verdict |
 |---|---|
 | Plaso 20261027 | No ETL parser (none in `plaso/parsers`), so there is no Plaso output to match |
-| `etw-reader` 0.1.0, `ferrisetw` 1.2.0, `ferrisetw2` 2.0.0, `etw-rs` 0.1.0 (crates.io, 2026-12-11) | Not usable: all of them consume traces through Windows' own consumer API and TDH, so they run only on Windows, read a file through the event schemas installed on the machine running WLP rather than the one that wrote it, and cannot report damage per buffer. The other crates found for "ETW" write events rather than read files |
-| [dissect.etl](https://github.com/fox-it/dissect.etl) 3.14 (Python, AGPL-3.0-or-later) | Test reference only: Python, and its licence is not one WLP can ship in `wlp.exe` |
+| `etw-reader` 0.1.0, `ferrisetw` 1.2.0, `ferrisetw2` 2.0.0, `etw-rs` 0.1.0 (crates.io, 2026-12-11) | Not usable: all of them consume traces through Windows' own consumer API and TDH, so they run only on Windows, read a file through the event schemas installed on the machine running Forensicat rather than the one that wrote it, and cannot report damage per buffer. The other crates found for "ETW" write events rather than read files |
+| [dissect.etl](https://github.com/fox-it/dissect.etl) 3.14 (Python, AGPL-3.0-or-later) | Test reference only: Python, and its licence is not one Forensicat can ship in `forensicat.exe` |
 | [etl-parser](https://github.com/airbus-cert/etl-parser) 1.0.1 (Python, Apache-2.0, Airbus CERT) | Test reference only: Python |
 
-So the reader is WLP's own (`src/etl/`), written from Microsoft's documentation where a structure
+So the reader is Forensicat's own (`src/etl/`), written from Microsoft's documentation where a structure
 has a public form and from the two Python readers, which agree, where it does not. Both readers and
 Windows' own `tracerpt` are then used to check it ([below](#verification)). Compressed buffers use
 [MS-XCA] Plain LZ77; the one crate found for it, `lzxpress` 0.7.1, was not taken because its input
@@ -31,7 +31,7 @@ limit, so `src/etl/xpress.rs` implements the decompression pseudocode of
 [MS-XCA section 2.4.4](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-xca/34cb9ab9-5ce6-42d7-a518-107c1c7c65e7)
 with every read checked and the output capped at the buffer's declared size.
 
-## What WLP recognises
+## What Forensicat recognises
 
 A file is read as ETL when its first buffer looks like one: at least 0x68 bytes, a buffer size of
 0x48 to 64 MiB, and a first record whose header is a system header (marker byte `0xC0`, header
@@ -44,7 +44,7 @@ is not limited; one buffer is at most 64 MiB.
 
 Sources for every structure, and where each layout comes from:
 
-| Structure | WLP reads | Source |
+| Structure | Forensicat reads | Source |
 |---|---|---|
 | Buffer header (0x48 bytes): BufferSize, SavedOffset, ProcessorIndex, FilledBytes, Flags, BufferType | the buffer's size and filled length, its processor, and the flags for compressed (`0x40`), events lost (`0x02`) and buffer lost (`0x04`) | not documented by Microsoft; dissect.etl (`c_etl.WMI_BUFFER_HEADER`) and etl-parser (`etl/wmi.py`) agree on every offset |
 | Compressed buffer | the bytes after the header decompress (MS-XCA Plain LZ77) to FilledBytes minus the header | MS-XCA 2.4.4 (above); dissect.etl decompresses the same way |
@@ -86,7 +86,7 @@ events of their own.
   class; PerfView's [KernelTraceEventParser](https://github.com/microsoft/perfview/blob/60db56b23ebf8995fcd202012c5ff070f1fb52ef/src/TraceEvent/Parsers/KernelTraceEventParser.cs)
   reads the same offsets. Version 5 adds 8 bytes, which only etl-parser names (`ExitTime`, a
   FILETIME); TraceEvent only allows for them. The schema Windows itself installs, as tracerpt
-  renders it, also names them `ExitTime`. WLP writes them as a time, and both comparisons confirm
+  renders it, also names them `ExitTime`. Forensicat writes them as a time, and both comparisons confirm
   the values.
 - **Kernel Image events** (group 10, types 10 load, 2 unload, 3 and 4 rundown; versions 2 and 3):
   ImageBase, ImageSize, ProcessId, ImageChecksum, TimeDateStamp, Reserved0, DefaultBase,
@@ -95,7 +95,7 @@ events of their own.
   calls the 32 bits after TimeDateStamp one uint32 Reserved0. The schema Windows installs (what
   tracerpt renders through TDH on Windows Server 2025, build 26100) splits them into
   SignatureLevel (byte), SignatureType (byte) and a 16-bit Reserved0, and etl-parser reads them the
-  same way. So WLP writes the three fields for version 3, the version every sample and fresh trace
+  same way. So Forensicat writes the three fields for version 3, the version every sample and fresh trace
   carries, and the documented uint32 for version 2.
 - **String-only events** (the `EVENT_HEADER_FLAG_STRING_ONLY` flag, written by `EventWriteString`):
   the payload is a UTF-16 string and becomes the event's `message`.
@@ -111,12 +111,12 @@ as its provider.
 Every other record needs a description that is not in the ETL file: a manifest installed on the
 machine that recorded it (manifest-based providers such as Microsoft-Windows-PowerShell), a MOF
 class (classic providers and the other kernel groups: Thread, DiskIo, FileIo, Registry, TcpIp and
-the rest), or a TMF file built from a driver's symbols (WPP messages). Decoding them from WLP's own
+the rest), or a TMF file built from a driver's symbols (WPP messages). Decoding them from Forensicat's own
 tables would mean shipping a copy of Windows' schemas, and getting them wrong silently when a
 provider changes its layout between builds. So such an event keeps:
 
 - the header: time, provider GUID, kernel group, event id, version, opcode, task, level, channel,
-  keywords, process and thread id, processor, activity ids, and every extended data item WLP
+  keywords, process and thread id, processor, activity ids, and every extended data item Forensicat
   names;
 - `payload_size` and up to 1,024 bytes of the payload as `payload_hex` (`payload_hex_truncated`
   when longer; the locator gives the record's place for the rest);
@@ -134,7 +134,7 @@ The manifest-based providers in the samples are Microsoft-Windows-PowerShell
 manifest providers from generated tables, and the kernel Thread, FileIo, DiskIo and Registry
 groups, are possible follow-ups. The three classic GUIDs in the Relogger samples
 (`{9B79EE91-B5FD-41C0-A243-4248E266E9D0}`, `{ED54DFF8-C409-4CF6-BF83-05E1E61A09C4}`,
-`{BBCCF6C1-6CD1-48C4-80FF-839482E37671}`) were not identified from a source WLP could cite, so they
+`{BBCCF6C1-6CD1-48C4-80FF-839482E37671}`) were not identified from a source Forensicat could cite, so they
 are left unnamed.
 
 ## Events
@@ -219,7 +219,7 @@ Linux and in the `etl` workflow:
   XML also cannot carry a CR (XML 1.0 end-of-line handling).
 
 Result of the first full run (Windows Server 2025, build 26100): tracerpt reads the same number of
-events as WLP from all 11 files and every one matches, 218,916 in all (204,402 from the samples,
+events as Forensicat from all 11 files and every one matches, 218,916 in all (204,402 from the samples,
 14,514 from the fresh traces). Of the decoded values tracerpt also renders, all 531,707 from the
 samples and all 196,543 from the fresh traces are equal; the only values not compared are user
 SIDs that tracerpt shows as an account name other than the three service accounts (105 in that

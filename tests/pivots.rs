@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use forensicat::pivots::rules::{RuleSet, PIVOT_NAMES};
+use forensicat::pivots::{self, classify};
 use serde_json::Value;
-use wlp::pivots::rules::{RuleSet, PIVOT_NAMES};
-use wlp::pivots::{self, classify};
 
 const CASES: &str = include_str!("fixtures/pivots/cases.jsonl");
 
@@ -177,7 +177,7 @@ fn tree_without_pivot_sources_writes_empty_pivots_and_says_why() {
     let report = fs::read_to_string(out.join("report.md")).unwrap();
     assert!(report.contains("## Analyst pivots"));
     assert!(report.contains("0 (source not in timeline)"));
-    assert!(!out.join(".wlp-work").exists());
+    assert!(!out.join(".forensicat-work").exists());
     fs::remove_dir_all(&base).unwrap();
 }
 
@@ -196,8 +196,8 @@ fn cases_timeline(copies: usize) -> (String, Vec<Value>) {
     (s, evs)
 }
 
-fn written_for(p: &Path) -> wlp::output::Written {
-    wlp::output::read_lines(p, |_, _| Ok(())).unwrap()
+fn written_for(p: &Path) -> forensicat::output::Written {
+    forensicat::output::read_lines(p, |_, _| Ok(())).unwrap()
 }
 
 /// build() over a timeline made of the synthetic cases, then reconcile();
@@ -305,7 +305,7 @@ fn write_failure_check(name: &str) {
             "--ignored",
             "--nocapture",
         ])
-        .env("WLP_PIVOT_CHILD_DIR", &base)
+        .env("FORENSICAT_PIVOT_CHILD_DIR", &base)
         .output()
         .unwrap();
     let all = format!(
@@ -322,7 +322,7 @@ fn write_failure_check(name: &str) {
 #[test]
 #[ignore = "child of pivot_write_failure_is_an_error"]
 fn pivot_write_failure_child() {
-    let Some(dir) = std::env::var_os("WLP_PIVOT_CHILD_DIR") else {
+    let Some(dir) = std::env::var_os("FORENSICAT_PIVOT_CHILD_DIR") else {
         // Run directly (e.g. --include-ignored): do the whole check rather
         // than pass without checking anything.
         write_failure_check("pivots-efbig-direct");
@@ -624,7 +624,7 @@ const EAS_KNOWN_GAPS: &[(&str, &str)] = &[
 #[ignore = "needs the pinned pivot samples (scripts/fetch-samples.sh .samples-pivots tests/fixtures/pivot-samples.lock)"]
 fn public_attack_samples_hit_the_rules_their_labels_name() {
     let s = sample_dir(
-        "WLP_PIVOT_SAMPLES",
+        "FORENSICAT_PIVOT_SAMPLES",
         ".samples-pivots",
         "eas/Lateral_Movement/LM_Remote_Service02_7045.evtx",
     );
@@ -673,7 +673,7 @@ fn public_attack_samples_hit_the_rules_their_labels_name() {
 #[ignore = "needs the pinned samples (scripts/fetch-samples.sh)"]
 fn benign_public_samples_lookalikes_do_not_match() {
     let s = sample_dir(
-        "WLP_SAMPLES",
+        "FORENSICAT_SAMPLES",
         ".samples",
         "omerbenamram-evtx/Application.evtx",
     );
@@ -781,7 +781,7 @@ fn benign_public_samples_lookalikes_do_not_match() {
 #[ignore = "needs the pinned registry samples (scripts/fetch-samples.sh .samples-registry tests/fixtures/registry-samples.lock)"]
 fn public_hives_autostart_keys_are_found() {
     let s = sample_dir(
-        "WLP_REGISTRY_SAMPLES",
+        "FORENSICAT_REGISTRY_SAMPLES",
         ".samples-registry",
         "input/regipy/single/SOFTWARE",
     );
@@ -881,7 +881,11 @@ fn public_hives_autostart_keys_are_found() {
 #[test]
 #[ignore = "needs the USN sample tree (scripts/prepare-usn-samples.sh, see docs/samples.md)"]
 fn public_usn_journal_startup_folder_records_are_found() {
-    let s = sample_dir("WLP_USN_SAMPLES", ".usn-samples/tree", "SZECHUAN/C/$MFT");
+    let s = sample_dir(
+        "FORENSICAT_USN_SAMPLES",
+        ".usn-samples/tree",
+        "SZECHUAN/C/$MFT",
+    );
     let base = tmp("pivots-usn");
     let out = base.join("out");
     let o = run(&s, &out, &[]);

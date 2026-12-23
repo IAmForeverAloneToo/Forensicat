@@ -164,7 +164,7 @@ pub fn open(input: &Path, dest: &Path) -> (Value, Vec<Discovered>, Vec<DiscoverE
             "",
             "collection.not_intact",
             Severity::Error,
-            "the collection does not match its manifest, so nothing in it was read; wlp verify lists every problem".into(),
+            "the collection does not match its manifest, so nothing in it was read; forensicat verify lists every problem".into(),
         ));
         return (meta, Vec::new(), errors);
     }

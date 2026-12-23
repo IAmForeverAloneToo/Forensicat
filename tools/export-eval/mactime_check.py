@@ -1,12 +1,12 @@
-"""Read WLP's body file with The Sleuth Kit's mactime and check it saw every line
-(test tooling only; mactime is never run by WLP).
+"""Read Forensicat's body file with The Sleuth Kit's mactime and check it saw every line
+(test tooling only; mactime is never run by Forensicat).
 
 usage: python -I tools/export-eval/mactime_check.py <timeline.body> [--mactime PATH]
 
 Runs `mactime -b <body> -z UTC -d -y` and compares its output, entry by entry,
 with what the body file says: for every line, one mactime entry per distinct
 time value with the m/a/c/b letters of the columns holding it. mactime shows 0
-("not set") as 0000-00-00T00:00:00Z. WLP writes no negative time (mactime
+("not set") as 0000-00-00T00:00:00Z. Forensicat writes no negative time (mactime
 drops those), so any negative value is reported as a failure. Prints a JSON
 summary; exit status 1 if any entry is missing, extra or different.
 """
@@ -33,7 +33,7 @@ def main():
         for raw in f:
             lines += 1
             line = raw.rstrip("\n")
-            # WLP percent-encodes '|' in names, so a plain split is right;
+            # Forensicat percent-encodes '|' in names, so a plain split is right;
             # compare on the inode, the time letters and the source ID at the end.
             fields = line.split("|")
             sid = fields[1][-25:-1]

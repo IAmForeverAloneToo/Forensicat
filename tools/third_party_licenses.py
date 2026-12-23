@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Write THIRD-PARTY-LICENSES.txt for the Windows x64 release of wlp.exe.
+"""Write THIRD-PARTY-LICENSES.txt for the Windows x64 release of forensicat.exe.
 
 Usage: python3 -I tools/third_party_licenses.py <cargo-metadata.json> <out.txt>
 
 The metadata is `cargo metadata --format-version 1 --locked
---filter-platform x86_64-pc-windows-msvc`. Every crate reachable from wlp by
+--filter-platform x86_64-pc-windows-msvc`. Every crate reachable from forensicat by
 normal (non-dev, non-build) dependencies is listed with its version, source,
 license expression and the license, copying, notice and copyright files it
 ships, verbatim. A crate from a git checkout that ships none in its own
@@ -20,7 +20,7 @@ import os
 import re
 import sys
 
-# Crates that compile C source they bundle into wlp.exe: the C code's own notice,
+# Crates that compile C source they bundle into forensicat.exe: the C code's own notice,
 # copied verbatim from the source file (the crate's license file covers only the
 # Rust crate). SQLite is in the public domain (https://www.sqlite.org/copyright.html);
 # its amalgamation carries the author's disclaimer in place of a license.
@@ -74,7 +74,7 @@ def bundled_notice(path, problems, p):
     ver = re.search(r"version (\d+\.\d+\.\d+)", " ".join(lines[head:head + 3]))
     rel = os.path.relpath(path, os.path.dirname(os.path.dirname(path)))
     return (f"\n----- bundled C source {rel}: SQLite {ver.group(1) if ver else '(version not found)'}, "
-            "compiled into wlp.exe; its notice, verbatim -----\n\n" + "\n".join(lines[start - 2:end]).rstrip() + "\n")
+            "compiled into forensicat.exe; its notice, verbatim -----\n\n" + "\n".join(lines[start - 2:end]).rstrip() + "\n")
 
 
 def ids(expr):
@@ -96,7 +96,7 @@ def main():
             if any(k["kind"] is None for k in d["dep_kinds"]):
                 stack.append(d["pkg"])
     seen.discard(root)
-    # the workspace's own crates (forensicat-core) are part of wlp, not third-party
+    # the workspace's own crates (forensicat-core) are part of forensicat, not third-party
     seen -= set(meta.get("workspace_members", []))
     crates = sorted((pk[i] for i in seen), key=lambda p: (p["name"], p["version"]))
 
@@ -147,7 +147,7 @@ def main():
             except OSError as e:
                 problems.append(f"{p['name']} {p['version']}: cannot read bundled license {rel}: {e}")
                 continue
-            body += f"\n----- bundled C source license {rel}, compiled into wlp.exe; verbatim -----\n\n{text}\n"
+            body += f"\n----- bundled C source license {rel}, compiled into forensicat.exe; verbatim -----\n\n{text}\n"
         if p["name"] in BUNDLED_C:
             body += bundled_notice(os.path.join(d, BUNDLED_C[p["name"]]), problems, p)
         sections.append(head + body)
@@ -169,8 +169,8 @@ def main():
         sys.exit(1)
 
     rule = "\n" + "=" * 78 + "\n\n"
-    out = ("THIRD-PARTY SOFTWARE IN wlp.exe (Windows x64)\n\n"
-           f"wlp.exe statically links the {len(crates)} Rust crates below (every crate reachable from wlp\n"
+    out = ("THIRD-PARTY SOFTWARE IN forensicat.exe (Windows x64)\n\n"
+           f"forensicat.exe statically links the {len(crates)} Rust crates below (every crate reachable from forensicat\n"
            "by normal dependencies for x86_64-pc-windows-msvc, from Cargo.lock), and the Rust standard\n"
            "library (MIT OR Apache-2.0, https://github.com/rust-lang/rust). Each entry gives the crate's\n"
            "license expression and the license, notice and copyright files it ships, verbatim.\n"

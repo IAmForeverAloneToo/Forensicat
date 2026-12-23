@@ -3,7 +3,7 @@
 Windows' System Resource Usage Monitor keeps `Windows\System32\sru\SRUDB.dat`, an Extensible
 Storage Engine (ESE, "JET Blue") database. Its provider tables hold, per application and user and
 per interval, network bytes sent and received, CPU cycle times, bytes read and written, energy use
-and push notifications, and the network connections the machine made. WLP reads the database as
+and push notifications, and the network connections the machine made. Forensicat reads the database as
 collected and puts every row of every provider table on the timeline. The samples are listed in
 [samples.md](samples.md#srum-samples); the verification is below and in
 [verification.md](verification.md#srum).
@@ -11,9 +11,9 @@ collected and puts every row of every provider table on the timeline. The sample
 ## The decoder
 
 The ESE reader is the `sootmark-ese` crate (`=0.1.1`, library name `ese`, MIT OR Apache-2.0, no
-dependencies of its own), written from the format in Rust. WLP's own code (`src/srum.rs`) is the
+dependencies of its own), written from the format in Rust. Forensicat's own code (`src/srum.rs`) is the
 SRUM layer on top of it: which tables are providers, the id map, times, the SOFTWARE hive, events.
-No ESE decoding is written in WLP.
+No ESE decoding is written in Forensicat.
 
 Every Rust ESE crate on crates.io on 2026-12-10 was tried on the samples:
 
@@ -23,15 +23,15 @@ Every Rust ESE crate on crates.io on 2026-12-10 was tried on the samples:
 | `ese-core` 0.2.2 | Apache-2.0 | Rejected: on Plaso's `SRUDB.dat` its `table_records` finds every row (16,183 in the application resource usage table), but `decode_ese_record` gives 0 non-NULL values in every table |
 | `srum-parser` 0.4.0 | Apache-2.0 | Rejected with `ese-core`, which it reads through |
 | `ese-parser` 0.1.0 | MIT | Rejected: by its own README a v0.1 "skeleton" that validates the header and reads pages; no B-tree walk, catalog or rows |
-| `libesedb` 0.2.7 | LGPL-3.0-or-later | Not taken: a binding to libyal's C libesedb (`libesedb-sys`), which would link C code under the LGPL into `wlp.exe` |
+| `libesedb` 0.2.7 | LGPL-3.0-or-later | Not taken: a binding to libyal's C libesedb (`libesedb-sys`), which would link C code under the LGPL into `forensicat.exe` |
 | `sootmark-srum` 0.1.0 | MIT OR Apache-2.0 | Not taken: a SRUM layer on `sootmark-ese`, but its `Entry` has no record location (the leaf page `sootmark-ese`'s `Row` gives), drops the id map's `IdType`, and converts OLE dates in a range of ±10,000,000 days where .NET (and so SrumECmd) refuses anything outside -657,435 to 2,958,466 |
 
-## What WLP recognises
+## What Forensicat recognises
 
 - **The database.** A file whose header carries the ESE database signature (`EF CD AB 89` at
   offset 4, file type 0), or any file named `SRUDB.dat`, is opened with `sootmark-ese`. It is SRUM
   when it has a `SruDbIdMapTable` table. An ESE database without one is `unsupported` with its
-  tables listed (WLP reads no other ESE database); a `SRUDB.dat` that is not an ESE database is
+  tables listed (Forensicat reads no other ESE database); a `SRUDB.dat` that is not an ESE database is
   `unsupported` too. A `SRUDB.dat` that starts with the ESE header but cannot be opened, or whose
   catalog is too damaged to find `SruDbIdMapTable`, is `failed` with `srum.unreadable`. The whole
   file is read into memory under the same budget as registry hives; one over 4 GiB is not read
@@ -42,7 +42,7 @@ Every Rust ESE crate on crates.io on 2026-12-10 was tried on the samples:
   `SRUXXXXX.log` (five hexadecimal digits, then eight after the 1,048,576th log; `.jtx` with the
   modern names), `SRUtmp.log`, reserved logs `SRUresXXXXX.jrs`, the checkpoint `SRU.chk` (`.jcp`)
   and the flush map `SRUDB.jfm`. Each gets its own manifest entry, `unsupported`, with the database
-  it belongs to and the reason: WLP reads the database as collected and does not replay ESE logs.
+  it belongs to and the reason: Forensicat reads the database as collected and does not replay ESE logs.
   One with no `SRUDB.dat` beside it says that instead.
 - **Copies.** The DFIR collector copies `SRUDB.dat` twice: into `04_Execution` and, with the rest of
   the `sru` directory, into `04_Execution/SRU_Dir`. When two databases in the input are
@@ -73,7 +73,7 @@ each FILETIME column below that is not zero:
 The provider names are the ones the sample machines' SOFTWARE hives record under
 `Microsoft\Windows NT\CurrentVersion\SRUM\Extensions\{GUID}` (the default value); when a paired
 hive has the key, its name and `DllName` are used and the table's `provider_name_source` in the
-manifest says `software_hive`, otherwise `wlp_known_table` or `unknown`. Other tables
+manifest says `software_hive`, otherwise `forensicat_known_table` or `unknown`. Other tables
 (`SruDbCheckpointTable`, `MSys*`) give no events; their rows are counted in the manifest.
 
 The event body (`srum`) has `kind`, `event` (`recorded` or the FILETIME column's name), `table`,
@@ -85,7 +85,7 @@ order), `page` (its leaf page) and `item`.
 
 ### Times
 
-- `TimeStamp` is an OLE Automation date (days since 1899-12-30, a double). WLP converts it as .NET's
+- `TimeStamp` is an OLE Automation date (days since 1899-12-30, a double). Forensicat converts it as .NET's
   `DateTime.FromOADate` does
   ([`DoubleDateToTicks`](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Private.CoreLib/src/System/DateTime.cs),
   [FromOADate](https://learn.microsoft.com/en-us/dotnet/api/system.datetime.fromoadate)): rounded to
@@ -114,7 +114,7 @@ also leaves the name null; that is the map's own content, so it is not warned ab
 `IdType` says is kept in hex (`srum.id_undecoded`).
 
 The user's profile path and name come from the SOFTWARE hive's
-`Microsoft\Windows NT\CurrentVersion\ProfileList\<SID>\ProfileImagePath`, the hive WLP decoded in
+`Microsoft\Windows NT\CurrentVersion\ProfileList\<SID>\ProfileImagePath`, the hive Forensicat decoded in
 the same run (with its transaction logs replayed in memory). Which SOFTWARE hive goes with which
 database is decided by location only, and the manifest says why (`software_hive.basis`):
 
@@ -165,12 +165,12 @@ All on the 9 pinned databases (Windows 10 builds 16299 to 19044, Windows 11 2200
   table's deleted catalog entry beside the live one of the same name; deleted catalog and leaf
   entries are skipped, as ESE does (4 on the samples).
 - **Plaso 20261027** (`log2timeline --parsers esedb/srum`, `psort -a -o json_line`;
-  `tools/srum-eval/plaso_srum.py`): all 27,433 of Plaso's events joined to WLP's, every value equal;
+  `tools/srum-eval/plaso_srum.py`): all 27,433 of Plaso's events joined to Forensicat's, every value equal;
   none on either side unmatched. Plaso reads three tables (network usage, application resource
   usage, network connectivity). Two differences, both counted: for the 1,024 events whose id map
-  entry has no `IdBlob`, Plaso writes the number as the application or user and WLP leaves the name
-  null with the number in `app_id` or `user_id`; and Plaso reads the byte-identical copy WLP
-  excluded (823 events, joined through the copy WLP read). The recorded time is the same
+  entry has no `IdBlob`, Plaso writes the number as the application or user and Forensicat leaves the name
+  null with the number in `app_id` or `user_id`; and Plaso reads the byte-identical copy Forensicat
+  excluded (823 events, joined through the copy Forensicat read). The recorded time is the same
   microsecond for all 27,034 rows.
 - **SrumECmd** (Eric Zimmerman, zip pinned by SHA-256; `tools/srum-eval/srumecmd_compare.py`, in
   the `ez-reference` CI job on Windows): every row of every CSV it writes, joined on database,
@@ -179,25 +179,25 @@ All on the 9 pinned databases (Windows 10 builds 16299 to 19044, Windows 11 2200
   database with Windows' own ESE through ManagedEsent, after replaying the logs beside a copy (or
   repairing the copy with `esentutl /p` when it stays dirty), so differences on the two dirty
   databases would be counted apart. SrumECmd 2026.11.0 on the 9 databases: all 41,239 of its rows
-  joined to WLP events, every compared value equal, and no WLP event of a table it writes without
+  joined to Forensicat events, every compared value equal, and no Forensicat event of a table it writes without
   its row. That includes the Belkasoft "Dirty" database, which SrumECmd repaired with
   `esentutl /p` ("its transaction logs could not bring it up to date"): the repaired copy gave the
-  same rows as WLP's read of the database as collected. The other "Dirty" copy (Rathbun's Windows
+  same rows as Forensicat's read of the database as collected. The other "Dirty" copy (Rathbun's Windows
   10) has a clean header and was read without repair. The categories, all counted:
   - SrumECmd writes `-1` for the columns one of the two energy tables lacks (the 8 long-term
     columns on the 26 rows of the other table, `ChargeLevel` and `StateTransition` on the 8
     long-term rows) and leaves `EventTimestamp` empty on the long-term rows; SrumData's
-    `GetEnergyUsages` passes `-1` for them. WLP writes only the columns the table has.
+    `GetEnergyUsages` passes `-1` for them. Forensicat writes only the columns the table has.
   - Where a long-term row and a row of the other energy table share an `AutoIncId`, SrumECmd
     renumbers the second (`pu.Id += lastSeen` in `GetEnergyUsages`; 2 rows). The comparison
     simulates that numbering to join them.
   - SrumECmd splits a `!!name!time!x!description` application entry into `ExeInfo`,
-    `ExeInfoDescription` and `ExeTimestamp`; WLP keeps the text whole (13,189 rows, equal after
+    `ExeInfoDescription` and `ExeTimestamp`; Forensicat keeps the text whole (13,189 rows, equal after
     the same split).
-  - `SidType` is SrumECmd's classification of the SID; WLP writes the SID only.
+  - `SidType` is SrumECmd's classification of the SID; Forensicat writes the SID only.
   - SrumECmd writes the four Server 2022 tables only when they have rows (8 databases without
     them).
-  - WLP also reads the energy estimation table (1,661 events), which SrumECmd does not.
+  - Forensicat also reads the energy estimation table (1,661 events), which SrumECmd does not.
 
   The counts are pinned in `tests/fixtures/srumecmd-expected.json`.
 - `tests/srum_samples.rs`: dispositions, event counts per database and kind, the excluded copy, the
@@ -214,6 +214,6 @@ All on the 9 pinned databases (Windows 10 builds 16299 to 19044, Windows 11 2200
 - ESE transaction logs are not replayed, so a dirty database lacks what only its logs hold.
 - Wireless network names (`L2ProfileId` against the WLAN profiles) and interface names.
 - What SRUM keeps in the registry between database writes (Magnet: "information not yet captured
-  to the database is stored in the registry"): WLP reads only `ProfileList` and the provider names
+  to the database is stored in the registry"): Forensicat reads only `ProfileList` and the provider names
   from the SOFTWARE hive.
 - Other ESE databases (`Windows.edb`, `ntds.dit`); `WebCacheV01.dat` is read as its own artifact ([webcache.md](webcache.md)).

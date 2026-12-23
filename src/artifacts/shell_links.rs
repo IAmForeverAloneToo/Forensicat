@@ -82,7 +82,7 @@ fn put(m: &mut Map<String, Value>, k: &str, v: &str) {
     }
 }
 
-/// Everything WLP reports about one shortcut, written on each of its events.
+/// Everything Forensicat reports about one shortcut, written on each of its events.
 fn link_body(link: &Link, birth: Option<&(String, String)>) -> Map<String, Value> {
     let mut m = Map::new();
     m.insert(
@@ -227,7 +227,7 @@ fn read_beef0004(block: &[u8]) -> Beef0004 {
 /// by its UTF-8 length when it holds bytes of 0x80 or more, or written
 /// without an end-of-string character (both in the Windows XP samples
 /// native.xp.15 and .16, whose folder is "Échantillons d'images"). Where
-/// they differ, WLP's reading replaces the decoder's times, file reference
+/// they differ, Forensicat's reading replaces the decoder's times, file reference
 /// and long name. `None` when they agree everywhere; otherwise the items
 /// and which were replaced.
 fn redecoded_target(data: &[u8], link: &Link) -> Option<(Vec<shell::item::Item>, Vec<usize>)> {
@@ -349,7 +349,7 @@ fn link_events<S: Sink>(
             continue;
         }
         let notes = if fixed.contains(&i) {
-            vec!["re-read by WLP from the extension block offset the item records; the decoder looked for the block elsewhere (see docs/shell-artifacts.md)".to_string()]
+            vec!["re-read by Forensicat from the extension block offset the item records; the decoder looked for the block elsewhere (see docs/shell-artifacts.md)".to_string()]
         } else {
             Vec::new()
         };
@@ -749,7 +749,7 @@ pub fn decode_custom<S: Sink>(data: &[u8], em: &mut Emitter<'_, S>) -> io::Resul
     Ok(())
 }
 
-/// For tests and the reference checks: a FILETIME as WLP renders it.
+/// For tests and the reference checks: a FILETIME as Forensicat renders it.
 pub fn render(ticks: i64) -> Option<String> {
     format_ticks(ticks)
 }

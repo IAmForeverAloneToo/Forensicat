@@ -1,4 +1,4 @@
-"""Check that two WLP output directories hold the same results (test tooling only).
+"""Check that two Forensicat output directories hold the same results (test tooling only).
 
 usage: python -I tools/compare_runs.py [--input-may-differ] <output-dir-a> <output-dir-b>
 

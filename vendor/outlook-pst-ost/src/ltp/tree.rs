@@ -255,7 +255,7 @@ where
 
         let mut results = Vec::new();
         for heap_id in mem::take(&mut next_level).into_iter() {
-            // wlp: read the leaf record by record, skipping one that does not
+            // forensicat: read the leaf record by record, skipping one that does not
             // parse (a property type the crate does not know) instead of
             // stopping there and silently dropping every record after it.
             let data = self.heap.find_entry(heap_id)?;

@@ -6,7 +6,7 @@
 //! dissect.etl, Airbus CERT's etl-parser and Windows' own tracerpt.
 //!
 //! An ETL file is a sequence of buffers; each holds records written by one
-//! processor. WLP reads every buffer in file order (decompressing a
+//! processor. Forensicat reads every buffer in file order (decompressing a
 //! compressed one) and writes one timeline event per record, at the
 //! record's own time, converted to UTC with the log file header's clock
 //! (`format::Clock`). The log file header (the first record) also gives one
@@ -17,7 +17,7 @@
 //! record:
 //!
 //! - TraceLogging events describe themselves: their provider name, event
-//!   name, field names and types are in the record, and WLP decodes every
+//!   name, field names and types are in the record, and Forensicat decodes every
 //!   field (`tracelogging`).
 //! - Kernel events of the Process and Image groups are decoded from their
 //!   documented layouts (`kernel`).
@@ -53,7 +53,7 @@ use format::{
 };
 
 pub const ARTIFACT: &str = "etl";
-pub const DECODER: &str = "WLP ETL reader (src/etl)";
+pub const DECODER: &str = "Forensicat ETL reader (src/etl)";
 pub const DECODER_SOURCE: &str = "this repository";
 
 /// Payload bytes kept as hex in an event whose payload is not decoded. The
@@ -69,7 +69,7 @@ const FIELD_RECORD: &str = "ETL record timestamp";
 const FIELD_START: &str = "ETL log file header StartTime";
 const FIELD_END: &str = "ETL log file header EndTime";
 
-/// `EVENT_HEADER_EXTENDED_DATA_ITEM` ExtType values WLP shows by name
+/// `EVENT_HEADER_EXTENDED_DATA_ITEM` ExtType values Forensicat shows by name
 /// (evntcons.h, Microsoft's EVENT_HEADER_EXTENDED_DATA_ITEM page).
 const EXT_RELATED_ACTIVITYID: u16 = 1;
 const EXT_SID: u16 = 2;
@@ -136,8 +136,8 @@ struct Provider {
     kernel_group: Option<u8>,
     records: u64,
     decoded: u64,
-    /// Decoded by WLP's decoder of this kind of event but not this record
-    /// (a version WLP does not know, or a damaged payload).
+    /// Decoded by Forensicat's decoder of this kind of event but not this record
+    /// (a version Forensicat does not know, or a damaged payload).
     decode_failed: u64,
     not_decoded: u64,
     reason: Option<String>,
@@ -470,12 +470,12 @@ impl<'e, 'a, S: Sink> Reader<'e, 'a, S> {
                         if let Some(ev) = kernel::event_name(g, op) {
                             body.insert("event_name".into(), ev.into());
                             not_decoded = Some(format!(
-                                "{ev} version {v}: WLP decodes this event's versions {} only",
+                                "{ev} version {v}: Forensicat decodes this event's versions {} only",
                                 kernel::known_versions(g, op)
                             ));
                         } else {
                             not_decoded = Some(format!(
-                                "kernel group {g} ({}), event type {op}: WLP decodes the payloads of the Process start, end, rundown and defunct events and the Image load, unload and rundown events only; the layout of this one is a MOF class that is not in the file",
+                                "kernel group {g} ({}), event type {op}: Forensicat decodes the payloads of the Process start, end, rundown and defunct events and the Image load, unload and rundown events only; the layout of this one is a MOF class that is not in the file",
                                 name.as_deref().unwrap_or("unknown")
                             ));
                         }
@@ -570,7 +570,7 @@ fn undecoded_reason(kind: RecordKind) -> String {
         RecordKind::EventHeader => "manifest-based event: its field layout is in the provider's instrumentation manifest, which is not in the ETL file".into(),
         RecordKind::Classic | RecordKind::Instance => "classic (MOF) event: its field layout is in the provider's MOF class, which is not in the ETL file".into(),
         RecordKind::Message => "WPP message (TraceMessage): its format string is in the provider's TMF file or PDB, which is not in the ETL file".into(),
-        _ => "kernel event of a group WLP does not decode".into(),
+        _ => "kernel event of a group Forensicat does not decode".into(),
     }
 }
 

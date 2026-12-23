@@ -104,7 +104,7 @@ pub fn write(out: &Path, timeline: &Written, opts: Options) -> Result<Vec<Export
             .map_err(|e| format!("exports: timeline.jsonl line {n}: {e}"))?;
         let r =
             row::from_event(&v).map_err(|e| format!("exports: timeline.jsonl line {n}: {e}"))?;
-        // A local time WLP could not convert to UTC has no place in a UTC
+        // A local time Forensicat could not convert to UTC has no place in a UTC
         // export: it is counted as skipped in both formats.
         if r.time.status == "local" {
             for w in [l2t.as_mut(), body.as_mut()].into_iter().flatten() {
@@ -209,7 +209,7 @@ fn expect(n: u64, line: &[u8]) -> Result<Expect, String> {
     })
 }
 
-/// Whole seconds since 1970 for a canonical WLP UTC text, rounded toward the
+/// Whole seconds since 1970 for a canonical Forensicat UTC text, rounded toward the
 /// past. Parsed from the text, independently of the writer's tick arithmetic.
 fn unix_seconds_of(text: &str) -> Option<i64> {
     let ts: jiff::Timestamp = text.parse().ok()?;
@@ -430,7 +430,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    const SID: &str = "wlp-src-0123456789abcdef";
+    const SID: &str = "forensicat-src-0123456789abcdef";
 
     fn entry(events: u64) -> FileEntry {
         FileEntry {
@@ -458,11 +458,12 @@ mod tests {
 
     /// A directory holding a three-event timeline.jsonl (one invalid time).
     fn setup(name: &str) -> (PathBuf, Written) {
-        let d = std::env::temp_dir().join(format!("wlp-export-{}-{name}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("forensicat-export-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         let ev = |t: Value, off: u64| {
-            serde_json::json!({"wlp_schema":"wlp.timeline.event/1","time":t,
+            serde_json::json!({"forensicat_schema":"forensicat.timeline.event/1","time":t,
                 "source":{"source_id":SID,"relative_path":"C/$MFT","evidence_instance":"case","artifact":"mft"},
                 "locator":{"file_offset":off,"mft_entry":off/1024,"mft_sequence":1},
                 "event":{"attribute":"$STANDARD_INFORMATION","macb":"MACB","path":"\\a, b|c%d.txt","in_use":true}})
@@ -580,7 +581,7 @@ mod tests {
         );
         let body = fs::read_to_string(d.join(BODYFILE_FILE)).unwrap();
         assert!(body.lines().all(|l| l.split('|').count() == 11));
-        assert!(body.contains("/a, b%7Cc%25d.txt (wlp: "), "{body}");
+        assert!(body.contains("/a, b%7Cc%25d.txt (forensicat: "), "{body}");
         assert!(reconcile(&d, &[entry(3)], &ex).is_empty());
         fs::remove_dir_all(&d).unwrap();
     }

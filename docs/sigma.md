@@ -1,9 +1,9 @@
 # Sigma rules
 
-`wlp timeline <input> --out <dir> --sigma <rules>` runs Sigma rules over the Windows event log
+`forensicat timeline <input> --out <dir> --sigma <rules>` runs Sigma rules over the Windows event log
 records of the timeline it has just written. `--sigma` names a rule file or a directory (read
 recursively, `*.yml` and `*.yaml`, directory links not followed) and can be given more than once.
-The rules are the user's: WLP ships none and downloads none. Without `--sigma` nothing on this
+The rules are the user's: Forensicat ships none and downloads none. Without `--sigma` nothing on this
 page happens and no output changes.
 
 A hit is an event a rule selected. It is a lead for an analyst to read, not a verdict: most
@@ -13,7 +13,7 @@ SigmaHQ rules describe activity that is also done legitimately, and a rule's own
 ## What a run writes
 
 - `sigma/hits.jsonl`, one row per (rule, event) match, in timeline order (schema
-  `wlp.sigma.hit/1`):
+  `forensicat.sigma.hit/1`):
 
   | Field | Meaning |
   |---|---|
@@ -25,7 +25,7 @@ SigmaHQ rules describe activity that is also done legitimately, and a rule's own
 
   The event itself is the timeline line. A rule matches an event at most once.
 - `sigma/rules.jsonl`, one row per rule document, in the order read (schema
-  `wlp.sigma.rule/1`): `path` (the `--sigma` argument as given, with `\` written `/`, then the
+  `forensicat.sigma.rule/1`): `path` (the `--sigma` argument as given, with `\` written `/`, then the
   path below it for a directory), `doc` (the document number in a file that holds several,
   separated by `---`), the file's SHA-256, `id`, `title`, `kind` (`rule`, `correlation` or
   `filter`), `level`, `status`, `logsource`, the **disposition**, `reasons`, `notes`,
@@ -34,9 +34,9 @@ SigmaHQ rules describe activity that is also done legitimately, and a rule's own
   | Disposition | Meaning |
   |---|---|
   | `evaluated` | the rule ran over every event its log source selects |
-  | `unsupported` | valid Sigma that WLP does not evaluate; `reasons` says what (below) |
+  | `unsupported` | valid Sigma that Forensicat does not evaluate; `reasons` says what (below) |
   | `invalid` | not valid Sigma, unreadable, not UTF-8, or not YAML; `reasons` says where |
-  | `not_applicable` | `logsource.product` is not `windows`, or names no product: WLP holds no such events |
+  | `not_applicable` | `logsource.product` is not `windows`, or names no product: Forensicat holds no such events |
 
   `candidates` counts the events the rule's log source selected. A rule with 0 candidates had
   nothing to look at, so its 0 matches say nothing about whether the activity happened.
@@ -64,9 +64,9 @@ input problem does; a `--sigma` path that cannot be read at all stops the run be
 
 Sigma rules run on Windows event log records only (timeline events whose artifact is `evtx`).
 Sigma's Windows log sources are event log channels and Sysmon events, and SigmaHQ's rules are
-written against their fields; the other artifacts WLP reads (registry values, Prefetch, LNK,
+written against their fields; the other artifacts Forensicat reads (registry values, Prefetch, LNK,
 browser history, SRUM, the USN journal, `$MFT`) have no Sigma log source, and fitting them to one
-would be WLP's invention, not the rule author's. They stay in the timeline and in the analyst
+would be Forensicat's invention, not the rule author's. They stay in the timeline and in the analyst
 pivots ([pivots.md](pivots.md)).
 
 ## Fields
@@ -90,7 +90,7 @@ column names. A field with several values matches when any value does.
 
 ## Matching
 
-WLP implements the Sigma rules specification 2.1.0 and its
+Forensicat implements the Sigma rules specification 2.1.0 and its
 [modifiers appendix](https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md),
 and follows [pySigma](https://github.com/SigmaHQ/pySigma) 2.4.0 where the specification leaves
 a choice to the backend, because pySigma is SigmaHQ's reference implementation and the
@@ -123,7 +123,7 @@ converter behind Zircolite and most SIEM backends.
 | `cidr` | supported, IPv4 and IPv6 |
 | `lt`, `lte`, `gt`, `gte` | supported (numeric) |
 | `fieldref` | supported, with `contains`, `startswith`, `endswith`; the referenced field is mapped like any field |
-| `expand` | **unsupported**: placeholders need values WLP is not given |
+| `expand` | **unsupported**: placeholders need values Forensicat is not given |
 | `minute`, `hour`, `day`, `week`, `month`, `year` | **unsupported** |
 | anything else | the rule is `invalid` |
 
@@ -133,7 +133,7 @@ A `timeframe` in `detection` is Sigma 1 aggregation syntax; it is noted and igno
 
 ## Log sources
 
-A rule's `logsource` decides which events it reads. WLP uses SigmaHQ's own pipelines, pinned:
+A rule's `logsource` decides which events it reads. Forensicat uses SigmaHQ's own pipelines, pinned:
 [pySigma 2.4.0](https://pypi.org/project/pySigma/2.4.0/) `windows_logsource_mapping`
 (service to channel, as the `windows-logsources` pipeline uses it),
 [pySigma-pipeline-sysmon 3.0.0](https://github.com/SigmaHQ/pySigma-pipeline-sysmon/blob/ea8dabdc6fb802ccdfbee84dfe4ff205baa35707/sigma/pipelines/sysmon/sysmon.py)
@@ -166,13 +166,13 @@ The tables are in `src/sigma/logsource.rs`.
   event log record.
 
 The windows-audit pipeline also maps registry categories to Security event 4657, comparing
-`OperationType` with English text; the records WLP reads carry the message-table reference
+`OperationType` with English text; the records Forensicat reads carry the message-table reference
 (`%%1905`), so that branch is left out rather than run against a value it can never equal.
 
 ## Verification
 
 The comparison runs in CI (job `sigma-reference`) and locally with
-`tools/sigma-eval/run-references.sh <wlp> <work-dir>`. It is pinned throughout:
+`tools/sigma-eval/run-references.sh <forensicat> <work-dir>`. It is pinned throughout:
 
 | What | Version | Pin |
 |---|---|---|
@@ -182,7 +182,7 @@ The comparison runs in CI (job `sigma-reference`) and locally with
 | [Chainsaw](https://github.com/WithSecureLabs/chainsaw) | v2.18.1 (tau-engine 1.16.1), `mappings/sigma-event-logs-all.yml` | release SHA-256 `903c993d...f901`, source commit `a9501263afe05c6ecc7bb9d04e492f9492dfadb4` |
 | [Hayabusa](https://github.com/Yamato-Security/hayabusa) | v4.5.2 and the converted Sigma rules in its release zip (4,824 documents) | release SHA-256 `2e8b61c3...680f`, source commit `53b2985fa269a231bbb7c7019322474dcfb886c4` |
 
-None of these is shipped with WLP or committed here: the samples are GPL-3.0, SigmaHQ's rules
+None of these is shipped with Forensicat or committed here: the samples are GPL-3.0, SigmaHQ's rules
 are under the Detection Rule License 1.1, Zircolite is LGPL-3.0, Chainsaw GPL-3.0, Hayabusa's
 release RPL-1.5. They are downloaded and checked by hash when the comparison runs.
 
@@ -195,13 +195,13 @@ count moves. Results on 2026-12-11:
 once with the `sysmon` and `windows-logsources` pipelines and once with `windows-audit` and
 `windows-logsources`; the second run is used for the two categories that pipeline maps
 (`process_creation`, `process_termination`), because it leaves every other category with no log
-source condition at all. WLP evaluated 2,834 rule documents, reported 27 unsupported (15 ETW
+source condition at all. Forensicat evaluated 2,834 rule documents, reported 27 unsupported (15 ETW
 categories, 2 unmapped services, 10 `expand`), 908 not applicable and 0 invalid. Two
-differences found on the way were WLP's and are fixed: a `fieldref` target was not renamed on
+differences found on the way were Forensicat's and are fixed: a `fieldref` target was not renamed on
 the 4688 branch (pySigma renames it), and `null` matched an empty value (pySigma, Chainsaw and
 Zircolite's data model treat only an absent field as null).
 
-**Chainsaw, SigmaHQ rules: 1,252 hits in common, 293 only WLP (24 rules), 46 only Chainsaw (2
+**Chainsaw, SigmaHQ rules: 1,252 hits in common, 293 only Forensicat (24 rules), 46 only Chainsaw (2
 rules).** Each rule's cause, checked against Chainsaw's source and mapping file:
 
 - Chainsaw does not load the rule (`chainsaw lint`: unsupported modifiers `fieldref`, `cidr`):
@@ -223,27 +223,27 @@ rules).** Each rule's cause, checked against Chainsaw's source and mapping file:
   a `product: linux` rule applied to Sysmon event 11 because Chainsaw selects by category alone
   (22 records).
 
-**Hayabusa, on Hayabusa's converted rules (WLP run on the same rule files): 2,001 hits in
-common, 1 only WLP, 35 only Hayabusa (7 rules), and 8 aggregation alerts.** Hayabusa ships its
+**Hayabusa, on Hayabusa's converted rules (Forensicat run on the same rule files): 2,001 hits in
+common, 1 only Forensicat, 35 only Hayabusa (7 rules), and 8 aggregation alerts.** Hayabusa ships its
 own conversion of SigmaHQ's rules (with new IDs, the channel and event ID written into each
-rule, and 4688 variants with renamed fields), so WLP was run on those files rather than comparing
+rule, and 4688 variants with renamed fields), so Forensicat was run on those files rather than comparing
 different rule sets.
 
 - Hayabusa trims trailing whitespace from event values
   ([`utils.rs`, `value_to_string`](https://github.com/Yamato-Security/hayabusa/blob/53b2985fa269a231bbb7c7019322474dcfb886c4/src/detections/utils.rs#L99-L112));
   two 4624 records carry `LogonProcessName` `NtLmSsp ` with a trailing space: 2 hits.
-- The converted `registry_delete` rule has no `EventType` condition; WLP adds the Sysmon
+- The converted `registry_delete` rule has no `EventType` condition; Forensicat adds the Sysmon
   pipeline's: 24 hits.
 - The converter retargets a `network_connection` rule to Security event 5156; no pySigma pipeline
   maps that category to 5156: 2 hits.
-- `category: antivirus` has no pipeline mapping, so WLP reports those 4 rules unsupported: 7
+- `category: antivirus` has no pipeline mapping, so Forensicat reports those 4 rules unsupported: 7
   hits.
-- Only WLP: the converted 4688 rule renamed `Image` but not its `fieldref: ParentImage`, so
-  Hayabusa compares with a field 4688 lacks; Zircolite reports the same record WLP does.
-- 8 alerts from 3 Sigma 1 aggregation (`| count()`) rules, which WLP reports unsupported.
+- Only Forensicat: the converted 4688 rule renamed `Image` but not its `fieldref: ParentImage`, so
+  Hayabusa compares with a field 4688 lacks; Zircolite reports the same record Forensicat does.
+- 8 alerts from 3 Sigma 1 aggregation (`| count()`) rules, which Forensicat reports unsupported.
 
 So every difference is either a documented choice of the other tool, a rule the other tool did
-not load, or a rule WLP reports as unsupported; none is a hit WLP missed or added under the
+not load, or a rule Forensicat reports as unsupported; none is a hit Forensicat missed or added under the
 pySigma semantics it follows.
 
 The crate tests cover the parts the comparison cannot isolate: escapes and wildcards, base64 and
@@ -261,23 +261,23 @@ run without `--sigma` (`tools/peak_rss.py`). The rules are evaluated in one pass
 finished timeline, on one thread, after the timeline is verified; only the rules whose log source
 can select an event's channel are tried on it.
 
-## Why WLP evaluates rules itself
+## Why Forensicat evaluates rules itself
 
 [sigma-rust](https://github.com/jopohl/sigma-rust) 0.7.0 (MIT/Apache-2.0) was evaluated as the
 engine and not used: it compares typed values (an integer 42 is not the text `"42"`, while every
-event log value WLP holds is text), it has no log source mapping, and it has no correlation
-support, so WLP would have needed the mapping, the field translation and a value conversion
+event log value Forensicat holds is text), it has no log source mapping, and it has no correlation
+support, so Forensicat would have needed the mapping, the field translation and a value conversion
 around it anyway. The YAML reader is `yaml-rust2` 0.13.2 (YAML 1.2, rejects duplicate keys) and
 regular expressions use the `regex` crate.
 
 ## What is not verified
 
-- **Unicode case.** WLP folds case with Unicode rules; SQLite's `LIKE` and `NOCASE`, which
+- **Unicode case.** Forensicat folds case with Unicode rules; SQLite's `LIKE` and `NOCASE`, which
   pySigma's SQLite backend uses, fold ASCII letters only. A rule value with non-ASCII letters can
-  therefore match more in WLP than in Zircolite. The pinned comparison agrees on every hit, so no
+  therefore match more in Forensicat than in Zircolite. The pinned comparison agrees on every hit, so no
   rule and record pair in it depends on this; it is not otherwise tested against a reference.
 - **Regular expressions.** Rust's `regex` and Python's `re` (pySigma) differ in details beyond
-  look-around and back-references (which WLP refuses); the SigmaHQ `re` rules that fired on the
+  look-around and back-references (which Forensicat refuses); the SigmaHQ `re` rules that fired on the
   samples agree.
 - **Logs not in the samples.** The samples are mostly Sysmon and Security, with some
   PowerShell, System and Application logs; mappings for channels absent from them are checked

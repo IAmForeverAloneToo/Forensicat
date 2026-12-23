@@ -1,4 +1,4 @@
-module wlpeval/goreg
+module forensicat-eval/goreg
 
 go 1.24.7
 

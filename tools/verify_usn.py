@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Compare WLP's USN events for one journal with the independent reference
+"""Compare Forensicat's USN events for one journal with the independent reference
 (tools/usn_reference.py, dissect.ntfs), record by record and field by field.
 
-usage: python -I tools/verify_usn.py --out WLP_OUT --rel RELATIVE_PATH
+usage: python -I tools/verify_usn.py --out FORENSICAT_OUT --rel RELATIVE_PATH
                                      --ref REF.jsonl --journal PATH_TO_$J
                                      [--expect N=V ...] [--json]
 
 Records are matched by file offset. Compared: record version, USN, raw
-FILETIME (and WLP's rendering of it at 100 ns), file and parent references
+FILETIME (and Forensicat's rendering of it at 100 ns), file and parent references
 (entry and sequence), reason, source-info and attribute bits, security id,
 file name and, when the reference was given the $MFT, the full path.
 
@@ -17,14 +17,14 @@ on trust:
 
 - ref_skips_after_zeros: dissect.ntfs jumps to the next 4 KiB page when it
   reads four zero bytes, so it misses records that follow zeros inside a page.
-  Accepted only for a WLP record with four zero bytes at an 8-byte boundary
+  Accepted only for a Forensicat record with four zero bytes at an 8-byte boundary
   before it in its page, no reference record from there to the page end, and
   a USN equal to its offset plus the journal's constant USN - offset.
 - ref_root_dot: dissect.ntfs names the root directory "." in paths
-  (\\.\\name); WLP writes \\name. Accepted only for parent entry 5.
-- ref_unresolved_wlp_resolved_by_bumped_sequence: WLP follows the mft
+  (\\.\\name); Forensicat writes \\name. Accepted only for parent entry 5.
+- ref_unresolved_forensicat_resolved_by_bumped_sequence: Forensicat follows the mft
   crate's rule that a freed record's sequence is the reference's + 1;
-  dissect.ntfs requires equality. Accepted only when WLP's parent_path
+  dissect.ntfs requires equality. Accepted only when Forensicat's parent_path
   resolved and the reference marks that parent broken.
 
 With --fsntfsinfo, the journal is also compared with libfsntfs's
@@ -90,13 +90,13 @@ def main():
     ap.add_argument("--fsntfsinfo")
     a = ap.parse_args()
 
-    wlp = {}
+    forensicat = {}
     with open(f"{a.out}/timeline.jsonl", encoding="utf-8") as fh:
         for line in fh:
             v = json.loads(line)
             if v["source"]["relative_path"] != a.rel:
                 continue
-            wlp[v["locator"]["file_offset"]] = v
+            forensicat[v["locator"]["file_offset"]] = v
     ref = {}
     with open(a.ref, encoding="utf-8") as fh:
         for line in fh:
@@ -104,7 +104,7 @@ def main():
             ref[v["offset"]] = v
     data = open(a.journal, "rb").read()
 
-    deltas = {e["locator"]["usn"] - o for o, e in wlp.items()}
+    deltas = {e["locator"]["usn"] - o for o, e in forensicat.items()}
     delta = deltas.pop() if len(deltas) == 1 else None
 
     counts = {"matched": 0, "fields_compared": 0, "paths_compared": 0}
@@ -124,8 +124,8 @@ def main():
                 return not any(z <= x < page + 4096 for x in ref_offsets)
         return False
 
-    for o in sorted(set(wlp) - set(ref)):
-        e = wlp[o]
+    for o in sorted(set(forensicat) - set(ref)):
+        e = forensicat[o]
         ok = (
             skipped_by_page_jump(o)
             and delta is not None
@@ -134,12 +134,12 @@ def main():
         if ok:
             kind("ref_skips_after_zeros")
         else:
-            unexplained.append(f"offset {o}: only WLP has this record")
-    for o in sorted(set(ref) - set(wlp)):
+            unexplained.append(f"offset {o}: only Forensicat has this record")
+    for o in sorted(set(ref) - set(forensicat)):
         unexplained.append(f"offset {o}: only the reference has this record")
 
-    for o in sorted(set(wlp) & set(ref)):
-        e, r = wlp[o], ref[o]
+    for o in sorted(set(forensicat) & set(ref)):
+        e, r = forensicat[o], ref[o]
         u = e["usn"]
         t = e["time"]
         ft = t.get("filetime") if t["status"] == "valid" else int(t["raw"]) if t.get("raw") else None
@@ -161,7 +161,7 @@ def main():
             counts["fields_compared"] += 1
             if x != y:
                 bad = True
-                unexplained.append(f"offset {o} {name}: WLP {x!r} reference {y!r}")
+                unexplained.append(f"offset {o} {name}: Forensicat {x!r} reference {y!r}")
         if "full_path" in r:
             counts["paths_compared"] += 1
             wp = u["path"].get("full_path")
@@ -176,21 +176,21 @@ def main():
                     kind("ref_root_dot")
                 else:
                     bad = True
-                    unexplained.append(f"offset {o} path: WLP {wp!r} reference {rp!r}")
+                    unexplained.append(f"offset {o} path: Forensicat {wp!r} reference {rp!r}")
             elif u["path"]["status"] != "resolved" and r_broken:
                 kind("paths_both_unresolved")
             elif u["path"]["status"] == "resolved" and r_broken and rp.startswith("<broken_reference"):
-                kind("ref_unresolved_wlp_resolved_by_bumped_sequence")
+                kind("ref_unresolved_forensicat_resolved_by_bumped_sequence")
             else:
                 bad = True
                 unexplained.append(
-                    f"offset {o} path: WLP {u['path']['status']} {wp!r} reference {rp!r}"
+                    f"offset {o} path: Forensicat {u['path']['status']} {wp!r} reference {rp!r}"
                 )
         if not bad:
             counts["matched"] += 1
 
     if a.fsntfsinfo:
-        by_usn = {e["locator"]["usn"]: e for e in wlp.values()}
+        by_usn = {e["locator"]["usn"]: e for e in forensicat.values()}
         fs = parse_fsntfsinfo(a.fsntfsinfo)
         counts["fsntfsinfo_records"] = len(fs)
         for r in fs:
@@ -216,7 +216,7 @@ def main():
                 counts["fields_compared"] += 1
                 if x != y:
                     ok = False
-                    unexplained.append(f"usn {r['usn']} {name}: WLP {x!r} fsntfsinfo {y!r}")
+                    unexplained.append(f"usn {r['usn']} {name}: Forensicat {x!r} fsntfsinfo {y!r}")
             if ok:
                 kind("fsntfsinfo_matched")
         missing = set(by_usn) - {r["usn"] for r in fs}
@@ -228,14 +228,14 @@ def main():
         k, v = ex.split("=")
         if counts.get(k, 0) != int(v):
             problems.append(f"expected {k}={v}, got {counts.get(k, 0)}")
-    result = {"journal": a.rel, "wlp_events": len(wlp), "reference_records": len(ref),
+    result = {"journal": a.rel, "forensicat_events": len(forensicat), "reference_records": len(ref),
               "usn_minus_offset": delta, "counts": counts,
               "unexplained": unexplained[:50], "unexplained_total": len(unexplained),
               "problems": problems[:50]}
     if a.json:
         print(json.dumps(result, indent=1))
     else:
-        print(f"{a.rel}: WLP {len(wlp)} events, reference {len(ref)} records; {counts}; "
+        print(f"{a.rel}: Forensicat {len(forensicat)} events, reference {len(ref)} records; {counts}; "
               f"unexplained {len(unexplained)}")
         for p in problems[:50]:
             print("  PROBLEM:", p)

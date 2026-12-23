@@ -1,5 +1,5 @@
 //! A pounce collection (`<name>.tar.zst` or `.tar.xz` with its manifest
-//! beside it) read by wlp must give the same results as the directory it
+//! beside it) read by forensicat must give the same results as the directory it
 //! unpacks to; files the collector recorded as partial or failed are
 //! reported; and a collection that does not match its manifest is not read
 //! at all. Synthetic inputs only; no downloaded samples.
@@ -259,7 +259,7 @@ fn collection_and_its_unpacked_directory_give_the_same_outputs() {
             );
         }
         // nothing is left behind in the output's work area
-        assert!(!out.join(".wlp-work").exists());
+        assert!(!out.join(".forensicat-work").exists());
     }
 }
 

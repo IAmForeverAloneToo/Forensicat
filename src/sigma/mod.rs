@@ -2,7 +2,7 @@
 //!
 //! The user names one or more rule files or directories (read offline, YAML,
 //! recursively for directories). Every rule document is reported in
-//! `sigma/rules.jsonl` with what WLP did with it: evaluated, unsupported (with
+//! `sigma/rules.jsonl` with what Forensicat did with it: evaluated, unsupported (with
 //! the reason), invalid, or not applicable (a product other than Windows).
 //! Evaluated rules run over `timeline.jsonl` once it is on disk and verified;
 //! each match is a row in `sigma/hits.jsonl`, in timeline order, pointing back
@@ -32,13 +32,13 @@ use crate::output::{self, OutFile, Written};
 use event::Event;
 use rule::{Meta, Outcome, Rule};
 
-pub const HIT_SCHEMA: &str = "wlp.sigma.hit/1";
-pub const RULE_SCHEMA: &str = "wlp.sigma.rule/1";
+pub const HIT_SCHEMA: &str = "forensicat.sigma.hit/1";
+pub const RULE_SCHEMA: &str = "forensicat.sigma.rule/1";
 pub const DIR: &str = "sigma";
 pub const HITS: &str = "sigma/hits.jsonl";
 pub const RULES: &str = "sigma/rules.jsonl";
 
-/// What WLP did with a rule document.
+/// What Forensicat did with a rule document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Disposition {
@@ -286,7 +286,7 @@ fn hit_row(d: &RuleDoc, branch: &str, line_no: u64, sha: &str, line: &Value) -> 
         summary.insert(k.into(), e[k].clone());
     }
     json!({
-        "wlp_schema": HIT_SCHEMA,
+        "forensicat_schema": HIT_SCHEMA,
         "rule": {
             "id": d.meta.id,
             "title": d.meta.title,
@@ -308,7 +308,7 @@ fn hit_row(d: &RuleDoc, branch: &str, line_no: u64, sha: &str, line: &Value) -> 
 
 fn rule_row(d: &RuleDoc) -> Value {
     json!({
-        "wlp_schema": RULE_SCHEMA,
+        "forensicat_schema": RULE_SCHEMA,
         "path": d.path,
         "doc": d.doc,
         "file_sha256": d.file_sha256,
@@ -437,7 +437,7 @@ pub fn reconcile(out: &Path, rs: &RuleSet, run: &SigmaRun) -> Vec<String> {
     let rr = output::read_lines(&out.join(RULES), |n, line| {
         let v: Value =
             serde_json::from_slice(line).map_err(|e| format!("{RULES} line {n}: {e}"))?;
-        if v["wlp_schema"] != RULE_SCHEMA {
+        if v["forensicat_schema"] != RULE_SCHEMA {
             return Err(format!("{RULES} line {n}: wrong schema"));
         }
         let k = key(
@@ -509,7 +509,7 @@ pub fn reconcile(out: &Path, rs: &RuleSet, run: &SigmaRun) -> Vec<String> {
                     return None;
                 }
                 match serde_json::from_slice::<Value>(&buf[..k - 1]) {
-                    Ok(v) if v["wlp_schema"] == HIT_SCHEMA => Some(v),
+                    Ok(v) if v["forensicat_schema"] == HIT_SCHEMA => Some(v),
                     _ => {
                         *fail = Some(format!("{HITS} line {hlines}: not a hit row"));
                         None
@@ -618,7 +618,7 @@ pub fn manifest(rs: &RuleSet, run: &SigmaRun) -> Value {
         by.insert(d.as_str(), rs.count(d));
     }
     json!({
-        "note": "A hit is an event a Sigma rule selected: a lead for review, not a verdict. Rules are the user's; WLP reports what it did with each in sigma/rules.jsonl.",
+        "note": "A hit is an event a Sigma rule selected: a lead for review, not a verdict. Rules are the user's; Forensicat reports what it did with each in sigma/rules.jsonl.",
         "rule_sources": rs.sources,
         "rule_files": rs.files,
         "rule_documents": rs.docs.len(),
@@ -678,7 +678,7 @@ pub fn report_section(rs: &RuleSet, run: &SigmaRun) -> String {
     let _ = writeln!(o, "## Sigma rules\n");
     let _ = writeln!(
         o,
-        "{} rule document(s) in {} file(s) from {}; rule set SHA-256 `{}`. {} event log record(s) evaluated; {} hit(s) in `{HITS}`. A hit is a lead for review, not a verdict. Every rule document is listed in `{RULES}` with what WLP did with it and why; `docs/sigma.md` gives the semantics and the log source mapping.\n",
+        "{} rule document(s) in {} file(s) from {}; rule set SHA-256 `{}`. {} event log record(s) evaluated; {} hit(s) in `{HITS}`. A hit is a lead for review, not a verdict. Every rule document is listed in `{RULES}` with what Forensicat did with it and why; `docs/sigma.md` gives the semantics and the log source mapping.\n",
         rs.docs.len(),
         rs.files,
         rs.sources.iter().map(|s| format!("`{}`", md(s))).collect::<Vec<_>>().join(", "),

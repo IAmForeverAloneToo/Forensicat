@@ -2,14 +2,14 @@
 //! `.LOG2`).
 //!
 //! A hive is processed together with the logs that sit next to it under the
-//! same name. WLP reads the files only: replay happens in the decoder's
+//! same name. Forensicat reads the files only: replay happens in the decoder's
 //! memory, never in the input. Each hive key becomes one `key_last_write`
 //! timeline event; every file (hive and each log) gets its own manifest entry,
 //! disposition and counts. Old-format logs (Windows XP to 8.0) are recognised
 //! and reported as not replayed, and a dirty hive that could not be recovered
 //! is reported as such, never as a clean decode.
 //!
-//! Decoder: `notatin` (pinned git revision, see Cargo.toml). WLP's own checks
+//! Decoder: `notatin` (pinned git revision, see Cargo.toml). Forensicat's own checks
 //! are in `format` (file layout), `replay` (what is replayed) and `walk`
 //! (tree structure).
 
@@ -155,7 +155,7 @@ impl<S: Sink> Out<'_, S> {
         };
         let key = error_sort_key(Some(&self.src.relative_path), &locator, code, &message);
         let line = ErrorLine {
-            wlp_schema: ERROR_SCHEMA,
+            forensicat_schema: ERROR_SCHEMA,
             severity,
             stage,
             code,
@@ -613,7 +613,7 @@ pub fn process<S: Sink>(
                 &mut h.acc,
                 Severity::Error,
                 "decode",
-                "wlp.decoder_panic",
+                "forensicat.decoder_panic",
                 msg.clone(),
                 None,
             )?;
@@ -637,14 +637,14 @@ pub fn process<S: Sink>(
             "verify",
             "registry.replay_accounting_mismatch",
             format!(
-                "the decoder reports replay up to sequence number {reported:?}, WLP expected {:?}; which log entries were applied is not certain",
+                "the decoder reports replay up to sequence number {reported:?}, Forensicat expected {:?}; which log entries were applied is not certain",
                 plan.expected_reported_sequence
             ),
             None,
         )?;
     }
     for l in &parse_logs {
-        // already accounted for by WLP's own replay plan and checks
+        // already accounted for by Forensicat's own replay plan and checks
         let known = l.contains("Applied transaction log(s)")
             || l.contains("Hive requires recovery")
             || l.contains("Skipping log entry; the log entry sequence number")
@@ -793,7 +793,7 @@ pub fn process<S: Sink>(
                         Severity::Warning,
                         "decode",
                         "registry.log_old_format_not_applied",
-                        format!("old-format transaction log of the dirty hive {}; not replayed (WLP does not replay this format)", hive.rel),
+                        format!("old-format transaction log of the dirty hive {}; not replayed (Forensicat does not replay this format)", hive.rel),
                         Some(512),
                     )?;
                 }

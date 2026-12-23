@@ -1,26 +1,26 @@
-"""Compare WLP's l2tcsv export with Plaso's own l2tcsv output for the same inputs
-(test tooling only; Plaso is a reference, never run or linked by WLP).
+"""Compare Forensicat's l2tcsv export with Plaso's own l2tcsv output for the same inputs
+(test tooling only; Plaso is a reference, never run or linked by Forensicat).
 
-usage: python -I tools/export-eval/plaso_compare.py <wlp timeline.l2t.csv> <plaso l2tcsv> <input-root>
+usage: python -I tools/export-eval/plaso_compare.py <forensicat timeline.l2t.csv> <plaso l2tcsv> <input-root>
            [--map PLASO_FILENAME=RELATIVE_PATH ...] [--skip RELATIVE_PREFIX ...]
            [--expect expected.json --name NAME]
 
 Plaso's `filename` column is "OS:<absolute path>"; <input-root> is the
-absolute input directory WLP was given, so both sides name a file by the
+absolute input directory Forensicat was given, so both sides name a file by the
 same relative path (--map names a file Plaso read inside an image, such as
-"NTFS:\\$Extend\\$UsnJrnl:$J", by the relative path of WLP's extracted copy).
+"NTFS:\\$Extend\\$UsnJrnl:$J", by the relative path of Forensicat's extracted copy).
 Rows are joined per artifact:
 
-  evtx      (file, record number): Plaso's "Creation Time" row against WLP's
+  evtx      (file, record number): Plaso's "Creation Time" row against Forensicat's
             row (date, time, timezone, MACB, source, sourcetype, host, event
             identifier); Plaso's separate written-time row ("M...") against
-            WLP's written_time attribute, truncated to the second
+            Forensicat's written_time attribute, truncated to the second
   mft       (file, file reference, attribute, date, time, MACB) as multisets
   usn       (file, USN): date, time, timezone, MACB, type, source, sourcetype,
             file reference and name
-  registry  (file, date, time, key path): WLP's key path must end Plaso's
+  registry  (file, date, time, key path): Forensicat's key path must end Plaso's
             (Plaso prefixes the hive's mount point, e.g. HKEY_LOCAL_MACHINE\\System).
-            WLP's value-parser rows are matched first, against Plaso plugin
+            Forensicat's value-parser rows are matched first, against Plaso plugin
             rows only, also on the time meaning (the type column), and then
             MACB, source and sourcetype are compared; key rows are matched
             against whatever is left
@@ -29,14 +29,14 @@ Rows are joined per artifact:
             where identity is the executable (PCA), the short message
             (SetupAPI, firewall), the user (transcripts) and the SHA-256
             (Defender); Plaso's Defender "Recorded Time" row is compared with
-            WLP's tracking-start row of the last resource that has one
+            Forensicat's tracking-start row of the last resource that has one
   browser   (WEBHIST rows, which include WebCache, and the Windows Timeline
             and Windows Push Notification Database rows) as sets of (file,
             sourcetype, type, date, time):
             psort groups a record's same-second times into one row and drops
             repeated events, so a Plaso row adds one key per type; Plaso's
             rows for "<db>-wal" (its pass with the WAL applied) count under
-            <db>, where WLP writes both views; the MACB letters of
+            <db>, where Forensicat writes both views; the MACB letters of
             single-type rows are compared per (sourcetype, type). Being a
             set comparison at whole seconds, it cannot see a row whose key
             another row of the same file already supplies: the exact,
@@ -89,7 +89,7 @@ def extra_items(r):
 
 
 MAP = {}
-# --skip PREFIX: leave out WLP's rows for files under PREFIX (a file that is in
+# --skip PREFIX: leave out Forensicat's rows for files under PREFIX (a file that is in
 # the input only to give the time zone, compared elsewhere).
 SKIP = []
 
@@ -104,7 +104,7 @@ def rel_of(plaso_filename, root):
     return p[len(root):] if p.startswith(root) else None
 
 
-def compare(wlp_path, plaso_path, root):
+def compare(forensicat_path, plaso_path, root):
     cat = collections.Counter()
     examples = collections.defaultdict(list)
 
@@ -113,14 +113,14 @@ def compare(wlp_path, plaso_path, root):
         if ex is not None and len(examples[c]) < 3:
             examples[c].append(ex)
 
-    wlp = collections.defaultdict(list)
-    for r in rows(wlp_path):
+    forensicat = collections.defaultdict(list)
+    for r in rows(forensicat_path):
         if r is None:
-            note("wlp_row_not_17_fields")
+            note("forensicat_row_not_17_fields")
             continue
         if any(r["filename"].startswith(p) for p in SKIP):
             continue
-        wlp[r["format"]].append(r)
+        forensicat[r["format"]].append(r)
     plaso = collections.defaultdict(list)
     for r in rows(plaso_path):
         if r is None:
@@ -129,9 +129,9 @@ def compare(wlp_path, plaso_path, root):
         plaso[r["format"].split("/")[0]].append(r)
 
     # ---------------- EVTX ----------------
-    if wlp.get("wlp/evtx") or plaso.get("winevtx"):
+    if forensicat.get("forensicat/evtx") or plaso.get("winevtx"):
         w = {}
-        for r in wlp.get("wlp/evtx", []):
+        for r in forensicat.get("forensicat/evtx", []):
             x = extra_items(r)
             w[(r["filename"], LOC_REC.search(x["locator"]).group(1))] = (r, x)
         p_created, p_written = {}, {}
@@ -145,7 +145,7 @@ def compare(wlp_path, plaso_path, root):
         for k, (r, x) in w.items():
             p = p_created.get(k)
             if p is None:
-                note("evtx_only_in_wlp" + ":" + str(k[0]), k)
+                note("evtx_only_in_forensicat" + ":" + str(k[0]), k)
                 continue
             fields = [f for f in ("date", "time", "timezone", "source", "sourcetype", "host")
                       if r[f] != p[f]]
@@ -160,38 +160,38 @@ def compare(wlp_path, plaso_path, root):
             q = p_written.get(k)
             wt = x.get("written_time", "")
             if q is not None and q is not p:
-                # Plaso's separate written-time row against WLP's attribute
+                # Plaso's separate written-time row against Forensicat's attribute
                 if re.match(r"\d{4}-\d\d-\d\dT", wt):
                     d = "%s/%s/%s" % (wt[5:7], wt[8:10], wt[0:4])
                     if (d, wt[11:19]) == (q["date"], q["time"]):
-                        note("evtx_written_row_equals_wlp_written_time")
+                        note("evtx_written_row_equals_forensicat_written_time")
                     else:
                         note("evtx_written_row_differs", [k, wt, q["date"], q["time"]])
                 else:
-                    note("evtx_written_row_but_wlp_written_time_" + wt.split(" ")[0], [k, wt, q["date"], q["time"]])
+                    note("evtx_written_row_but_forensicat_written_time_" + wt.split(" ")[0], [k, wt, q["date"], q["time"]])
         for k in p_created:
             if k not in w:
                 note("evtx_only_in_plaso" + ":" + str(k[0]), k)
 
     # ---------------- $MFT ----------------
-    if wlp.get("wlp/mft") or plaso.get("mft"):
+    if forensicat.get("forensicat/mft") or plaso.get("mft"):
         def key(r, rel):
             fr, at = FREF.search(r["desc"]), ATTR.search(r["desc"])
             return (rel, fr.group(1) if fr else None, at.group(1) if at else None,
                     r["date"], r["time"], r["MACB"])
-        a = collections.Counter(key(r, r["filename"]) for r in wlp.get("wlp/mft", []))
+        a = collections.Counter(key(r, r["filename"]) for r in forensicat.get("forensicat/mft", []))
         b = collections.Counter()
         for r in plaso.get("mft", []):
             if r["sourcetype"] != "NTFS file stat":
                 # e.g. the time in an $OBJECT_ID's version 1 UUID (sourcetype
-                # "System"): WLP does not decode $OBJECT_ID
+                # "System"): Forensicat does not decode $OBJECT_ID
                 note("mft_only_in_plaso_not_file_stat:%s:%s" % (r["sourcetype"], rel_of(r["filename"], root) or r["filename"]))
                 continue
             b[key(r, rel_of(r["filename"], root) or r["filename"])] += 1
         both = a & b
         cat["mft_rows_equal"] += sum(both.values())
         only_w, only_p = a - b, b - a
-        # Plaso shows a zero FILETIME as 1601-01-01; WLP calls it invalid
+        # Plaso shows a zero FILETIME as 1601-01-01; Forensicat calls it invalid
         z = collections.Counter()
         for k, n in only_p.items():
             if k[3:5] == ("01/01/1601", "00:00:00"):
@@ -200,21 +200,21 @@ def compare(wlp_path, plaso_path, root):
             if k[3] == "00/00/0000":
                 m = min(n, z[(k[0], k[1], k[2], k[5])])
                 if m:
-                    cat["mft_zero_filetime_wlp_invalid_plaso_1601"] += m
+                    cat["mft_zero_filetime_forensicat_invalid_plaso_1601"] += m
                     z[(k[0], k[1], k[2], k[5])] -= m
                     only_w[k] -= m
                     only_p[(k[0], k[1], k[2], "01/01/1601", "00:00:00", k[5])] -= m
         for k, n in (+only_w).items():
             for _ in range(n):
-                note("mft_only_in_wlp:" + str(k[0]), list(k))
+                note("mft_only_in_forensicat:" + str(k[0]), list(k))
         for k, n in (+only_p).items():
             for _ in range(n):
                 note("mft_only_in_plaso:" + str(k[0]), list(k))
 
     # ---------------- USN ----------------
-    if wlp.get("wlp/usn") or plaso.get("usnjrnl"):
+    if forensicat.get("forensicat/usn") or plaso.get("usnjrnl"):
         w = {}
-        for r in wlp.get("wlp/usn", []):
+        for r in forensicat.get("forensicat/usn", []):
             w[(r["filename"], extra_items(r).get("usn"))] = r
         p = {}
         for r in plaso.get("usnjrnl", []):
@@ -222,7 +222,7 @@ def compare(wlp_path, plaso_path, root):
         for k, r in w.items():
             q = p.get(k)
             if q is None:
-                note("usn_only_in_wlp" + ":" + str(k[0]), k)
+                note("usn_only_in_forensicat" + ":" + str(k[0]), k)
                 continue
             fields = [f for f in ("date", "time", "timezone", "MACB", "type", "source", "sourcetype")
                       if r[f] != q[f]]
@@ -239,7 +239,7 @@ def compare(wlp_path, plaso_path, root):
                 note("usn_only_in_plaso" + ":" + str(k[0]), k)
 
     # ---------------- registry ----------------
-    if wlp.get("wlp/registry_hive") or plaso.get("winreg"):
+    if forensicat.get("forensicat/registry_hive") or plaso.get("winreg"):
         idx = collections.defaultdict(list)
         for r in plaso.get("winreg", []):
             # "[key path] (empty)" or "[key path] name: [REG_TYPE] data ...";
@@ -264,7 +264,7 @@ def compare(wlp_path, plaso_path, root):
                 if r["format"] != "winreg/winreg_default" and path is not None:
                     plugin_keys[rel].add(path)
         key_rows = []
-        for r in wlp.get("wlp/registry_hive", []):
+        for r in forensicat.get("forensicat/registry_hive", []):
             x = extra_items(r)
             event_type = x.get("event_type", "key_last_write")
             if event_type == "key_last_write":
@@ -284,7 +284,7 @@ def compare(wlp_path, plaso_path, root):
             if not cands:
                 # Plaso's run, winlogon and boot_execute plugins put every
                 # value of a key in one event, so one Plaso row stands for
-                # several WLP rows of the same key
+                # several Forensicat rows of the same key
                 cands = [c for c in keyed if kp in c[4] and c[1]["format"] in ONE_ROW_PER_KEY]
                 how = "_one_plaso_row_per_key"
             if not cands:
@@ -294,7 +294,7 @@ def compare(wlp_path, plaso_path, root):
             found = min(cands, key=lambda c: (c[0].count("\\"), len(c[0])) if c[0] else (0, 0)) if cands else None
             if found is None:
                 image = re.search(r"image=(\w+)", x["locator"]).group(1)
-                note("registry_value_row_only_in_wlp%s%s:%s:%s" % ("" if image == "primary" else "_" + image,
+                note("registry_value_row_only_in_forensicat%s%s:%s:%s" % ("" if image == "primary" else "_" + image,
                                                                   "_no_time" if r["type"] == "Not a time" else "",
                                                                   event_type, r["filename"]),
                      [r["filename"], kp, r["date"], r["time"], r["type"]])
@@ -311,12 +311,12 @@ def compare(wlp_path, plaso_path, root):
                  None if not diffs else [r["filename"], kp, {f: (r[f], found[1][f]) for f in diffs}])
         for r, x in key_rows:
             # a key name may hold "; ", so take the key path between its
-            # neighbours in WLP's fixed attribute order
+            # neighbours in Forensicat's fixed attribute order
             m = re.search(r"; key_path: (.*?); key_name: ", r["extra"])
             kp = m.group(1) if m else x.get("key_path", "")
             image = re.search(r"image=(\w+)", x["locator"]).group(1)
             # of the candidates at the same second, the one with the shortest
-            # path ending in WLP's key path (Plaso adds only a mount point)
+            # path ending in Forensicat's key path (Plaso adds only a mount point)
             cands = [c for c in idx.get((r["filename"], r["date"], r["time"]), [])
                      if not c[2] and c[0] is not None and (c[0].endswith("\\" + kp) if kp else c[0].count("\\") <= 1)]
             found = min(cands, key=lambda c: (c[0].count("\\"), len(c[0]))) if cands else None
@@ -327,10 +327,10 @@ def compare(wlp_path, plaso_path, root):
                             for p in plugin_keys.get(r["filename"], ())):
                 # Plaso parsed this key with a plugin, which writes the times
                 # it finds in the values, not the key's last-write time
-                note("registry_only_in_wlp_key_parsed_by_plaso_plugin:" + r["filename"],
+                note("registry_only_in_forensicat_key_parsed_by_plaso_plugin:" + r["filename"],
                      [r["filename"], kp, r["date"], r["time"]])
             else:
-                note("registry_only_in_wlp_" + image + ":" + r["filename"], [r["filename"], kp, r["date"], r["time"]])
+                note("registry_only_in_forensicat_" + image + ":" + r["filename"], [r["filename"], kp, r["date"], r["time"]])
         for lst in idx.values():
             for path, r, used, _t, _k in lst:
                 if not used:
@@ -338,9 +338,9 @@ def compare(wlp_path, plaso_path, root):
                                                              r["format"], r["type"], rel_of(r["filename"], root)),
                          [r["filename"], path, r["date"], r["time"]])
     # ---------------- Prefetch, LNK, jump lists, Recycle Bin ----------------
-    SHELL_WLP = ("wlp/prefetch", "wlp/lnk", "wlp/jump_list", "wlp/recycle_bin")
+    SHELL_FORENSICAT = ("forensicat/prefetch", "forensicat/lnk", "forensicat/jump_list", "forensicat/recycle_bin")
     SHELL_PLASO = ("prefetch", "lnk", "olecf", "custom_destinations", "recycle_bin", "recycle_bin_info2")
-    if any(wlp.get(f) for f in SHELL_WLP) or any(plaso.get(f) for f in SHELL_PLASO):
+    if any(forensicat.get(f) for f in SHELL_FORENSICAT) or any(plaso.get(f) for f in SHELL_PLASO):
         def ident(r):
             st, short = r["sourcetype"], r["short"]
             if st == "WinPrefetch":
@@ -360,7 +360,7 @@ def compare(wlp_path, plaso_path, root):
                 m = re.search(r"(?:Local|Network) path: (.*?)(?: (?:%s): |$)" % labels, r["desc"])
                 # Plaso's LNK message doubles every backslash of a path
                 path = m.group(1) if m else ""
-                return path if r["format"].startswith("wlp/") else path.replace("\\\\", "\\")
+                return path if r["format"].startswith("forensicat/") else path.replace("\\\\", "\\")
             if st == "Recycle Bin":
                 return short[len("Deleted file: "):] if short.startswith("Deleted file: ") else short
             return ""
@@ -371,7 +371,7 @@ def compare(wlp_path, plaso_path, root):
             # keyed by the set of its descriptions
             types = "; ".join(sorted(set(r["type"].split("; "))))
             return (rel, r["sourcetype"], types, r["MACB"], r["date"], r["time"], ident(r))
-        a = collections.Counter(key(r, r["filename"]) for f in SHELL_WLP for r in wlp.get(f, []))
+        a = collections.Counter(key(r, r["filename"]) for f in SHELL_FORENSICAT for r in forensicat.get(f, []))
         b = collections.Counter()
         for f in SHELL_PLASO:
             for r in plaso.get(f, []):
@@ -382,7 +382,7 @@ def compare(wlp_path, plaso_path, root):
                     continue
                 b[key(r, rel)] += 1
         # Plaso writes a name holding an unpaired UTF-16 surrogate with a
-        # Python escape ("\\U0000d800"); WLP writes U+FFFD
+        # Python escape ("\\U0000d800"); Forensicat writes U+FFFD
         SURR = re.compile(r"\\U0000d[89a-f][0-9a-f]{2}")
         def surr(k):
             return k[:6] + (SURR.sub("\ufffd", k[6]),)
@@ -401,15 +401,15 @@ def compare(wlp_path, plaso_path, root):
                 used_surr.add(b_surr[k])
             elif k in a and any(set(k[2].split("; ")) < set(q[2].split("; ")) and q in a
                                 for q in b_loose.get((k[0], k[1], k[4], k[5], k[6]), [])):
-                note("shell_wlp_row_merged_by_psort:%s:%s" % (k[1], k[0]), list(k))
+                note("shell_forensicat_row_merged_by_psort:%s:%s" % (k[1], k[0]), list(k))
             elif k in a:
-                note("shell_only_in_wlp:%s:%s" % (k[1], k[0]), list(k))
+                note("shell_only_in_forensicat:%s:%s" % (k[1], k[0]), list(k))
             elif k not in used_surr and not (k in b_surr.values() and surr(k) in a):
                 note("shell_only_in_plaso:%s:%s" % (k[1], k[0]), list(k))
             # psort drops an event identical to one already written (the same
-            # link stored twice in one jump list); WLP writes each
+            # link stored twice in one jump list); Forensicat writes each
             if a.get(k, 0) > 1:
-                cat["shell_wlp_repeated_row:%s:%s" % (k[1], k[0])] += a[k] - 1
+                cat["shell_forensicat_repeated_row:%s:%s" % (k[1], k[0])] += a[k] - 1
             if b.get(k, 0) > 1:
                 cat["shell_plaso_repeated_row:%s:%s" % (k[1], k[0])] += b[k] - 1
     # ---------- PCA, SetupAPI, firewall log, transcripts, Defender ----------
@@ -421,9 +421,9 @@ def compare(wlp_path, plaso_path, root):
         "Windows Defender Detection History Log": "defender_detection",
     }
     p_logs = [r for f in plaso.values() for r in f if r["sourcetype"] in LOGS]
-    w_logs = [r for a in LOGS.values() for r in wlp.get("wlp/" + a, [])]
+    w_logs = [r for a in LOGS.values() for r in forensicat.get("forensicat/" + a, [])]
     if p_logs or w_logs:
-        def lident(r, wlp_side):
+        def lident(r, forensicat_side):
             st = r["sourcetype"]
             if st.startswith("Program Compatibility"):
                 m = re.match(r"\[(.*)\] was executed", r["desc"])
@@ -433,37 +433,37 @@ def compare(wlp_path, plaso_path, root):
             if st.startswith("PowerShell"):
                 return r["user"]
             if st.startswith("Windows Defender"):
-                if wlp_side:
+                if forensicat_side:
                     return extra_items(r).get("resource.tracking.ThreatTrackingSha256", "-")
                 m = re.search(r" Hash: ([0-9a-f]{64})", r["desc"])
                 return m.group(1) if m else "-"
             return ""
 
-        def lkey(r, rel, wlp_side):
+        def lkey(r, rel, forensicat_side):
             return (rel, LOGS[r["sourcetype"]], r["type"], r["MACB"], r["date"], r["time"],
-                    r["timezone"], lident(r, wlp_side))
+                    r["timezone"], lident(r, forensicat_side))
         a = collections.Counter()
-        wlp_extra = collections.Counter()
+        forensicat_extra = collections.Counter()
         last_tracking = {}
         for r in w_logs:
             if r["type"] == "Boot Session Time":
-                note("logs_only_in_wlp_setupapi_boot_session:" + r["filename"])
+                note("logs_only_in_forensicat_setupapi_boot_session:" + r["filename"])
                 continue
             if r["type"] == "End Time" and LOGS[r["sourcetype"]] == "powershell_transcript":
-                note("logs_only_in_wlp_transcript_end:" + r["filename"])
+                note("logs_only_in_forensicat_transcript_end:" + r["filename"])
                 continue
             if LOGS[r["sourcetype"]] == "defender_detection":
                 if r["type"] != "Recorded Time":
-                    note("logs_only_in_wlp_defender_%s:%s" % (r["type"].replace(" ", "_").lower(), r["filename"]))
+                    note("logs_only_in_forensicat_defender_%s:%s" % (r["type"].replace(" ", "_").lower(), r["filename"]))
                     continue
                 x = extra_items(r)
                 res = int(x.get("resource", "-1"))
                 if res >= last_tracking.get(r["filename"], (-1, None))[0]:
                     if r["filename"] in last_tracking:
-                        note("logs_only_in_wlp_defender_earlier_resource_tracking:" + r["filename"])
+                        note("logs_only_in_forensicat_defender_earlier_resource_tracking:" + r["filename"])
                     last_tracking[r["filename"]] = (res, r)
                 else:
-                    note("logs_only_in_wlp_defender_earlier_resource_tracking:" + r["filename"])
+                    note("logs_only_in_forensicat_defender_earlier_resource_tracking:" + r["filename"])
                 continue
             a[lkey(r, r["filename"], True)] += 1
         for _res, r in last_tracking.values():
@@ -479,11 +479,11 @@ def compare(wlp_path, plaso_path, root):
             for _ in range(n):
                 if k[0] not in plaso_files:
                     # Plaso wrote no row at all for this file
-                    note("logs_only_in_wlp_file_plaso_read_nothing:%s:%s" % (k[1], k[0]), list(k))
+                    note("logs_only_in_forensicat_file_plaso_read_nothing:%s:%s" % (k[1], k[0]), list(k))
                 elif k[1] == "powershell_transcript":
-                    note("logs_only_in_wlp_transcript_start:%s" % k[0], list(k))
+                    note("logs_only_in_forensicat_transcript_start:%s" % k[0], list(k))
                 else:
-                    note("logs_only_in_wlp:%s:%s" % (k[1], k[0]), list(k))
+                    note("logs_only_in_forensicat:%s:%s" % (k[1], k[0]), list(k))
         for k, n in (b - a).items():
             for _ in range(n):
                 note("logs_only_in_plaso:%s:%s" % (k[1], k[0]), list(k))
@@ -491,15 +491,15 @@ def compare(wlp_path, plaso_path, root):
     # (Windows Timeline and push notification rows are SQLite records too,
     # read with the same two passes, and are compared the same way)
     web_sources = ("WEBHIST", "Windows Timeline", "Windows Push Notification Database")
-    w_web = [r for f, rs in wlp.items() for r in rs if r["source"] in web_sources]
+    w_web = [r for f, rs in forensicat.items() for r in rs if r["source"] in web_sources]
     p_web = [r for rs in plaso.values() for r in rs if r["source"] in web_sources]
     if w_web or p_web:
         # psort writes one row for an event's times that fall in the same
         # second ("Creation Time; Last Access Time") and drops repeated
-        # events; WLP writes a row per time. So both sides are compared as
+        # events; Forensicat writes a row per time. So both sides are compared as
         # sets of (file, sourcetype, time meaning, date, time), and the MACB
         # letters of every single-meaning Plaso row are checked against
-        # WLP's for the same meaning.
+        # Forensicat's for the same meaning.
         def st(x):
             # Plaso names its Firefox cookie rows "Firefox Cache"
             return "Firefox Cookies" if x == "Firefox Cache" else x
@@ -513,7 +513,7 @@ def compare(wlp_path, plaso_path, root):
         for r in p_web:
             rel = rel_of(r["filename"], root) or r["filename"]
             # Plaso reads a database alone and again with its -wal applied,
-            # naming the second pass after the -wal file; WLP writes both
+            # naming the second pass after the -wal file; Forensicat writes both
             # views under the database's own path.
             for suf in ("-wal", "-journal"):
                 if rel.endswith(suf) and rel[: -len(suf)] in w_files:
@@ -531,26 +531,26 @@ def compare(wlp_path, plaso_path, root):
                 cat["webhist_rows_equal:" + k[1]] += n
             else:
                 for _ in range(n):
-                    note("webhist_only_in_wlp:%s:%s:%s" % (k[1], k[2], k[0]), list(k))
+                    note("webhist_only_in_forensicat:%s:%s:%s" % (k[1], k[2], k[0]), list(k))
         for k in b - set(a):
             note("webhist_only_in_plaso:%s:%s:%s" % (k[1], k[2], k[0]), list(k))
         for k in sorted(set(macb_w) & set(macb_p)):
             if macb_w[k] == macb_p[k]:
                 cat["webhist_macb_equal:%s:%s" % k] += 1
             else:
-                note("webhist_macb_differs:%s:%s" % k, {"wlp": sorted(macb_w[k]), "plaso": sorted(macb_p[k])})
+                note("webhist_macb_differs:%s:%s" % k, {"forensicat": sorted(macb_w[k]), "plaso": sorted(macb_p[k])})
     return cat, examples
 
 
 def main():
-    wlp_path, plaso_path, root = sys.argv[1:4]
+    forensicat_path, plaso_path, root = sys.argv[1:4]
     for i, a in enumerate(sys.argv):
         if a == "--map":
             k, _, v = sys.argv[i + 1].partition("=")
             MAP[k] = v
         if a == "--skip":
             SKIP.append(sys.argv[i + 1])
-    cat, examples = compare(wlp_path, plaso_path, root)
+    cat, examples = compare(forensicat_path, plaso_path, root)
     res = {"categories": dict(sorted(cat.items())), "examples": dict(examples)}
     rc = 0
     if "--expect" in sys.argv:

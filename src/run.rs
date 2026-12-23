@@ -1,4 +1,4 @@
-//! `wlp timeline`: discover, decode in parallel, sort, write, read back and
+//! `forensicat timeline`: discover, decode in parallel, sort, write, read back and
 //! reconcile, then write the report and (last) the manifest.
 
 use std::collections::BTreeMap;
@@ -145,12 +145,12 @@ impl WorkerSink {
 }
 
 fn fatal(msg: impl std::fmt::Display) -> i32 {
-    eprintln!("wlp: FAILED: {msg}");
-    eprintln!("wlp: the output directory is incomplete and must not be used as a result");
+    eprintln!("forensicat: FAILED: {msg}");
+    eprintln!("forensicat: the output directory is incomplete and must not be used as a result");
     EXIT_FATAL
 }
 
-/// Entry point for `wlp timeline`. Returns the process exit code.
+/// Entry point for `forensicat timeline`. Returns the process exit code.
 pub fn timeline(opts: &Options) -> i32 {
     let started = jiff::Timestamp::now();
     // ---- locations ----
@@ -158,7 +158,7 @@ pub fn timeline(opts: &Options) -> i32 {
     // copy or device path may not even resolve, and an image's header is read
     // to detect its format, which must never happen to a live disk.
     if let Some(why) = crate::guard::live_source_reason(&opts.input) {
-        eprintln!("wlp: refusing input {}: {why}", opts.input.display());
+        eprintln!("forensicat: refusing input {}: {why}", opts.input.display());
         return EXIT_USAGE;
     }
     // Sigma rules are read before anything is written, so a rules path that
@@ -169,7 +169,7 @@ pub fn timeline(opts: &Options) -> i32 {
         match crate::sigma::load(&opts.sigma) {
             Ok(rs) => Some(rs),
             Err(e) => {
-                eprintln!("wlp: cannot read Sigma rules: {e}");
+                eprintln!("forensicat: cannot read Sigma rules: {e}");
                 return EXIT_USAGE;
             }
         }
@@ -180,7 +180,7 @@ pub fn timeline(opts: &Options) -> i32 {
         Ok(p) if p.is_file() && crate::zip_input::looks_like_zip(&p) => {
             if discover::has_partial_copy_marker(&p.to_string_lossy()) {
                 eprintln!(
-                    "wlp: refusing input {}: the collector marked this archive as incomplete; use the collection directory it kept beside it",
+                    "forensicat: refusing input {}: the collector marked this archive as incomplete; use the collection directory it kept beside it",
                     p.display()
                 );
                 return EXIT_USAGE;
@@ -190,18 +190,21 @@ pub fn timeline(opts: &Options) -> i32 {
         Ok(p) if p.is_file() => p,
         Ok(p) => {
             eprintln!(
-                "wlp: input {} is neither a directory, a ZIP archive nor a disk image file",
+                "forensicat: input {} is neither a directory, a ZIP archive nor a disk image file",
                 p.display()
             );
             return EXIT_USAGE;
         }
         Err(e) => {
-            eprintln!("wlp: cannot open input {}: {e}", opts.input.display());
+            eprintln!(
+                "forensicat: cannot open input {}: {e}",
+                opts.input.display()
+            );
             return EXIT_USAGE;
         }
     };
     if let Some(why) = crate::guard::live_source_reason(&input) {
-        eprintln!("wlp: refusing input {}: {why}", input.display());
+        eprintln!("forensicat: refusing input {}: {why}", input.display());
         return EXIT_USAGE;
     }
     let is_collection = input.is_file() && forensicat_core::verify::looks_like_collection(&input);
@@ -210,13 +213,13 @@ pub fn timeline(opts: &Options) -> i32 {
             Ok(Some(_)) => {}
             Ok(None) => {
                 eprintln!(
-                    "wlp: input {} is neither a directory, a ZIP archive nor a disk image (E01, raw, VHD, VHDX, VMDK)",
+                    "forensicat: input {} is neither a directory, a ZIP archive nor a disk image (E01, raw, VHD, VHDX, VMDK)",
                     input.display()
                 );
                 return EXIT_USAGE;
             }
             Err(why) => {
-                eprintln!("wlp: input {} is {why}", input.display());
+                eprintln!("forensicat: input {} is {why}", input.display());
                 return EXIT_USAGE;
             }
         }
@@ -226,14 +229,14 @@ pub fn timeline(opts: &Options) -> i32 {
         Err(e) => return fatal(format!("cannot resolve output {}: {e}", opts.out.display())),
     };
     if let Some(why) = crate::guard::overlap_reason(&input, &out) {
-        eprintln!("wlp: refusing: {why}");
+        eprintln!("forensicat: refusing: {why}");
         return EXIT_USAGE;
     }
     if out.exists() {
         match fs::read_dir(&out) {
             Ok(mut rd) => {
                 if rd.next().is_some() {
-                    eprintln!("wlp: output directory {} is not empty; WLP never overwrites earlier results", out.display());
+                    eprintln!("forensicat: output directory {} is not empty; Forensicat never overwrites earlier results", out.display());
                     return EXIT_USAGE;
                 }
             }
@@ -250,7 +253,7 @@ pub fn timeline(opts: &Options) -> i32 {
             out.display()
         ));
     }
-    let work = out.join(".wlp-work");
+    let work = out.join(".forensicat-work");
     if let Err(e) = fs::create_dir(&work) {
         return fatal(format!(
             "cannot create work directory {}: {e}",
@@ -319,7 +322,7 @@ fn write_failed_manifest(
 ) -> io::Result<()> {
     let _ = fs::remove_file(out.join("manifest.json.partial"));
     let v = serde_json::json!({
-        "wlp_schema": "wlp.manifest/1",
+        "forensicat_schema": "forensicat.manifest/1",
         "status": "failed",
         "failure": err,
         "evidence_instance": ev,
@@ -336,7 +339,7 @@ fn write_failed_manifest(
 /// release); `decoders` names every decoder by artifact type.
 fn tool_meta() -> Value {
     serde_json::json!({
-        "name": "wlp", "version": TOOL_VERSION, "decoder": DECODER, "decoder_source": DECODER_SOURCE,
+        "name": "forensicat", "version": TOOL_VERSION, "decoder": DECODER, "decoder_source": DECODER_SOURCE,
         "decoders": {
             "evtx": {"decoder": DECODER, "source": DECODER_SOURCE},
             "mft": {"decoder": mft_source::DECODER, "source": mft_source::DECODER_SOURCE},
@@ -434,7 +437,7 @@ pub struct JobCx<'a> {
     pub mfts: &'a [(String, PathBuf)],
     pub zone: Result<crate::localtime::Zone, String>,
     /// Where browser databases are copied with their WAL or journal
-    /// (`<out>/.wlp-work/sqlite`), one subdirectory per job, removed after it.
+    /// (`<out>/.forensicat-work/sqlite`), one subdirectory per job, removed after it.
     pub sqlite_work: &'a Path,
     /// SOFTWARE hives decoded in the first wave that hold the keys the SRUM
     /// reader uses (empty in the first wave).
@@ -977,7 +980,7 @@ fn run_inner(
         };
         let loc = Locator::default();
         let line = ErrorLine {
-            wlp_schema: ERROR_SCHEMA,
+            forensicat_schema: ERROR_SCHEMA,
             severity: Severity::Error,
             stage: "discover",
             code: r.code,
@@ -1045,7 +1048,7 @@ fn run_inner(
     for de in &walk_errors {
         let loc = Locator::default();
         let line = ErrorLine {
-            wlp_schema: ERROR_SCHEMA,
+            forensicat_schema: ERROR_SCHEMA,
             severity: de.severity,
             stage: "discover",
             code: de.code,
@@ -1097,7 +1100,9 @@ fn run_inner(
         .extend(crate::export::reconcile(out, &files, &exported));
     let mut problems = verification.problems.clone();
     for p in &input_changed {
-        problems.push(format!("input file changed while WLP was reading it: {p}"));
+        problems.push(format!(
+            "input file changed while Forensicat was reading it: {p}"
+        ));
     }
 
     // ---- analyst pivots: filtered views of the timeline on disk, read back ----
@@ -1185,7 +1190,7 @@ fn run_inner(
         }
     }
     let mut manifest = serde_json::json!({
-        "wlp_schema": "wlp.manifest/1",
+        "forensicat_schema": "forensicat.manifest/1",
         "status": status,
         "tool": tool_meta(),
         "evidence_instance": ev,
@@ -1231,7 +1236,7 @@ fn run_inner(
 
     if !problems.is_empty() {
         for p in &problems {
-            eprintln!("wlp: verification: {p}");
+            eprintln!("forensicat: verification: {p}");
         }
         return Ok(fatal(
             "output verification failed (see manifest.json verification.problems)",
@@ -1242,7 +1247,7 @@ fn run_inner(
         .filter(|f| matches!(f.disposition, Disposition::Failed | Disposition::Partial))
         .count();
     eprintln!(
-        "wlp: complete: {} file(s), {} event(s), {} error line(s), {} warning line(s); {} file(s) failed or partial",
+        "forensicat: complete: {} file(s), {} event(s), {} error line(s), {} warning line(s); {} file(s) failed or partial",
         files.len(),
         tl_w.lines,
         verification.error_lines,
@@ -1255,7 +1260,7 @@ fn run_inner(
         .unwrap_or(0);
     if bad_rules > 0 {
         eprintln!(
-            "wlp: {bad_rules} Sigma rule document(s) could not be read or are not valid Sigma (see {})",
+            "forensicat: {bad_rules} Sigma rule document(s) could not be read or are not valid Sigma (see {})",
             crate::sigma::RULES
         );
     }
@@ -1783,7 +1788,7 @@ fn process_one(
             ctx.emit_error(
                 Severity::Error,
                 "decode",
-                "wlp.decoder_panic",
+                "forensicat.decoder_panic",
                 format!("decoder panicked; file abandoned at this point: {msg}"),
                 Locator::default(),
             )?;
@@ -2069,7 +2074,7 @@ fn reconcile(
     let r = output::read_lines(&out.join("timeline.jsonl"), |n, line| {
         let v: Value = serde_json::from_slice(line)
             .map_err(|e| format!("timeline.jsonl line {n}: not JSON: {e}"))?;
-        if v["wlp_schema"] != EVENT_SCHEMA {
+        if v["forensicat_schema"] != EVENT_SCHEMA {
             return Err(format!("timeline.jsonl line {n}: wrong schema"));
         }
         let sid = v["source"]["source_id"]
@@ -2202,7 +2207,7 @@ fn reconcile(
     let r = output::read_lines(&out.join("errors.jsonl"), |n, line| {
         let v: Value = serde_json::from_slice(line)
             .map_err(|e| format!("errors.jsonl line {n}: not JSON: {e}"))?;
-        if v["wlp_schema"] != ERROR_SCHEMA {
+        if v["forensicat_schema"] != ERROR_SCHEMA {
             return Err(format!("errors.jsonl line {n}: wrong schema"));
         }
         let sev = v["severity"].as_str().unwrap_or("").to_string();
@@ -2431,7 +2436,7 @@ fn process_sqlite(
                     db_sid.clone(),
                     Disposition::Unsupported,
                     format!(
-                        "SQLite database whose tables match none of the databases WLP reads (Chromium History, Cookies, Web Data autofill, Extension Activity; Firefox places, cookies, downloads; Windows Timeline ActivitiesCache.db; Windows push notifications wpndatabase.db); tables: {}{}",
+                        "SQLite database whose tables match none of the databases Forensicat reads (Chromium History, Cookies, Web Data autofill, Extension Activity; Firefox places, cookies, downloads; Windows Timeline ActivitiesCache.db; Windows push notifications wpndatabase.db); tables: {}{}",
                         if names.is_empty() { "none".to_string() } else { names.join(", ") },
                         if more > 0 { format!(" and {more} more") } else { String::new() }
                     ),
@@ -2534,7 +2539,7 @@ fn process_sqlite(
                         em.error(
                             Severity::Error,
                             "decode",
-                            "wlp.decoder_panic",
+                            "forensicat.decoder_panic",
                             format!("decoder panicked; file abandoned at this point: {msg}"),
                             None,
                         )?;
@@ -2568,7 +2573,8 @@ fn process_sqlite(
                     (false, true) => (Disposition::ParsedWithEvents, "decoded".to_string()),
                     (false, false) => (
                         Disposition::ParsedNoEvents,
-                        "decoded; the database holds no records of the kinds WLP reads".to_string(),
+                        "decoded; the database holds no records of the kinds Forensicat reads"
+                            .to_string(),
                     ),
                     (true, true) => (
                         Disposition::Partial,
@@ -2634,7 +2640,7 @@ fn process_sqlite(
             (
                 Disposition::Unsupported,
                 format!(
-                    "{what} of {}, which WLP does not read (see that file's entry)",
+                    "{what} of {}, which Forensicat does not read (see that file's entry)",
                     d.rel
                 ),
                 None,
@@ -2806,7 +2812,7 @@ fn process_etl(d: &Discovered, ev: &str, sink: &mut WorkerSink) -> io::Result<Jo
             ctx.emit_error(
                 Severity::Error,
                 "decode",
-                "wlp.decoder_panic",
+                "forensicat.decoder_panic",
                 format!("decoder panicked; file abandoned at this point: {msg}"),
                 Locator::default(),
             )?;
@@ -2964,7 +2970,7 @@ fn process_srum(
             ctx.emit_error(
                 Severity::Error,
                 "decode",
-                "wlp.decoder_panic",
+                "forensicat.decoder_panic",
                 format!("decoder panicked; file abandoned at this point: {msg}"),
                 Locator::default(),
             )?;
@@ -2992,7 +2998,7 @@ fn process_srum(
                 && !crate::srum::is_database_name(&d.rel) =>
         {
             return Ok(unsupported(format!(
-                "starts with the ESE database header but cannot be opened ({why}), so whether it is a SRUM database is unknown; WLP reads no other ESE database"
+                "starts with the ESE database header but cannot be opened ({why}), so whether it is a SRUM database is unknown; Forensicat reads no other ESE database"
             )))
         }
         Outcome::NotEse(why)
@@ -3064,7 +3070,7 @@ fn process_srum(
                 )
             };
             return Ok(unsupported(format!(
-                "ESE database with neither a SruDbIdMapTable table (SRUM) nor a Containers table (WebCache); WLP reads no other ESE database. Tables: {}{}",
+                "ESE database with neither a SruDbIdMapTable table (SRUM) nor a Containers table (WebCache); Forensicat reads no other ESE database. Tables: {}{}",
                 if tables.is_empty() { "none".to_string() } else { tables[..tables.len().min(12)].join(", ") },
                 if more > 0 { format!(" and {more} more") } else { String::new() }
             ) + &damage));
@@ -3190,7 +3196,7 @@ fn process_pst(d: &Discovered, ev: &str, sink: &mut WorkerSink) -> io::Result<Jo
             ctx.emit_error(
                 Severity::Error,
                 "decode",
-                "wlp.decoder_panic",
+                "forensicat.decoder_panic",
                 format!("decoder panicked; file abandoned at this point: {msg}"),
                 Locator::default(),
             )?;
@@ -3448,7 +3454,7 @@ fn ese_sidecar_entry(
                 ev,
                 discover::source_id(&s.rel, &h),
                 Disposition::Unsupported,
-                format!("{what} of {db}; WLP reads the database as collected and does not replay ESE logs, so this file is not read"),
+                format!("{what} of {db}; Forensicat reads the database as collected and does not replay ESE logs, so this file is not read"),
                 Some(h.clone()),
                 None,
             ),

@@ -14,7 +14,8 @@ The analyst pivots are verified in [pivots.md](pivots.md#verification) (method) 
 
 This records what was checked, the commands, the results, and what is not verified. Everything
 under "Run on Linux" was run on Linux x86_64 with Rust 1.97.0 during development. The CI workflow
-(`.github/workflows/ci.yml`) repeats it on every pull request, and adds the native Windows run.
+(`.github/workflows/ci.yml`) repeats it on every pull request, and adds the native Windows run;
+[how it is laid out](#ci-layout) is at the end.
 
 ## Run on Linux
 
@@ -160,7 +161,7 @@ Run on Linux during development (64 MiB tmpfs): 26 runs; every phase above reach
 passed. Natively on Windows (GitHub `windows-2025`, 64 MiB NTFS VHDX, 4 KiB clusters), run
 [48465072904](https://github.com/IAmForeverAloneToo/Forensicat/actions/runs/48465072904):
 25 runs; every phase reached, each failure reported as `There is not enough space on the disk.
-(os error 112)`, all checks passed. CI runs it in the Linux job (tmpfs) and in the Windows job
+(os error 112)`, all checks passed. CI runs it in the `linux-tests` job (tmpfs) and in the `windows-tests` job
 (NTFS volume `W:`).
 
 Two NTFS behaviours the test has to allow for: a truncated file's clusters are not counted as free
@@ -277,7 +278,7 @@ Samples: [samples.md](samples.md#usn-journal-samples).
 | Sample tests | `FORENSICAT_USN_SAMPLES=.usn-samples/tree cargo test --release --test usn_samples -- --include-ignored` | 2 pass |
 | Full run | `forensicat timeline .usn-samples/tree --out out --evidence-instance usn-samples` | exit 0; all 6 files `parsed_with_events`: 4 journals with 82,424 events and the 2 `$MFT` files (decoded as artifacts of their own, 105,840 events); 0 errors, 0 warnings; readback passed |
 | Independent output check | `python3 -I tools/verify_output.py out .usn-samples/tree` | ok. For every USN event it re-reads the record at `locator.file_offset` and checks length, version, USN, both references, reasons, source info, security ID, attributes, name and the raw FILETIME |
-| Record, field and path comparison with dissect.ntfs 3.16 (pinned with its dependencies by SHA-256 in `tools/requirements-usn-reference.txt`; the `fsntfsinfo` cross-check uses Ubuntu's libfsntfs-utils 20200921-2.1build1, pinned by .deb SHA-256 in `ci.yml`) | `tools/usn_reference.py` then `tools/verify_usn.py` (exact commands in `ci.yml`) | 0 unexplained differences; below |
+| Record, field and path comparison with dissect.ntfs 3.16 (pinned with its dependencies by SHA-256 in `tools/requirements-usn-reference.txt`; the `fsntfsinfo` cross-check uses Ubuntu's libfsntfs-utils 20200921-2.1build1, pinned by .deb SHA-256 in `scripts/ci/apt.sh`) | `tools/usn_reference.py` then `tools/verify_usn.py` (exact commands in `scripts/ci/linux-checks.sh`) | 0 unexplained differences; below |
 | Comparison with libfsntfs (`fsntfsinfo -U`, 20200921) | `tools/verify_usn.py --fsntfsinfo` | plaso journal: 19 of 19 records equal (USN, time, name, references, reasons) |
 | Bounded memory | 8 copies of the 82,151-record journal with its 89 MB `$MFT`, `tools/peak_rss.py 64 -- forensicat timeline ... --sort-memory-mb 8` | 762,995 events (657,208 from the journals), peak RSS 23 MiB |
 | EVTX and `$MFT` unchanged | all 68 pinned EVTX and `$MFT` samples, this branch against `main` | `timeline.jsonl` and `errors.jsonl` byte-identical; `report.md` differs only in the USN decoder line, the scope lines and the reason given for unsupported files |
@@ -377,7 +378,7 @@ bodyfile parser; and the Plaso l2tcsv comparison (every row in an explained cate
 
 Not verified outside CI: Eric Zimmerman's tools ran only in the `ez-reference` CI job on Windows
 (no compared field differs; 9 cases explained in `tests/fixtures/ez-expected.json`), and the native
-Windows runs only in the Windows CI job. `tools/verify_output.py` counts but does
+Windows runs only in the Windows CI jobs. `tools/verify_output.py` counts but does
 not re-read MAM-compressed Prefetch files (56 events) or the links inside automatic jump lists
 (195 events); those rest on the Plaso and Eric Zimmerman comparisons.
 
@@ -483,3 +484,33 @@ hash Windows gave it. How each is checked, with the local results, and the known
 [disk-images.md](disk-images.md#how-it-is-verified); the choice of readers is measured in
 [eval/disk-image/README.md](../eval/disk-image/README.md). Run in CI only: the Windows-made VHDX
 (it needs diskpart and the Volume Shadow Copy service).
+
+<a id="ci-layout"></a>
+## How CI is laid out
+
+`.github/workflows/ci.yml` runs the checks of `forensicat`. Linux and Windows run at the same time,
+and a short last job compares their outputs:
+
+| Job | Waits for | What it does |
+|---|---|---|
+| `trees` | | builds the sample trees every other job reads: the USN volume, the synthetic browser and Timeline databases |
+| `build` | | the Linux build and the Windows cross-build the later jobs run |
+| `linux-tests` | `trees` | format, lint, every unit, CLI and sample test, the disk-full test |
+| `linux-checks` (`files`, `hives`) | `trees`, `build` | `scripts/ci/linux-checks.sh`: Forensicat on every sample tree, checked independently and against python-evtx, libfsntfs, dissect, yarp, regipy, Plaso, libpff and the others |
+| `sigma-reference` | `build` | Sigma hits against Zircolite, Chainsaw and Hayabusa |
+| `windows-tests` | `trees` | every unit, CLI and sample test natively on Windows, the disk-full test |
+| `windows-checks` | `trees`, `build` | `scripts/ci/windows-checks.sh`: the MSVC build on every sample tree, the same independent checks, and the cross-built program giving the same output |
+| `compare` | `linux-checks`, `windows-checks`, `sigma-reference` | `scripts/ci/compare-outputs.sh`: Windows output equals Linux output, byte for byte, for every sample tree |
+| `package`, `release-smoke` | `windows-checks`; `linux-checks` | the release zip, and a run of the program in it on clean machines |
+| `ez-reference` | | Eric Zimmerman's tools |
+
+The collector, ETL, disk image and systemd journal checks have workflows of their own (`collector.yml`,
+`etl.yml`, `disk-image.yml`, `journal.yml`).
+
+To add a check, write it as a shell function in the script of its artifact and start it with
+`par "name" function` next to the others. `scripts/ci/par.sh` runs as many at once as the runner has
+processors, prints each one's output and exit status, and fails the step when any of them failed,
+was killed, or none was started. A new `tests/*.rs` file is picked up by itself.
+
+Every job builds from the same commit, and the samples are fetched by hash each time. A newer
+commit on a pull request stops the runs of the older one; a run on `main` is never stopped.

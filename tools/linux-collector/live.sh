@@ -26,9 +26,11 @@ code=0
 "$pounce" --foreground --out "$res/root" --profile full > "$res/root.txt" 2>&1 || code=$?
 tail -4 "$res/root.txt"
 kill $gone
-# logs and the temporary folders of a running system move; nothing else may
-python3 "$here/check.py" "$res/root" --reference "$res/reference" --planted \
-    --allow-change /etc/mtab --allow-change /var/log --allow-change "$res"
+# a running system moves: ask it again. Logs, and what the cloud provider's agent
+# keeps, can come and go in between
+sh "$here/reference.sh" "$res/after"
+python3 "$here/check.py" "$res/root" --reference "$res/reference" --after "$res/after" --planted \
+    --allow-change /etc/mtab --allow-change /var/log --allow-change /var/lib/waagent --allow-change "$res"
 test $code = 0
 col=$(ls "$res"/root/*.tar.zst)
 getcap -r /usr /opt /home /root 2>/dev/null > "$res/getcap.txt"

@@ -11,6 +11,8 @@ import argparse, collections, csv, io, json, os, pathlib, subprocess, sys
 ap = argparse.ArgumentParser()
 ap.add_argument("folder", type=pathlib.Path)
 ap.add_argument("--reference", type=pathlib.Path)
+ap.add_argument("--after", type=pathlib.Path,
+                help="reference.sh run again after pounce: what changed between the two is not held against it")
 ap.add_argument("--planted", action="store_true", help="plant.sh ran on the host")
 ap.add_argument("--partial-ok", action="store_true", help="failures are expected (not root)")
 ap.add_argument("--allow-change", action="append", default=[], help="path prefix that may change between the two")
@@ -68,20 +70,25 @@ links = {l["source"] for l in m.get("links", [])}
 
 if a.reference:
     n = same = 0
-    recs = lambda name: [r for r in (a.reference / name).read_bytes().split(b"\0") if r]
+    recs = lambda name, at=a.reference: [r for r in (at / name).read_bytes().split(b"\0") if r] if at else []
     shown = lambda b: b.decode("utf-8", "surrogateescape").encode("utf-8", "backslashreplace").decode()
+    later = {shown(r[66:]): r[:64].decode() for r in recs("files", a.after)}
+    moved = 0
     for r in recs("files"):
         sha, path = r[:64].decode(), shown(r[66:])
         n += 1
         got = have.get(path) or ({secret[path]} if path in secret else set())
         if sha in got:
             same += 1
+        elif a.after and later.get(path) != sha:
+            moved += 1
         elif not any(path.startswith(x) for x in a.allow_change):
             bad.append(f"{path}: " + ("not collected" if not got else "different content"))
     for r in recs("links"):
         if shown(r) not in links:
             bad.append(f"{shown(r)}: link not recorded")
-    print(f"reference: {same} of {n} files have the same SHA-256, {len(recs('links'))} links recorded")
+    print(f"reference: {same} of {n} files have the same SHA-256, {len(recs('links'))} links recorded"
+          + (f"; {moved} changed meanwhile" if a.after else ""))
     if n < 20:
         bad.append("the reference is nearly empty")
     walk = [t for t in m["targets"] if t["id"] == "filesystem.walk"][0]
@@ -95,9 +102,10 @@ if a.reference:
             name = f[1].split(" -> ")[0] if f[3].startswith("l") else f[1]
             body.add(name.replace("\\x7C", "|").replace("\\x0A", "\n"))
         want = {shown(r) for r in recs("names")}
+        then = {shown(r) for r in recs("names", a.after)} if a.after else want
         skip = tuple(["/tmp/", "/out", "/dev/shm", "/var/tmp/"] + a.allow_change)
-        miss = sorted(x for x in want - body if not x.startswith(skip))
-        more = sorted(x for x in body - want if not x.startswith(skip))
+        miss = sorted(x for x in (want & then) - body if not x.startswith(skip))
+        more = sorted(x for x in body - want - then if not x.startswith(skip))
         print(f"body file: {len(body)} names, find has {len(want)}; {len(miss)} missing, {len(more)} more")
         bad += [f"find has it, the body file does not: {x}" for x in miss[:10]]
         bad += [f"the body file has it, find does not: {x}" for x in more[:10]]

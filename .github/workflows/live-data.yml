@@ -89,6 +89,7 @@ jobs:
       - name: Compare
         run: |
           mkdir "$RUNNER_TEMP/x"
+          python -m pip install -q --require-hashes -r tools/live-eval/requirements.txt
           # tar does not take a folder written the Windows way
           zstd -dc "$RUNNER_TEMP"/live/pounce_*.tar.zst | (cd "$RUNNER_TEMP/x" && tar -xf - --wildcards '09_LiveData/live/*')
           PYTHONIOENCODING=utf-8 python -I tools/live-eval/compare.py "$RUNNER_TEMP/x/09_LiveData/live" \

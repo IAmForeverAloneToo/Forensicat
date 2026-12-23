@@ -45,8 +45,11 @@ if ($Full) {
         date = "$($_.GetValue('InstallDate'))"; uninstall = $_.GetValue('UninstallString', $null, 'DoNotExpandEnvironmentNames') } } } })
     $r.hotfixes = @(Get-CimInstance Win32_QuickFixEngineering | ForEach-Object { [ordered]@{ id = $_.HotFixID; description = $_.Description; by = $_.InstalledBy } })
     $paths = @($r.processes.path) + @($r.modules.path) | Where-Object { $_ } | Sort-Object -Unique
-    $r.files = @($paths | ForEach-Object { $i = Get-Item -LiteralPath $_ -Force; $v = $i.VersionInfo; [ordered]@{ path = $_; size = $i.Length
-        modified = Utc $i.LastWriteTimeUtc; sha256 = (Get-FileHash -LiteralPath $_).Hash.ToLower(); company = $v.CompanyName; version = $v.FileVersion; original = $v.OriginalFilename } })
+    # a 32-bit process names files in system32 that are in SysWOW64
+    $gone = @($paths | Where-Object { -not (Test-Path -LiteralPath $_) })
+    if ($gone) { "not where PowerShell says: $gone" | Out-Host }
+    $r.files = @($paths | Where-Object { $_ -notin $gone } | ForEach-Object { $i = Get-Item -LiteralPath $_ -Force; [ordered]@{ path = $_; size = $i.Length
+        modified = Utc $i.LastWriteTimeUtc; sha256 = (Get-FileHash -LiteralPath $_).Hash.ToLower() } })
 }
 $r | ConvertTo-Json -Depth 6 -Compress | Set-Content -Encoding utf8 $Out
 $r.Keys | ForEach-Object { '{0,-10} {1}' -f $_, @($r[$_]).Count }

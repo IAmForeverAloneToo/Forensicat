@@ -6,7 +6,8 @@ usage: compare.py <folder with *.jsonl> <planted.json, or - for none> <before.js
 PowerShell's lists were taken before and after pounce's. What both have, pounce
 must have with the same values. What only pounce has must be in one of the two
 or be explained. Every difference is printed; one with no explanation fails."""
-import collections, contextlib, ipaddress, json, os, re, sys, traceback
+import collections, contextlib, ipaddress, json, ntpath, os, re, sys, traceback
+import pefile
 
 FORMAT = "forensicat.live/1"
 bad = []
@@ -112,6 +113,33 @@ def compare(name, key, ours, first, last, fields, explained=lambda r: None, chan
     return o
 
 
+VERSION = {"company": "CompanyName", "description": "FileDescription", "product": "ProductName",
+           "file_version": "FileVersion", "original_name": "OriginalFilename", "version_number": None}
+
+
+def resource(path):
+    try:
+        with pefile.PE(path, fast_load=True) as pe:
+            pe.parse_data_directories([pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]])
+            if not hasattr(pe, "VS_FIXEDFILEINFO"):
+                return {}
+            x = pe.VS_FIXEDFILEINFO[0]
+            tables, language = [], None
+            for i in getattr(pe, "FileInfo", [[]])[0]:
+                for t in getattr(i, "StringTable", []):
+                    tables.append((t.LangID.decode().lower(), {k.decode(): s.decode("utf-8", "replace") for k, s in t.entries.items()}))
+                for t in getattr(i, "Var", []):
+                    e = list(t.entry.values())
+                    if e and language is None:
+                        language = "%04x%04x" % tuple(int(n, 16) for n in e[0].split()[:2])
+    except pefile.PEFormatError:
+        return {}
+    t = next((s for k, s in tables if k == language), tables[0][1] if tables else {})
+    out = {k: t.get(n) for k, n in VERSION.items() if n}
+    out["version_number"] = "%d.%d.%d.%d" % (x.FileVersionMS >> 16, x.FileVersionMS & 65535, x.FileVersionLS >> 16, x.FileVersionLS & 65535)
+    return out
+
+
 # --------------------------------------------------------------- processes
 with section("processes"):
     h, procs, _ = read(folder, "processes")
@@ -140,7 +168,7 @@ with section("processes"):
         r = by.get(born(p["pid"], p["start"]))
         if not r:
             continue
-        for f, mine, his in (("image_path", low(r.get("image_path")), low(p["path"])),
+        for f, mine, his in (("image_path", low(r.get("image_path")), low(p["path"]) and ntpath.normpath(low(p["path"]))),
                              ("command_line", (r.get("command_line") or "").strip(), (p["command_line"] or "").strip()),
                              ("user", (r.get("user") or {}).get("sid"), p["sid"])):
             if same(mine, his):
@@ -154,10 +182,12 @@ with section("processes"):
             else:
                 fails.append("%s %s: %r, PowerShell %r" % (p["name"], f, mine, his))
     print(" ", dict(more))
+    stayed = {born(p["pid"], p["start"]) for p in before["processes"]} & {born(p["pid"], p["start"]) for p in after["processes"]}
     for r in procs:  # everything that is not read has one of these reasons
         for f, why in r.get("unread", {}).items():
             token = f in ("user", "logon_id", "integrity", "elevated")
-            if not (r["pid"] == 4 and token) and not (f == "command_line" and why.startswith("an isolated process")):
+            ended = why.startswith("the process ended") and born(r["pid"], r.get("start_utc")) not in stayed
+            if not ended and not (r["pid"] == 4 and token) and not (f == "command_line" and why.startswith("an isolated process")):
                 fails.append("%s %s could not be read: %s" % (r["name"], f, why))
     report("processes", fails)
 
@@ -260,6 +290,7 @@ with section("pipes"):
 with section("services"):
     _, svcs, _ = read(folder, "services")
     START = {"Boot": "boot", "System": "system", "Auto": "automatic", "Manual": "manual", "Disabled": "disabled"}
+    KEYTYPE = {16: "own_process", 32: "share_process"}  # WMI has "Unknown" for a packaged service
     TYPE = {"Own Process": "own_process", "Share Process": "share_process", "Kernel Driver": "kernel_driver",
             "File System Driver": "file_system_driver", "Recognizer Driver": "recognizer_driver"}
     unlisted = [r for r in svcs if r["state"] == "not_listed"]
@@ -293,7 +324,7 @@ with section("services"):
                 "command": (lambda r: drv(r.get("image_path")) if driver(r) else r.get("command"),
                             lambda r: drv(r["command"]) if r["driver"] else r["command"]),
                 "service_type": (lambda r: r["service_type"] if r["service_type"] in TYPE.values() else None,
-                                 lambda r: TYPE.get(r["type"])),
+                                 lambda r: TYPE.get(r["type"]) or KEYTYPE.get(keys.get(low(r["name"]), {}).get("type", 0) & 0xff)),
                 "delayed_start": (lambda r: bool(r.get("delayed_start")), lambda r: bool(r["delayed"])),
             },
             # bit 0x40 is a per-user service, 0x80 one user's copy of it
@@ -332,7 +363,10 @@ with section("kernel, modules"):
     unreadable = {p["about"].get("pid") for p in problems}
     known = ("a protected process", "an isolated process", "the process ended")
     report("modules", ["%s: %s" % (p["about"], p["message"]) for p in problems if not p["message"].startswith(known)])
-    fails, n, only = [], 0, 0
+    _, files, _ = read(folder, "files")
+    hashes = {low(f["path"]): f.get("sha256") for f in files}
+    theirs = {low(f["path"]): f["sha256"] for f in before["files"]}
+    fails, n, only, links = [], 0, 0, 0
     for m in before["modules"]:
         if m["pid"] not in alive:
             continue
@@ -343,9 +377,11 @@ with section("kernel, modules"):
             only += 1
             continue
         n += 1
-        if o["size_bytes"] != m["size"] or os.path.basename(low(o["path"]).replace("\\", "/")) != os.path.basename(low(m["path"]).replace("\\", "/")):
+        if o["size_bytes"] == m["size"] and hashes.get(low(o["path"])) and hashes[low(o["path"])] == theirs.get(low(m["path"])):
+            links += low(o["path"]) != low(m["path"])  # one file, two names
+        elif o["size_bytes"] != m["size"] or os.path.basename(low(o["path"]).replace("\\", "/")) != os.path.basename(low(m["path"]).replace("\\", "/")):
             fails.append("%s, PowerShell %s" % (o, m))
-    print("  modules equal: %d; unloaded between the two: %d" % (n, only))
+    print("  modules equal: %d; of these under another name of the same content: %d; unloaded between the two: %d" % (n, links, only))
     if only > n // 50 or not n:
         fail("modules: %d of PowerShell's are missing" % only)
     report("modules", fails)
@@ -428,7 +464,6 @@ with section("software and hotfixes"):
 
 # ------------------------------------------------------------------- files
 with section("files"):
-    _, files, _ = read(folder, "files")
     mine = {low(f["path"]): f for f in files}
     fails, n, gone = [], 0, 0
     for p in before["files"]:
@@ -440,11 +475,22 @@ with section("files"):
         for k, v in (("sha256", p["sha256"]), ("size_bytes", p["size"]), ("modified_utc", p["modified"])):
             if f.get(k) != v:
                 fails.append("%s %s: %r, PowerShell %r" % (p["path"], k, f.get(k), v))
-        for k, v in (("company", p["company"]), ("file_version", p["version"]), ("original_name", p["original"])):
-            if not same((f.get(k) or "").strip(), (v or "").strip()):
-                fails.append("%s %s: %r, PowerShell %r" % (p["path"], k, f.get(k), v))
     print("  files compared: %d; named by no list of pounce's: %d" % (n, gone))
+    # PowerShell answers for a system file with its language file's version, so
+    # pefile, which reads the file itself, is the reference for these
+    v, none = 0, 0
+    for f in files:
+        if f.get("sha256") and os.path.exists(f["path"]):
+            his = resource(f["path"])
+            v += 1
+            none += not his
+            for k in VERSION:
+                if not same(f.get(k), (his.get(k) or "").strip()):
+                    fails.append("%s %s: %r, pefile %r" % (f["path"], k, f.get(k), his.get(k)))
+    print("  version resources compared with pefile: %d, of which %d files have none" % (v, none))
     report("files", fails)
+    if v - none < 100:
+        fail("only %d version resources compared" % (v - none))
     if n < 100:
         fail("only %d files compared" % n)
     if planted:

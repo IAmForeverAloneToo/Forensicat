@@ -9,12 +9,13 @@ use forensicat_core::live::{filetime_utc, utf16_text, FileFacts, List};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::Storage::FileSystem::{
-    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_SEQUENTIAL_SCAN, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_SEQUENTIAL_SCAN, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE,
 };
 
 use super::paths::{not_local, verbatim};
-use super::sys::{error_text, is_remote_drive, last_error, until_nul, wide, Buf};
+use super::sys::{error_text, is_remote_drive};
+use crate::pe_version;
 use crate::windows::api::enumerated_attributes;
 
 /// A larger file is listed without hashes.
@@ -141,55 +142,25 @@ fn fill(path: &str, f: &mut FileFacts) -> Result<(), String> {
     let hex = |d: &[u8]| d.iter().map(|x| format!("{x:02x}")).collect::<String>();
     f.sha256 = Some(hex(&h2.finalize()));
     f.sha1 = Some(hex(&h1.finalize()));
-    version(path, f);
+    version(&mut file, f);
     Ok(())
 }
 
-/// The version resource's strings, in the file's first language.
-fn version(path: &str, f: &mut FileFacts) {
-    let w = wide(&verbatim(path).to_string_lossy());
-    let mut ignored = 0;
-    let n = unsafe { GetFileVersionInfoSizeW(w.as_ptr(), &mut ignored) };
-    if n == 0 {
-        // 1812, 1813, 1814: no resources, none of this type, none so named
-        let e = last_error();
-        if !matches!(e, 0 | 1812..=1815) {
-            f.unread.insert("file_version".into(), error_text(e));
+/// The version resource, as the file itself has it.
+fn version(file: &mut std::fs::File, f: &mut FileFacts) {
+    let v = match pe_version::read(file) {
+        Ok(Some(v)) => v,
+        Ok(None) => return,
+        Err(why) => {
+            f.unread.insert("file_version".into(), why);
+            return;
         }
-        return;
-    }
-    let mut b = Buf::new(n as usize);
-    if unsafe { GetFileVersionInfoW(w.as_ptr(), 0, n, b.ptr()) } == 0 {
-        f.unread
-            .insert("file_version".into(), error_text(last_error()));
-        return;
-    }
-    let mut query = |name: &str| -> Option<Vec<u16>> {
-        let w = wide(name);
-        let (mut p, mut len) = (std::ptr::null_mut(), 0u32);
-        let ok = unsafe { VerQueryValueW(b.ptr(), w.as_ptr(), &mut p, &mut len) };
-        if ok == 0 || p.is_null() || len == 0 {
-            return None;
-        }
-        b.units(p as *const u16, len as usize * 2)
-            .or_else(|| b.units(p as *const u16, len as usize))
     };
-    let mut langs: Vec<String> = Vec::new();
-    if let Some(t) = query(r"\VarFileInfo\Translation") {
-        if t.len() >= 2 {
-            langs.push(format!("{:04x}{:04x}", t[0], t[1]));
-        }
-    }
-    // the three .NET falls back to when a file names no language
-    langs.extend(["040904b0", "040904e4", "04090000"].map(String::from));
     let mut lossy = std::mem::take(&mut f.lossy);
     let mut get = |key: &str, field: &str| {
-        langs.iter().find_map(|l| {
-            let t = query(&format!(r"\StringFileInfo\{l}\{key}"))?;
-            let s = utf16_text(until_nul(&t), field, &mut lossy);
-            let s = s.trim().to_string();
-            (!s.is_empty()).then_some(s)
-        })
+        let s = utf16_text(v.string(key)?, field, &mut lossy);
+        let s = s.trim().to_string();
+        (!s.is_empty()).then_some(s)
     };
     f.company = get("CompanyName", "company");
     f.description = get("FileDescription", "description");
@@ -197,4 +168,5 @@ fn version(path: &str, f: &mut FileFacts) {
     f.file_version = get("FileVersion", "file_version");
     f.original_name = get("OriginalFilename", "original_name");
     f.lossy = lossy;
+    f.version_number = v.number;
 }

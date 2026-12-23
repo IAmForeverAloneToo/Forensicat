@@ -76,13 +76,29 @@ impl DeviceMap {
 }
 
 /// The path to open, exactly as named: no working directory, no trimming of
-/// trailing dots and spaces, no 260-character limit.
+/// trailing dots and spaces, no 260-character limit. `/`, doubled `\` and
+/// `..` are worked out first, as Windows does, because the prefix that turns
+/// off the rest turns that off too.
 pub fn verbatim(path: &str) -> PathBuf {
     if path.starts_with(r"\\?\") || path.starts_with(r"\\.\") {
         PathBuf::from(path)
     } else {
-        // the prefix switches off the turning of / into \
-        PathBuf::from(format!(r"\\?\{}", path.replace('/', "\\")))
+        let mut parts: Vec<&str> = Vec::new();
+        for p in path.split(['/', '\\']) {
+            match p {
+                "" | "." => {}
+                // never above the drive
+                ".." if parts.len() > 1 => {
+                    parts.pop();
+                }
+                ".." => {}
+                p => parts.push(p),
+            }
+        }
+        PathBuf::from(match parts.as_slice() {
+            [drive] => format!(r"\\?\{drive}\"),
+            p => format!(r"\\?\{}", p.join("\\")),
+        })
     }
 }
 
@@ -264,6 +280,10 @@ mod tests {
             (r"\\?\C:\a ", r"\\?\C:\a "),
             (r"C:\a. ", r"\\?\C:\a. "),
             (r"C:/w/a.exe", r"\\?\C:\w\a.exe"),
+            (r"C:\w\\a//b.exe", r"\\?\C:\w\a\b.exe"),
+            (r"C:\w\x\..\.\a.exe", r"\\?\C:\w\a.exe"),
+            (r"C:\..\..\a.exe", r"\\?\C:\a.exe"),
+            (r"C:\", r"\\?\C:\"),
         ] {
             assert_eq!(verbatim(p).to_str(), Some(want));
         }

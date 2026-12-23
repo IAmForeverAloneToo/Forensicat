@@ -120,10 +120,11 @@ process's handle and token.
 
 Executable files mapped in each process. On Windows the path is the file the
 kernel mapped, not the text in the process's own memory, which the process can
-change. Code that was injected without a file is not in this list. Protected
-processes let nobody read theirs, administrators included, and neither do
-isolated ones, which run beside Windows (Credential Guard's `LsaIso.exe`): each
-has a `problem` line that says so.
+change. A file with several names (hard links) can be here under another one
+than in the process list. Code that was injected without a file is not in this
+list. Protected processes let nobody read theirs, administrators included, and
+neither do isolated ones, which run beside Windows (Credential Guard's
+`LsaIso.exe`): each has a `problem` line that says so.
 
 | Field | Meaning |
 |---|---|
@@ -164,7 +165,8 @@ On Windows, drivers registered as services are here too.
 | Field | Meaning |
 |---|---|
 | `name`, `display_name`, `description` | |
-| `service_type` | `own_process`, `share_process`, `kernel_driver`, `file_system_driver`, `recognizer_driver`, `adapter`, `user_own_process`, `user_share_process`, either with `_instance` for one user's copy, or the number. A `share_process` can still have a process of its own, which `pid` shows. The desktop-interaction and packaged-app bits are not shown |
+| `service_type` | `own_process`, `share_process`, `kernel_driver`, `file_system_driver`, `recognizer_driver`, `adapter`, `user_own_process`, `user_share_process`, either with `_instance` for one user's copy, or the number. A `share_process` can still have a process of its own, which `pid` shows. The desktop-interaction bit is not shown |
+| `packaged` | It belongs to an app package |
 | `state` | `running`, `stopped`, `start_pending`, `stop_pending`, `paused`, `pause_pending`, `continue_pending`, or `not_listed` |
 | `start_type` | `boot`, `system`, `automatic`, `manual`, `disabled` |
 | `delayed_start` | Automatic, but later |
@@ -272,4 +274,5 @@ on the disk are not hashed. `unread` says which of these it was.
 | `size_bytes`, `created_utc`, `modified_utc` | |
 | `sha256` | |
 | `sha1` | For matching Amcache, which holds only SHA-1 |
-| `company`, `description`, `product`, `file_version`, `original_name` | The version resource. Its author can write anything there |
+| `company`, `description`, `product`, `file_version`, `original_name` | The version resource in the file itself, in the language it names. Its author can write anything there. PowerShell and Explorer show the language file's (`explorer.exe.mui`) for many Windows programs, with another version and name |
+| `version_number` | The version resource's binary file version, `10.0.12345.678` |

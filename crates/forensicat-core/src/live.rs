@@ -332,6 +332,9 @@ pub struct Service {
     /// `user_share_process`, either with `_instance` for one user's copy, or
     /// the number.
     pub service_type: String,
+    /// It belongs to an app package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub packaged: Option<bool>,
     /// `running`, `stopped`, `start_pending`, `stop_pending`, `paused`,
     /// `pause_pending`, `continue_pending`; `not_listed` when the system's
     /// configuration describes it but its service manager does not list it.
@@ -530,7 +533,7 @@ pub struct FileFacts {
     /// For matching Amcache and other records that hold only SHA-1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha1: Option<String>,
-    // The version resource, as the program's maker wrote it.
+    // The version resource in the file itself, as the program's maker wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub company: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -539,6 +542,9 @@ pub struct FileFacts {
     pub product: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_version: Option<String>,
+    /// The resource's binary file version, `10.0.12345.678`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_number: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original_name: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

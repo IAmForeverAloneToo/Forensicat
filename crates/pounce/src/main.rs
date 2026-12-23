@@ -4,6 +4,8 @@ mod command;
 mod engine;
 mod log;
 mod os;
+#[cfg(any(windows, test))]
+mod pe_version;
 mod run;
 mod source;
 mod windows;

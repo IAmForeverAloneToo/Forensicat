@@ -36,6 +36,11 @@ impl Drop for Sc {
 
 const SERVICES: &str = r"SYSTEM\CurrentControlSet\Services";
 
+/// SERVICE_PKG_SERVICE in winnt.h.
+fn packaged(t: u32) -> Option<bool> {
+    (t & 0x200 != 0).then_some(true)
+}
+
 /// SERVICE_* in winnt.h. The bits for desktop interaction (0x100) and
 /// packaged services (0x200) are not part of the name.
 fn type_name(t: u32) -> String {
@@ -144,6 +149,7 @@ pub fn services(devices: &DeviceMap, files: &mut Files) -> Result<Taken<Service>
             s.display_name = text(r.lpDisplayName, "display_name", &mut s);
             let st = r.ServiceStatusProcess;
             s.service_type = type_name(st.dwServiceType);
+            s.packaged = packaged(st.dwServiceType);
             s.state = state_name(st.dwCurrentState);
             s.pid = (st.dwProcessId != 0).then_some(st.dwProcessId);
             listed.insert(s.name.to_lowercase());
@@ -347,6 +353,7 @@ fn unlisted(listed: &BTreeSet<String>, t: &mut Taken<Service>) {
         let mut s = Service {
             name,
             service_type: type_name(kind),
+            packaged: packaged(kind),
             state: "not_listed".into(),
             start_type: Some(start_name(start)),
             ..Default::default()

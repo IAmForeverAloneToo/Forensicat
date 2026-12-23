@@ -9,7 +9,7 @@ name: tasks-bits
 on:
   pull_request:
   push:
-    branches: [main, claude/project-thread-ii22sa]
+    branches: [main]
   workflow_dispatch:
   workflow_call:
 

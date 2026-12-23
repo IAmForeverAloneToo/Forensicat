@@ -50,6 +50,9 @@ with that trigger and a short description of the task.
   the 205 sample files have no date and give a `missing` time.
 - **A trigger's start is not a run.** It is the first moment the trigger may fire, often years ahead
   or behind. The event log and Prefetch say when a task ran.
+- **A `.job` file with no last run does not show that the task never ran.** On Windows Server 2025 a task
+  made with `schtasks /V1` gets a `.job` file, but after it ran, Task Scheduler reported the run and the
+  file still recorded none. The event is then `missing` with "the file records no run".
 - **Local time.** A time without a zone is local time on the computer the task belongs to. It is
   converted with the time zone of the collection's own SYSTEM hive, as for the text logs
   ([text-logs.md](text-logs.md#local-times)), and the wall clock and offset stay on the event
@@ -192,7 +195,10 @@ The Linux and Windows output for the samples is compared byte for byte.
 - **`.job` trigger ends.** Plaso writes a trigger's end date whether or not the trigger's flags say it
   has one. Forensicat follows the flag ([MS-TSCH] 2.4.2.11), as dissect does.
 - **`.job` last run.** [MS-TSCH] does not say whether it is local time or UTC. Plaso takes it as UTC and
-  the triggers as local time.
+  the triggers as local time. Forensicat takes both as local, as Wine's Task Scheduler writes it
+  ([`atsvc.c`](https://github.com/wine-mirror/wine/blob/master/dlls/schedsvc/atsvc.c) calls
+  `GetLocalTime`). This could not be settled on Windows itself, because current Windows does not write the
+  field (next point).
 - **Once, at-startup, at-logon and when-idle triggers.** dissect.target yields none of these from a
   `.job` file; one sample has one.
 

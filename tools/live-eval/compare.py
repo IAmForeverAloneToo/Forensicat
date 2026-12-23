@@ -135,7 +135,8 @@ def resource(path):
     except pefile.PEFormatError:
         return {}
     t = next((s for k, s in tables if k == language), tables[0][1] if tables else {})
-    out = {k: t.get(n) for k, n in VERSION.items() if n}
+    t = {k.lower(): v for k, v in reversed(t.items())}  # some write OriginalFileName
+    out = {k: t.get(n.lower()) for k, n in VERSION.items() if n}
     out["version_number"] = "%d.%d.%d.%d" % (x.FileVersionMS >> 16, x.FileVersionMS & 65535, x.FileVersionLS >> 16, x.FileVersionLS & 65535)
     return out
 

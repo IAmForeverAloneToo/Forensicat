@@ -222,44 +222,78 @@ fn builtin_list_parses_and_every_target_names_its_upstream() {
     );
 }
 
+/// SSH keys, cloud tokens and stored credentials are left out unless asked
+/// for, and the manifest, the log and `pounce targets` say so either way.
 #[test]
-fn sensitive_targets_need_an_explicit_choice() {
+fn sensitive_targets_are_left_out_unless_asked_for() {
+    const SENSITIVE: [&str; 5] = [
+        "userdata.credentials",
+        "userdata.dpapi",
+        "userdata.ssh",
+        "userdata.cloud_cli_dirs",
+        "userdata.credential_files",
+    ];
     let src = tmp("sens-src");
     windows_tree(&src);
-    let out = tmp("sens-out");
-    let r = Command::new(BIN)
-        .args(["--source"])
-        .arg(&src)
-        .args(["--out"])
-        .arg(&out)
-        .args(["--foreground"])
-        .output()
-        .unwrap();
-    assert_eq!(r.status.code(), Some(64));
-    let err = String::from_utf8_lossy(&r.stderr);
-    assert!(
-        err.contains("--sensitive include or --sensitive exclude"),
-        "{err}"
-    );
-    assert!(err.contains("userdata.ssh"), "{err}");
-    assert_eq!(fs::read_dir(&out).unwrap().count(), 0, "nothing written");
-    // the quick profile selects none of them, so it needs no choice
-    let r = Command::new(BIN)
-        .args(["--source"])
-        .arg(&src)
-        .args(["--out"])
-        .arg(&out)
-        .args(["--foreground", "--profile", "quick"])
-        .output()
-        .unwrap();
-    assert_eq!(
-        r.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&r.stderr)
-    );
+    for (flag, value, source) in [
+        (None, "exclude", "default"),
+        (Some("exclude"), "exclude", "flag"),
+        (Some("include"), "include", "flag"),
+    ] {
+        let out = tmp(&format!("sens-out-{value}-{source}"));
+        let mut c = Command::new(BIN);
+        c.args(["--source"]).arg(&src).args(["--out"]).arg(&out);
+        c.arg("--foreground");
+        if let Some(f) = flag {
+            c.args(["--sensitive", f]);
+        }
+        let r = c.output().unwrap();
+        assert_eq!(
+            r.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&r.stderr)
+        );
+        let (mpath, m, _) = manifest_of(&out);
+        assert_eq!(m.settings["sensitive"].value, value);
+        assert_eq!(m.settings["sensitive"].source, source);
+        let stored = files_by_path(&m).keys().any(|k| k.contains(".ssh"));
+        assert_eq!(stored, value == "include", "{flag:?}");
+        for id in SENSITIVE {
+            let t = m.targets.iter().find(|t| t.id == id).unwrap();
+            assert_eq!(
+                t.status == TargetStatus::Skipped,
+                value == "exclude",
+                "{id} {:?}",
+                t.status
+            );
+        }
+        let log =
+            fs::read_to_string(mpath.to_string_lossy().replace(".manifest.json", ".log")).unwrap();
+        let line = log
+            .lines()
+            .find(|l| l.contains("sensitive targets "))
+            .expect("the log names the sensitive targets");
+        let word = if value == "include" {
+            "included"
+        } else {
+            "left out"
+        };
+        assert!(line.contains(word), "{line}");
+        assert!(SENSITIVE.iter().all(|id| line.contains(id)), "{line}");
+        fs::remove_dir_all(&out).unwrap();
+    }
+    let r = Command::new(BIN).arg("targets").output().unwrap();
+    let text = String::from_utf8_lossy(&r.stdout);
+    for id in SENSITIVE {
+        let l = text
+            .lines()
+            .find(|l| l.contains(&format!(" {id} ")))
+            .unwrap();
+        assert!(l.starts_with("skip"), "{l}");
+        assert!(l.contains("--sensitive include adds it"), "{l}");
+    }
     fs::remove_dir_all(&src).unwrap();
-    fs::remove_dir_all(&out).unwrap();
 }
 
 #[test]
@@ -274,8 +308,6 @@ fn directory_source_standard_profile() {
         .arg(&out)
         .args([
             "--foreground",
-            "--sensitive",
-            "exclude",
             "--segment-size",
             "200",
             "--case",

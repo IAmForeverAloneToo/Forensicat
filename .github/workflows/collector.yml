@@ -137,7 +137,7 @@ jobs:
         run: |
           O="$(cygpath -w "$RUNNER_TEMP/live")"
           set +e
-          ./target/release/pounce.exe --foreground --profile standard --sensitive exclude --case CI --operator ci --out "$O"
+          ./target/release/pounce.exe --foreground --profile standard --case CI --operator ci --out "$O"
           rc=$?; set -e
           echo "pounce exit $rc"
           test $rc -eq 0 -o $rc -eq 3
@@ -146,6 +146,8 @@ jobs:
           # thread background mode took (not the process mode), and the raw open is logged with its time
           L=$(ls "$RUNNER_TEMP"/live/pounce_*.log)
           grep -F "collecting thread in background mode" "$L"
+          # no --sensitive flag above: the default leaves these out and says so
+          grep -F "sensitive targets left out" "$L"
           grep -F "for raw NTFS reads" "$L"
           grep -E "raw NTFS reads from .*opened in [0-9.]+ s" "$L"
           python -I -c "import json,sys; m=json.load(open(sys.argv[1],encoding='utf-8')); \

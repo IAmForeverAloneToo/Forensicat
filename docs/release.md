@@ -129,7 +129,10 @@ fetch a public sample; everything after it can run with the network off.
    ```
    Expected: `forensicat: complete: 1 file(s), 2261 event(s), 0 error line(s), ...`, exit status `0`,
    timeline.jsonl `c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb`, and report.md
-   `f188c7279d628139eb3dc8a74a54e850d118a7c9802c175b6fca62eb74b453fc`.
+   `41219c3c5fba9ba1eeb56e74ff438c28634a406cae1839dc5a78edd1c74388e0`.
+
+   Builds named `forensicat` from before the Linux logins and text logs give the same timeline.jsonl
+   and report.md `f188c7279d628139eb3dc8a74a54e850d118a7c9802c175b6fca62eb74b453fc`.
 
    Builds from before the rename to Forensicat (`wlp.exe`) give timeline.jsonl
    `7d243d8fb73e3aa476479f8313aaff2a47be621eba1a93f9ca2017f015999844`, the same events under the

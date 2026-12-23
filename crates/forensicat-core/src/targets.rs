@@ -98,9 +98,14 @@ pub struct Target {
     /// The profiles that run it (`quick`, `standard`, `full`). Default:
     /// standard and full; full only for an `opt_in` target.
     pub profiles: Vec<String>,
-    /// Holds secrets (credentials, private keys, DPAPI material). Whether
-    /// such targets run is the `--sensitive include|exclude` setting.
+    /// Holds secrets (credentials, private keys, DPAPI material). Its files
+    /// are recorded (path, owner, size, times, SHA-256) without their
+    /// contents unless the run says `--sensitive include`.
     pub sensitive: bool,
+    /// Sensitive targets: globs of file names that hold no secret, whose
+    /// contents are always taken. A file of such a name that contains a
+    /// private key is still treated as a secret.
+    pub public: Vec<String>,
     /// Where the target comes from: the list and the commit it was ported
     /// from (`DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45`, `KapeFiles
     /// 38c09d3 Targets/Apps/AnyDesk.tkape`).
@@ -157,6 +162,7 @@ const KEYS: &[&str] = &[
     "max_file_bytes",
     "profiles",
     "sensitive",
+    "public",
     "upstream",
     "opt_in",
     "unless_included",
@@ -367,6 +373,7 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
             }
         },
         sensitive: flag("sensitive")?,
+        public: str_list(&id, "public", &y["public"])?,
         upstream: get("upstream"),
         opt_in: get("opt_in"),
         unless_included: get("unless_included"),
@@ -411,6 +418,12 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
                 &id,
                 "exe is relative to the system directory (System32), with no .. and no drive",
             ))
+        }
+        _ if t.sensitive && !matches!(t.kind, Kind::File | Kind::Dir) => {
+            return Err(err(&id, "only a file or dir target can be sensitive"))
+        }
+        _ if !t.public.is_empty() && !t.sensitive => {
+            return Err(err(&id, "public applies to a sensitive target only"))
         }
         Kind::RecycleBin if t.listing_dest.is_none() => {
             return Err(err(&id, "a recycle_bin needs listing_dest"))

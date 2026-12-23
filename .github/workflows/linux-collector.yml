@@ -1,0 +1,115 @@
+# pounce on Linux (docs/pounce-linux.md): the static programs for x64 and arm64,
+# each built and run on its own architecture.
+#   live:     made-up evidence planted on the runner, collected as root, as an
+#             ordinary user, detached, without statx, and with a mount that
+#             refuses root; checked against find,
+#             sha256sum, readlink and getcap.
+#   minimal:  a container that holds nothing but pounce.
+#   distros:  the same checks in a container of each distribution in scope.
+# The comparison with the old shell script cannot run here: that script is in a
+# private repository. docs/pounce-linux.md has its result.
+name: linux-collector
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  linux:
+    name: Static pounce, live run and distro containers (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
+    steps:
+      # actions/checkout initialises a SHA-1 repository and cannot fetch from this
+      # SHA-256 repository, so check out with plain git instead.
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --format='checked out %H %s'
+
+      - name: Install the pinned Rust toolchain, musl and the reference tools
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "$TARGET"
+          sudo apt-get update -q
+          sudo apt-get install -y -q musl-tools zstd xz-utils libcap2-bin strace bindfs
+
+      - name: Build the static pounce, and forensicat
+        run: |
+          cargo build --locked --release -p pounce --target "$TARGET"
+          cargo build --locked -p forensicat
+          P="target/$TARGET/release/pounce"
+          ls -l "$P"; sha256sum "$P"; file "$P"
+          # static: no interpreter and no needed library
+          ! readelf -lW "$P" | grep -q INTERP
+          ! readelf -dW "$P" | grep -q NEEDED
+
+      - name: Collector tests
+        run: FCAT_REQUIRE_CLI=1 cargo test --locked -p forensicat-core -p pounce
+
+      - name: Nothing but pounce in the container
+        run: |
+          mkdir "$RUNNER_TEMP/r"
+          sh tools/linux-collector/minimal.sh "target/$TARGET/release/pounce" "$RUNNER_TEMP/r"
+
+      - name: Distribution containers, four at a time
+        run: |
+          mkdir "$RUNNER_TEMP/distros"
+          run() {
+              n=$(printf %s "$1" | tr '/:' '__')
+              if timeout 600 sh tools/linux-collector/distro.sh "$1" "target/$TARGET/release/pounce" \
+                  "$RUNNER_TEMP/distros" > "$RUNNER_TEMP/distros/$n.txt" 2>&1; then echo "passed  $1"
+              else echo "FAILED  $1"; cat "$RUNNER_TEMP/distros/$n"/*.txt; exit 1; fi
+          }
+          export -f run
+          code=0
+          xargs -P 4 -I{} bash -c 'run {}' <<'IMAGES' || code=$?
+          redhat/ubi9:latest
+          rockylinux:9
+          almalinux:8
+          almalinux:10
+          centos:7
+          amazonlinux:2
+          amazonlinux:2023
+          registry.suse.com/bci/bci-base:15.7
+          fedora:latest
+          debian:12
+          debian:13
+          ubuntu:22.04
+          ubuntu:24.04
+          ubuntu:26.04
+          alpine:3.22
+          IMAGES
+          for f in "$RUNNER_TEMP"/distros/*.txt; do echo "::group::$(basename "$f" .txt)"; cat "$f"; echo "::endgroup::"; done
+          exit $code
+
+      - name: The runner itself, with made-up evidence planted
+        run: sudo sh tools/linux-collector/live.sh "target/$TARGET/release/pounce" target/debug/forensicat "$RUNNER_TEMP/r"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pounce-linux-${{ matrix.arch }}
+          path: target/${{ env.TARGET }}/release/pounce

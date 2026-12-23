@@ -3,7 +3,7 @@ name = "pounce"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
-description = "Forensicat collector: copies a Windows host's artifacts into one hashed, verifiable collection"
+description = "Forensicat collector: copies a Windows or Linux host's artifacts into one hashed, verifiable collection"
 publish = false
 
 [[bin]]
@@ -19,6 +19,12 @@ sha2 = "0.10"
 # NTFS reader for $MFT, $Boot, $LogFile and $UsnJrnl (read from the snapshot
 # device) and for --source <NTFS image>. The same exact version forensicat uses.
 sootmark-disk = "=0.5.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# System calls std has no call for: statx (birth times), O_NOATIME, SEEK_DATA,
+# xattrs, statvfs, setsid. On Linux it makes the calls itself, with no libc.
+# Already in the lock file through notatin. Exact version.
+rustix = { version = "=1.1.6", features = ["fs", "process", "system"] }
 
 [target.'cfg(windows)'.dependencies]
 # Same exact version as forensicat, so the workspace builds one copy.

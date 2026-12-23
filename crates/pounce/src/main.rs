@@ -2,6 +2,8 @@
 
 mod command;
 mod engine;
+#[cfg(target_os = "linux")]
+mod linux;
 mod log;
 mod os;
 mod run;
@@ -21,14 +23,19 @@ use engine::{decide, Decision, Selection};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const USAGE: &str = "pounce: the Forensicat collector (Windows)
+/// The Linux target list, compiled into every build so that `pounce targets
+/// --os linux` works anywhere.
+const LINUX_TARGETS: &str = include_str!("../targets/linux.yaml");
+
+const USAGE: &str = "pounce: the Forensicat collector (Windows, Linux)
 
 USAGE
-  pounce [collect] [options]       collect this host (as administrator or SYSTEM)
+  pounce [collect] [options]       collect this host (as administrator, SYSTEM or
+                                   root; without root, a Linux run takes what it can)
   pounce status [file-or-folder]   show a run's status file
   pounce verify <collection>       check a collection against its manifest
   pounce targets [options]         list the targets and whether a run would take them
-  pounce selftest-vss [--out DIR]  phase 1 check: snapshot, raw NTFS and file API reads agree
+  pounce selftest-vss [--out DIR]  Windows: snapshot, raw NTFS and file API reads agree
 
 COLLECT OPTIONS
   --profile quick|standard|full    what to take (default: standard)
@@ -38,20 +45,25 @@ COLLECT OPTIONS
                                    owner, size, times and SHA-256; include takes contents
   --compression zstd|xz            zstd (default, level 3) or xz (preset 9, extreme)
   --case <id>, --operator <name>   recorded in the manifest and the custody log
-  --include <name>                 add an opt-in target group (search_index,
+  --include <name>                 add an opt-in target group (Windows: search_index,
                                    browser_cache, recall_images)
-  --skip <name>                    leave out a group (windows_old, credential_hives)
+  --skip <name>                    leave out a group (Windows: windows_old,
+                                   credential_hives; Linux: filesystem_walk,
+                                   web_content, containers)
   --targets <file.yaml>            add or replace targets (same keys as the built-in list)
   --foreground                     run in this process instead of detaching
-  --no-vss                         read the live volume, no snapshot (locked files fail;
+  --no-vss                         Windows: read the live volume, no snapshot (locked files fail;
                                    hives fall back to reg save)
   --source <dir|ntfs-image>        read a copied tree or an NTFS image instead of this
                                    host (no commands, no snapshot); for tests
-  --volume <X:>                    the drive letter recorded for --source (default C:)
+  --os windows|linux               what --source holds (default: worked out from it),
+                                   or whose list `pounce targets` shows
+  --volume <X:>                    Windows: the drive letter recorded for --source
+                                   (default C:)
 
 Without --foreground, pounce starts a detached copy of itself, prints the run ID and
 the status file, and exits. Exit codes: 0 complete, 3 complete with partial or failed
-files (listed in the manifest), 2 the collection does not verify, 1 the run stopped
+files or targets (named in the manifest), 2 the collection does not verify, 1 the run stopped
 on an error, 64 usage.";
 
 fn main() -> ExitCode {
@@ -85,6 +97,22 @@ fn usage_err(msg: &str) -> i32 {
 
 // ------------------------------------------------------------------ options
 
+/// The system a run collects from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Os {
+    Windows,
+    Linux,
+}
+
+impl Os {
+    fn name(self) -> &'static str {
+        match self {
+            Os::Windows => "windows",
+            Os::Linux => "linux",
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 struct Opts {
     profile: Option<String>,
@@ -100,6 +128,7 @@ struct Opts {
     no_vss: bool,
     source: Option<PathBuf>,
     volume: Option<String>,
+    os: Option<Os>,
     run_id: Option<String>,
     segment_target: Option<u64>,
     positional: Vec<String>,
@@ -161,6 +190,13 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
                 }
                 o.volume = Some(v.to_ascii_uppercase());
             }
+            "--os" => {
+                o.os = Some(match val(&mut i, a)?.as_str() {
+                    "windows" => Os::Windows,
+                    "linux" => Os::Linux,
+                    v => return Err(format!("--os {v}: use windows or linux")),
+                })
+            }
             "--run-id" => o.run_id = Some(val(&mut i, a)?),
             "--segment-size" => {
                 let v = val(&mut i, a)?;
@@ -185,18 +221,43 @@ fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Which system's targets apply: `--os`, else what `--source` looks like,
+/// else the system this build is for.
+fn os_of(o: &Opts) -> Os {
+    if let Some(os) = o.os {
+        return os;
+    }
+    match &o.source {
+        #[cfg(target_os = "linux")]
+        Some(s) if s.is_dir() && linux::looks_like_linux(s) => Os::Linux,
+        Some(_) => Os::Windows,
+        None if cfg!(target_os = "linux") => Os::Linux,
+        None => Os::Windows,
+    }
+}
+
 /// The target list, the notes from merging --targets, the file's SHA-256.
-type Loaded = (Vec<Target>, Vec<String>, Option<String>);
+type Loaded = (targets::List, Vec<String>, Option<String>);
 
 fn load_targets(o: &Opts) -> Result<Loaded, String> {
-    let base =
-        targets::parse(windows::TARGETS).map_err(|e| format!("built-in target list: {e}"))?;
+    let text = match os_of(o) {
+        Os::Windows => windows::TARGETS,
+        Os::Linux => LINUX_TARGETS,
+    };
+    let base = targets::parse_list(text).map_err(|e| format!("built-in target list: {e}"))?;
     let Some(p) = &o.targets else {
         return Ok((base, Vec::new(), None));
     };
     let text = std::fs::read_to_string(p).map_err(|e| format!("--targets {}: {e}", p.display()))?;
-    let extra = targets::parse(&text).map_err(|e| format!("--targets {}: {e}", p.display()))?;
-    let (list, notes) = targets::merge(base, extra);
+    let extra =
+        targets::parse_list(&text).map_err(|e| format!("--targets {}: {e}", p.display()))?;
+    let (merged, notes) = targets::merge(base.targets, extra.targets);
+    // the file's rules first: the first that matches a path decides
+    let secrets = extra.secrets.into_iter().chain(base.secrets).collect();
+    let list = targets::List {
+        targets: merged,
+        secrets,
+    };
     Ok((list, notes, Some(sha256_bytes(text.as_bytes()))))
 }
 
@@ -325,6 +386,7 @@ fn cmd_targets(args: &[String]) -> i32 {
         Ok(x) => x,
         Err(e) => return usage_err(&e),
     };
+    let list = list.targets;
     let sel = match selection(&o, &list) {
         Ok(s) => s,
         Err(e) => return usage_err(&e),
@@ -336,7 +398,8 @@ fn cmd_targets(args: &[String]) -> i32 {
         text.push_str(&format!("# {n}\n"));
     }
     text.push_str(&format!(
-        "# profile {}; {} targets\n",
+        "# {}, profile {}; {} targets\n",
+        os_of(&o).name(),
         sel.profile,
         list.len()
     ));

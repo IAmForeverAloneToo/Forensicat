@@ -1,0 +1,102 @@
+#!/bin/sh
+# Plants made-up evidence for the tests of pounce on Linux: accounts, shell
+# histories, keys, web scripts, persistence, container and cloud-init data.
+# For a throwaway container or CI runner, as root. Runs under any POSIX shell
+# with coreutils or BusyBox. Nothing here is a real secret; every secret holds
+# the word CANARY so that a test can look for it.
+set -eu
+[ "$(id -u)" = 0 ] || { echo "plant.sh: needs root" >&2; exit 1; }
+
+put() { # put <path> <content>
+    mkdir -p "$(dirname "$1")"
+    printf '%s\n' "$2" > "$1"
+}
+pem="-----BEGIN OPENSSH PRIVATE"
+pem="$pem KEY-----
+MADE-UP-CANARY"
+
+# accounts written straight into passwd: minimal images have no useradd
+add_user() { # name uid home
+    grep -q "^$1:" /etc/passwd || echo "$1:x:$2:$2::$3:/bin/sh" >> /etc/passwd
+    grep -q "^$1:" /etc/group || echo "$1:x:$2:" >> /etc/group
+    mkdir -p "$3"
+}
+add_user ann 4001 /home/ann
+add_user svcweb 401 /var/www
+[ -f /etc/shadow ] || : > /etc/shadow
+grep -q '^ann:' /etc/shadow || echo 'ann:$6$CANARY$MADEUPHASH:20000:0:99999:7:::' >> /etc/shadow
+
+for h in /root /home/ann; do
+    put "$h/.bash_history" "whoami # $h"
+    put "$h/.zsh_history" ": 1766500000:0;id # $h"
+    put "$h/.python_history" "import os"
+    put "$h/.local/share/fish/fish_history" "- cmd: ls"
+    put "$h/.bashrc" "alias ll='ls -l'"
+    put "$h/.ssh/authorized_keys" "ssh-ed25519 AAAAMADEUP someone@$h"
+    put "$h/.ssh/known_hosts" "host ssh-ed25519 AAAAMADEUP"
+    put "$h/.ssh/id_ed25519.pub" "ssh-ed25519 AAAAMADEUP"
+    put "$h/.ssh/id_ed25519" "$pem $h"
+    put "$h/.aws/credentials" "aws_secret = CANARY $h"
+    put "$h/.kube/config" "token: CANARY $h"
+    put "$h/.docker/config.json" "{\"auths\":\"CANARY $h\"}"
+    put "$h/.config/gcloud/credentials.db" "CANARY gcloud $h"
+    put "$h/.netrc" "machine x password CANARY-$h"
+    put "$h/.gitconfig" "[user] name = CANARY $h"
+    put "$h/.gnupg/pubring.kbx" "public $h"
+    put "$h/.gnupg/private-keys-v1.d/ABC.key" "CANARY gnupg $h"
+    put "$h/.config/systemd/user/evil.service" "[Service]"
+    put "$h/.config/autostart/evil.desktop" "[Desktop Entry]"
+    put "$h/.local/share/recently-used.xbel" "<xbel/>"
+    put "$h/.mozilla/firefox/ab12.default/places.sqlite" "SQLite made up $h"
+    put "$h/.mozilla/firefox/ab12.default/places.sqlite-wal" "wal $h"
+    put "$h/.config/google-chrome/Local State" "{}"
+    put "$h/.config/google-chrome/Default/History" "SQLite chrome $h"
+    put "$h/.config/google-chrome/Default/History-wal" "chrome wal $h"
+    put "$h/.config/google-chrome/Default/Network/Cookies" "SQLite cookies $h"
+    put "$h/.config/google-chrome/Profile 1/Bookmarks" "{\"p\":1}"
+    put "$h/.vscode-server/data/logs/20261223T000000/remoteagent.log" "remote $h"
+    put "$h/.vscode-server/extensions/extensions.json" "[]"
+    put "$h/.vscode/cli/code_tunnel.json" "{\"name\":\"tunnel\"}"
+    put "$h/.vscode/cli/token.json" "CANARY token $h"
+    put "$h/Downloads/invoice.txt" "x"
+done
+chown -R 4001:4001 /home/ann
+
+put /etc/cron.d/evil "* * * * * root /tmp/.x"
+put /etc/NetworkManager/system-connections/wifi.nmconnection "psk=CANARY"
+put /etc/ssh/ssh_host_made_up_key "$pem host"
+put /etc/app/deploy.conf "$pem app"
+put "/etc/app/odd|name" "pipe in the name"
+put '/etc/app/dev-disk\x2duuid.swap' "backslash in the name"
+put /var/spool/cron/ann "* * * * * /home/ann/.x"
+put /var/spool/at/a0001 "#!/bin/sh"
+put /var/log/auth.log "sshd: made up"
+put /var/log/audit/audit.log "type=MADE_UP"
+put /var/log/wtmp.1 "old wtmp"
+put /var/lib/lastlog/lastlog2.db "SQLite lastlog2"
+put /var/lib/lastlog/lastlog2.db-wal "lastlog2 wal"
+put /run/log/journal/0123/system.journal "LPKSHHRH made up"
+put /run/systemd/system/runtime.service "[Unit]"
+put /run/systemd/transient/run-u1.service "[Unit]"
+put /usr/local/lib/systemd/system/local.service "[Unit]"
+put /usr/lib/systemd/system/planted.service "[Unit]"
+put /usr/lib/systemd/system-generators/planted "#!/bin/sh"
+put /var/www/html/index.php "<?php phpinfo();"
+put /var/www/html/up/SHELL.PHP "<?php system(\$_GET[0]);"
+put /var/www/html/.htaccess "AddType x"
+put /var/www/html/logo.png "not a script"
+put /data/site/cmd.jsp "<% made up %>"
+put /etc/nginx/conf.d/site.conf "server {
+  root /data/site;
+}"
+put /var/lib/docker/containers/abc/config.v2.json "{\"Name\":\"/web\"}"
+put /var/lib/docker/containers/abc/abc-json.log "{\"log\":\"hi\"}"
+put /var/lib/cloud/instance/user-data.txt "#cloud-config"
+put /var/lib/cloud/instances/i-1/obj.pkl "CANARY pickle"
+put /opt/app/bin/run.sh "#!/bin/sh"
+put /tmp/dropped "x"
+chmod 666 /tmp/dropped
+put /tmp/nobodys "x"
+chown 54321:54321 /tmp/nobodys
+cp /bin/cat /usr/local/bin/suid-cat 2>/dev/null || cp "$(command -v cat)" /usr/local/bin/suid-cat
+chmod 4755 /usr/local/bin/suid-cat

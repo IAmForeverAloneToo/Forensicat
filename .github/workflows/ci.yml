@@ -1720,7 +1720,7 @@ jobs:
           done
           printf '%s  %s\n' \
             d5a7c0bfb45c854076829bbb11ad73eb68cf977328ffad64b833aeacdcec50ea PECmd.zip \
-            629efb8851444e1f027cf50fb4267adb58152d0ca0cef34f35d2a14fa078df92 LECmd.zip \
+            78bf86bfbf0b6b995c9af703b5a3ecb9ec14b65a1748d9ba69225da3014cf477 LECmd.zip \
             cb36bda2bb2a254b2b886c4a31dfa481fec20ae41a68a5744a9522dedaef54cd JLECmd.zip \
             556acae3b192bddc4b320245112d3fa1c06492e6e9b23d1391b80347bf26bac5 RBCmd.zip \
             | sha256sum -c -

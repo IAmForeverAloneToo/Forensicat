@@ -64,6 +64,9 @@ vmdk-core = { version = "=0.8.4", default-features = false }
 # name is `outlook_pst`.
 outlook-pst = { package = "outlook-pst-ost", version = "=1.3.0" }
 quick-xml = "0.38"
+# Byte search for BITS records in free space (src/bits.rs); already in the
+# dependency tree through other crates.
+memchr = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"

@@ -520,7 +520,8 @@ commit on a pull request stops the runs of the older one; a run on `main` is nev
 A pull request runs only the workflows whose `paths` list matches a file it changes. The lists name
 what a workflow does **not** read, so anything new or unknown runs everything: only the collector's
 own code, documents, the throwaway crates in `eval/`, one workflow's own file and one workflow's own
-tools are skipped by the others. A skipped check is never shown as a pass: the `scope` workflow
+tools are skipped by the others. `scope.py` fails when a workflow that runs on
+`main` names what it reads instead, or lets a newer merge replace its waiting run. A skipped check is never shown as a pass: the `scope` workflow
 (`scripts/ci/scope.py`) lists every check with "runs" or "skipped, not run" in its summary, and adds
 each skipped one to the pull request's checks as "Skipped". On `main` every check runs for every
 merge, and all of `ci.yml` runs again before a release.

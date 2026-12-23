@@ -12,15 +12,16 @@ use std::io::{Read, Seek, SeekFrom};
 pub struct Version {
     /// `VS_FIXEDFILEINFO`'s file version.
     pub number: Option<String>,
-    strings: Vec<(String, Vec<u16>)>,
+    /// The value is `None` for one that is not stored as text.
+    strings: Vec<(String, Option<Vec<u16>>)>,
 }
 
 impl Version {
-    pub fn string(&self, key: &str) -> Option<&[u16]> {
+    pub fn string(&self, key: &str) -> Option<Option<&[u16]>> {
         self.strings
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case(key))
-            .map(|(_, v)| v.as_slice())
+            .map(|(_, v)| v.as_deref())
     }
 }
 
@@ -169,11 +170,10 @@ fn parse(data: &[u8]) -> Result<Version, String> {
         .or(tables.first());
     if let Some(t) = table {
         v.strings = blocks(t.children)
-            .filter(|s| s.text)
             .map(|s| {
                 let u: Vec<u16> = s.value.chunks_exact(2).map(|c| u16le(c, 0)).collect();
                 let end = u.iter().position(|&c| c == 0).unwrap_or(u.len());
-                (s.key, u[..end].to_vec())
+                (s.key, s.text.then(|| u[..end].to_vec()))
             })
             .collect();
     }
@@ -284,6 +284,7 @@ mod tests {
                     text("CompanyName", "Exämple"),
                     text("FileVersion", "1.2 (build)"),
                     text("OriginalFilename", "tool.exe"),
+                    node("LegalCopyright", &[0, 0, 255, 0], 4, false, &[]),
                 ],
             ),
         ];
@@ -339,7 +340,7 @@ mod tests {
     }
 
     fn get(v: &Version, k: &str) -> Option<String> {
-        v.string(k).map(String::from_utf16_lossy)
+        v.string(k)?.map(String::from_utf16_lossy)
     }
 
     #[test]
@@ -351,7 +352,8 @@ mod tests {
         assert_eq!(get(&v, "CompanyName").as_deref(), Some("Exämple"));
         assert_eq!(get(&v, "FileVersion").as_deref(), Some("1.2 (build)"));
         assert_eq!(get(&v, "OriginalFilename").as_deref(), Some("tool.exe"));
-        assert_eq!(get(&v, "ProductName"), None);
+        assert_eq!(v.string("ProductName"), None);
+        assert_eq!(v.string("LegalCopyright"), Some(None));
     }
 
     #[test]

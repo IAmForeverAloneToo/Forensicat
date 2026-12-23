@@ -157,8 +157,13 @@ fn version(file: &mut std::fs::File, f: &mut FileFacts) {
         }
     };
     let mut lossy = std::mem::take(&mut f.lossy);
+    let mut unread = std::mem::take(&mut f.unread);
     let mut get = |key: &str, field: &str| {
-        let s = utf16_text(v.string(key)?, field, &mut lossy);
+        let Some(u) = v.string(key)? else {
+            unread.insert(field.into(), "not stored as text in the file".into());
+            return None;
+        };
+        let s = utf16_text(u, field, &mut lossy);
         let s = s.trim().to_string();
         (!s.is_empty()).then_some(s)
     };
@@ -168,5 +173,6 @@ fn version(file: &mut std::fs::File, f: &mut FileFacts) {
     f.file_version = get("FileVersion", "file_version");
     f.original_name = get("OriginalFilename", "original_name");
     f.lossy = lossy;
+    f.unread = unread;
     f.version_number = v.number;
 }

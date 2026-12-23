@@ -485,6 +485,8 @@ with section("files"):
             v += 1
             none += not his
             for k in VERSION:
+                if f.get("unread", {}).get(k) == "not stored as text in the file":
+                    continue  # pefile reads the numbers there as letters
                 if not same(f.get(k), (his.get(k) or "").strip()):
                     fails.append("%s %s: %r, pefile %r" % (f["path"], k, f.get(k), his.get(k)))
     print("  version resources compared with pefile: %d, of which %d files have none" % (v, none))

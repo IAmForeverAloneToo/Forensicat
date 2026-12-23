@@ -2,15 +2,32 @@ name: ci
 
 # The jobs, and what waits for what (docs/verification.md, "How CI is laid out"):
 #
-#   trees ----------------+-> linux-tests, windows-tests
-#   build --+-------------+-> linux-checks (files, hives), windows-checks --> compare
-#           +-> sigma-reference --------------------------------------------> compare
-#   windows-checks -> package -> release-smoke        ez-reference (on its own)
+#   trees, build, windows-build     start at once; the others wait for what they use
+#   linux-tests, windows-tests      need trees
+#   linux-checks (files, hives)     need trees and build
+#   sigma-reference                 needs build
+#   windows-checks                  needs trees and both builds
+#   compare                         needs linux-checks, windows-checks and sigma-reference
+#   package -> release-smoke        need windows-build; linux-checks
+#   ez-reference                    needs windows-build
 #
 # The checks themselves are in scripts/ci/: linux-checks.sh, windows-checks.sh and
 # compare-outputs.sh. Add a check there, next to the others of its artifact.
 on:
   pull_request:
+    # Everything but what these checks do not read; the last pattern that matches decides. The
+    # scope workflow lists what a change skips. On main everything runs.
+    paths:
+      - '**'
+      - '!crates/pounce/**'
+      - '!docs/**'
+      - docs/pivots.md   # tests/pivots.rs compares it with the rules
+      - '!README.md'
+      - '!eval/**'
+      - '!tools/etl-eval/**'
+      - '!tools/disk-image/**'
+      - '!.github/workflows/**'
+      - .github/workflows/ci.yml
   push:
     branches: [main]
   workflow_dispatch:
@@ -20,11 +37,11 @@ on:
 permissions:
   contents: read
 
-# A newer commit on a pull request replaces the run of the older one. On main a run is never
-# cut short; of the runs waiting behind it only the newest is kept. github.workflow is
-# "release" when release.yml calls this file, so a release never shares main's group.
+# A newer commit on a pull request replaces the run of the older one. On main the group is the
+# commit's own, so every merge is run in full and none is cut short or replaced.
+# github.workflow is "release" when release.yml calls this file.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -112,16 +129,17 @@ jobs:
           rustc -vV
           bash scripts/ci/apt.sh gcc-mingw-w64-x86-64
 
-      - name: Build release binary
-        run: cargo build --locked --release
-
-      - name: Cross-build static Windows x64 binary (MinGW-w64)
+      - name: Build the release binary, and cross-build the static Windows x64 one (MinGW-w64)
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
         run: |
-          cargo build --locked --release --target x86_64-pc-windows-gnu
+          source scripts/ci/par.sh
+          par "Linux x64" cargo build --locked --release
+          # a target directory of its own: cargo locks one for the length of a build
+          par "Windows x64 (MinGW-w64)" cargo build --locked --release --target x86_64-pc-windows-gnu --target-dir "$RUNNER_TEMP/target-gnu"
+          par_wait
           mkdir -p winbin
-          cp target/x86_64-pc-windows-gnu/release/forensicat.exe winbin/forensicat-gnu.exe
+          cp "$RUNNER_TEMP/target-gnu/x86_64-pc-windows-gnu/release/forensicat.exe" winbin/forensicat-gnu.exe
           sha256sum winbin/forensicat-gnu.exe
 
       - name: Check forensicat-gnu.exe imports only Windows system DLLs
@@ -137,6 +155,72 @@ jobs:
         with:
           name: forensicat-windows-x64-gnu-cross
           path: winbin/forensicat-gnu.exe
+          retention-days: 14
+
+  windows-build:
+    name: Native Windows x64 release build (MSVC)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # actions/checkout initialises a SHA-1 repository and cannot fetch from this
+      # SHA-256 repository, so check out with plain git instead. The exact commit this
+      # run is for, not the ref: a PR's merge ref moves when the base or head changes,
+      # and jobs whose outputs are compared must build the same commit.
+      - name: Check out (SHA-256 object format)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --format='checked out %H %s'
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+
+      - name: Build release binary (MSVC, static CRT)
+        run: cargo build --locked --release
+
+      - name: Check forensicat.exe (MSVC) imports only Windows system DLLs, and no networking DLL
+        run: python -I tools/check_pe_imports.py --no-network target/release/forensicat.exe
+
+      - name: Record how the release binary was built
+        run: |
+          {
+            echo "forensicat.exe build information"
+            echo
+            echo "version: $(./target/release/forensicat.exe --version)"
+            echo "commit: $GITHUB_SHA"
+            echo "ref: $GITHUB_REF"
+            echo "repository: https://github.com/$GITHUB_REPOSITORY"
+            echo "workflow run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT)"
+            echo "built on: GitHub-hosted runner $ImageOS $ImageVersion"
+            echo "command: cargo build --locked --release (target x86_64-pc-windows-msvc, static CRT via .cargo/config.toml)"
+            echo "forensicat.exe sha256: $(sha256sum target/release/forensicat.exe | cut -d' ' -f1)"
+            echo
+            echo "rustc -vV:"
+            rustc -vV
+            echo
+            echo "cargo -V: $(cargo -V)"
+          } > target/release/BUILD-INFO.txt
+          cat target/release/BUILD-INFO.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forensicat-windows-x64-msvc
+          path: |
+            target/release/forensicat.exe
+            target/release/BUILD-INFO.txt
           retention-days: 14
 
   linux-tests:
@@ -190,6 +274,7 @@ jobs:
           bash scripts/fetch-samples.sh .samples-browser tests/fixtures/browser-samples.lock
           bash scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
           bash scripts/fetch-samples.sh .samples-linux tests/fixtures/linux-samples.lock
+          bash scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
           bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
           # Some SRUM samples are inside 7-Zip archives upstream (each member pinned by SHA-256)
           command -v 7z >/dev/null || bash scripts/ci/apt.sh 7zip
@@ -450,6 +535,7 @@ jobs:
           bash scripts/fetch-samples.sh .samples-browser tests/fixtures/browser-samples.lock
           bash scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
           bash scripts/fetch-samples.sh .samples-linux tests/fixtures/linux-samples.lock
+          bash scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
           bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
           # Some SRUM samples are inside 7-Zip archives upstream (each member pinned by SHA-256)
           # 7-Zip ships on the Windows runner images; its folder may not be on Git Bash's PATH
@@ -515,7 +601,7 @@ jobs:
 
   windows-checks:
     name: Native Windows x64 forensicat.exe on every sample tree (MSVC and cross-built)
-    needs: [trees, build]
+    needs: [trees, build, windows-build]
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
@@ -540,37 +626,11 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git log -1 --format='checked out %H %s'
 
-      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
-        run: |
-          rustup show active-toolchain || rustup toolchain install
-          rustc -vV
-
-      - name: Build release binary (MSVC, static CRT)
-        run: cargo build --locked --release
-
-      - name: Check forensicat.exe (MSVC) imports only Windows system DLLs, and no networking DLL
-        run: python -I tools/check_pe_imports.py --no-network target/release/forensicat.exe
-
-      - name: Record how the release binary was built
-        run: |
-          {
-            echo "forensicat.exe build information"
-            echo
-            echo "version: $(./target/release/forensicat.exe --version)"
-            echo "commit: $GITHUB_SHA"
-            echo "ref: $GITHUB_REF"
-            echo "repository: https://github.com/$GITHUB_REPOSITORY"
-            echo "workflow run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT)"
-            echo "built on: GitHub-hosted runner $ImageOS $ImageVersion"
-            echo "command: cargo build --locked --release (target x86_64-pc-windows-msvc, static CRT via .cargo/config.toml)"
-            echo "forensicat.exe sha256: $(sha256sum target/release/forensicat.exe | cut -d' ' -f1)"
-            echo
-            echo "rustc -vV:"
-            rustc -vV
-            echo
-            echo "cargo -V: $(cargo -V)"
-          } > target/release/BUILD-INFO.txt
-          cat target/release/BUILD-INFO.txt
+      # The release build itself, not another one: later jobs check and package these bytes.
+      - uses: actions/download-artifact@v4
+        with:
+          name: forensicat-windows-x64-msvc
+          path: target/release
 
       - name: Fetch pinned public samples (verified by SHA-256)
         run: |
@@ -671,14 +731,6 @@ jobs:
           compression-level: 3
           retention-days: 7
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: forensicat-windows-x64-msvc
-          path: |
-            target/release/forensicat.exe
-            target/release/BUILD-INFO.txt
-          retention-days: 14
-
   compare:
     name: Windows output equals Linux output, every sample tree
     needs: [linux-checks, windows-checks, sigma-reference]
@@ -724,7 +776,7 @@ jobs:
 
   package:
     name: Package the portable Windows x64 release (zip, SHA-256, docs, licenses)
-    needs: windows-checks
+    needs: windows-build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -743,7 +795,7 @@ jobs:
       - name: Install the pinned Rust toolchain (for cargo metadata only)
         run: rustup show active-toolchain || rustup toolchain install
 
-      # The exact forensicat.exe that ran on every sample tree in the windows-checks job.
+      # The exact forensicat.exe that the windows-checks job runs on every sample tree.
       - uses: actions/download-artifact@v4
         with:
           name: forensicat-windows-x64-msvc
@@ -944,7 +996,7 @@ jobs:
           "timeline.jsonl sha256 $h"
           if ($h -ne 'c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb') { throw "timeline.jsonl differs from docs/release.md" }
           $r = (Get-FileHash -Algorithm SHA256 C:\forensicat-smoke\pc-check\out\report.md).Hash.ToLower()
-          if ($r -ne '41219c3c5fba9ba1eeb56e74ff438c28634a406cae1839dc5a78edd1c74388e0') { throw "report.md differs from docs/release.md ($r)" }
+          if ($r -ne 'e4f26a8d767fd863576f1b95402f1d7ac5ff76dcd897a6fa1778c6f723da9d4f') { throw "report.md differs from docs/release.md ($r)" }
 
   # Eric Zimmerman's PECmd, LECmd, JLECmd and RBCmd are the second public
   # reference for Prefetch, LNK, jump lists and the Recycle Bin (Plaso is the
@@ -954,6 +1006,7 @@ jobs:
   # difference it brings is accounted for again.
   ez-reference:
     name: Compare with Eric Zimmerman's tools (Prefetch, LNK, jump lists, Recycle Bin, SRUM), native Windows
+    needs: windows-build
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -974,11 +1027,11 @@ jobs:
           git checkout -q FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
-      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
-        run: rustup show active-toolchain || rustup toolchain install
-
-      - name: Build release binary (MSVC, static CRT)
-        run: cargo build --locked --release
+      # The release build itself, not another one: later jobs check and package these bytes.
+      - uses: actions/download-artifact@v4
+        with:
+          name: forensicat-windows-x64-msvc
+          path: target/release
 
       - name: Fetch the pinned Prefetch, LNK, jump list and Recycle Bin samples (verified by SHA-256)
         run: bash scripts/fetch-samples.sh .samples-shell tests/fixtures/shell-samples.lock

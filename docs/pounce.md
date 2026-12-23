@@ -48,12 +48,12 @@ what a test or a script that waits for the result wants.
 
 | Option | Meaning |
 |---|---|
-| `--profile quick\|standard\|full` | What to take. With the built-in list: quick 37 targets, standard 148, full 154 (`pounce targets --profile <p>` lists them). |
+| `--profile quick\|standard\|full` | What to take. With the built-in list: quick 49 targets, standard 161, full 167 (`pounce targets --profile <p>` lists them). |
 | `--sensitive include\|exclude` | Whether to take the contents of private keys, cloud tokens, credential files and DPAPI material. The default is `exclude`, which records that they exist; see [Secrets](#secrets). |
 | `--compression zstd\|xz` | zstd level 3 (default) or xz preset 9 extreme. |
 | `--case`, `--operator` | Written to the manifest and the log. |
 | `--include <group>` | Add an opt-in group: `search_index`, `browser_cache`, `recall_images`. The full profile includes them. |
-| `--skip <group>` | Leave out `windows_old` or `credential_hives`. |
+| `--skip <group>` | Leave out `windows_old`, `credential_hives` or `live_data` (the lists in [Live data](#live-data)). |
 | `--targets <file.yaml>` | Add targets, or replace built-in ones with the same `id`. |
 | `--out <dir>` | Where the collection goes. If it is on the volume being collected, the manifest and log say so. |
 | `--no-vss` | Read the live volume without a snapshot. Locked files fail and hives fall back to `reg save`. |
@@ -102,20 +102,24 @@ Credential Manager, DPAPI and host key targets are in standard and full.
    thread"). It does not use the process-wide
    `PROCESS_MODE_BACKGROUND_BEGIN`, which in a field test capped the
    collector's working set so low that opening the volume paged for minutes.
-2. Creates a shadow copy of the system volume with `Win32_ShadowCopy.Create`
+2. Reads the live lists that change by the second (processes, sockets, modules
+   and named pipes) into memory, with `SeDebugPrivilege` enabled so that other
+   accounts' processes can be read.
+3. Creates a shadow copy of the system volume with `Win32_ShadowCopy.Create`
    (context `ClientAccessible`) and reads files from its device path with
    backup semantics. If the snapshot cannot be made, it reads the live volume
    and the log and manifest say so.
-3. Reads `$MFT`, `$Boot`, `$LogFile` and `$UsnJrnl:$J` / `$Max` from the same
+4. Reads `$MFT`, `$Boot`, `$LogFile` and `$UsnJrnl:$J` / `$Max` from the same
    snapshot through the raw device with the `sootmark-disk` NTFS reader, since
    those cannot be opened through the file API.
-4. Finds user profiles from the registry's `ProfileList` (skipping the
+5. Finds user profiles from the registry's `ProfileList` (skipping the
    service accounts), and the hives loaded under `HKEY_USERS` for per-user
    commands.
-5. Runs the network and live-state commands from `System32` with a timeout
+6. Runs the network and live-state commands from `System32` with a timeout
    (300 seconds unless the target says otherwise). Output goes to one text
    file per target; a non-zero exit code or a timeout is recorded.
-6. Deletes the snapshot and checks it is gone.
+7. Reads the other live lists when their targets run.
+8. Deletes the snapshot and checks it is gone.
 
 It does not follow junctions or symbolic links, and it does not open cloud
 placeholder files (OneDrive files whose content is not on the disk), because
@@ -126,6 +130,39 @@ times, attributes and where it came from (`snapshot`, `live`, `raw`). A file
 that could not be read whole is stored with what was read and marked
 partial; one that could not be opened is marked failed. Neither stops the
 run.
+
+## Live data
+
+`09_LiveData/live/` holds twelve lists as JSON Lines: `processes`, `sockets`,
+`modules`, `named_pipes`, `services`, `kernel_modules`, `wmi_subscriptions`,
+`defender`, `software`, `hotfixes`, `shadow_copies` and `files`.
+[live-data-format.md](live-data-format.md) describes every field.
+
+**They can hold passwords.** A command line, a service's registered command or
+a WMI subscription is stored as it is, with any password or token in it, also
+without `--sensitive include`. Handle the collection accordingly, or leave
+the lists out with `--skip live_data`. See
+[What this data can expose](live-data-format.md#what-this-data-can-expose).
+
+They are read through Windows' own interfaces. pounce starts no shell for
+them, injects nothing into other processes and loads no driver. What that
+means for the result:
+
+- A rootkit that lies to the kernel's own interfaces is not seen through.
+  Memory analysis is for that.
+- The modules of protected processes (`csrss.exe`, Defender's own and a few
+  more) cannot be read by anyone. The list has a `problem` line for each, and
+  the target still counts as collected.
+- Anything else that could not be read makes the target `partial`, with the
+  reason in the list and a count in the manifest.
+- WMI is asked from a thread with a time limit: 60 seconds without an answer,
+  300 in all. A provider that hangs costs what it would have said, and the
+  list says so.
+- Turning a domain account's SID into a name asks a domain controller, as
+  every Windows tool does.
+- `files`, which reads and hashes every program file the other lists name, is
+  not in the `quick` profile. The hashes of process images, services and
+  drivers are in their own lists in every profile.
 
 ## Targets
 
@@ -138,8 +175,9 @@ the commit. Keys:
 | `id`, `description` | Name (`phase.what`) and a sentence. |
 | `upstream` | Where it was ported from, with the commit. |
 | `phase` | The run phase it belongs to; phases run in a fixed order, credential hives last. |
-| `scope` | `system`, `user` (each profile), `windows_old`, `windows_old_user`, `host` (commands). |
-| `kind` | `file`, `dir`, `ntfs_metadata`, `listing`, `command`, `recycle_bin`. |
+| `scope` | `system`, `user` (each profile), `windows_old`, `windows_old_user`, `host` (commands and live data). |
+| `kind` | `file`, `dir`, `ntfs_metadata`, `listing`, `command`, `recycle_bin`, `live`. |
+| `live` | On a `live` target: which list. |
 | `path`, `items`, `roots` | What to match. `*` and `?` match within one path component and `{a,b}` is an alternation within one component (an alternation containing `/` is refused; use `items`). |
 | `dest` | Where it goes in the collection. |
 | `exclude` | Globs left out of a `dir` target. |
@@ -161,15 +199,11 @@ repository. The scripts there are unchanged. Same artifacts, same collection
 paths (`01_FileSystem` to `10_WindowsOld`), same order. Not ported, or done
 differently:
 
-- **Live data the script gathers with PowerShell cmdlets or WMI**: processes
-  with command lines, loaded modules, live services, WMI event subscriptions,
-  Defender status and exclusions, hotfixes, installed software, environment
-  variables, clipboard, named pipes, the shadow copy list, the
-  `_COLLECTION_CONTEXT` summary and the Autoruns run. These need their own
-  readers in Rust rather than a shell, so they are a later step. The
-  `System32` command targets (ipconfig, netstat, arp, DNS cache, routes,
-  firewall, Wi-Fi profiles, sessions, shares, tasks, local users and groups
-  and the rest) are ported.
+- **Live data the script gathers with PowerShell cmdlets or WMI** comes from
+  pounce's own readers and is written in one format, not as the script's CSV
+  files: see [Live data](#live-data). Left out: environment variables (the
+  persistent ones are in the collected hives), the clipboard, the
+  `_COLLECTION_CONTEXT` summary (the manifest has it) and the Autoruns run.
 - **Memory**: not in phase 1.
 - **`11_OtherVolumes`** and the script's `ParseEventLogs` step: not ported.
 - **`collection_metadata.json`**: replaced by the manifest.
@@ -206,6 +240,16 @@ What the tests show, and on what:
   are byte-identical to Sleuth Kit's `icat` of inodes 0, 2 and 7.
 - `tests/collection.rs` (forensicat): a collection gives the same outputs as the
   folder it unpacks to; recorded problems and damage are reported.
+
+The workflow `live-data.yml` checks the live lists on GitHub's Windows Server
+2022 and 2025 machines. It plants a process with a telling command line, TCP
+and UDP sockets, a named pipe, a service, a service hidden by its
+permissions, a WMI subscription and an uninstall entry, and each must be found
+with the right values. Then `tools/live-eval/compare.py` compares every list
+with PowerShell's, taken just before and just after: what both PowerShell
+lists have must be in pounce's with the same values, and what only pounce has
+must be explained. `netstat` and the services' registry keys are a second
+opinion where PowerShell leaves something out.
 
 On Windows, the CI workflow `collector.yml` runs on GitHub's Windows Server
 2025 runner: `selftest-vss`, a live `standard` collection with a shadow copy

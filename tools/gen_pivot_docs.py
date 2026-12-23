@@ -72,6 +72,9 @@ OTHER_SAMPLE_EVIDENCE = {
     "network.browser_download_firefox_legacy": "Plaso downloads.sqlite sample: its one download, no other",
     "network.srum_network_usage": "Plaso and DFIR Artifact Museum SRUDB.dat samples (Windows 10, 11, Server 2022): every one of their 3,198 network usage records, no other",
     "network.srum_network_connectivity": "Plaso and DFIR Artifact Museum SRUDB.dat samples: every one of their 390 connection starts, no other",
+    "persistence.scheduled_task_file": "DFIR Artifact Museum, dissect, artemis and Plaso task files: every one of their 205 XML and 3 .job files, no other",
+    "persistence.bits_notify_command": "dissect Windows Server 2019 and 2025 qmgr.db: every one of their 15 events of a job with a notify command, no other",
+    "network.bits_job": "dissect, Velociraptor and artemis qmgr.db and qmgr0.dat samples (Windows 8.1 to Server 2025): every one of their 410 job events, no other",
 }
 
 OPS = {
@@ -117,7 +120,8 @@ def match_text(r):
                   "firefox_downloads": "Firefox downloads.sqlite row",
                   "srum": "SRUM record", "linux_login_records": "Linux login record",
                   "linux_login_database": "lastlog2 or wtmpdb row", "linux_syslog": "syslog line",
-                  "linux_audit": "Linux audit event", "shell_history": "shell history command"}[
+                  "linux_audit": "Linux audit event", "shell_history": "shell history command",
+                  "scheduled_task": "scheduled task event", "bits": "BITS queue event"}[
             r["artifact"]
         ])
     for c in r.get("where", []):
@@ -221,8 +225,8 @@ The rules are data (`src/pivots/rules.json`, compiled into the binary); the sema
 
 - **Artifact.** A rule applies to one artifact: `evtx`, `mft`, `usn`, `registry_hive`, `prefetch`,
   `lnk`, `jump_list`, `recycle_bin`, `pca`, `powershell_transcript`, `firewall_log`,
-  `chromium_history`, `firefox_places`, `firefox_downloads`, `srum`, `linux_login_records`,
-  `linux_login_database`, `linux_syslog`, `linux_audit` or `shell_history`.
+  `chromium_history`, `firefox_places`, `firefox_downloads`, `srum`, `scheduled_task`, `bits`,
+  `linux_login_records`, `linux_login_database`, `linux_syslog`, `linux_audit` or `shell_history`.
 - **EVTX candidates.** An EVTX event is a candidate for a rule when its provider name is one
   of the rule's providers and its log (channel) is one of the rule's logs, both compared
   ignoring ASCII case. An event with no provider or no channel is never a candidate. The rule's
@@ -244,7 +248,7 @@ The rules are data (`src/pivots/rules.json`, compiled into the binary); the sema
   event; non-EVTX rules use pointers (`/event/path` for `$MFT`, `/usn/path/full_path` for USN,
   `/registry/key_path` for hives, `/prefetch/...`, `/lnk/...`, `/pca/...`,
   `/powershell_transcript/...`, `/firewall_log/...`, `/chromium_history/...`, `/firefox_places/...`,
-  `/firefox_downloads/...`, `/srum/...`, `/linux_syslog/...` and so on for the other artifacts' bodies, and
+  `/firefox_downloads/...`, `/srum/...`, `/scheduled_task/...`, `/bits/...`, `/linux_syslog/...` and so on for the other artifacts' bodies, and
   `/source/relative_path` for the file's path in the input, which uses `/`). A field with several
   values holds when any value does.
 - **Paths.** `$MFT` and USN paths are volume-rooted (`\\Windows\\Prefetch\\X.pf`). Registry key

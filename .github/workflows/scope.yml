@@ -1,0 +1,64 @@
+# Lists, for every pull request, which checks run and by name which are skipped because the
+# change touches nothing they read (scripts/ci/scope.py; docs/verification.md, "How CI is
+# laid out"). The lists that decide are the `paths` of each workflow. The table is in this
+# run's summary and log, and the pull request's list of checks shows each skipped one as
+# "Skipped", never as a pass.
+name: scope
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  checks: write   # to show the skipped checks on the pull request
+
+concurrency:
+  group: scope-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  scope:
+    name: Which checks this change runs and which it skips
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # actions/checkout cannot fetch from this SHA-256 repository (see ci.yml). GITHUB_SHA is
+      # the merge of the pull request into its base, so its first parent is the base.
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=2 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: List the checks
+        run: |
+          python3 -I scripts/ci/scope_test.py
+          git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+          python3 -I scripts/ci/scope.py "$RUNNER_TEMP/changed.txt" "$RUNNER_TEMP/skipped.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # A fork's token cannot write checks; its table is in the summary above.
+      - name: Show each skipped check as skipped on the pull request
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          while read -r name; do
+            gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name="$name" -f head_sha="$HEAD" -f status=completed \
+              -f conclusion=skipped -f 'output[title]=Skipped, not run' \
+              -f 'output[summary]=This check reads nothing the change touches. It runs on main after the merge.' \
+              --jq '"\(.conclusion): \(.name)"'
+          done < "$RUNNER_TEMP/skipped.txt"
+
+      # The release zip holds README.md and every docs/*.md: a change of documents alone skips
+      # the packaging, so check here that they can be packaged (with a stand-in program).
+      - name: The documents fit the release package
+        run: |
+          cd "$RUNNER_TEMP" && printf 'MZ' > stand-in.exe && echo none > none.txt
+          python3 -I "$GITHUB_WORKSPACE/tools/package_release.py" build --repo "$GITHUB_WORKSPACE" --exe stand-in.exe \
+            --licenses none.txt --build-info none.txt --timestamp 2026-01-01T00:00:00Z --out-dir stand-in | tail -1

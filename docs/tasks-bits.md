@@ -13,8 +13,9 @@ output is checked is [below](#verification).
 | `bits` | `ProgramData\Microsoft\Network\Downloader\qmgr.db`, an ESE database (Windows 10 and later) | `bits` |
 | `bits` | `qmgr0.dat` and `qmgr1.dat` in the same folder (before Windows 10) | `bits` |
 
-The registry's own copy of the tasks (`Schedule\TaskCache` in the SOFTWARE hive, which also holds
-each task's last run) is not decoded into tasks; its keys are on the timeline as registry keys.
+The registry's own copy of the tasks (`Schedule\TaskCache` in the SOFTWARE hive) is not decoded into
+tasks; its keys are on the timeline as registry keys. That matters: some tasks have no file. See
+[Not covered](#not-covered).
 
 ## Scheduled tasks
 
@@ -199,11 +200,17 @@ The Linux and Windows output for the samples is compared byte for byte.
   ([`atsvc.c`](https://github.com/wine-mirror/wine/blob/master/dlls/schedsvc/atsvc.c) calls
   `GetLocalTime`). This could not be settled on Windows itself, because current Windows does not write the
   field (next point).
+- **Author.** Windows' own tasks often keep the author as a reference to a text in a program file, such as
+  `$(@%SystemRoot%\system32\defragsvc.dll,-801)`, and Task Scheduler shows the text. Forensicat keeps the
+  reference: the program file is not part of the task.
 - **Once, at-startup, at-logon and when-idle triggers.** dissect.target yields none of these from a
   `.job` file; one sample has one.
 
 ## Not covered
 
-- `Schedule\TaskCache` in the SOFTWARE hive is not decoded into tasks.
+- `Schedule\TaskCache` in the SOFTWARE hive is not decoded into tasks. On a new Windows Server 2025
+  runner the Task Scheduler listed 218 tasks and 13 of them had no file under `System32\Tasks`, all
+  Microsoft's own. A task whose file was deleted would look the same, so a task missing here is not
+  proof that it does not exist.
 - ESE logs are not replayed, so a job written only to `edb.log` is not found.
 - The BITS peer cache (`Downloader\Cache`) is not read.

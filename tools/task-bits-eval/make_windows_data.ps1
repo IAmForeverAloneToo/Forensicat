@@ -168,17 +168,18 @@ function Get-Jobs {
             files = @($j.FileList | ForEach-Object { [ordered]@{ remote = $_.RemoteName; local = $_.LocalName; bytes = "$($_.BytesTransferred)"; total = "$($_.BytesTotal)" } })
         }
     }
-    , $list
+    $list
 }
-$before = Get-Jobs
-Invoke-Tool bitsadmin.exe /rawreturn /list /allusers /verbose | Out-File -Encoding utf8 (Join-Path $truth 'bitsadmin.txt')
+# @() because ConvertTo-Json writes an array taken from a function's output as {value, Count}
+$before = @(Get-Jobs)
+Invoke-Tool bitsadmin.exe /nowrap /list /allusers /verbose | Out-File -Encoding utf8 (Join-Path $truth 'bitsadmin.txt')
 Stop-Service BITS -Force
 (Get-Service BITS).WaitForStatus('Stopped', '00:01:00')
 $dst = Join-Path $in 'ProgramData\Microsoft\Network\Downloader'
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
 Copy-Item -Force "$env:ProgramData\Microsoft\Network\Downloader\*" $dst
 Start-Service BITS
-$after = Get-Jobs
+$after = @(Get-Jobs)
 Write-Json (Join-Path $truth 'bits.json') ([ordered]@{ before = $before; after = $after; cancelled = $goneId })
 $before | ForEach-Object { '  {0}  {1}  {2}' -f $_.job_id, $_.state, $_.type }
 Get-ChildItem $dst | ForEach-Object { '  {0}  {1} bytes' -f $_.Name, $_.Length }

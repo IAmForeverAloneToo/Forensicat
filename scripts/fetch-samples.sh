@@ -22,6 +22,8 @@
 # media.githubusercontent.com, which serves the LFS object, not the pointer.
 # For Windows Timeline, push notification and WebCache databases:
 #                       scripts/fetch-samples.sh .samples-winact tests/fixtures/winact-samples.lock
+# For scheduled task files and BITS databases:
+#                       scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
 # For PCA, SetupAPI, firewall, transcript and Defender samples:
 #                       scripts/fetch-samples.sh .samples-logs tests/fixtures/logs-samples.lock
 # The samples are NOT committed to this repository; see docs/samples.md for why.

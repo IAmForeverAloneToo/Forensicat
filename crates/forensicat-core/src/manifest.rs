@@ -41,6 +41,10 @@ pub struct Manifest {
     /// is inside it; the manifest's own SHA-256 covers it.
     pub final_segment_offset: u64,
     pub files: Vec<FileRecord>,
+    /// Every file holding secrets that a sensitive target matched, whether
+    /// or not its contents were taken.
+    #[serde(default)]
+    pub sensitive_files: Vec<SensitiveFile>,
     pub targets: Vec<TargetResult>,
     pub phases: Vec<Phase>,
     pub snapshots: Vec<Snapshot>,
@@ -151,11 +155,41 @@ pub struct FileRecord {
     pub mft_record: Option<u64>,
 }
 
+/// A private key, token or credential file on the host. Its contents are in
+/// the collection only when `stored_as` is set.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SensitiveFile {
+    /// The host path.
+    pub source: String,
+    pub target: String,
+    /// `snapshot`, `live`, `image` or `directory`.
+    pub origin: String,
+    /// Its path in the collection, when its contents were taken.
+    pub stored_as: Option<String>,
+    /// The owner in its security descriptor (Windows runs only).
+    pub owner_sid: Option<String>,
+    /// The owner's name: the profile folder's for a user with a profile on
+    /// this host, the account's for the system, service and built-in SIDs.
+    pub owner_name: Option<String>,
+    pub size: Option<u64>,
+    /// SHA-256 of the contents on the host.
+    pub sha256: Option<String>,
+    pub created_utc: Option<String>,
+    pub modified_utc: Option<String>,
+    pub accessed_utc: Option<String>,
+    /// What could not be read of it.
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetStatus {
     /// Everything it matched was stored whole.
     Collected,
+    /// It matched files holding secrets, which are listed in
+    /// `sensitive_files` without their contents. Any file it matched that
+    /// holds no secret was stored (`files` counts those).
+    Recorded,
     /// Something it matched was stored partly or failed.
     Partial,
     /// It matched nothing, and nothing failed while looking.

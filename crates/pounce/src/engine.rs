@@ -6,16 +6,21 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use forensicat_core::manifest::{FileRecord, FileStatus, Phase, TargetResult, TargetStatus};
+use forensicat_core::manifest::{
+    FileRecord, FileStatus, Phase, SensitiveFile, TargetResult, TargetStatus,
+};
 use forensicat_core::status::Status;
 use forensicat_core::targets::{
     self, expand, fill, glob_match, tree, Cached, Kind, Match, Meta, Scope, Sidecars, Target,
 };
 use forensicat_core::writer::CollectionWriter;
 
-use crate::command::{self, Outcome};
+use sha2::{Digest as _, Sha256};
+
 use crate::log::{now_utc, Log};
-use crate::source::{NtfsSource, Source, NTFS_METADATA};
+use crate::source::Source;
+use crate::windows::attributes_text;
+use crate::windows::ntfs::NtfsSource;
 
 /// A user profile to collect.
 #[derive(Debug, Clone)]
@@ -34,14 +39,9 @@ pub struct HostCtx {
     pub live: bool,
     /// `C:`
     pub volume: String,
-    /// The Windows folder relative to the volume root (`Windows`).
-    pub windir: String,
     pub users: Vec<User>,
-    pub old_users: Vec<User>,
-    /// SIDs of the user hives loaded under HKEY_USERS.
-    pub hku_sids: Vec<String>,
-    /// Where the programs are (`C:\Windows\System32`), live runs only.
-    pub system32: Option<PathBuf>,
+    /// Set when the host runs Windows.
+    pub windows: crate::windows::Host,
 }
 
 /// Which targets run.
@@ -56,6 +56,9 @@ pub struct Selection {
 
 pub enum Decision {
     Run,
+    /// A sensitive target: take what holds no secret, and record the rest
+    /// without its contents.
+    Record,
     Skip(String),
 }
 
@@ -83,36 +86,65 @@ pub fn decide(t: &Target, sel: &Selection) -> Decision {
         }
     }
     if t.sensitive && !sel.sensitive {
-        return Decision::Skip("marked sensitive; --sensitive include adds it".into());
+        return Decision::Record;
     }
     Decision::Run
 }
 
-/// Targets marked sensitive that the selection takes, or would take with
-/// `--sensitive include`.
+/// Targets marked sensitive that the selection takes or records.
 pub fn sensitive_selected<'t>(list: &'t [Target], sel: &Selection) -> Vec<&'t Target> {
-    let probe = Selection {
-        sensitive: true,
-        ..sel.clone()
-    };
     list.iter()
-        .filter(|t| t.sensitive && matches!(decide(t, &probe), Decision::Run))
+        .filter(|t| t.sensitive && !matches!(decide(t, sel), Decision::Skip(_)))
         .collect()
 }
 
 #[derive(Default)]
-struct Acc {
-    files: u64,
-    bytes: u64,
-    partial: u64,
-    failed: u64,
-    matched: u64,
-    notes: Vec<String>,
+pub(crate) struct Acc {
+    pub(crate) files: u64,
+    pub(crate) bytes: u64,
+    pub(crate) partial: u64,
+    pub(crate) failed: u64,
+    pub(crate) matched: u64,
+    /// Secrets recorded without their contents.
+    pub(crate) recorded: u64,
+    pub(crate) notes: Vec<String>,
+}
+
+/// What reading a file through, without keeping it, says about it.
+struct Digest {
+    size: u64,
+    sha256: String,
+    private_key: bool,
+    meta: Meta,
+}
+
+/// Finds a private key in a stream: an OpenSSH, PKCS#8 or PEM one, or
+/// PuTTY's. NUL bytes are dropped first, so UTF-16 text matches too.
+#[derive(Default)]
+struct KeyScan {
+    tail: Vec<u8>,
+    found: bool,
+}
+
+impl KeyScan {
+    const MARKS: [&'static [u8]; 2] = [b"PRIVATE KEY-----", b"PuTTY-User-Key-File-"];
+
+    fn feed(&mut self, b: &[u8]) {
+        if self.found {
+            return;
+        }
+        self.tail.extend(b.iter().filter(|c| **c != 0));
+        self.found = Self::MARKS
+            .iter()
+            .any(|m| self.tail.windows(m.len()).any(|w| w == *m));
+        let keep = self.tail.len().min(32);
+        self.tail.drain(..self.tail.len() - keep);
+    }
 }
 
 pub struct Engine<'a> {
     pub src: &'a dyn Source,
-    cache: Cached<'a>,
+    pub(crate) cache: Cached<'a>,
     pub raw: Option<&'a NtfsSource>,
     /// Why the metadata is not read (a directory source has none).
     pub raw_note: Option<String>,
@@ -121,34 +153,30 @@ pub struct Engine<'a> {
     pub host: &'a HostCtx,
     pub w: CollectionWriter,
     pub files: Vec<FileRecord>,
+    pub sensitive_files: Vec<SensitiveFile>,
+    /// The running target's secrets are recorded, not stored.
+    withhold: bool,
     pub targets: Vec<TargetResult>,
     pub phases: Vec<Phase>,
-    stored: HashSet<String>,
-    work: PathBuf,
+    pub(crate) stored: HashSet<String>,
+    pub(crate) work: PathBuf,
     spool_n: u64,
     pub log: &'a mut Log,
     pub status: Option<(Status, PathBuf)>,
-    last_status: Instant,
+    pub(crate) last_status: Instant,
     pub bytes_read: u64,
 }
-
-/// One command job: its placeholders, its runs, its runs per loaded SID.
-type Job<'t> = (
-    BTreeMap<&'static str, String>,
-    Vec<&'t targets::CommandRun>,
-    Vec<&'t targets::CommandRun>,
-);
 
 /// A reader that keeps the status file moving while one large file (a
 /// multi-gigabyte `$MFT` under xz, say) is read, so a long read does not
 /// look like a stalled run.
-struct Progress<'r, 's> {
-    inner: &'r mut dyn Read,
-    n: u64,
-    base: u64,
-    file: &'r str,
-    status: &'s mut Option<(Status, PathBuf)>,
-    last: &'s mut Instant,
+pub(crate) struct Progress<'r, 's> {
+    pub(crate) inner: &'r mut dyn Read,
+    pub(crate) n: u64,
+    pub(crate) base: u64,
+    pub(crate) file: &'r str,
+    pub(crate) status: &'s mut Option<(Status, PathBuf)>,
+    pub(crate) last: &'s mut Instant,
 }
 
 impl Read for Progress<'_, '_> {
@@ -189,6 +217,8 @@ impl<'a> Engine<'a> {
             host,
             w,
             files: Vec::new(),
+            sensitive_files: Vec::new(),
+            withhold: false,
             targets: Vec::new(),
             phases: Vec::new(),
             stored: HashSet::new(),
@@ -201,7 +231,7 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn progress(&mut self, phase: Option<&str>, target: Option<&str>, force: bool) {
+    pub(crate) fn progress(&mut self, phase: Option<&str>, target: Option<&str>, force: bool) {
         if !force && self.last_status.elapsed() < Duration::from_secs(2) {
             return;
         }
@@ -244,7 +274,7 @@ impl<'a> Engine<'a> {
         c
     }
 
-    fn unique(&mut self, dest: &str, acc: &mut Acc) -> String {
+    pub(crate) fn unique(&mut self, dest: &str, acc: &mut Acc) -> String {
         if self.stored.insert(dest.to_lowercase()) {
             return dest.to_string();
         }
@@ -261,7 +291,7 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn record(&mut self, mut r: FileRecord, acc: &mut Acc) {
+    pub(crate) fn record(&mut self, mut r: FileRecord, acc: &mut Acc) {
         match r.status {
             FileStatus::Complete => {
                 acc.files += 1;
@@ -292,7 +322,7 @@ impl<'a> Engine<'a> {
     }
 
     /// Store `path` from `src` at `dest`.
-    fn store(
+    pub(crate) fn store(
         &mut self,
         src: &dyn Source,
         path: &str,
@@ -388,7 +418,7 @@ impl<'a> Engine<'a> {
     }
 
     /// Store a file on the collector's own disk (a command's output).
-    fn store_local(
+    pub(crate) fn store_local(
         &mut self,
         local: &Path,
         dest: &str,
@@ -436,7 +466,7 @@ impl<'a> Engine<'a> {
         Ok(st)
     }
 
-    fn store_bytes(
+    pub(crate) fn store_bytes(
         &mut self,
         bytes: &[u8],
         dest: &str,
@@ -471,7 +501,7 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    fn spool_path(&mut self) -> PathBuf {
+    pub(crate) fn spool_path(&mut self) -> PathBuf {
         self.spool_n += 1;
         self.work.join(format!("spool{:05}", self.spool_n))
     }
@@ -504,6 +534,12 @@ impl<'a> Engine<'a> {
                     notes: vec![why],
                 }),
                 Decision::Run => self.run_target(t)?,
+                Decision::Record => {
+                    self.withhold = true;
+                    let r = self.run_target(t);
+                    self.withhold = false;
+                    r?
+                }
             }
         }
         if let Some((name, started)) = current.take() {
@@ -528,15 +564,26 @@ impl<'a> Engine<'a> {
                 None
             }
         };
+        if acc.recorded > 0 {
+            acc.notes.insert(
+                0,
+                format!(
+                    "{} secret file(s) recorded without their contents (--sensitive include takes them)",
+                    acc.recorded
+                ),
+            );
+        }
         let status = if let Some(why) = skipped {
             acc.notes.insert(0, why);
             TargetStatus::Skipped
-        } else if acc.failed > 0 && acc.files == 0 {
+        } else if acc.failed > 0 && acc.files == 0 && acc.recorded == 0 {
             TargetStatus::Failed
         } else if acc.failed > 0 || acc.partial > 0 {
             TargetStatus::Partial
         } else if acc.files == 0 && acc.matched == 0 {
             TargetStatus::Absent
+        } else if acc.recorded > 0 {
+            TargetStatus::Recorded
         } else {
             TargetStatus::Collected
         };
@@ -567,9 +614,9 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    fn base_vars(&self) -> BTreeMap<&'static str, String> {
+    pub(crate) fn base_vars(&self) -> BTreeMap<&'static str, String> {
         let mut v = BTreeMap::new();
-        v.insert("windir", self.host.windir.clone());
+        v.insert("windir", self.host.windows.windir.clone());
         v.insert("volume", self.host.volume.clone());
         v.insert(
             "volume_letter",
@@ -597,6 +644,7 @@ impl<'a> Engine<'a> {
             }
             Scope::WindowsOldUser => self
                 .host
+                .windows
                 .old_users
                 .iter()
                 .map(|u| (u.rel.clone(), Some(u.clone())))
@@ -604,7 +652,7 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn dir_exists(&self, rel: &str) -> bool {
+    pub(crate) fn dir_exists(&self, rel: &str) -> bool {
         let (parent, leaf) = match rel.rfind('/') {
             Some(i) => (&rel[..i], &rel[i + 1..]),
             None => ("", rel),
@@ -616,43 +664,6 @@ impl<'a> Engine<'a> {
                     .any(|e| e.is_dir && e.name.eq_ignore_ascii_case(leaf))
             })
             .unwrap_or(false)
-    }
-
-    /// `{userfolder:X}`: X under the profile, and under each OneDrive*
-    /// folder of the profile, the ones that exist. With the label each
-    /// gets when there is more than one.
-    fn userfolders(&self, base: &str, folder: &str) -> Vec<(String, String)> {
-        let mut found = Vec::new();
-        let j = |a: &str, b: &str| {
-            if a.is_empty() {
-                b.to_string()
-            } else {
-                format!("{a}/{b}")
-            }
-        };
-        let profile_leaf = base.rsplit('/').next().unwrap_or(base).to_string();
-        if self.dir_exists(&j(base, folder)) {
-            found.push((folder.to_string(), format!("{profile_leaf}_{folder}")));
-        }
-        if let Ok(list) = self.cache.list(base) {
-            for e in list
-                .iter()
-                .filter(|e| e.is_dir && glob_match("OneDrive*", &e.name))
-            {
-                let rel = format!("{}/{folder}", e.name);
-                if self.dir_exists(&j(base, &rel)) {
-                    found.push((rel, format!("{}_{folder}", e.name)));
-                }
-            }
-        }
-        if found.len() > 1 {
-            found
-                .into_iter()
-                .map(|(p, l)| (p, format!("/{l}")))
-                .collect()
-        } else {
-            found.into_iter().map(|(p, _)| (p, String::new())).collect()
-        }
     }
 
     /// Every (pattern, vars) a file, dir, listing or recycle_bin target
@@ -819,6 +830,138 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    /// Read `path` through for its hash, keeping nothing.
+    fn digest(&mut self, path: &str) -> io::Result<Digest> {
+        let mut out = None;
+        self.src.read(path, &mut |r, _, meta| {
+            let mut h = Sha256::new();
+            let mut scan = KeyScan::default();
+            let mut size = 0u64;
+            let mut buf = vec![0u8; 64 << 10];
+            loop {
+                let n = match r.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e),
+                };
+                h.update(&buf[..n]);
+                scan.feed(&buf[..n]);
+                size += n as u64;
+            }
+            out = Some(Digest {
+                size,
+                sha256: h.finalize().iter().map(|b| format!("{b:02x}")).collect(),
+                private_key: scan.found,
+                meta: meta.clone(),
+            });
+            Ok(())
+        })?;
+        let d = out.ok_or_else(|| io::Error::other("nothing was read"))?;
+        self.bytes_read += d.size;
+        Ok(d)
+    }
+
+    fn owner(&self, path: &str) -> (Option<String>, Option<String>) {
+        let Some(sid) = self.src.owner_sid(path) else {
+            return (None, None);
+        };
+        let name = self
+            .host
+            .users
+            .iter()
+            .find(|u| u.sid.as_deref() == Some(sid.as_str()))
+            .map(|u| u.name.clone())
+            .or_else(|| crate::windows::api::builtin_account(&sid));
+        (Some(sid), name)
+    }
+
+    /// A file of a sensitive target. One that holds no secret is stored
+    /// like any other; a secret is stored only with `--sensitive include`,
+    /// and is listed in `sensitive_files` either way.
+    fn sensitive_file(
+        &mut self,
+        t: &Target,
+        path: &str,
+        listed: (u64, &Meta),
+        dest: &str,
+        acc: &mut Acc,
+    ) -> Result<(), Fatal> {
+        let leaf = path.rsplit('/').next().unwrap_or(path);
+        let named_public = t.public.iter().any(|g| glob_match(g, leaf));
+        let host_path = self.src.host_path(path);
+        let digest = if self.withhold || named_public {
+            Some(self.digest(path))
+        } else {
+            None
+        };
+        if named_public {
+            match &digest {
+                Some(Ok(d)) if d.private_key => acc.notes.push(format!(
+                    "{host_path} contains a private key: treated as a secret"
+                )),
+                // unreadable: let the store record the failure
+                _ => {
+                    self.store(self.src, path, dest, &t.id, "api", acc)?;
+                    return Ok(());
+                }
+            }
+        }
+        let (owner_sid, owner_name) = self.owner(path);
+        let mut rec = SensitiveFile {
+            source: host_path.clone(),
+            target: t.id.clone(),
+            origin: self.src.origin().into(),
+            stored_as: None,
+            owner_sid,
+            owner_name,
+            size: Some(listed.0),
+            sha256: None,
+            created_utc: listed.1.created_utc.clone(),
+            modified_utc: listed.1.modified_utc.clone(),
+            accessed_utc: listed.1.accessed_utc.clone(),
+            error: None,
+        };
+        if !self.withhold {
+            let st = self.store(self.src, path, dest, &t.id, "api", acc)?;
+            if let Some(f) = self.files.last() {
+                if st != FileStatus::Failed {
+                    rec.stored_as = Some(f.path.clone());
+                    rec.size = f.size;
+                    // a partial file's hash is of what was stored, not of
+                    // the file on the host
+                    if st == FileStatus::Complete {
+                        rec.sha256 = f.sha256.clone();
+                    }
+                    rec.created_utc = f.created_utc.clone();
+                    rec.modified_utc = f.modified_utc.clone();
+                    rec.accessed_utc = f.accessed_utc.clone();
+                }
+                rec.error = f.error.clone();
+            }
+        } else {
+            acc.recorded += 1;
+            match digest.expect("read above when withholding") {
+                Ok(d) => {
+                    rec.size = Some(d.size);
+                    rec.sha256 = Some(d.sha256);
+                    rec.created_utc = d.meta.created_utc;
+                    rec.modified_utc = d.meta.modified_utc;
+                    rec.accessed_utc = d.meta.accessed_utc;
+                }
+                Err(e) => {
+                    acc.failed += 1;
+                    acc.notes
+                        .push(format!("{host_path} recorded without a hash: {e}"));
+                    rec.error = Some(e.to_string());
+                }
+            }
+        }
+        self.sensitive_files.push(rec);
+        self.progress(None, Some(&t.id), false);
+        Ok(())
+    }
+
     fn one_file(
         &mut self,
         t: &Target,
@@ -836,6 +979,9 @@ impl<'a> Engine<'a> {
                 ));
                 return Ok(());
             }
+        }
+        if t.sensitive {
+            return self.sensitive_file(t, &m.path, (m.size, &m.meta), dest, acc);
         }
         let st = self.store(self.src, &m.path, dest, &t.id, "api", acc)?;
         if st == FileStatus::Failed && self.host.live {
@@ -921,6 +1067,11 @@ impl<'a> Engine<'a> {
                     continue;
                 }
             }
+            if t.sensitive {
+                let d = format!("{dest}/{}", e.path);
+                self.sensitive_file(t, &p, (e.size, &e.meta), &d, acc)?;
+                continue;
+            }
             self.store(
                 self.src,
                 &p,
@@ -932,374 +1083,13 @@ impl<'a> Engine<'a> {
         }
         Ok(())
     }
-
-    fn recycle_bin(
-        &mut self,
-        t: &Target,
-        m: &Match,
-        dest: &str,
-        acc: &mut Acc,
-    ) -> Result<(), Fatal> {
-        let (all, fails) = tree(&self.cache, &m.path, &[], None, false);
-        for f in fails {
-            acc.failed += 1;
-            acc.notes.push(format!(
-                "could not list {}: {}",
-                self.src.host_path(&f.dir),
-                f.error
-            ));
-        }
-        let total: u64 = all.iter().map(|e| e.size).sum();
-        let rows: Vec<Vec<String>> = all
-            .iter()
-            .map(|e| {
-                row(
-                    &self.src.host_path(&format!("{}/{}", m.path, e.path)),
-                    false,
-                    e.size,
-                    &e.meta,
-                )
-            })
-            .collect();
-        let whole = t.cap_bytes.is_none_or(|c| total <= c);
-        if !whole {
-            acc.notes.push(format!(
-                "{} bytes in {} file(s) is over the {}-byte cap: only the $I records and the listing were taken",
-                total,
-                all.len(),
-                t.cap_bytes.unwrap_or(0)
-            ));
-        }
-        for e in &all {
-            let leaf = e.path.rsplit('/').next().unwrap_or(&e.path);
-            if whole || glob_match("$I*", leaf) {
-                let p = format!("{}/{}", m.path, e.path);
-                self.store(
-                    self.src,
-                    &p,
-                    &format!("{dest}/{}", e.path),
-                    &t.id,
-                    "api",
-                    acc,
-                )?;
-            }
-        }
-        if let Some(ld) = &t.listing_dest {
-            let csv = csv(&LISTING_HEADER, &rows);
-            self.store_bytes(
-                &csv,
-                ld,
-                &format!(
-                    "Recycle Bin listing ({} rows) generated by pounce",
-                    rows.len()
-                ),
-                &t.id,
-                acc,
-            )?;
-        }
-        Ok(())
-    }
-
-    fn t_ntfs(&mut self, t: &Target, acc: &mut Acc) -> Result<Option<String>, Fatal> {
-        let Some(raw) = self.raw else {
-            if let Some(e) = &self.raw_error {
-                acc.failed += 1;
-                acc.notes.push(e.clone());
-                return Ok(None);
-            }
-            return Ok(Some(self.raw_note.clone().unwrap_or_else(|| {
-                "no NTFS volume to read the metadata from".into()
-            })));
-        };
-        for (name, path, stream) in NTFS_METADATA {
-            let dest = format!("{}/{}", t.dest, name);
-            let shown = match stream {
-                Some(s) => format!("{}:{s}", path.join("\\")),
-                None => path.join("\\"),
-            };
-            let host = format!("{}\\{shown}", self.host.volume);
-            let dest_u = self.unique(&dest, acc);
-            let mut fatal = None;
-            let mut out = None;
-            let w = &mut self.w;
-            let status = &mut self.status;
-            let last_status = &mut self.last_status;
-            let read_before = self.bytes_read;
-            let res = raw.read_metadata(
-                path,
-                *stream,
-                &mut |r: &mut dyn Read, size: u64, meta: &Meta| match w.add(
-                    &dest_u,
-                    size,
-                    meta.mtime_unix.unwrap_or(0).max(0) as u64,
-                    &mut Progress {
-                        inner: r,
-                        n: 0,
-                        base: read_before,
-                        file: &dest_u,
-                        status: &mut *status,
-                        last: &mut *last_status,
-                    },
-                ) {
-                    Ok((s, _)) => {
-                        out = Some((s, meta.clone()));
-                        Ok(())
-                    }
-                    Err(e) => {
-                        let msg = e.to_string();
-                        fatal = Some(e);
-                        Err(io::Error::other(msg))
-                    }
-                },
-            );
-            if let Some(e) = fatal {
-                return Err(Fatal(e));
-            }
-            let rec = match (res, out) {
-                (_, Some((s, meta))) => FileRecord {
-                    path: dest_u.clone(),
-                    source: host,
-                    method: "raw_ntfs".into(),
-                    origin: raw.origin().into(),
-                    target: t.id.clone(),
-                    status: if s.source_error.is_some() {
-                        FileStatus::Partial
-                    } else {
-                        FileStatus::Complete
-                    },
-                    size: Some(s.size),
-                    bytes_read: Some(s.bytes_read),
-                    sha256: Some(s.sha256),
-                    segment: Some(s.segment),
-                    error: s.source_error,
-                    created_utc: meta.created_utc,
-                    modified_utc: meta.modified_utc,
-                    accessed_utc: meta.accessed_utc,
-                    mft_record: meta.mft_record,
-                },
-                (Err(e), None) if e.kind() == io::ErrorKind::NotFound => {
-                    self.stored.remove(&dest_u.to_lowercase());
-                    acc.notes.push(format!("{shown} is not on this volume"));
-                    continue;
-                }
-                (Err(e), None) => {
-                    self.stored.remove(&dest_u.to_lowercase());
-                    failed_record(
-                        &dest_u,
-                        &host,
-                        "raw_ntfs",
-                        raw.origin(),
-                        &t.id,
-                        &e.to_string(),
-                    )
-                }
-                (Ok(()), None) => failed_record(
-                    &dest_u,
-                    &host,
-                    "raw_ntfs",
-                    raw.origin(),
-                    &t.id,
-                    "nothing was read",
-                ),
-            };
-            if *name == "$UsnJrnl" {
-                acc.notes.push(
-                    "$UsnJrnl:$J is stored at its full logical size; its sparse ranges are zeros"
-                        .into(),
-                );
-            }
-            self.record(rec, acc);
-            self.progress(None, Some(&t.id), false);
-        }
-        Ok(None)
-    }
-
-    fn t_command(&mut self, t: &Target, acc: &mut Acc) -> Result<Option<String>, Fatal> {
-        let Some(sys32) = self.host.system32.clone().filter(|_| self.host.live) else {
-            return Ok(Some(
-                "commands run on the live host only (this run reads --source)".into(),
-            ));
-        };
-        let exe = sys32.join(t.exe.as_deref().unwrap_or("").replace('/', "\\"));
-        if !exe.is_file() {
-            acc.notes
-                .push(format!("{} is not on this host", exe.display()));
-            return Ok(None);
-        }
-        let mut jobs: Vec<Job<'_>> = Vec::new();
-        let per_sid: Vec<&targets::CommandRun> = t.runs_per_sid.iter().collect();
-        match t.scope {
-            Scope::User => {
-                for u in &self.host.users {
-                    let Some(sid) = &u.sid else {
-                        acc.notes.push(format!("{}: no SID, not run", u.name));
-                        continue;
-                    };
-                    let mut v = self.base_vars();
-                    v.insert("user", u.name.clone());
-                    v.insert("sid", sid.clone());
-                    jobs.push((v, t.runs.iter().collect(), Vec::new()));
-                }
-            }
-            _ => jobs.push((self.base_vars(), t.runs.iter().collect(), per_sid)),
-        }
-        let timeout = Duration::from_secs(t.timeout_secs);
-        for (vars, runs, per_sid) in jobs {
-            let dest = fill(&t.dest, &vars);
-            let spool = self.spool_path();
-            let mut out = match File::options().create(true).append(true).open(&spool) {
-                Ok(f) => f,
-                Err(e) => {
-                    acc.failed += 1;
-                    acc.notes
-                        .push(format!("cannot write {}: {e}", spool.display()));
-                    continue;
-                }
-            };
-            let mut lines = Vec::new();
-            let mut expanded: Vec<(Option<String>, Vec<String>)> = runs
-                .iter()
-                .map(|r| {
-                    (
-                        r.title.as_ref().map(|x| fill(x, &vars)),
-                        r.args.iter().map(|a| fill(a, &vars)).collect(),
-                    )
-                })
-                .collect();
-            for sid in &self.host.hku_sids {
-                let mut v = vars.clone();
-                v.insert("sid", sid.clone());
-                for r in &per_sid {
-                    expanded.push((
-                        r.title.as_ref().map(|x| fill(x, &v)),
-                        r.args.iter().map(|a| fill(a, &v)).collect(),
-                    ));
-                }
-            }
-            let mut partial = None;
-            let mut captured = None;
-            for (title, mut args) in expanded {
-                if t.capture_file {
-                    let cap = self.spool_path();
-                    let cs = cap.to_string_lossy().into_owned();
-                    for a in &mut args {
-                        *a = a.replace("{outfile}", &cs);
-                    }
-                    captured = Some(cap);
-                }
-                if let Some(tt) = &title {
-                    let _ = command::title(&mut out, tt);
-                }
-                let line = format!(
-                    "{} {}",
-                    exe.display(),
-                    args.iter()
-                        .map(|a| command::show_arg(a))
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                );
-                match command::run(&exe, &args, &out, timeout) {
-                    Ok(Outcome::Exited(0)) => {}
-                    Ok(Outcome::Exited(c)) => acc.notes.push(format!("{line}: exit code {c}")),
-                    Ok(Outcome::Killed) => acc
-                        .notes
-                        .push(format!("{line}: ended without an exit code")),
-                    Ok(Outcome::TimedOut(s)) => {
-                        partial = Some(format!("{line}: stopped after the {s}-second timeout"));
-                    }
-                    Err(e) => {
-                        acc.failed += 1;
-                        acc.notes.push(format!("{line}: could not start: {e}"));
-                    }
-                }
-                lines.push(line);
-            }
-            drop(out);
-            let source = lines.join(" ; ");
-            let st = match &captured {
-                Some(cap) => {
-                    let log = std::fs::read_to_string(&spool).unwrap_or_default();
-                    if !log.trim().is_empty() {
-                        acc.notes.push(format!("output: {}", log.trim()));
-                    }
-                    self.store_local(cap, &dest, &source, &t.id, "command", acc)?
-                }
-                None => self.store_local(&spool, &dest, &source, &t.id, "command", acc)?,
-            };
-            if let Some(p) = partial {
-                // the output is kept, but marked: the program did not finish
-                if let Some(r) = self.files.last_mut() {
-                    if st != FileStatus::Failed {
-                        r.status = FileStatus::Partial;
-                        r.error = Some(p.clone());
-                        acc.partial += 1;
-                    }
-                }
-                acc.notes.push(p);
-            }
-            let _ = std::fs::remove_file(&spool);
-            if let Some(c) = captured {
-                let _ = std::fs::remove_file(c);
-            }
-        }
-        Ok(None)
-    }
-
-    fn reg_save(&mut self, t: &Target, key: &str, dest: &str, acc: &mut Acc) -> Result<(), Fatal> {
-        let Some(sys32) = self.host.system32.clone() else {
-            return Ok(());
-        };
-        let exe = sys32.join("reg.exe");
-        let spool = self.spool_path();
-        let log = self.spool_path();
-        let out = match File::create(&log) {
-            Ok(f) => f,
-            Err(_) => return Ok(()),
-        };
-        let args = vec![
-            "save".to_string(),
-            key.to_string(),
-            spool.to_string_lossy().into_owned(),
-            "/y".into(),
-        ];
-        let line = format!("{} save {key} <spool> /y", exe.display());
-        match command::run(&exe, &args, &out, Duration::from_secs(600)) {
-            Ok(Outcome::Exited(0)) if spool.is_file() => {
-                // the stand-in replaces the failed copy's record
-                if let Some(pos) = self
-                    .files
-                    .iter()
-                    .rposition(|r| r.path == dest && r.status == FileStatus::Failed)
-                {
-                    let old = self.files.remove(pos);
-                    acc.failed = acc.failed.saturating_sub(1);
-                    acc.notes.push(format!(
-                        "copy of {} failed ({}); {key} saved with reg save instead",
-                        old.source,
-                        old.error.unwrap_or_default()
-                    ));
-                }
-                self.log.warn(&format!(
-                    "Fallback  {key} taken with reg save after the file copy failed"
-                ));
-                self.store_local(&spool, dest, &line, &t.id, "reg_save", acc)?;
-            }
-            other => acc.notes.push(format!(
-                "reg save {key} also failed ({other:?}): {}",
-                std::fs::read_to_string(&log).unwrap_or_default().trim()
-            )),
-        }
-        let _ = std::fs::remove_file(&spool);
-        let _ = std::fs::remove_file(&log);
-        Ok(())
-    }
 }
 
 fn src_lister(s: &dyn Source) -> &dyn targets::Lister {
     s
 }
 
-fn failed_record(
+pub(crate) fn failed_record(
     dest: &str,
     source: &str,
     method: &str,
@@ -1350,40 +1140,7 @@ pub const LISTING_HEADER: [&str; 6] = [
     "LastAccessTimeUtc",
 ];
 
-/// .NET's `FileAttributes.ToString()`: the names of the set flags, or the
-/// number when a bit has no name.
-pub fn attributes_text(a: u32) -> String {
-    const NAMES: &[(u32, &str)] = &[
-        (0x1, "ReadOnly"),
-        (0x2, "Hidden"),
-        (0x4, "System"),
-        (0x10, "Directory"),
-        (0x20, "Archive"),
-        (0x40, "Device"),
-        (0x80, "Normal"),
-        (0x100, "Temporary"),
-        (0x200, "SparseFile"),
-        (0x400, "ReparsePoint"),
-        (0x800, "Compressed"),
-        (0x1000, "Offline"),
-        (0x2000, "NotContentIndexed"),
-        (0x4000, "Encrypted"),
-        (0x8000, "IntegrityStream"),
-        (0x20000, "NoScrubData"),
-    ];
-    let known: u32 = NAMES.iter().map(|(b, _)| b).sum();
-    if a & !known != 0 {
-        return a.to_string();
-    }
-    NAMES
-        .iter()
-        .filter(|(b, _)| a & b != 0)
-        .map(|(_, n)| *n)
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn row(full: &str, is_dir: bool, size: u64, m: &Meta) -> Vec<String> {
+pub(crate) fn row(full: &str, is_dir: bool, size: u64, m: &Meta) -> Vec<String> {
     vec![
         full.to_string(),
         m.attributes.map(attributes_text).unwrap_or_default(),
@@ -1456,9 +1213,19 @@ mod tests {
     }
 
     #[test]
-    fn attributes_like_dotnet() {
-        assert_eq!(attributes_text(0x10), "Directory");
-        assert_eq!(attributes_text(0x26), "Hidden, System, Archive");
-        assert_eq!(attributes_text(0x0040_0020), "4194336");
+    fn private_keys_are_found_in_any_chunking() {
+        let pem = b"x\n-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA".to_vec();
+        let utf16: Vec<u8> = pem.iter().flat_map(|b| [*b, 0]).collect();
+        let ppk = b"PuTTY-User-Key-File-3: ssh-ed25519".to_vec();
+        for data in [&pem, &utf16, &ppk] {
+            for n in [1, 7, 4096] {
+                let mut s = KeyScan::default();
+                data.chunks(n).for_each(|c| s.feed(c));
+                assert!(s.found, "chunks of {n}");
+            }
+        }
+        let mut s = KeyScan::default();
+        s.feed(b"ssh-ed25519 AAAAC3Nz user@host\n-----BEGIN PUBLIC KEY-----");
+        assert!(!s.found);
     }
 }

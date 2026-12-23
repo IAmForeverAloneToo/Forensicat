@@ -115,7 +115,7 @@ sootmark-shell than 0.3.0 was published when this was written.
 | Eric Zimmerman's PECmd, JLECmd and RBCmd 2026.11.0 and LECmd 2026.11.1, every compared field of every file accounted for | `tools/shell-eval/ez_compare.py` in the `ez-reference` CI job (native Windows), expectations in `tests/fixtures/ez-expected.json` | no field differs; 9 cases are explained (below) |
 | Exports read back, by TSK `mactime` and by Plaso's bodyfile parser | `tools/verify_exports.py`, `tools/export-eval/mactime_check.py`, `plaso_bodyfile_check.py` | 6,169 l2tcsv rows; 5,764 body lines (405 events have no valid time); Plaso's bodyfile parser reads all 5,764 |
 | 13,212 damaged copies of the samples (12 per file: truncated, four bytes replaced, or four `0xFF` bytes) | `tools/shell-eval/mutate.py`, then Forensicat and `tools/verify_output.py`, in the Linux CI job | finishes in seconds with every file accounted for (failed, partial, unsupported or decoded); every event still matches the bytes |
-| Native Windows (MSVC and the Linux cross-build) equals Linux | `tools/compare_runs.py` in the Windows CI job | equal outputs, run metadata excluded |
+| Native Windows (MSVC and the Linux cross-build) equals Linux | `tools/compare_runs.py` in the `windows-checks` and `compare` CI jobs | equal outputs, run metadata excluded |
 
 ### Differences from Plaso, all explained
 

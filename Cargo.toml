@@ -9,9 +9,10 @@ publish = false
 # The repository is a Cargo workspace: forensicat (the parser, this package),
 # forensicat-core (the collection format both binaries share) and pounce (the
 # collector). See docs/pounce.md. The evaluation crates and the vendored
-# crates stay outside it.
+# crates stay outside it. The root package is a member without being listed;
+# listing "." would make Cargo ignore `exclude` for every folder under it.
 [workspace]
-members = [".", "crates/forensicat-core", "crates/pounce"]
+members = ["crates/forensicat-core", "crates/pounce"]
 exclude = ["eval", "vendor"]
 
 [[bin]]

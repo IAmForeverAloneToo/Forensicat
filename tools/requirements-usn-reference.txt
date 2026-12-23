@@ -1,4 +1,4 @@
-# Test-only reference for USN journal decoding (tools/usn_reference.py). Never shipped or run by WLP.
+# Test-only reference for USN journal decoding (tools/usn_reference.py). Never shipped or run by Forensicat.
 # Pinned by version and SHA-256 (hashes from PyPI), so pip runs in hash-checking mode and refuses
 # any other file. dissect.util ships compiled wheels: the abi3 wheels for Linux x86_64 and
 # Windows x64, its pure-Python wheel and its sdist are listed.

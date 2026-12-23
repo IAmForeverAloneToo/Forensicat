@@ -1,4 +1,4 @@
-# Pinned public registry hives used to check WLP's registry value parsers (ShimCache, Amcache, BAM,
+# Pinned public registry hives used to check Forensicat's registry value parsers (ShimCache, Amcache, BAM,
 # UserAssist, shellbags, autostarts, services, USB). Not redistributed in this repository (terms unclear,
 # see docs/samples.md): scripts/fetch-samples.sh downloads them from the pinned upstream commit and checks SHA-256.
 # Fetch: scripts/fetch-samples.sh .samples-registry-artifacts tests/fixtures/registry-artifact-samples.lock

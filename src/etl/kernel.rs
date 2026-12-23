@@ -3,7 +3,7 @@
 //! system and perfinfo headers. They carry a group and a type (opcode) in
 //! place of a provider GUID.
 //!
-//! WLP names the group with the MOF class GUID Windows uses for it (the same
+//! Forensicat names the group with the MOF class GUID Windows uses for it (the same
 //! table in dissect.etl and Microsoft's MOF class documentation) and decodes
 //! the payload of the two groups with the most forensic value, whose layouts
 //! Microsoft documents as MOF classes and PerfView's TraceEvent reads at the
@@ -78,7 +78,7 @@ pub fn class_group(guid: &str) -> Option<(u8, &'static str)> {
     })
 }
 
-/// The versions of an event WLP decodes, as text for a reason.
+/// The versions of an event Forensicat decodes, as text for a reason.
 pub fn known_versions(group: u8, opcode: u8) -> &'static str {
     match (group, opcode) {
         (GROUP_PROCESS, 1..=4 | 39) => "2 to 5",
@@ -87,7 +87,7 @@ pub fn known_versions(group: u8, opcode: u8) -> &'static str {
     }
 }
 
-/// The event name WLP gives a decoded kernel event.
+/// The event name Forensicat gives a decoded kernel event.
 pub fn event_name(group: u8, opcode: u8) -> Option<&'static str> {
     Some(match (group, opcode) {
         (GROUP_HEADER, 0) => "Header",

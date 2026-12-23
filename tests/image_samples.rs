@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 fn tree() -> PathBuf {
-    let p = std::env::var_os("WLP_IMAGE_SAMPLES")
+    let p = std::env::var_os("FORENSICAT_IMAGE_SAMPLES")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".samples-image"));
     assert!(
@@ -34,16 +34,16 @@ fn file<'a>(m: &'a Value, rel: &str) -> Option<&'a Value> {
 /// SHA-256 of the bytes `echo <text> > x:\name` writes in cmd.exe: the text,
 /// the space before ">", and CR LF.
 fn echoed(text: &str) -> String {
-    let p = std::env::temp_dir().join(format!("wlp-it-{}-echo-{text}", std::process::id()));
+    let p = std::env::temp_dir().join(format!("forensicat-it-{}-echo-{text}", std::process::id()));
     std::fs::write(&p, format!("{text} \r\n")).unwrap();
-    let h = wlp::discover::sha256_file(&p).unwrap();
+    let h = forensicat::discover::sha256_file(&p).unwrap();
     let _ = std::fs::remove_file(&p);
     h
 }
 
 /// dfVFS made vss.raw with diskpart, then twice: a shadow copy, and
 /// `echo VSS<n> > x:\vss<n>`. So the first snapshot has neither file, the
-/// second has vss1, and the live volume has both: what WLP reads from each
+/// second has vss1, and the live volume has both: what Forensicat reads from each
 /// must say exactly that.
 #[test]
 #[ignore = "needs the pinned dfVFS images (scripts/fetch-samples.sh)"]
@@ -172,7 +172,7 @@ fn unreadable(img: &Path, root: &Path, want: &str) {
 
 #[test]
 #[ignore = "needs the pinned dfVFS images (scripts/fetch-samples.sh)"]
-fn container_formats_and_the_ones_wlp_does_not_read() {
+fn container_formats_and_the_ones_forensicat_does_not_read() {
     let root = tmp("image-dfvfs");
     let t = tree();
     // NTFS in fixed and dynamic VHD and VHDX: one volume, its $MFT read

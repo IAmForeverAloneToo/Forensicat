@@ -5,7 +5,7 @@ diff -ruN /tmp/notatin-orig/src/cell_key_value.rs notatin/src/cell_key_value.rs
          }
      }
  
-+    #[allow(dead_code)] // WLP: get_value_bytes no longer uses it
++    #[allow(dead_code)] // Forensicat: get_value_bytes no longer uses it
      pub(crate) fn get_data_type_len(&self) -> Option<usize> {
          match self {
              CellKeyValueDataTypes::REG_COMPOSITE_UINT8 => Some(mem::size_of::<u8>()),
@@ -17,7 +17,7 @@ diff -ruN /tmp/notatin-orig/src/cell_key_value.rs notatin/src/cell_key_value.rs
 -            Some(data_type_len) => input[0..std::cmp::min(data_type_len, input.len())].to_vec(), // ok as direct access (checking input.len())
 -            None => input.to_vec(),
 -        }
-+        // WLP: keep every byte the value cell's data size declares. This cut a
++        // Forensicat: keep every byte the value cell's data size declares. This cut a
 +        // fixed-size type (REG_DWORD, REG_QWORD, ...) to the size of the type,
 +        // so a REG_DWORD stored with 8 bytes lost its last 4. get_content still
 +        // reads a number from the first bytes only.

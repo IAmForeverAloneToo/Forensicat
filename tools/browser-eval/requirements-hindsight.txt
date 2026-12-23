@@ -1,4 +1,4 @@
-# Test-only second reference for the browser database checks (tools/browser-eval/hindsight_browser.py). Never shipped or run by WLP.
+# Test-only second reference for the browser database checks (tools/browser-eval/hindsight_browser.py). Never shipped or run by Forensicat.
 # Hindsight 2026.11 itself is installed from its source at obsidianforensics/hindsight 36beb3b929c23f202279c03dbc0ef264a7292a3b with --no-deps;
 # these are its dependencies as installed and run during development (Python 3.13). Hindsight is Apache-2.0.
 bottle==0.13.5

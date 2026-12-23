@@ -1,5 +1,5 @@
 //! Outlook PST/OST handling that needs no sample: files named like a store
-//! that are not one, and headers WLP refuses before the decoder opens the
+//! that are not one, and headers Forensicat refuses before the decoder opens the
 //! file. The decoding itself is tested on the pinned public stores in
 //! tests/pst_samples.rs.
 
@@ -29,7 +29,7 @@ fn entry<'a>(m: &'a Value, rel: &str) -> &'a Value {
 }
 
 #[test]
-fn stores_wlp_cannot_read_are_reported_with_the_reason() {
+fn stores_forensicat_cannot_read_are_reported_with_the_reason() {
     let base = tmp("pst-refused");
     let input = base.join("in");
     fs::create_dir_all(&input).unwrap();

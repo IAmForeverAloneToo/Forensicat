@@ -4,14 +4,14 @@
 lspst (pst-utils, libpst 0.6.76) prints one line per item it can read:
 `Email<TAB>From: ...<TAB>Subject: ...` and `Appointment<TAB>SUMMARY: ...`,
 plus `Folder "..."` lines. This compares the multiset of e-mail and
-appointment subjects with the subjects in WLP's timeline for the same file.
+appointment subjects with the subjects in Forensicat's timeline for the same file.
 
-libpst does not list every item WLP and libpff read (it prints contacts by
+libpst does not list every item Forensicat and libpff read (it prints contacts by
 name and skips distribution lists), and it cannot read Outlook 2013 OST files
 (wVer 36) at all, so only files libpst lists completely are passed here, and
 every other line kind is counted and reported, never matched.
 
-Usage: lspst_compare.py <wlp-out> rel=lspst-output.txt ...
+Usage: lspst_compare.py <forensicat-out> rel=lspst-output.txt ...
 Exit 1 when a subject multiset differs or a file compares no item.
 """
 import collections
@@ -19,7 +19,7 @@ import json
 import sys
 
 
-def wlp_subjects(out):
+def forensicat_subjects(out):
     by_rel = collections.defaultdict(dict)
     with open(f"{out}/timeline.jsonl", encoding="utf-8") as fh:
         for line in fh:
@@ -52,16 +52,16 @@ def lspst_subjects(path):
 
 def main():
     out, pairs = sys.argv[1], sys.argv[2:]
-    wlp = wlp_subjects(out)
+    forensicat = forensicat_subjects(out)
     bad = False
     summary = {}
     for pair in pairs:
         rel, path = pair.split("=", 1)
         theirs, other = lspst_subjects(path)
-        mine = collections.Counter(wlp.get(rel, {}).values())
-        s = {"wlp_messages": sum(mine.values()), "lspst_items": sum(theirs.values()),
+        mine = collections.Counter(forensicat.get(rel, {}).values())
+        s = {"forensicat_messages": sum(mine.values()), "lspst_items": sum(theirs.values()),
              "lspst_lines_not_compared": dict(other),
-             "only_wlp": dict((mine - theirs).most_common(10)),
+             "only_forensicat": dict((mine - theirs).most_common(10)),
              "only_lspst": dict((theirs - mine).most_common(10))}
         summary[rel] = s
         if mine != theirs or not theirs:

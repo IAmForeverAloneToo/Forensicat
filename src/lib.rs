@@ -1,4 +1,4 @@
-//! Windows Log Parser (WLP): builds one forensic timeline, structured errors and
+//! Forensicat: builds one forensic timeline, structured errors and
 //! a coverage report from a directory of already-collected Windows artifacts.
 //! It reads copies only; see `guard` for the locations it refuses.
 

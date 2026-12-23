@@ -1,11 +1,11 @@
-"""Compare WLP's browser database events with Hindsight's for the same files
-(test tooling only; Hindsight is a reference, never run or linked by WLP).
+"""Compare Forensicat's browser database events with Hindsight's for the same files
+(test tooling only; Hindsight is a reference, never run or linked by Forensicat).
 
-usage: python -I tools/browser-eval/hindsight_browser.py <wlp out dir> <input root>
+usage: python -I tools/browser-eval/hindsight_browser.py <forensicat out dir> <input root>
            <hindsight python> <hindsight.py> <work dir> [--expect expected.json --name NAME]
 
 Hindsight reads a browser profile directory and recognises its databases by
-their file names, so every database WLP decoded is copied alone into
+their file names, so every database Forensicat decoded is copied alone into
 <work dir>/stage/<n>/ under the name the browser gives it (History, Cookies,
 Web Data, places.sqlite, cookies.sqlite, with any -wal or -journal beside it)
 and Hindsight runs once per directory with the browser forced (-b) and JSONL
@@ -28,7 +28,7 @@ import sys
 
 DIFF_US = 11644473600 * 1000000  # 1601 to 1970 in microseconds
 
-# WLP artifact -> (name the browser gives the file, Hindsight -b value)
+# Forensicat artifact -> (name the browser gives the file, Hindsight -b value)
 STAGE = {
     "chromium_history": ("History", "Chrome"),
     "chromium_cookies": ("Cookies", "Chrome"),
@@ -39,7 +39,7 @@ STAGE = {
     "firefox_downloads": ("downloads.sqlite", "Firefox"),
 }
 
-# Hindsight (data_type, timestamp_desc) -> WLP kind
+# Hindsight (data_type, timestamp_desc) -> Forensicat kind
 KIND = {
     ("chrome:history:page_visited", "Last Visited Time"): "page_visited",
     ("chrome:history:file_downloaded", "File Downloaded"): "download_started",
@@ -71,7 +71,7 @@ def norm_host(h):
     return h[1:] if isinstance(h, str) and h.startswith(".") else h
 
 
-def wlp_ident(a, b, loc):
+def forensicat_ident(a, b, loc):
     r = b["record"]
     if a == "chromium_history" and r == "visit":
         return ("visit", b.get("visit_id"))
@@ -139,7 +139,7 @@ def field_checks(a, b, e):
         for k in ("danger_type", "interrupt_reason", "opened"):
             if k in b and k in e:
                 out.append((k, b.get(k), e.get(k)))
-        # Hindsight writes end_time 0 as 1970-01-01; WLP writes no event for it
+        # Hindsight writes end_time 0 as 1970-01-01; Forensicat writes no event for it
         he = us_of_iso(e.get("end_time"))
         out.append(("end_time", b["_times"].get("download_finished"), he or None))
     elif dt in ("chrome:cookie:entry", "firefox:cookie:entry"):
@@ -150,7 +150,7 @@ def field_checks(a, b, e):
         ]
         # compared on every row: a missing value on one side is a difference
         # (Hindsight writes the 1601 or 1970 epoch for an unset Chromium
-        # expiry; both mean "not set", as WLP's absent expiry does)
+        # expiry; both mean "not set", as Forensicat's absent expiry does)
         hx = us_of_iso(e.get("expires_utc"))
         if hx in (0, -DIFF_US):
             hx = None
@@ -184,7 +184,7 @@ def field_checks(a, b, e):
 
 
 def stage(out_dir, root, work):
-    """Copy every database WLP decoded into its own directory under its
+    """Copy every database Forensicat decoded into its own directory under its
     browser name; return [(rel, stage dir, browser)]."""
     with open(os.path.join(out_dir, "manifest.json"), encoding="utf-8") as f:
         man = json.load(f)
@@ -236,8 +236,8 @@ def run_hindsight(py, hs, staged, work):
     return out
 
 
-def why_wlp_only(a, b, kind, failed):
-    """Why Hindsight has no row for this WLP event (Hindsight 2026.11 source,
+def why_forensicat_only(a, b, kind, failed):
+    """Why Hindsight has no row for this Forensicat event (Hindsight 2026.11 source,
     pyhindsight/browsers/chrome.py and firefox.py)."""
     r = b["record"]
     t = b["_times"]
@@ -304,7 +304,7 @@ def main():
     staged = stage(out_dir, root, work)
     results = run_hindsight(py, hs, staged, work)
 
-    wlp = collections.defaultdict(list)
+    forensicat = collections.defaultdict(list)
     with open(os.path.join(out_dir, "timeline.jsonl"), encoding="utf-8") as f:
         for line in f:
             v = json.loads(line)
@@ -315,19 +315,19 @@ def main():
             ft = v["time"].get("filetime")
             t = None if ft is None else (ft // 10) - DIFF_US
             # the expiry as a time, for the cookie comparison
-            key = (v["source"]["relative_path"], a, b["kind"], wlp_ident(a, b, v["locator"]), t)
-            wlp[key].append(v)
+            key = (v["source"]["relative_path"], a, b["kind"], forensicat_ident(a, b, v["locator"]), t)
+            forensicat[key].append(v)
     # every time of a row, by kind, so a time Hindsight carries as a field
-    # can be compared with the event WLP wrote for it
+    # can be compared with the event Forensicat wrote for it
     times = collections.defaultdict(dict)
 
     def rowkey(rel, a, v):
         return (rel, a, v["locator"]["table"], v["locator"]["rowid"], v[a]["sqlite_view"])
 
-    for (rel, a, kind, ident, t), vs in wlp.items():
+    for (rel, a, kind, ident, t), vs in forensicat.items():
         for v in vs:
             times[rowkey(rel, a, v)][kind] = t
-    for (rel, a, kind, ident, t), vs in wlp.items():
+    for (rel, a, kind, ident, t), vs in forensicat.items():
         for v in vs:
             v[a]["_times"] = times[rowkey(rel, a, v)]
 
@@ -349,13 +349,13 @@ def main():
             cands = None
             for kind in kinds:
                 key = (rel, a, kind, hs_ident(e), t)
-                cands = wlp.get(key)
+                cands = forensicat.get(key)
                 if cands and any(not c.get("_matched") for c in cands):
                     break
             if not cands:
-                near = [kk for kk in wlp if kk[:4] == key[:4]]
+                near = [kk for kk in forensicat if kk[:4] == key[:4]]
                 if near:
-                    note(f"time_differs: {k[0]} {k[1]}", {"file": rel, "hindsight_us": t, "wlp_us": [kk[4] for kk in near], "ident": list(key[3])})
+                    note(f"time_differs: {k[0]} {k[1]}", {"file": rel, "hindsight_us": t, "forensicat_us": [kk[4] for kk in near], "ident": list(key[3])})
                 else:
                     note(f"hindsight_only: {k[0]} {k[1]}", {"file": rel, "ident": list(key[3]), "t": t})
                 continue
@@ -368,20 +368,20 @@ def main():
             ds = diffs_of(pick)
             if ds:
                 for n, w, h in ds:
-                    note(f"field_differs: {k[0]} {n}", {"wlp": w, "hindsight": h, "file": rel})
+                    note(f"field_differs: {k[0]} {n}", {"forensicat": w, "hindsight": h, "file": rel})
             elif pick.get("_matched"):
                 note(f"matched_again: {k[0]} {k[1]}", {"file": rel})
             else:
                 note("matched: every compared field equal")
             pick["_matched"] = pick.get("_matched", 0) + 1
 
-    for (rel, a, kind, ident, t), vs in wlp.items():
+    for (rel, a, kind, ident, t), vs in forensicat.items():
         for v in vs:
             if v.get("_matched"):
                 continue
             b = v[a]
-            why = why_wlp_only(a, b, kind, failed_by_rel.get(rel, []))
-            note(f"wlp_only: {a} {b['record']} {kind}: {why}", {"file": rel, "ident": list(ident), "t": t})
+            why = why_forensicat_only(a, b, kind, failed_by_rel.get(rel, []))
+            note(f"forensicat_only: {a} {b['record']} {kind}: {why}", {"file": rel, "ident": list(ident), "t": t})
 
     result = {"categories": dict(sorted(cats.items())), "hindsight_rows": hs_rows,
               "files": [r for r, _, _, _ in staged],

@@ -46,8 +46,8 @@ fn header_record(end_time: u64) -> Vec<u8> {
     p[after + 8..after + 16].copy_from_slice(&FREQ.to_le_bytes());
     p[after + 16..after + 24].copy_from_slice(&START.to_le_bytes());
     p[after + 24..after + 28].copy_from_slice(&1u32.to_le_bytes()); // QPC
-    p.extend(utf16z("WLP Test Logger"));
-    p.extend(utf16z("C:\\Windows\\Temp\\wlp-test.etl"));
+    p.extend(utf16z("Forensicat Test Logger"));
+    p.extend(utf16z("C:\\Windows\\Temp\\forensicat-test.etl"));
     let mut r = Vec::new();
     r.extend_from_slice(&2u16.to_le_bytes());
     r.push(0x02);
@@ -66,7 +66,7 @@ fn header_record(end_time: u64) -> Vec<u8> {
 /// extended items, then the payload.
 fn tracelogging_record(raw: u64) -> Vec<u8> {
     let mut traits = vec![0, 0];
-    traits.extend_from_slice(b"WlpTestProvider\0");
+    traits.extend_from_slice(b"ForensicatTestProvider\0");
     let n = traits.len() as u16;
     traits[0..2].copy_from_slice(&n.to_le_bytes());
     let mut schema = vec![0, 0, 0]; // size, tag 0
@@ -246,8 +246,8 @@ fn etl_records_become_events_at_their_own_time() {
     assert_eq!(f["events"], 4);
     assert_eq!(f["errors"], 0);
     let d = &f["details"]["etl"];
-    assert_eq!(d["logger_name"], "WLP Test Logger");
-    assert_eq!(d["log_file_name"], "C:\\Windows\\Temp\\wlp-test.etl");
+    assert_eq!(d["logger_name"], "Forensicat Test Logger");
+    assert_eq!(d["log_file_name"], "C:\\Windows\\Temp\\forensicat-test.etl");
     assert_eq!(d["os_version"], "10.0");
     assert_eq!(d["os_build"], 19045);
     assert_eq!(d["clock"], "qpc");
@@ -270,7 +270,7 @@ fn etl_records_become_events_at_their_own_time() {
         ["trace_start", "trace_end", "provider_event", "kernel_event"]
     );
     assert_eq!(ev[0]["time"]["value"], "2022-06-18T04:26:40.0000000Z");
-    assert_eq!(ev[0]["etl"]["logger"], "WLP Test Logger");
+    assert_eq!(ev[0]["etl"]["logger"], "Forensicat Test Logger");
 
     // 12,345,678 QPC ticks at 10 MHz after the header record.
     let tl = &ev[2];
@@ -281,7 +281,7 @@ fn etl_records_become_events_at_their_own_time() {
     assert_eq!(tl["locator"]["record_offset"], 0x48);
     assert_eq!(tl["locator"]["file_offset"], 4096 + 0x48);
     let b = &tl["etl"];
-    assert_eq!(b["provider"], "WlpTestProvider");
+    assert_eq!(b["provider"], "ForensicatTestProvider");
     assert_eq!(b["provider_guid"], "{A0C1853B-5C40-4B15-8766-3CF1C58F985A}");
     assert_eq!(b["event_name"], "Login");
     assert_eq!(b["event_id"], 7);

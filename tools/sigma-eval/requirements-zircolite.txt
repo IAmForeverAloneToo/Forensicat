@@ -1,4 +1,4 @@
-# Test-only reference for the Sigma checks (tools/sigma-eval). Never shipped or run by WLP.
+# Test-only reference for the Sigma checks (tools/sigma-eval). Never shipped or run by Forensicat.
 # Zircolite v4.10.2 (commit c392a005c786950f7b1d4b2dffa396820c5df4c1) runs from its source tree with exactly
 # these packages, as installed and run during development (Python 3.13.18).
 backports.zstd==1.8.1

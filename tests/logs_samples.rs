@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 const SYSTEM: &str = "zone/SYSTEM";
 
 fn tree() -> PathBuf {
-    let p = std::env::var_os("WLP_LOGS_SAMPLES")
+    let p = std::env::var_os("FORENSICAT_LOGS_SAMPLES")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".samples-logs"));
     assert!(
@@ -227,9 +227,9 @@ fn bare(s: Option<String>) -> String {
         .unwrap_or_else(|| "-".into())
 }
 
-/// The time WLP read, as the wall clock the file holds (local logs) or the
+/// The time Forensicat read, as the wall clock the file holds (local logs) or the
 /// UTC text (PCA, Defender), without `Z`.
-fn wlp_time(e: &Value) -> String {
+fn forensicat_time(e: &Value) -> String {
     let t = &e["time"];
     if let Some(w) = t["local"]["wall_clock"].as_str() {
         return w.to_string();
@@ -255,7 +255,7 @@ fn second_reference_sootmark_crates_agree() {
     let o = run(&t, &out, &[]);
     assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
     let events = lines(&out.join("timeline.jsonl"));
-    let mut wlp: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut forensicat: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut refs: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for e in &events {
         let rel = e["source"]["relative_path"].as_str().unwrap().to_string();
@@ -265,10 +265,10 @@ fn second_reference_sootmark_crates_agree() {
         }
         let b = &e[a];
         let item = match (a, b["kind"].as_str().unwrap()) {
-            ("pca", "app_launch") => format!("{} {}", s(&b["path"]), wlp_time(e)),
+            ("pca", "app_launch") => format!("{} {}", s(&b["path"]), forensicat_time(e)),
             ("pca", "general_db") => format!(
                 "{} {} {} {} {}",
-                wlp_time(e),
+                forensicat_time(e),
                 s(&b["run_status"]),
                 s(&b["path"]),
                 s(&b["program_id"]),
@@ -277,32 +277,32 @@ fn second_reference_sootmark_crates_agree() {
             ("setupapi", "section_start") => format!(
                 "{} start {} {}",
                 s(&b["title"]),
-                wlp_time(e),
+                forensicat_time(e),
                 s(&b["exit_status"])
             ),
             ("setupapi", "section_end") => format!(
                 "{} end {} {}",
                 s(&b["title"]),
-                wlp_time(e),
+                forensicat_time(e),
                 s(&b["exit_status"])
             ),
             ("firewall_log", _) => format!(
                 "{} {} {} {}",
-                wlp_time(e),
+                forensicat_time(e),
                 s(&b["record"]["action"]),
                 s(&b["record"]["src_ip"]),
                 s(&b["record"]["dst_port"])
             ),
-            ("powershell_transcript", k) => format!("{k} {}", wlp_time(e)),
+            ("powershell_transcript", k) => format!("{k} {}", forensicat_time(e)),
             // Tagged with the resource, to pick the last one below.
             ("defender_detection", k) => format!(
                 "{k} {} @{:04}",
-                wlp_time(e),
+                forensicat_time(e),
                 b["resource"].as_u64().unwrap_or(0)
             ),
             _ => continue,
         };
-        wlp.entry(rel).or_default().push(item);
+        forensicat.entry(rel).or_default().push(item);
     }
     let mut problems: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for e in walk(&t) {
@@ -412,12 +412,12 @@ fn second_reference_sootmark_crates_agree() {
         if rel.starts_with("zone/") {
             continue;
         }
-        let mut w = wlp.get(rel).cloned().unwrap_or_default();
+        let mut w = forensicat.get(rel).cloned().unwrap_or_default();
         let mut r = r.clone();
         let art = rel.split('/').nth(1).unwrap_or("").to_string();
         if rel.contains("defender") {
             // The crate keeps one value per time (the last resource that has
-            // it); WLP writes one event per resource. Compare WLP's last.
+            // it); Forensicat writes one event per resource. Compare Forensicat's last.
             let mut last: BTreeMap<String, (String, String)> = BTreeMap::new();
             for x in &w {
                 let (item, res) = x.rsplit_once(" @").unwrap();
@@ -429,7 +429,7 @@ fn second_reference_sootmark_crates_agree() {
             }
             let n = w.len() - last.len();
             *tally
-                .entry("defender:wlp_earlier_resource_times".into())
+                .entry("defender:forensicat_earlier_resource_times".into())
                 .or_default() += n as u64;
             w = last.into_values().map(|(_, item)| item).collect();
         }
@@ -449,8 +449,8 @@ fn second_reference_sootmark_crates_agree() {
             let m = rc.get(k).copied().unwrap_or(0);
             *tally.entry(format!("{art}:equal")).or_default() += (*n).min(m) as u64;
             if *n > m {
-                *tally.entry(format!("{art}:only_wlp")).or_default() += (*n - m) as u64;
-                diffs.push(format!("only WLP {rel}: {k}"));
+                *tally.entry(format!("{art}:only_forensicat")).or_default() += (*n - m) as u64;
+                diffs.push(format!("only Forensicat {rel}: {k}"));
             }
         }
         for (k, n) in &rc {
@@ -513,7 +513,7 @@ fn walk(root: &Path) -> Vec<PathBuf> {
 }
 
 /// Why the crate is a reference and not the decoder: it rolls an impossible
-/// date over into a real one (30 February 2023 becomes 2 March), where WLP
+/// date over into a real one (30 February 2023 becomes 2 March), where Forensicat
 /// reports the time invalid and keeps the text
 /// (tests/text_logs.rs, impossible_dates_are_invalid_with_the_text_kept_never_rolled_over).
 /// Needs no sample, so it is not ignored.

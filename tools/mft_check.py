@@ -1,6 +1,6 @@
-"""Compare WLP's $MFT events with libfsntfs (pyfsntfs), an independent NTFS
+"""Compare Forensicat's $MFT events with libfsntfs (pyfsntfs), an independent NTFS
 implementation, and with ground truth where a sample has it. Test tooling only:
-WLP never runs or links libfsntfs.
+Forensicat never runs or links libfsntfs.
 
 usage: python -I tools/mft_check.py <output-dir> <input-dir>
            [--truth REL=synth-truth.json] [--dfxml REL=fiwalk.xml]
@@ -8,14 +8,14 @@ usage: python -I tools/mft_check.py <output-dir> <input-dir>
 
 For every file the manifest lists with artifact "mft":
   - every $STANDARD_INFORMATION and $FILE_NAME attribute libfsntfs reads is
-    matched to WLP's events for the same file (the base record), on all four
+    matched to Forensicat's events for the same file (the base record), on all four
     raw FILETIMEs and, for $FILE_NAME, name, namespace and parent reference;
     attributes on either side without a partner are listed
-  - the four times of each WLP attribute are rebuilt from its MACB events,
+  - the four times of each Forensicat attribute are rebuilt from its MACB events,
     and each must be present exactly once
   - each record's sequence number and allocation agree with libfsntfs
   - every event's path and path_status equal a path built here from
-    libfsntfs's names and parent references with WLP's documented rules
+    libfsntfs's names and parent references with Forensicat's documented rules
   - with --truth (the synthetic volume's generator output) and --dfxml (fiwalk
     output for the NPS ntfs1-gen2 image), paths and $SI times equal the truth
 Differences are counted by kind; kinds listed in --expected with their exact
@@ -102,7 +102,7 @@ def referenced(seq, rec_seq, alloc):
 
 
 class Resolver:
-    """WLP's documented path rules, rebuilt on libfsntfs data."""
+    """Forensicat's documented path rules, rebuilt on libfsntfs data."""
 
     def __init__(self, recs):
         self.r = recs
@@ -151,7 +151,7 @@ class Resolver:
         return prefix + "\\" + name, status
 
 
-def wlp_attrs(events):
+def forensicat_attrs(events):
     """Rebuild each attribute from its events: {(record, instance, attr): tuple}."""
     groups = collections.defaultdict(list)
     for o in events:
@@ -231,10 +231,10 @@ def main(argv):
             else:
                 totals["files_reference_cannot_open"] += 1
                 if f["events"]:
-                    diff("reference_cannot_open_but_wlp_has_events", rel, str(ex).splitlines()[0])
+                    diff("reference_cannot_open_but_forensicat_has_events", rel, str(ex).splitlines()[0])
                 continue
         totals["files"] += 1
-        wl, probs = wlp_attrs(events[sid])
+        wl, probs = forensicat_attrs(events[sid])
         problems += ["%s: %s" % (rel, p) for p in probs]
         # reference multiset per owner (base) record
         ref_owner = collections.defaultdict(collections.Counter)
@@ -248,25 +248,25 @@ def main(argv):
                 ext_union[r["base"]].update(r["attrs"])
         for owner, c in ext_union.items():
             ref_owner[owner] = ref_owner[owner] | c  # multiset union: libfsntfs already merges listed extensions
-        wlp_owner = collections.defaultdict(collections.Counter)
+        forensicat_owner = collections.defaultdict(collections.Counter)
         for (rec, inst, attr), (tup, evs) in wl.items():
-            wlp_owner[evs[0]["locator"]["mft_entry"]][tup] += 1
-        for owner in sorted(set(ref_owner) | set(wlp_owner)):
-            a, b = ref_owner[owner], wlp_owner[owner]
+            forensicat_owner[evs[0]["locator"]["mft_entry"]][tup] += 1
+        for owner in sorted(set(ref_owner) | set(forensicat_owner)):
+            a, b = ref_owner[owner], forensicat_owner[owner]
             totals["attributes_reference"] += sum(a.values())
-            totals["attributes_wlp"] += sum(b.values())
+            totals["attributes_forensicat"] += sum(b.values())
             totals["attributes_matched"] += sum((a & b).values())
             for t, n in (a - b).items():
                 diff("attribute_only_in_reference:" + t[0], rel, (owner, t))
             for t, n in (b - a).items():
-                diff("attribute_only_in_wlp:" + t[0], rel, (owner, t))
+                diff("attribute_only_in_forensicat:" + t[0], rel, (owner, t))
         # records: sequence and allocation
         res = Resolver(recs)
         for (rec, inst, attr), (tup, evs) in wl.items():
             r = recs.get(rec)
             e0 = evs[0]["event"]
             if r is None or "error" in r:
-                diff("wlp_record_reference_unreadable", rel, (rec, r))
+                diff("forensicat_record_reference_unreadable", rel, (rec, r))
                 continue
             if r["seq"] != e0["record"]["sequence"]:
                 diff("record_sequence", rel, (rec, r["seq"], e0["record"]["sequence"]))
@@ -292,8 +292,8 @@ def main(argv):
                 totals["paths_compared"] += 1
                 got = (o["event"]["path"], o["event"]["path_status"])
                 if got != want:
-                    diff("path", rel, {"record": rec, "attr": attr, "wlp": got, "rebuilt": want})
-        # records libfsntfs reads that WLP reports as damaged or never used are
+                    diff("path", rel, {"record": rec, "attr": attr, "forensicat": got, "rebuilt": want})
+        # records libfsntfs reads that Forensicat reports as damaged or never used are
         # accounted for by the attribute comparison above (they carry no events).
 
         if rel in opts["truth"]:
@@ -354,7 +354,7 @@ def truth_check(rel, truth, wl, diff, totals):
             for k, v in (("created", c), ("modified", mo), ("accessed", a)):
                 if v != t["raw_filetime"]:
                     diff("truth_raw_time", rel, (t["path"], k, v, t["raw_filetime"]))
-            # how WLP shows it: 0 and values past year 9999 must not be valid dates
+            # how Forensicat shows it: 0 and values past year 9999 must not be valid dates
             for o in evs:
                 if o["event"]["timestamps"] == ["entry_modified"]:
                     continue  # MFT-entry-modified is wall clock, not controlled by the generator

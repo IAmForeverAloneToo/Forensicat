@@ -1,6 +1,6 @@
 # Browser history: Chromium-family browsers and Firefox
 
-WLP reads the SQLite databases that Chromium-family browsers (Chrome, Edge, Brave, Vivaldi, Opera,
+Forensicat reads the SQLite databases that Chromium-family browsers (Chrome, Edge, Brave, Vivaldi, Opera,
 Chromium) and Firefox keep in a profile: browsing history, downloads, cookies, form autofill entries,
 bookmarks and extension activity. A database is read as the file alone and, when its `-wal` or hot
 `-journal` was collected beside it, also as the browser would see it now, and every event says which
@@ -9,17 +9,17 @@ of the two it came from. The samples are listed in [samples.md](samples.md#brows
 ## The decoder
 
 The reader is SQLite itself: the `rusqlite` crate (`=0.43.0`) with its `bundled` feature, which
-compiles SQLite 3.54.1 (the amalgamation in `libsqlite3-sys` 0.40.0) into `wlp.exe`, so there is no
+compiles SQLite 3.54.1 (the amalgamation in `libsqlite3-sys` 0.40.0) into `forensicat.exe`, so there is no
 `sqlite3.dll` to ship or find (CI checks the PE imports). SQLite's own library is the only reader
 that applies a write-ahead log or rolls back a hot journal exactly as the browser's SQLite would,
 which is what the second view below depends on, and Plaso and Hindsight both read these databases
 through it too (Python's `sqlite3`). The code is `src/browser/mod.rs` (identification, queries, time
 conversion, events) and `src/browser/sqlite.rs` (opening, WAL and journal inspection, work copies).
 
-## What WLP recognises
+## What Forensicat recognises
 
 A file is a candidate when it starts with `SQLite format 3\0`, whatever it is called. It is then
-identified by its tables and the columns WLP's queries need, the way Plaso's plugins check their
+identified by its tables and the columns Forensicat's queries need, the way Plaso's plugins check their
 `REQUIRED_STRUCTURE`:
 
 | Artifact | Database | Identified by |
@@ -56,7 +56,7 @@ carries `table`, `rowid` and `view`.
 |---|---|---|---|
 | `chromium_history` | `page_visited` | `visits.visit_time`, microseconds since 1601 (`base::Time`, [time.h](https://chromium.googlesource.com/chromium/src/+/b57da4e8340358ba364a0c8623a6e81b977dceb2/base/time/time.h)) | the URL and title, the referring visit's URL and title (`from_visit`), `visit_source` ([history_types.h](https://chromium.googlesource.com/chromium/src/+/b57da4e8340358ba364a0c8623a6e81b977dceb2/components/history/core/browser/history_types.h)), the core transition and its qualifiers ([page_transition_types.h](https://chromium.googlesource.com/chromium/src/+/b57da4e8340358ba364a0c8623a6e81b977dceb2/ui/base/page_transition_types.h)), keyword search terms |
 | `chromium_history` | `download_started`, `download_finished`, `download_last_accessed` | `downloads.start_time`, `end_time`, `last_access_time`; microseconds since 1601, or seconds since 1970 before History schema 27 | the redirect chain from `downloads_url_chains` in `chain_index` order; state, danger type and interrupt reason names |
-| `chromium_cookies` | `cookie_created`, `cookie_last_accessed`, `cookie_expires`, `cookie_last_updated` | `creation_utc`, `last_access_utc`, `expires_utc`, `last_update_utc` (schema 24), microseconds since 1601 | the size of `encrypted_value` (the value itself is encrypted with a key WLP does not have) |
+| `chromium_cookies` | `cookie_created`, `cookie_last_accessed`, `cookie_expires`, `cookie_last_updated` | `creation_utc`, `last_access_utc`, `expires_utc`, `last_update_utc` (schema 24), microseconds since 1601 | the size of `encrypted_value` (the value itself is encrypted with a key Forensicat does not have) |
 | `chromium_autofill` | `autofill_created`, `autofill_last_used` | `date_created`, `date_last_used`, seconds since 1970 (`base::Time::FromTimeT` in [autocomplete_table.cc](https://chromium.googlesource.com/chromium/src/+/b57da4e8340358ba364a0c8623a6e81b977dceb2/components/autofill/core/browser/webdata/autocomplete/autocomplete_table.cc)) | |
 | `chromium_extension_activity` | `extension_activity` | `activitylog_compressed.time`, microseconds since 1601 | the strings and URLs of Chromium's own `activitylog_uncompressed` view, joined from `string_ids` and `url_ids` |
 | `firefox_places` | `page_visited` | `moz_historyvisits.visit_date`, microseconds since 1970 (PRTime) | URL, title, host, referring visit's URL, visit type name ([nsINavHistoryService.idl](https://hg.mozilla.org/mozilla-central/file/f0f8ee76aec083407118a7b6daf6ebe4bc926544/toolkit/components/places/nsINavHistoryService.idl)) |
@@ -72,7 +72,7 @@ Two of these encodings are easy to get wrong and both public references do:
 - **Firefox cookie expiry is in milliseconds from cookies schema 16.** The schema 15 to 16 upgrade is
   `UPDATE moz_cookies SET expiry = expiry * 1000` and the cookie is written with `ExpiryInMSec()`
   ([CookiePersistentStorage.cpp](https://hg.mozilla.org/mozilla-central/file/f0f8ee76aec083407118a7b6daf6ebe4bc926544/netwerk/cookie/CookiePersistentStorage.cpp),
-  `COOKIES_SCHEMA_VERSION` 17). WLP chooses by the database's `PRAGMA user_version`. Plaso reads it
+  `COOKIES_SCHEMA_VERSION` 17). Forensicat chooses by the database's `PRAGMA user_version`. Plaso reads it
   as seconds and dates such an expiry in the year 59300; Hindsight reads it as seconds, overflows
   and leaves it empty. The same upgrade, schema 16 to 17, sets every existing cookie's `updateTime`
   to the moment of the upgrade, so on a migrated profile many cookies share one last update time
@@ -80,7 +80,7 @@ Two of these encodings are easy to get wrong and both public references do:
 - **Chromium download times were `time_t` seconds before History schema 27**
   (`MigrateDownloadsReasonPathsAndDangerType` in
   [download_database.cc](https://chromium.googlesource.com/chromium/src/+/b57da4e8340358ba364a0c8623a6e81b977dceb2/components/history/core/browser/download_database.cc)
-  converts them). WLP reads the old `downloads` table (`full_path`, `url`) with seconds, and the
+  converts them). Forensicat reads the old `downloads` table (`full_path`, `url`) with seconds, and the
   event's `time.field` says so.
 
 The download pivot rules (`network.browser_download_chromium`, `network.browser_download_firefox`,
@@ -97,7 +97,7 @@ journal is "hot" when a transaction did not finish, and SQLite rolls it back bef
 ([sqlite.org/lockingv3.html](https://www.sqlite.org/lockingv3.html), section 4); until then the
 database file can hold that transaction's uncommitted pages.
 
-WLP pairs a `-wal`, `-journal` or `-shm` with the database of the same name in the same folder and
+Forensicat pairs a `-wal`, `-journal` or `-shm` with the database of the same name in the same folder and
 reads two views:
 
 1. **The file alone**, opened read-only with `immutable=1` ("SQLite always opens immutable database
@@ -105,7 +105,7 @@ reads two views:
    [sqlite.org/uri.html](https://www.sqlite.org/uri.html)). The input is never opened for writing
    and no sidecar is created beside it.
 2. **The current state**: a copy of the database and its `-wal` or `-journal` in
-   `<out>/.wlp-work/sqlite/`, opened read-write so that SQLite applies the WAL or rolls back the
+   `<out>/.forensicat-work/sqlite/`, opened read-write so that SQLite applies the WAL or rolls back the
    journal, then set to `query_only`. The `-shm` is never copied: the wal-index "is transient" and
    is "reconstructed from the original WAL file"
    ([sqlite.org/fileformat2.html](https://www.sqlite.org/fileformat2.html), section 4.5). The copy is
@@ -139,8 +139,8 @@ uncommitted or superseded frames, or from a journal's other pages.
 
 ## Verification
 
-All of this runs in CI on Linux. On native Windows the Rust tests run too, and `wlp.exe` (MSVC) and
-the cross-built `wlp-gnu.exe` read the public samples and the synthetic tree, with the same
+All of this runs in CI on Linux. On native Windows the Rust tests run too, and `forensicat.exe` (MSVC) and
+the cross-built `forensicat-gnu.exe` read the public samples and the synthetic tree, with the same
 independent checks and outputs equal to the Linux run (`.github/workflows/ci.yml`).
 
 - **Read-back.** `tools/verify_output.py` opens every database again with Python's own `sqlite3`
@@ -148,27 +148,27 @@ independent checks and outputs equal to the Linux run (`.github/workflows/ci.yml
   event's row exists in the view it names, that the time column converted independently gives the
   event's FILETIME (the Firefox download end from the metaData JSON), and that the view claims hold.
   On the public samples all 2,908 events are read back.
-- **Plaso 20261027**, event by event: `tools/browser-eval/plaso_browser.py` compares WLP's timeline
+- **Plaso 20261027**, event by event: `tools/browser-eval/plaso_browser.py` compares Forensicat's timeline
   with `psort -a -o json_line` for the same files. Every difference is a named category in
   `tests/fixtures/browser-plaso-expected.json`, traced to Plaso's source or its extraction warnings.
-  Public samples: 2,830 WLP events equal field by field; 270 more Plaso events are a second copy of
-  one WLP event (Plaso's `firefox_2_cookies` and `firefox_10_cookies` plugins both read the same
+  Public samples: 2,830 Forensicat events equal field by field; 270 more Plaso events are a second copy of
+  one Forensicat event (Plaso's `firefox_2_cookies` and `firefox_10_cookies` plugins both read the same
   table); 2 differ on a download's `opened` field, which Plaso's `chrome_8_history` query does not
   select. Plaso alone: 125 Google Analytics cookie events (below), 3 times that are not set and 1
-  expiry of 0. WLP alone: files or tables Plaso stops on (`hindsight/chrome/01/History` has no
+  expiry of 0. Forensicat alone: files or tables Plaso stops on (`hindsight/chrome/01/History` has no
   `visit_source` table; `firefox_history` needs `moz_items_annos`, which Hindsight's synthetic
   profile lacks; `firefox_118_downloads` pairs an annotation with the attribute ID one higher and
   fails on `firefox_25_places.sqlite`), bookmark separators and folder annotations Plaso's queries
   drop, and pre-schema-27 download end times Plaso's query does not select.
-- **Plaso's l2tcsv**: `tools/export-eval/plaso_compare.py` compares WLP's `timeline.l2t.csv` with
+- **Plaso's l2tcsv**: `tools/export-eval/plaso_compare.py` compares Forensicat's `timeline.l2t.csv` with
   `psort -o l2tcsv` (names `browser` and `browser_synthetic` in
   `tests/fixtures/plaso-l2tcsv-expected.json`). Public samples: 2,848 rows have an equal key (file,
   sourcetype, time meaning, date, time), and the MACB letters are equal for all 17 time meanings
   the two share. The rest are the differences above, seen at whole seconds.
 - **Hindsight 2026.11** (Apache-2.0, `obsidianforensics/hindsight` at `36beb3b9`), a second public
-  reference: `tools/browser-eval/hindsight_browser.py` joins every Hindsight row to a WLP event and
+  reference: `tools/browser-eval/hindsight_browser.py` joins every Hindsight row to a Forensicat event and
   compares every value both carry (`tests/fixtures/browser-hindsight-expected.json`). Public samples:
-  all 1,365 Hindsight rows equal a WLP event field for field. WLP's other events are each named:
+  all 1,365 Hindsight rows equal a Forensicat event field for field. Forensicat's other events are each named:
   Hindsight writes an expiry or a download end as a field rather than a row (compared there), skips
   separators and root folders, writes no accessed row when it equals creation, does not read
   Extension Activity, `downloads.sqlite` or `moz_items_annos`, and stops on two old schemas
@@ -181,7 +181,7 @@ independent checks and outputs equal to the Linux run (`.github/workflows/ci.yml
   reached the file (the generator checks that premise and refuses to write the case otherwise);
   current-schema Chrome Cookies and Web Data; a Firefox places.sqlite whose WAL deletes a bookmark
   and writes its tombstone; and Firefox cookies at schemas 15 and 17. `make_synthetic.py check`
-  compares WLP's events with the 44 the generator wrote down, view by view. Plaso and Hindsight run
+  compares Forensicat's events with the 44 the generator wrote down, view by view. Plaso and Hindsight run
   on the same tree. Hindsight reads only the current state (it copies the database with its
   sidecars and opens the copy, so the WAL is applied and the hot journal rolled back); Plaso reads
   the file alone and then again with the WAL applied, naming that pass after the `-wal`, and does
@@ -197,12 +197,12 @@ independent checks and outputs equal to the Linux run (`.github/workflows/ci.yml
 ## Not read yet
 
 - Google Analytics cookie values (`__utma`, `__utmb`, `__utmz`): Plaso splits them into visit
-  counts and times; WLP keeps the raw cookie.
+  counts and times; Forensicat keeps the raw cookie.
 - Chromium `Preferences` (JSON; Plaso has a `chrome_preferences` parser), the Chromium and Firefox
   disk caches (Plaso has cache parsers), `Login Data` (saved sign-ins: URL and times), `Top Sites`,
   `Shortcuts`, `Favicons`, `Media History`, `Network Action Predictor`, `DownloadMetadata`, Edge
   `Collections`, Firefox `formhistory.sqlite`, `permissions.sqlite`, `favicons.sqlite`, session
-  store files and the add-on inventory. The collector copies all of these; WLP reports them as
+  store files and the add-on inventory. The collector copies all of these; Forensicat reports them as
   `unsupported`.
 - Records deleted from free pages or left in WAL frames that are not the current state.
-- Encrypted cookie values: WLP records the size of `encrypted_value` only.
+- Encrypted cookie values: Forensicat records the size of `encrypted_value` only.

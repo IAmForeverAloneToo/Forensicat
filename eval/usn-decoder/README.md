@@ -1,4 +1,4 @@
-# USN decoder evaluation harness (not part of WLP)
+# USN decoder evaluation harness (not part of Forensicat)
 
 Dumps a `$J` with each candidate decoder (`mft` 0.11.0's `usn` module, `sootmark-usn` 0.1.0) in
 one JSON-lines schema, and fuzzes both. Findings: [docs/usn-decoder-evaluation.md](../../docs/usn-decoder-evaluation.md).

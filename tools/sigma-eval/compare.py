@@ -1,14 +1,14 @@
-"""Compare WLP's Sigma hits with a reference tool's, rule by rule (test tooling only).
+"""Compare Forensicat's Sigma hits with a reference tool's, rule by rule (test tooling only).
 
 usage:
-  python -I compare.py zircolite <wlp-out> <sysmon-run.json> <audit-run.json> <expected.json>
-  python -I compare.py chainsaw  <wlp-out> <chainsaw.jsonl> <expected.json>
-  python -I compare.py hayabusa  <wlp-out> <hayabusa.jsonl> <expected.json>
+  python -I compare.py zircolite <forensicat-out> <sysmon-run.json> <audit-run.json> <expected.json>
+  python -I compare.py chainsaw  <forensicat-out> <chainsaw.jsonl> <expected.json>
+  python -I compare.py hayabusa  <forensicat-out> <hayabusa.jsonl> <expected.json>
 
 A hit is keyed by (rule id, EVTX file name, EventRecordID) and counted with its
 multiplicity, so an EVTX file present twice in the sample tree counts twice on
 both sides. Every rule where the two tools differ must be listed in the
-expected file under the tool's name, with the exact number of hits only WLP
+expected file under the tool's name, with the exact number of hits only Forensicat
 reported and only the reference reported, and a reason; a difference that is
 not listed, a listed difference that did not happen, or a count that moved
 is a failure (exit status 1). The reasons are documented in docs/sigma.md.
@@ -33,7 +33,7 @@ import sys
 AUDIT_CATEGORIES = {"process_creation", "process_termination"}
 
 
-def wlp_hits(out):
+def forensicat_hits(out):
     rules = {}
     with open(os.path.join(out, "sigma", "rules.jsonl"), encoding="utf-8") as f:
         for line in f:
@@ -102,7 +102,7 @@ def hayabusa(path):
 def main():
     tool = sys.argv[1]
     out = sys.argv[2]
-    rules, wlp = wlp_hits(out)
+    rules, forensicat = forensicat_hits(out)
     if tool == "zircolite":
         ref, titles, agg = zircolite(sys.argv[3], sys.argv[4], rules)
         expected_path = sys.argv[5]
@@ -116,15 +116,15 @@ def main():
         raise SystemExit(f"unknown tool {tool!r}")
     with open(expected_path, encoding="utf-8") as f:
         expected = json.load(f)[tool]
-    only_w, only_r, both = wlp - ref, ref - wlp, wlp & ref
+    only_w, only_r, both = forensicat - ref, ref - forensicat, forensicat & ref
     per_rule = collections.defaultdict(lambda: [0, 0])
     for k, v in only_w.items():
         per_rule[k[0]][0] += v
     for k, v in only_r.items():
         per_rule[k[0]][1] += v
     print(
-        f"{tool}: WLP {sum(wlp.values())} hit(s), {tool} {sum(ref.values())}, "
-        f"common {sum(both.values())}, only WLP {sum(only_w.values())}, only {tool} {sum(only_r.values())}"
+        f"{tool}: Forensicat {sum(forensicat.values())} hit(s), {tool} {sum(ref.values())}, "
+        f"common {sum(both.values())}, only Forensicat {sum(only_w.values())}, only {tool} {sum(only_r.values())}"
     )
     bad = []
     exp = expected.get("differences", {})
@@ -132,17 +132,17 @@ def main():
         got = per_rule.get(rid, [0, 0])
         e = exp.get(rid)
         title = (rules.get(rid) or {}).get("title") or titles.get(rid) or ""
-        line = f"  {rid} only WLP {got[0]}, only {tool} {got[1]}: {title}"
+        line = f"  {rid} only Forensicat {got[0]}, only {tool} {got[1]}: {title}"
         if e is None:
             bad.append(f"unexpected difference:{line}")
             for k in sorted(only_w):
                 if k[0] == rid:
-                    bad.append(f"    only WLP {k[1]} record {k[2]}")
+                    bad.append(f"    only Forensicat {k[1]} record {k[2]}")
             for k in sorted(only_r):
                 if k[0] == rid:
                     bad.append(f"    only {tool} {k[1]} record {k[2]}")
-        elif [e["only_wlp"], e["only_reference"]] != got:
-            bad.append(f"difference moved (expected {e['only_wlp']}/{e['only_reference']}):{line}")
+        elif [e["only_forensicat"], e["only_reference"]] != got:
+            bad.append(f"difference moved (expected {e['only_forensicat']}/{e['only_reference']}):{line}")
         else:
             print(f"expected:{line}\n    because {e['reason']}")
     exp_agg = expected.get("aggregation_alerts", {})
@@ -153,9 +153,9 @@ def main():
         if got != e:
             bad.append(f"aggregation alerts for {rid}: {got}, expected {e} ({titles.get(rid, '')})")
         elif disp != "unsupported":
-            bad.append(f"aggregation rule {rid} is {disp} in WLP, expected unsupported")
+            bad.append(f"aggregation rule {rid} is {disp} in Forensicat, expected unsupported")
         else:
-            print(f"expected: {rid} {got} {tool} aggregation alert(s); WLP reports the rule unsupported: {titles.get(rid, '')}")
+            print(f"expected: {rid} {got} {tool} aggregation alert(s); Forensicat reports the rule unsupported: {titles.get(rid, '')}")
     for b in bad:
         print(b)
     if bad:

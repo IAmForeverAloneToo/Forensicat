@@ -3,7 +3,7 @@
 //! `INFO2` (Windows XP and earlier, one 800-byte record per deleted file).
 //!
 //! The decoder (`sootmark-recyclebin`) gives the original path, size and
-//! deletion time. WLP reads the deletion FILETIME again at its offset ($I: 16;
+//! deletion time. Forensicat reads the deletion FILETIME again at its offset ($I: 16;
 //! INFO2 record: 268) so an unusable value keeps its raw form, and checks it
 //! against the decoder.
 
@@ -21,7 +21,7 @@ const INFO2_HEADER: usize = 20;
 const INFO2_RECORD: usize = 800;
 
 fn agrees(decoded: Option<i64>, raw: u64) -> bool {
-    // The decoder keeps no value for 0 and the sentinels; WLP shows those
+    // The decoder keeps no value for 0 and the sentinels; Forensicat shows those
     // as invalid with the raw value.
     match decoded {
         Some(unix_ticks) => {

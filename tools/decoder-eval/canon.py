@@ -1,6 +1,6 @@
 """Canonical record model shared by the decoder-evaluation scripts.
 
-Test tooling only. Never imported by WLP at runtime.
+Test tooling only. Never imported by Forensicat at runtime.
 
 A record is reduced to:
   - header fields (record id, raw header FILETIME) when the decoder exposes them

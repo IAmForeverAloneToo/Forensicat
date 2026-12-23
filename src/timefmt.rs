@@ -1,4 +1,4 @@
-//! UTC-only timestamp handling. WLP never consults the analysis host's time zone:
+//! UTC-only timestamp handling. Forensicat never consults the analysis host's time zone:
 //! every value here is a count of 100-nanosecond ticks since 1601-01-01 UTC (the
 //! Windows FILETIME epoch) or an RFC 3339 string with a literal `Z`.
 

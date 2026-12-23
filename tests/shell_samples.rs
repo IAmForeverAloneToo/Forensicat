@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 const DEVENV: &str = "ez-prefetch/Win10/DEVENV.EXE-854D7862.pf";
 
 fn tree() -> PathBuf {
-    let p = std::env::var_os("WLP_SHELL_SAMPLES")
+    let p = std::env::var_os("FORENSICAT_SHELL_SAMPLES")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".samples-shell"));
     assert!(
@@ -120,7 +120,7 @@ fn public_samples_decode_with_exact_counts_and_deterministically() {
         "unsupported"
     );
 
-    // The six shell items whose extension block WLP re-read (sootmark-shell
+    // The six shell items whose extension block Forensicat re-read (sootmark-shell
     // 0.3.0 looks for it in the wrong place; docs/shell-artifacts.md).
     let ev = lines(&out.join("timeline.jsonl"));
     let reread: Vec<&Value> = ev
@@ -128,7 +128,7 @@ fn public_samples_decode_with_exact_counts_and_deterministically() {
         .filter(|e| {
             e["notes"].as_array().is_some_and(|n| {
                 n.iter()
-                    .any(|n| n.as_str().unwrap().starts_with("re-read by WLP"))
+                    .any(|n| n.as_str().unwrap().starts_with("re-read by Forensicat"))
             })
         })
         .collect();
@@ -187,7 +187,7 @@ fn destlist_entry(data: &[u8]) -> usize {
 #[test]
 #[ignore = "needs the shell samples (scripts/fetch-samples.sh .samples-shell tests/fixtures/shell-samples.lock)"]
 fn empty_missing_and_short_destlist_streams_are_named() {
-    // The decoder gives "version 0" and no problem for all three; WLP looks
+    // The decoder gives "version 0" and no problem for all three; Forensicat looks
     // at the stream itself.
     let t = tree();
     let root = tmp("shell-destlist");

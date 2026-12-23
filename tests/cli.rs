@@ -51,7 +51,7 @@ fn unsupported_empty_and_damaged_headers_are_accounted_for() {
         assert!(e["source"]["source_id"]
             .as_str()
             .unwrap()
-            .starts_with("wlp-src-"));
+            .starts_with("forensicat-src-"));
         assert!(e["source"]["relative_path"].is_string());
         assert_eq!(e["source"]["evidence_instance"], "case-17");
     }
@@ -60,7 +60,7 @@ fn unsupported_empty_and_damaged_headers_are_accounted_for() {
     let report = fs::read_to_string(out.join("report.md")).unwrap();
     assert!(report.contains("| unsupported | 1 | 0 |"));
     assert!(report.contains("| failed | 4 | 0 |"));
-    assert!(!out.join(".wlp-work").exists());
+    assert!(!out.join(".forensicat-work").exists());
     fs::remove_dir_all(&base).unwrap();
 }
 
@@ -122,9 +122,9 @@ fn unusable_output_location_fails_without_reporting_success() {
 
 #[test]
 fn usage_errors() {
-    assert_eq!(wlp().output().unwrap().status.code(), Some(64));
+    assert_eq!(forensicat().output().unwrap().status.code(), Some(64));
     assert_eq!(
-        wlp()
+        forensicat()
             .args(["timeline", "x"])
             .output()
             .unwrap()
@@ -133,7 +133,7 @@ fn usage_errors() {
         Some(64)
     );
     assert_eq!(
-        wlp().args(["bogus"]).output().unwrap().status.code(),
+        forensicat().args(["bogus"]).output().unwrap().status.code(),
         Some(64)
     );
     let base = tmp("usage");
@@ -180,7 +180,7 @@ fn write_failure_is_surfaced() {
     let o = std::process::Command::new("sh")
         .arg("-c")
         .arg("trap '' XFSZ; ulimit -f 2; exec \"$0\" \"$@\"")
-        .arg(env!("CARGO_BIN_EXE_wlp"))
+        .arg(env!("CARGO_BIN_EXE_forensicat"))
         .args(["timeline"])
         .arg(&inp)
         .arg("--out")

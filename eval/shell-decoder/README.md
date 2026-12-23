@@ -1,6 +1,6 @@
 # Prefetch, LNK, jump list and Recycle Bin decoder evaluation
 
-Evaluation only, not part of WLP. Dumps each sample with each candidate crate in one JSON line
+Evaluation only, not part of Forensicat. Dumps each sample with each candidate crate in one JSON line
 per file, and runs a deterministic mutation pass (truncations, byte flips, `0xFF` runs) to look
 for panics and slow inputs. The findings are in
 [docs/shell-decoder-evaluation.md](../../docs/shell-decoder-evaluation.md).

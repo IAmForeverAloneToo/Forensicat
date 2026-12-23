@@ -1,11 +1,11 @@
 """Write synthetic Chromium and Firefox browser databases with the current
-schemas, a committed WAL and a hot rollback journal, plus the events WLP must
+schemas, a committed WAL and a hot rollback journal, plus the events Forensicat must
 write for them (test tooling; the databases are made here with Python's own
-sqlite3 module, not by WLP).
+sqlite3 module, not by Forensicat).
 
 usage:
   python -I tools/browser-eval/make_synthetic.py make <out dir> <history.70.sql> <version_163.sql>
-  python -I tools/browser-eval/make_synthetic.py check <out dir> <wlp out dir>
+  python -I tools/browser-eval/make_synthetic.py check <out dir> <forensicat out dir>
 
 The two .sql files are Chromium's own schema dumps for the current History
 (version 70) and Web Data (version 163) databases, fetched by hash with
@@ -20,9 +20,9 @@ CreateTableWorker (cookies schema 17) at mozilla-central
 f0f8ee76aec083407118a7b6daf6ebe4bc926544. docs/browser.md has the details.
 
 `make` writes the tree under <out dir>/input and the expected events to
-<out dir>/truth.json. `check` compares WLP's timeline with truth.json: every
+<out dir>/truth.json. `check` compares Forensicat's timeline with truth.json: every
 expected event must be there once with the same view, time and values, and
-WLP must write no other browser event for these files.
+Forensicat must write no other browser event for these files.
 """
 import datetime
 import json
@@ -45,8 +45,8 @@ def webkit(iso):
     return us(iso) + WEBKIT_DIFF_US
 
 
-def wlp_time(t_us):
-    """WLP's rendering of a time: seven fractional digits and Z."""
+def forensicat_time(t_us):
+    """Forensicat's rendering of a time: seven fractional digits and Z."""
     d = EPOCH + datetime.timedelta(microseconds=t_us)
     return d.strftime("%Y-%m-%dT%H:%M:%S.") + f"{d.microsecond:06d}0Z"
 
@@ -58,7 +58,7 @@ class Truth:
     def add(self, rel, artifact, kind, view, t_us, ident, values=None, changed=False):
         self.events.append({
             "relative_path": rel, "artifact": artifact, "kind": kind, "view": view,
-            "time": wlp_time(t_us), "ident": ident, "values": values or {}, "changed": changed,
+            "time": forensicat_time(t_us), "ident": ident, "values": values or {}, "changed": changed,
         })
 
 
@@ -79,7 +79,7 @@ CHROMIUM_COOKIES_24 = (
 )
 
 FIREFOX_PLACES = (
-    # toolkit/components/places/nsPlacesTables.h (the tables WLP reads)
+    # toolkit/components/places/nsPlacesTables.h (the tables Forensicat reads)
     "CREATE TABLE moz_origins ( id INTEGER PRIMARY KEY, prefix TEXT NOT NULL, host TEXT NOT NULL, "
     "frecency INTEGER NOT NULL, recalc_frecency INTEGER NOT NULL DEFAULT 0, alt_frecency INTEGER, "
     "recalc_alt_frecency INTEGER NOT NULL DEFAULT 0, UNIQUE (prefix, host) );"
@@ -150,7 +150,7 @@ def chrome_history(work, inp, truth, schema_sql):
     A = "chromium_history"
     urls = [
         (1, "https://www.example.com/", "Example Domain", 3, 1, 0, "2026-11-01T09:00:03.500000Z"),
-        (2, "https://www.google.com/search?q=wlp+timeline", "wlp timeline - Google Search", 1, 0, 0, "2026-11-01T09:00:10Z"),
+        (2, "https://www.google.com/search?q=forensicat+timeline", "forensicat timeline - Google Search", 1, 0, 0, "2026-11-01T09:00:10Z"),
         (3, "https://downloads.example.net/tool.zip", "", 1, 0, 1, "2026-11-01T09:01:00Z"),
     ]
     for u in urls:
@@ -172,7 +172,7 @@ def chrome_history(work, inp, truth, schema_sql):
                     (v[0], v[1], webkit(v[2]), v[3], v[4]))
         if v[5] is not None:
             con.execute("INSERT INTO visit_source VALUES(?,?)", (v[0], v[5]))
-    con.execute("INSERT INTO keyword_search_terms VALUES(2,2,'wlp timeline','wlp timeline')")
+    con.execute("INSERT INTO keyword_search_terms VALUES(2,2,'forensicat timeline','forensicat timeline')")
     con.execute(
         "INSERT INTO downloads(id,guid,current_path,target_path,start_time,received_bytes,total_bytes,state,"
         "danger_type,interrupt_reason,hash,end_time,opened,last_access_time,transient,referrer,site_url,"
@@ -221,7 +221,7 @@ def chrome_history(work, inp, truth, schema_sql):
     truth.events[-4]["values"].update({"transition_core_name": "TYPED",
                                        "transition_qualifiers": ["FROM_ADDRESS_BAR", "CHAIN_START", "CHAIN_END"]})
     v2 = {"url": urls[1][1], "transition_core_name": "GENERATED", "visit_source": 0,
-          "visit_source_name": "SYNCED", "search_terms": ["wlp timeline"], "from_url": urls[0][1]}
+          "visit_source_name": "SYNCED", "search_terms": ["forensicat timeline"], "from_url": urls[0][1]}
     truth.add(rel, A, "page_visited", "file_superseded_by_wal", us(vtimes[2]), {"visit_id": 2},
               dict(v2, from_title=old), changed=True)
     truth.add(rel, A, "page_visited", "wal", us(vtimes[2]), {"visit_id": 2}, dict(v2, from_title=new), changed=True)
@@ -257,7 +257,7 @@ def chrome_history_journal(work, inp, truth, schema_sql):
                 "originator_from_visit,originator_opener_visit,is_known_to_sync,consider_for_ntp_most_visited,"
                 "visited_link_id,app_id) VALUES(1,1,?,0,?,0,0,0,0,'',0,0,0,0,0,0,NULL)",
                 (webkit("2026-11-02T08:00:00Z"), 0x00000001 | 0x30000000))
-    # filler in a table WLP does not read, so the uncommitted change below
+    # filler in a table Forensicat does not read, so the uncommitted change below
     # lands on a page of its own and the cache can spill
     con.executemany("INSERT INTO segment_usage(id,segment_id,time_slot,visit_count) VALUES(?,?,?,?)",
                     [(i, i, i, 1) for i in range(1, 2001)])
@@ -455,12 +455,12 @@ def make(out_dir, history_sql, web_data_sql):
     print(f"make_synthetic: {len(truth.events)} expected events under {inp}")
 
 
-def check(out_dir, wlp_out):
+def check(out_dir, forensicat_out):
     with open(os.path.join(out_dir, "truth.json"), encoding="utf-8") as f:
         want = json.load(f)["events"]
     rels = {e["relative_path"] for e in want}
     got = []
-    with open(os.path.join(wlp_out, "timeline.jsonl"), encoding="utf-8") as f:
+    with open(os.path.join(forensicat_out, "timeline.jsonl"), encoding="utf-8") as f:
         for line in f:
             v = json.loads(line)
             if v["source"]["relative_path"] in rels:

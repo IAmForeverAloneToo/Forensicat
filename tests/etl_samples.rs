@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 fn tree() -> PathBuf {
-    let p = std::env::var_os("WLP_ETL_SAMPLES")
+    let p = std::env::var_os("FORENSICAT_ETL_SAMPLES")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".samples-etl"));
     assert!(

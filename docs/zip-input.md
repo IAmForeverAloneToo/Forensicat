@@ -1,10 +1,10 @@
 # ZIP input and the collector's own metadata
 
-`wlp timeline` takes either a collection directory or a ZIP of one:
+`forensicat timeline` takes either a collection directory or a ZIP of one:
 
 ```
-wlp timeline DFIR_HOST_20260820_010101.zip --out case-out
-wlp timeline DFIR_HOST_20260820_010101     --out case-out
+forensicat timeline DFIR_HOST_20260820_010101.zip --out case-out
+forensicat timeline DFIR_HOST_20260820_010101     --out case-out
 ```
 
 Both runs give the same `timeline.jsonl`, `errors.jsonl`, `report.md`, exports and pivots, byte
@@ -21,12 +21,12 @@ any two runs) and `input`, which says what the input was. `tools/compare_runs.py
   `<dir>\*`, or .NET `ZipArchive` entries named by their path below the directory), so the paths
   equal those of the directory the collector kept, or of `Expand-Archive` into a directory. An
   archive of a directory *including* its top folder gives every path that folder as a prefix;
-  WLP does not strip it.
+  Forensicat does not strip it.
 - **Default evidence instance**: the archive's name without `.zip`. The collector names its
   archive after its directory (`DFIR_<host>_<timestamp>`), so this equals the directory run's
   default.
 - **Nothing is extracted by name.** A member is decompressed only when a worker is about to decode
-  it, into a spool file under the output's work directory whose name WLP chooses (`w<worker>-<n>`),
+  it, into a spool file under the output's work directory whose name Forensicat chooses (`w<worker>-<n>`),
   and the file is deleted as soon as that job is done. A job is one file, or a hive with its
   transaction logs, or a USN journal with the `$MFT` paired with it. So at most one job per worker
   is on disk at a time, and a member name can never decide where anything is written.
@@ -40,10 +40,10 @@ any two runs) and `input`, which says what the input was. `tools/compare_runs.py
   discovery and again after every member has been read; a difference fails the run's verification
   like any changed input. `input.sha256` and `input.size` are in the manifest.
 - **Every member's bytes are checked**: the reader verifies each member's CRC-32 when it reaches
-  the end of the data, and WLP checks the byte count equals the size the central directory
+  the end of the data, and Forensicat checks the byte count equals the size the central directory
   declares.
 
-## What an archive can do wrong, and what WLP does
+## What an archive can do wrong, and what Forensicat does
 
 Each problem is reported where it belongs: on the member's own file entry when it concerns one
 member (so `report.md` lists it with its reason), as a run-level line in `errors.jsonl` when it
@@ -56,7 +56,7 @@ read.
 | `zip.unsafe_path` | `excluded` | The name is absolute, has a drive letter, an empty, `.` or `..` component, or a NUL. An extraction would not put it inside the collection, so it is not part of it. |
 | `zip.duplicate_name` | `excluded` | Two members name the same path (for example `a\b` and `a/b`). The first is read. |
 | `zip.duplicate_entries` | (run level) | Two central directory entries have byte-identical names. The reader keeps only the last of each such name and does not say which others it dropped. |
-| `zip.member_encrypted` | `failed` | Encryption flag set (APPNOTE 4.4.4 bit 0). WLP takes no password. |
+| `zip.member_encrypted` | `failed` | Encryption flag set (APPNOTE 4.4.4 bit 0). Forensicat takes no password. |
 | `zip.member_method_unsupported` | `failed` | A compression method other than Stored (0), Deflate (8) and Deflate64 (9). |
 | `zip.member_unreadable` | `failed` | The data cannot be decompressed, fails its CRC-32, or is shorter than declared. If it was the `$MFT` paired with a journal, the journal is still decoded and its `usn.mft_unreadable` warning says why paths are missing. |
 | `zip.overlapping_entries` | (run level, warning) | Entries share bytes (a crafted archive). Each is still read on its own. |
@@ -81,7 +81,7 @@ collector uses when 7-Zip is absent, writes UTF-8 and sets the flag for any name
 character, and writes pure-ASCII names without it, so it is always read correctly. 7-Zip by default
 writes a name in the machine's local code page without the flag when every character fits it, and
 in UTF-8 with the flag otherwise. On a machine whose OEM code page is not 437 such a name is read
-differently from how that machine would extract it. WLP cannot know the code page, so it decodes
+differently from how that machine would extract it. Forensicat cannot know the code page, so it decodes
 as the specification says and puts `zip.name_codepage_assumed`, with the raw bytes, on the file.
 CI records what happens with 7-Zip's default on the Windows runner for a name that fits the code
 page and one that does not.
@@ -98,14 +98,14 @@ or a `collection.log` whose first line is not a collector entry, is treated like
   shows the host, domain, OS, collection time, collector version, system and fixed volumes, shadow
   copy use, the `Options` table (the switches the collector ran with, so a tier that was off, such
   as `CredentialHives` False, is visible) and `OtherVolumes`, then any other field. `CollectionTime`
-  is a local time with its UTC offset; WLP converts it to UTC and records the offset, and assumes no
+  is a local time with its UTC offset; Forensicat converts it to UTC and records the offset, and assumes no
   zone when there is none (`collector.time_unreadable`). `CollectionComplete` False gives the
   warning `collector.incomplete`; absent or unrecognised gives `collector.completeness_unknown`.
 - **Log**: entries `[yyyy-MM-dd HH:mm:ss] [LEVEL  ] message` are counted by level, lines that do
   not start an entry are added to the entry above (a multi-line message). The WARN and ERROR
   entries are kept in order in the manifest (up to 5,000; later ones are counted) and the first 50
   of each level are shown in `report.md`. The log's times are the collecting machine's local clock
-  with no offset; WLP reports them as written and does not convert them. Any ERROR entry gives one
+  with no offset; Forensicat reports them as written and does not convert them. Any ERROR entry gives one
   warning `collector.log_errors` on the log file.
 - **Failed copies**: files under the collection whose name ends `.PARTIAL-DO-NOT-USE` are listed
   in `collections[].partial_copies` and in the report.
@@ -117,12 +117,12 @@ or a `collection.log` whose first line is not a collector entry, is treated like
 The ZIP reader is the `zip` crate 9.9.0 (zip-rs/zip2, MIT), pinned exactly, with default features
 off and only `deflate-flate2-zlib-rs` (Deflate through the pure-Rust zlib-rs) and `deflate64`
 enabled: no decryption, no C libraries, nothing linked for the other methods. It reads ZIP64
-fields, checks each member's CRC-32, and stops a member's output at its declared size (WLP checks
+fields, checks each member's CRC-32, and stops a member's output at its declared size (Forensicat checks
 the output is not shorter). Only
 this crate was evaluated; the choice rests on the checks below, not on a comparison with other
-readers. Two things learned from its source that shaped WLP's handling: it keys entries by their
+readers. Two things learned from its source that shaped Forensicat's handling: it keys entries by their
 raw name, so a repeated name hides the earlier entries (hence `zip.duplicate_entries`), and it does
-not check names, so WLP does (`zip.unsafe_path`). Its `rust-version` is 1.89, so WLP's declared
+not check names, so Forensicat does (`zip.unsafe_path`). Its `rust-version` is 1.89, so Forensicat's declared
 `rust-version` moved from 1.85 to 1.89 (the pinned toolchain is 1.97).
 
 ## Verification
@@ -176,4 +176,4 @@ from Windows Explorer's "Send to, Compressed folder".
   (`ZipArchiveMetadata::has_duplicate_names`, entries held in an `IndexMap` keyed by raw name).
 - The collector's output format: `Invoke-DFIRCollector.ps1` in the private DFIR repository
   (`Compress-Collection`, `Write-Log`, `Write-CollectionMetadata`), read to learn the layout; none
-  of its code is in WLP.
+  of its code is in Forensicat.

@@ -26,14 +26,18 @@ fn dir(var: &str, default: &str, probe: &str) -> PathBuf {
 
 fn reg_samples() -> PathBuf {
     dir(
-        "WLP_REGISTRY_SAMPLES",
+        "FORENSICAT_REGISTRY_SAMPLES",
         ".samples-registry",
         "input/yarp/NewDirtyHive1/NewDirtyHive",
     )
 }
 
 fn evtx_samples() -> PathBuf {
-    dir("WLP_SAMPLES", ".samples", "omerbenamram-evtx/security.evtx")
+    dir(
+        "FORENSICAT_SAMPLES",
+        ".samples",
+        "omerbenamram-evtx/security.evtx",
+    )
 }
 
 fn copy(src: &Path, dst: &Path) {
@@ -75,7 +79,7 @@ fn key_view(out: &Path) -> Vec<(String, Value, Value)> {
 }
 
 /// The hive Windows 10 itself recovered from NewDirtyHive1 and its logs
-/// (published with yarp) must give the same keys, times and values as WLP's
+/// (published with yarp) must give the same keys, times and values as Forensicat's
 /// in-memory replay of the dirty hive.
 #[test]
 #[ignore = "needs the pinned registry samples (scripts/fetch-samples.sh)"]
@@ -294,7 +298,7 @@ fn registry_outputs_identical_across_workers_memory_and_working_directory() {
     assert_eq!(code(&o), 3, "{}", String::from_utf8_lossy(&o.stderr));
     let cwd = base.join("elsewhere");
     fs::create_dir_all(&cwd).unwrap();
-    let o = wlp()
+    let o = forensicat()
         .current_dir(&cwd)
         .args([
             "timeline",
@@ -325,7 +329,7 @@ fn registry_outputs_identical_across_workers_memory_and_working_directory() {
 #[ignore = "needs the registry value-parser samples (scripts/fetch-samples.sh .samples-registry-artifacts tests/fixtures/registry-artifact-samples.lock)"]
 fn eight_byte_dwords_keep_all_their_bytes() {
     let s = dir(
-        "WLP_REGISTRY_ARTIFACT_SAMPLES",
+        "FORENSICAT_REGISTRY_ARTIFACT_SAMPLES",
         ".samples-registry-artifacts",
         "input/plaso/NTUSER-WIN7.DAT",
     );

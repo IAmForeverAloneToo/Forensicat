@@ -1,6 +1,6 @@
 //! Browser database tests on databases built at test time with the bundled
 //! SQLite (rusqlite): a History with a live write-ahead log, a History with a
-//! hot rollback journal, damaged databases, lone sidecars, SQLite files WLP
+//! hot rollback journal, damaged databases, lone sidecars, SQLite files Forensicat
 //! does not read, and ZIP input. They run on every platform.
 
 mod common;
@@ -54,7 +54,7 @@ fn visit(c: &Connection, id: i64, url: i64, t: i64, from: i64) {
 
 /// A History whose WAL holds one committed transaction that adds visit 3,
 /// deletes visit 2 and renames URL 1. Writes the database and its `-wal`
-/// (and `-shm`, which WLP must not need) under `input`.
+/// (and `-shm`, which Forensicat must not need) under `input`.
 fn wal_history(work: &Path, input: &Path) -> PathBuf {
     let p = work.join("History");
     let c = Connection::open(&p).unwrap();
@@ -204,7 +204,10 @@ fn wal_and_hot_journal_are_read_as_both_views_without_touching_the_input() {
     let o = run(&input, &out, &[]);
     assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(snapshot(&input), before, "inputs changed");
-    assert!(!out.join(".wlp-work").exists(), "work copies left behind");
+    assert!(
+        !out.join(".forensicat-work").exists(),
+        "work copies left behind"
+    );
     let m = manifest(&out);
     assert_eq!(m["totals"]["error_lines"], 0);
     let events = lines(&out.join("timeline.jsonl"));
@@ -310,7 +313,7 @@ fn zip_input_gives_the_same_events_as_the_folder() {
     assert_eq!(code(&run(&input, &od, &[])), 0);
     let o = run(&z, &oz, &[]);
     assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
-    assert!(!oz.join(".wlp-work").exists());
+    assert!(!oz.join(".forensicat-work").exists());
     let (a, b) = (
         fs::read(od.join("timeline.jsonl")).unwrap(),
         fs::read(oz.join("timeline.jsonl")).unwrap(),
@@ -365,7 +368,7 @@ fn damaged_databases_and_lone_sidecars_are_reported() {
     let wal = fs::read(PathBuf::from(format!("{}-wal", good.display()))).unwrap();
     put("u4/Chrome/Default/History-wal", &wal);
     put("u4/Chrome/Default/Cookies-shm", &[0u8; 32768]);
-    // a SQLite database that is no browser database WLP reads
+    // a SQLite database that is no browser database Forensicat reads
     let other = work.join("other.sqlite");
     let c = Connection::open(&other).unwrap();
     c.execute_batch(
@@ -383,7 +386,7 @@ fn damaged_databases_and_lone_sidecars_are_reported() {
     let o = run(&input, &out, &[]);
     assert_eq!(code(&o), 3, "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(snapshot(&input), before, "inputs changed");
-    assert!(!out.join(".wlp-work").exists());
+    assert!(!out.join(".forensicat-work").exists());
     let m = manifest(&out);
     let f = file(&m, "u1/Chrome/Default/History");
     assert_eq!(f["disposition"], "failed", "{f}");

@@ -1,9 +1,9 @@
 # USN journal decoder evaluation
 
-WLP reads collected USN change journals (`$Extend\$UsnJrnl:$J`, normally extracted as a file)
+Forensicat reads collected USN change journals (`$Extend\$UsnJrnl:$J`, normally extracted as a file)
 with a public Rust crate. This records which crates were considered, how they were checked, and
 why `sootmark-usn` was chosen. Evaluation code: [`eval/usn-decoder/`](../eval/usn-decoder/)
-(not part of WLP). Date: 2026-12-09.
+(not part of Forensicat). Date: 2026-12-09.
 
 ## Requirements
 
@@ -17,11 +17,11 @@ live volume.
 
 | Crate | Version | Verdict |
 |---|---|---|
-| `usn-journal-rs`, `ntfs-reader`, `ntfs-usn`, `usn-parser`, `usn-journal-watcher` | | Out of scope: they read the live journal of a mounted volume through Windows APIs. WLP never reads live sources. |
+| `usn-journal-rs`, `ntfs-reader`, `ntfs-usn`, `usn-parser`, `usn-journal-watcher` | | Out of scope: they read the live journal of a mounted volume through Windows APIs. Forensicat never reads live sources. |
 | `usnjrnl` (dfir-dd) | 0.4.5, 2023-05 | Rejected: GPL-3.0; V2 only; `assert_eq!` panics on a short read inside the journal (reachable with a damaged file). |
 | `usnrs` (Airbus CERT) | 0.2.1, 2025-03 | Rejected: V2 only; panics on the first record it cannot parse (`unwrap_or_else(panic!)`); `find_first_record` loops forever on an all-zero file; times truncated to whole seconds. |
 | `ntfs-core` (SecurityRonin; `usnjrnl-forensic` is a CLI over it) | 0.10.0, 2026-11 | Rejected: a zero, negative or pre-1970 FILETIME becomes 1970-01-01T00:00:00Z, a real-looking time, and the raw value is not kept. |
-| `mft` (omerbenamram), module `usn` | 0.11.0, 2026-12-05 | Finalist. Well maintained (same author as WLP's EVTX decoder, 758k downloads) and already needed for `$MFT`. |
+| `mft` (omerbenamram), module `usn` | 0.11.0, 2026-12-05 | Finalist. Well maintained (same author as Forensicat's EVTX decoder, 758k downloads) and already needed for `$MFT`. |
 | `sootmark-usn` (+ `sootmark-common`) | 0.1.0, 2026-10-03 | Finalist; **chosen**. MIT/Apache-2.0, `unsafe` forbidden, no other dependencies. |
 
 ## Method
@@ -62,7 +62,7 @@ Neither invented records at offsets where there were none.
 Times: `mft` saturates FILETIMEs past its range to the maximum timestamp and turns 0 into
 1601-01-01 (recoverable only by reversing the conversion). `sootmark-usn` returns zero as "not
 set", `0x7FFF...` and `u64::MAX` as sentinels and anything past `i64` as invalid, without a
-real-looking time; WLP re-reads the raw 8 bytes for those so the exact value is reported.
+real-looking time; Forensicat re-reads the raw 8 bytes for those so the exact value is reported.
 
 Damage reports: `sootmark-usn` reports each unreadable run once with its offset and length, and a
 record cut short by the end of the file as such. `mft` reports the first offset of a run only.
@@ -72,7 +72,7 @@ record cut short by the end of the file as such. `mft` reports the first offset 
 `sootmark-usn` =0.1.0, pinned exactly in `Cargo.toml` and by checksum in `Cargo.lock`. It met
 every requirement and lost far fewer healthy records next to damage. Its risk is maturity: one
 release, a new project and few users. That is mitigated by the pin, its small size (954 lines,
-reviewed), its licence (a fork is possible), and WLP's own checks, which do not trust it: every
+reviewed), its licence (a fork is possible), and Forensicat's own checks, which do not trust it: every
 event is re-read from the journal bytes by `tools/verify_output.py` and compared with dissect.ntfs
 and libfsntfs in CI.
 

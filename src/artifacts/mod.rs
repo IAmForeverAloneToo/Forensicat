@@ -6,7 +6,7 @@
 //! docs/shell-decoder-evaluation.md): `sootmark-prefetch` (library
 //! `prefetch`), `sootmark-shell` (`shell`, built from vendor/sootmark-shell:
 //! the published 0.3.0 with the one fix in vendor/sootmark-shell.patch) and
-//! `sootmark-recyclebin` (`recyclebin`). For Prefetch and the Recycle Bin WLP
+//! `sootmark-recyclebin` (`recyclebin`). For Prefetch and the Recycle Bin Forensicat
 //! re-reads the time fields it places on the timeline from the bytes at their
 //! documented offsets and reports any disagreement with the decoder; for
 //! links it re-reads each file entry shell item's extension block
@@ -15,7 +15,7 @@
 //!
 //! Each artifact writes its own event body (`prefetch`, `lnk`, `jump_list`,
 //! `recycle_bin`). Every event's locator has `item`, the event's index in
-//! its file (in the order WLP emits them), which breaks ties between events
+//! its file (in the order Forensicat emits them), which breaks ties between events
 //! of one file at the same time, and `file_offset` where the record has one
 //! position in the file.
 
@@ -83,12 +83,12 @@ pub const DECODERS: [(&str, &str, &str); 5] = [
         RECYCLE_BIN,
     ),
     (
-        "WLP text-log readers (src/artifacts/pca.rs, setupapi.rs, firewall.rs, transcript.rs)",
+        "Forensicat text-log readers (src/artifacts/pca.rs, setupapi.rs, firewall.rs, transcript.rs)",
         "this repository",
         "pca, setupapi, firewall_log, powershell_transcript",
     ),
     (
-        "WLP DetectionHistory reader (src/artifacts/defender.rs, after libyal dtformats)",
+        "Forensicat DetectionHistory reader (src/artifacts/defender.rs, after libyal dtformats)",
         "this repository",
         DEFENDER_DETECTION,
     ),
@@ -511,7 +511,7 @@ pub struct Emitter<'a, S: Sink> {
 
 #[derive(Serialize)]
 struct Line<'a> {
-    wlp_schema: &'static str,
+    forensicat_schema: &'static str,
     time: TimeField,
     source: &'a SourceRef,
     locator: Value,
@@ -561,7 +561,7 @@ impl<'a, S: Sink> Emitter<'a, S> {
         let mut b = Map::new();
         b.insert(self.body_key.into(), body);
         let line = Line {
-            wlp_schema: EVENT_SCHEMA,
+            forensicat_schema: EVENT_SCHEMA,
             time,
             source: self.src,
             locator: Value::Object(locator),
@@ -586,7 +586,7 @@ impl<'a, S: Sink> Emitter<'a, S> {
         };
         let key = error_sort_key(Some(&self.src.relative_path), &locator, code, &message);
         let line = ErrorLine {
-            wlp_schema: ERROR_SCHEMA,
+            forensicat_schema: ERROR_SCHEMA,
             severity,
             stage,
             code,

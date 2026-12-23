@@ -276,7 +276,7 @@ fn time_zone_follows_select_current_and_reports_conflicts() {
     fs::remove_dir_all(&base).unwrap();
 }
 
-/// A dirty hive and a new-format log written from two hive states: WLP must
+/// A dirty hive and a new-format log written from two hive states: Forensicat must
 /// replay the log in memory, produce the same keys as the newer state, and
 /// leave both input files byte-for-byte unchanged.
 fn dirty_pair() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
@@ -634,7 +634,7 @@ fn damaged_and_orphan_registry_files() {
         assert!(e["source"]["source_id"]
             .as_str()
             .unwrap()
-            .starts_with("wlp-src-"));
+            .starts_with("forensicat-src-"));
         assert_eq!(e["source"]["evidence_instance"], "in");
     }
     assert_eq!(m["verification"]["readback"], "passed");
@@ -660,7 +660,7 @@ fn output_is_identical_across_workers_and_working_directories() {
     let elsewhere = base.join("cwd");
     fs::create_dir_all(&elsewhere).unwrap();
     let out2 = base.join("o2");
-    let o = wlp()
+    let o = forensicat()
         .current_dir(&elsewhere)
         .args([
             "timeline",

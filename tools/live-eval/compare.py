@@ -299,10 +299,29 @@ with section("services"):
     keys = {low(k["name"]): k for k in before["service_keys"]}
     # the process lists are from other moments than pounce's list of services
     seen_pids = {p["pid"] for p in before["processes"] + after["processes"] + procs}
+    hosts = {r["pid"]: r for r in procs}
+    sides = [{low(r["name"]): r for r in x["services"]} for x in (before, after)]
 
     def briefly(r, f, p, q):
-        if f in ("state", "pid") and r.get("pid") and r["pid"] not in seen_pids and p == q and p in ("stopped", 0):
-            return "%s ran for a moment between the lists, in process %d, which no process list has" % (r["name"], r["pid"])
+        """Why a service that started or stopped between the lists differs from both, or None."""
+        if f not in ("state", "pid"):
+            return
+        p, q = (x[low(r["name"])] for x in sides)
+        if p["pid"] == q["pid"] and p["pid"]:
+            return  # it ran in one process all the time, so there is one right answer
+        pid, host = r.get("pid") or 0, hosts.get(r.get("pid"))
+        if not pid:
+            if p["pid"] and q["pid"]:
+                return "%s stopped and started again between the lists: PowerShell has process %d, then %d" % (r["name"], p["pid"], q["pid"])
+        elif pid in (p["pid"], q["pid"]):
+            if r["state"] in ("start_pending", "stop_pending"):
+                return "%s was starting or stopping in process %d, which one PowerShell list has" % (r["name"], pid)
+        elif pid not in seen_pids:
+            return "%s ran for a moment between the lists, in process %d, which no process list has" % (r["name"], pid)
+        # the program is the one PowerShell has for the service; a shared process can be older than the service's run
+        elif host and host.get("image_path") and drv(p["command"]).lstrip('"').startswith(low(host["image_path"])) \
+                and (short(host) or p["type"] == "Share Process"):
+            return "%s ran between the lists in process %d, which has its program and began %s" % (r["name"], pid, host["start_utc"])
 
     driver = lambda r: r["service_type"].endswith("_driver")
 
@@ -331,6 +350,10 @@ with section("services"):
             # bit 0x40 is a per-user service, 0x80 one user's copy of it
             lambda r: "a per-user service, by its registry key" if keys.get(low(r["name"]), {}).get("type", 0) & 0xc0 == 0x40 else None,
             briefly)
+    moved = [r["name"] for r in svcs if r["state"] != "not_listed" and r.get("pid")
+             and all(low(r["name"]) in x and x[low(r["name"])]["pid"] != r["pid"] for x in sides)]
+    if len(moved) > 5:  # a few services do this in a minute, not many
+        fail("services: the process differs from both PowerShell lists for %s" % moved)
     have = {low(r["name"]) for r in svcs}
     print("  registry keys of services:", len(keys))
     report("services", ["the registry has %s, pounce does not" % k for k in sorted(keys.keys() & {low(k["name"]) for k in after["service_keys"]} - have)])

@@ -27,12 +27,31 @@ STATES = {"Queued": "queued", "Connecting": "connecting", "Transferring": "trans
 TYPES = {"Download": "download", "Upload": "upload", "UploadReply": "upload_reply"}
 PRIORITIES = {"Foreground": "foreground", "High": "high", "Normal": "normal", "Low": "low"}
 TICKS = 10**7
+SIDS = {"SYSTEM": "S-1-5-18", "LOCAL SERVICE": "S-1-5-19", "LOCALSERVICE": "S-1-5-19", "NETWORK SERVICE": "S-1-5-20",
+        "NETWORKSERVICE": "S-1-5-20", "INTERACTIVE": "S-1-5-4", "AUTHENTICATED USERS": "S-1-5-11",
+        "ADMINISTRATORS": "S-1-5-32-544", "USERS": "S-1-5-32-545"}
 
 
 def say(ticks):
     if ticks is None:
         return "none"
     return (datetime.datetime(1601, 1, 1) + datetime.timedelta(microseconds=ticks // 10)).isoformat() + "Z"
+
+
+def moment(raw):
+    """A time as written, comparable: FILETIME ticks when it has a zone, else the text. The export
+    turns a time with a zone into the machine's own zone; the file keeps what was registered."""
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(?:(Z)|([+-])(\d\d):(\d\d))", raw or "")
+    if not m:
+        return raw
+    d = datetime.datetime.strptime(m[1], "%Y-%m-%dT%H:%M:%S") - datetime.datetime(1601, 1, 1)
+    off = 0 if m[3] else (1 if m[4] == "+" else -1) * (int(m[5]) * 60 + int(m[6])) * 60
+    return (d.days * 86400 + d.seconds - off) * TICKS + int(((m[2] or "") + "0" * 7)[:7])
+
+
+def account(a):
+    """An account as its SID: the export gives SIDs, a file may give the name."""
+    return SIDS.get((a or "").upper().removeprefix("NT AUTHORITY\\").removeprefix("BUILTIN\\"), a)
 
 
 def text(e, path):
@@ -77,13 +96,14 @@ def tasks(events, truth, bad):
                     want.append((kind, text(tr, el)))
         have = [(o["scheduled_task"]["kind"], (o["time"].get("raw") or "").strip() or None) for o in got]
         done["times"] += len(want)
-        if have != want:
+        if [(k, moment(v)) for k, v in have] != [(k, moment(v)) for k, v in want]:
             bad.append("%s: times: Windows %s, Forensicat %s" % (t["path"], want, have))
         acts = x.find(NS + "Actions")
         checks = [
             ("author", text(x, "RegistrationInfo/Author"), b["author"]),
             ("commands", [c for c in map(command, acts if acts is not None else []) if c is not None], b["commands"]),
-            ("accounts", [text(p, "UserId") or text(p, "GroupId") for p in x.iter(NS + "Principal")], b["run_as"]),
+            ("accounts", [account(text(p, "UserId") or text(p, "GroupId")) for p in x.iter(NS + "Principal")],
+             [account(a) for a in b["run_as"]]),
             ("enabled", t["state"] != "Disabled", b["enabled"]),
         ]
         for name, w, h in checks:

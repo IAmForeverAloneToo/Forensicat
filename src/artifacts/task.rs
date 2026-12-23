@@ -1012,7 +1012,7 @@ pub fn decode_job<S: Sink>(
     );
     let st: Vec<u16> = (0..8).map(|i| w(52 + 2 * i)).collect();
     let run = if st.iter().all(|&x| x == 0) {
-        TimeField::missing("the task has not run", FIELD_JOB_RUN)
+        TimeField::missing("the file records no run", FIELD_JOB_RUN)
     } else {
         // SYSTEMTIME: year, month, weekday, day, hour, minute, second, ms
         let raw = format!(

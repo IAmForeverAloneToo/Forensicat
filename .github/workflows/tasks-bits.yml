@@ -43,10 +43,8 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustc --version
 
-      - name: Unit tests and synthetic task, .job, queue and damaged-file tests
-        run: |
-          cargo test --locked --release --lib -- task bits
-          cargo test --locked --release --test task_bits
+      - name: Synthetic task, .job, queue and damaged-file tests, and names outside ASCII
+        run: cargo test --locked --release --lib --test task_bits --test file_names
 
       - name: Fetch the pinned samples (verified by SHA-256)
         run: bash scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
@@ -146,8 +144,7 @@ jobs:
       - name: Build release binary and run the synthetic tests (native Windows)
         run: |
           cargo build --locked --release
-          cargo test --locked --release --lib -- task bits
-          cargo test --locked --release --test task_bits
+          cargo test --locked --release --lib --test task_bits --test file_names
 
       - name: Run forensicat on the fresh files and compare with Windows
         run: |

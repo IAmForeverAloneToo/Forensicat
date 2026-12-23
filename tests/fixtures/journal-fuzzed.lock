@@ -1,0 +1,4 @@
+# systemd's own corpus of fuzzed journals (LGPL-2.1-or-later), 620 files in one archive that
+# .github/workflows/journal.yml unpacks. Not redistributed here; see journal-samples.lock.
+# columns: local repo commit path bytes sha256
+afl-corrupted-journals.tar.zst	systemd/systemd	a5a28b920e9e90a463558b181ea090a183fe316d	test/test-journals/afl-corrupted-journals.tar.zst	94293	ea53d6e9add475adb33a834d1e8e8c5a2491b65c16507ea42d06d9b7ef1c96ab

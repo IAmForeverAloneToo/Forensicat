@@ -3,10 +3,12 @@
 Windows system DLLs (no MinGW/GCC/VC++ redistributable runtime). Reads the
 import directory itself (binutils objdump misreads unstripped Go binaries).
 An image with no readable imports fails, so the check cannot pass vacuously.
-usage: check_pe_imports.py [--no-network] <exe>...
+usage: check_pe_imports.py [--no-network] [--allow <dll>] <exe>...
 --no-network also fails on any networking DLL in the import table (the release
 check; it says nothing about DLLs a program loads at run time, which the release
 smoke test covers by running forensicat.exe with its outbound traffic blocked).
+--allow names one DLL that is fine for these files all the same: pounce.exe
+reads the table of open connections with iphlpapi.dll, and connects to nothing.
 Test tooling only; also kept in eval/dependency-proof/tools for the dependency proof."""
 import sys, struct
 
@@ -14,7 +16,9 @@ SYSTEM = {"kernel32.dll", "ntdll.dll", "userenv.dll", "ws2_32.dll", "bcryptprimi
           "user32.dll", "advapi32.dll", "bcrypt.dll", "shell32.dll", "ole32.dll", "secur32.dll", "crypt32.dll",
           "winmm.dll",
           # COM and the property system, which pounce.exe uses for WMI (Win32_ShadowCopy); part of Windows
-          "combase.dll", "oleaut32.dll", "propsys.dll"}
+          "combase.dll", "oleaut32.dll", "propsys.dll",
+          # version resources of program files, which pounce.exe lists
+          "version.dll"}
 NETWORK = {"ws2_32.dll", "wsock32.dll", "mswsock.dll", "wininet.dll", "winhttp.dll", "urlmon.dll", "dnsapi.dll",
            "iphlpapi.dll", "netapi32.dll", "websocket.dll", "httpapi.dll", "webio.dll", "wldap32.dll"}
 
@@ -58,17 +62,22 @@ def imports(path):
 args = sys.argv[1:]
 no_network = "--no-network" in args
 args = [a for a in args if a != "--no-network"]
+allowed = set()
+while "--allow" in args:
+    i = args.index("--allow")
+    allowed.add(args[i + 1].lower())
+    del args[i:i + 2]
 bad = 0
 for exe in args:
     try:
         dlls = sorted(set(imports(exe)))
     except Exception as e:
         print(exe, "FAIL:", e); bad += 1; continue
-    other = [x for x in dlls if x not in SYSTEM and not x.startswith("api-ms-win-")]
+    other = [x for x in dlls if x not in SYSTEM | allowed and not x.startswith("api-ms-win-")]
     if no_network:
-        other += [x for x in dlls if x in NETWORK]
+        other += [x for x in dlls if x in NETWORK - allowed]
     ok = dlls and not other
     print(exe, "PE32+ x86-64 imports:", ", ".join(dlls) or "(none)",
-          ("-> system DLLs only" + (", no networking DLL" if no_network else "")) if ok else "-> FAIL %s" % (other or "no imports found"))
+          ("-> system DLLs only" + (", no networking DLL" + (" but " + ", ".join(sorted(allowed)) if allowed else "") if no_network else "")) if ok else "-> FAIL %s" % (other or "no imports found"))
     bad += not ok
 sys.exit(1 if bad else 0)

@@ -14,6 +14,7 @@ use std::io;
 
 use yaml_rust2::{Yaml, YamlLoader};
 
+use crate::live;
 use crate::manifest::{Sparse, UnixMeta};
 
 /// Run order: the scripts' order of volatility, credential hives last. The
@@ -49,7 +50,7 @@ pub enum Scope {
     WindowsOld,
     /// Each profile folder under `Windows.old/Users`.
     WindowsOldUser,
-    /// Commands that are not tied to a folder.
+    /// Commands and live data, which are not tied to a folder.
     Host,
     /// Each web document root: the usual folders and those the Apache and
     /// nginx configuration name (Linux).
@@ -84,6 +85,8 @@ pub enum Kind {
     /// `/etc/shadow` with the hashes taken out: which accounts have a
     /// password, of what kind, and its dates (Linux).
     ShadowSummary,
+    /// One list of live data (docs/live-data-format.md).
+    Live,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -163,6 +166,8 @@ pub struct Target {
     pub scan_keys: bool,
     /// Match names whatever their case, on a system that tells case apart.
     pub ignore_case: bool,
+    /// Live: which list.
+    pub live: Option<live::List>,
 }
 
 /// A rule of a list's `secrets`: files whose contents are secret whichever
@@ -268,6 +273,7 @@ const KEYS: &[&str] = &[
     "listing_dest",
     "scan_keys",
     "ignore_case",
+    "live",
 ];
 
 fn err(id: &str, msg: impl std::fmt::Display) -> TargetError {
@@ -391,11 +397,12 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         Some("filesystem_walk") => Kind::FilesystemWalk,
         Some("deleted_exe") => Kind::DeletedExe,
         Some("shadow_summary") => Kind::ShadowSummary,
+        Some("live") => Kind::Live,
         o => {
             return Err(err(
                 &id,
                 format!(
-                    "kind {o:?} is not file, dir, ntfs_metadata, listing, command, recycle_bin, filesystem_walk, deleted_exe or shadow_summary"
+                    "kind {o:?} is not file, dir, ntfs_metadata, listing, command, recycle_bin, filesystem_walk, deleted_exe, shadow_summary or live"
                 ),
             ))
         }
@@ -494,6 +501,16 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         listing_dest: get("listing_dest"),
         scan_keys: flag("scan_keys")?,
         ignore_case: flag("ignore_case")?,
+        live: match get("live") {
+            None => None,
+            Some(n) => Some(live::List::from_name(&n).ok_or_else(|| {
+                let names: Vec<_> = live::List::ALL.iter().map(|l| l.name()).collect();
+                err(
+                    &id,
+                    format!("live {n:?} is not one of {}", names.join(", ")),
+                )
+            })?),
+        },
         id: id.clone(),
     };
     // what each kind needs
@@ -523,6 +540,10 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         _ if !t.public.is_empty() && !t.sensitive => {
             return Err(err(&id, "public applies to a sensitive target only"))
         }
+        Kind::Live if t.live.is_none() => return Err(err(&id, "kind live needs live: <list>")),
+        _ if t.live.is_some() && t.kind != Kind::Live => {
+            return Err(err(&id, "live applies to kind live only"))
+        }
         Kind::RecycleBin if t.listing_dest.is_none() => {
             return Err(err(&id, "a recycle_bin needs listing_dest"))
         }
@@ -547,8 +568,11 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
             rest = &rest[a + b + 1..];
         }
     }
-    if t.kind != Kind::Command && t.scope == Scope::Host {
-        return Err(err(&id, "only commands have scope host"));
+    if t.scope == Scope::Host && !matches!(t.kind, Kind::Command | Kind::Live) {
+        return Err(err(&id, "only commands and live data have scope host"));
+    }
+    if t.kind == Kind::Live && t.scope != Scope::Host {
+        return Err(err(&id, "live data has scope host"));
     }
     if t.dest.starts_with('/') || t.dest.split('/').any(|c| c == "..") || t.dest.contains('\\') {
         return Err(err(

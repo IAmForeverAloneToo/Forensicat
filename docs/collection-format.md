@@ -65,6 +65,9 @@ not used. On Linux, a sparse file of 256 MiB or more that is less than half
 allocated is stored as its data extents one after another, and the record's
 `sparse` map says where each belongs.
 
+`09_LiveData/live/` holds what the running system reported about itself, as
+JSON Lines in a format of its own: [live-data-format.md](live-data-format.md).
+
 ## Compression
 
 zstd level 3 by default (`--compression zstd`), xz preset 9 extreme with

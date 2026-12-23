@@ -16,6 +16,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 jiff = "0.2"
 sha2 = "0.10"
+sha1 = "0.10"
 # NTFS reader for $MFT, $Boot, $LogFile and $UsnJrnl (read from the snapshot
 # device) and for --source <NTFS image>. The same exact version forensicat uses.
 sootmark-disk = "=0.5.0"
@@ -29,10 +30,20 @@ rustix = { version = "=1.1.6", features = ["fs", "process", "system"] }
 [target.'cfg(windows)'.dependencies]
 # Same exact version as forensicat, so the workspace builds one copy.
 windows-sys = { version = "=0.61.2", features = [
+    "Wdk_System_SystemInformation",
+    "Wdk_System_Threading",
     "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
+    "Win32_System_Environment",
+    "Win32_System_LibraryLoader",
+    "Win32_System_ProcessStatus",
     "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
 ] }
 # WMI client, for Win32_ShadowCopy.Create and the snapshot's removal (MIT OR

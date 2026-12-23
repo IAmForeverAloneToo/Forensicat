@@ -6,6 +6,7 @@
 //! sequence of stand-alone compressed segments; the manifest lists every
 //! segment and every file with its SHA-256. See docs/collection-format.md.
 
+pub mod live;
 pub mod manifest;
 pub mod status;
 pub mod tar;

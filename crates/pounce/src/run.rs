@@ -439,6 +439,11 @@ fn collect(
         log.warn(w);
         warnings.push(w.into());
     }
+    // what changes by the second comes first, before the snapshot
+    #[cfg(windows)]
+    let mut live_data = live.then(|| {
+        windows::live::Live::capture(&crate::engine::live_lists(&list.targets, sel), &mut log)
+    });
     if let Err(e) = std::fs::create_dir_all(&p.work) {
         return fail_early(
             &mut st,
@@ -543,6 +548,11 @@ fn collect(
     engine.raw_note = raw_note;
     engine.raw_error = raw_error;
     engine.status = Some((st, p.status.clone()));
+    #[cfg(windows)]
+    if let Some(mut l) = live_data.take() {
+        l.own_shadow = shadow_id.clone();
+        engine.live = Some(Box::new(l));
+    }
     let result = engine.run_all(&list.targets, sel);
     let Engine {
         w,

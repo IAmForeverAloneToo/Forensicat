@@ -7,8 +7,8 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ALL = {"ci", "etl", "disk-image", "collector", "live-data"}
-PARSER = {"ci", "etl", "disk-image", "collector"}
+ALL = {"ci", "etl", "disk-image", "collector", "tasks-bits", "live-data"}
+PARSER = ALL - {"live-data"}
 
 
 def table(*changed):
@@ -35,7 +35,7 @@ CASES = [
     (["a-new-top-level-file"], set()),
     # one file left in is enough
     (["crates/pounce/src/main.rs", "src/run.rs"], set()),
-    (["crates/pounce/src/main.rs", "docs/pounce.md"], {"ci", "etl", "disk-image"}),
+    (["crates/pounce/src/main.rs", "docs/pounce.md"], PARSER - {"collector"}),
     (["docs/pivots.md"], ALL - {"ci"}),
     (["docs/live-data-format.md"], PARSER),
     (["docs/usn.md", "README.md"], ALL),

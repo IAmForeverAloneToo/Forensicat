@@ -1510,7 +1510,7 @@ enum Stats {
     Evtx(FileStats),
     Mft(MftStats),
     Usn(UsnStats),
-    Shell(crate::artifacts::Stats),
+    Shell(Box<crate::artifacts::Stats>),
 }
 
 fn process_one(
@@ -1787,7 +1787,7 @@ fn process_one(
     let res = catch_unwind(AssertUnwindSafe(|| match artifact {
         _ if shell_kind.is_some() => {
             crate::artifacts::process(shell_kind.unwrap(), &d.abs, &src, &cx.zone, sink)
-                .map(Stats::Shell)
+                .map(|s| Stats::Shell(Box::new(s)))
         }
         "mft" => mft_source::process(&d.abs, &src, sink).map(Stats::Mft),
         "usn" => usn_source::process(&d.abs, &src, &mft_choice, mft_identity.clone(), sink)
@@ -1905,7 +1905,7 @@ fn process_one(
         Some(Stats::Evtx(s)) => entry.evtx = Some(s),
         Some(Stats::Mft(s)) => entry.mft = Some(s),
         Some(Stats::Usn(s)) => entry.usn = Some(s),
-        Some(Stats::Shell(s)) => entry.details = Some(s),
+        Some(Stats::Shell(s)) => entry.details = Some(*s),
         None => {}
     }
     Ok(JobResult {

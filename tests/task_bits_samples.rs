@@ -199,7 +199,7 @@ fn public_samples_decode_with_exact_counts() {
         .iter()
         .filter(|e| e["bits"]["has_notify_command"] == true)
         .count();
-    assert_eq!(notify, 15);
+    assert_eq!(notify, 17);
     let p = &m["pivots"];
     assert!(p.is_object() || p.is_array(), "no pivots in the manifest");
 

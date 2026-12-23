@@ -89,7 +89,8 @@ jobs:
       - name: Compare
         run: |
           mkdir "$RUNNER_TEMP/x"
-          zstd -dc "$RUNNER_TEMP"/live/pounce_*.tar.zst | tar -xf - -C "$RUNNER_TEMP/x" --wildcards '09_LiveData/live/*'
+          # tar does not take a folder written the Windows way
+          zstd -dc "$RUNNER_TEMP"/live/pounce_*.tar.zst | (cd "$RUNNER_TEMP/x" && tar -xf - --wildcards '09_LiveData/live/*')
           PYTHONIOENCODING=utf-8 python -I tools/live-eval/compare.py "$RUNNER_TEMP/x/09_LiveData/live" \
             "$RUNNER_TEMP/planted/planted.json" "$RUNNER_TEMP/before.json" "$RUNNER_TEMP/after.json"
 
@@ -99,6 +100,7 @@ jobs:
         run: tools/live-eval/plant.ps1 -Out "$env:RUNNER_TEMP\planted" -Remove
 
       - name: Unit tests of the readers and the format
+        if: "!cancelled()"
         run: cargo test --locked --release -p forensicat-core -p pounce live
 
       - uses: actions/upload-artifact@v4

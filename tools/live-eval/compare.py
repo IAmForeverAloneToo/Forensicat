@@ -6,14 +6,25 @@ usage: compare.py <folder with *.jsonl> <planted.json> <before.json> <after.json
 PowerShell's lists were taken before and after pounce's. What both have, pounce
 must have with the same values. What only pounce has must be in one of the two
 or be explained. Every difference is printed; one with no explanation fails."""
-import collections, ipaddress, json, os, re, sys
+import collections, contextlib, ipaddress, json, os, re, sys, traceback
 
 FORMAT = "forensicat.live/1"
 bad = []
 
 
 def fail(what):
+    print("  FAILED", what)
     bad.append(what)
+
+
+@contextlib.contextmanager
+def section(name):
+    """One list that stops the comparison does not hide the lists after it."""
+    try:
+        yield
+    except Exception as e:
+        traceback.print_exc(file=sys.stdout)
+        fail("%s: stopped at %s %s" % (name, type(e).__name__, e))
 
 
 def report(name, fails, limit=12):
@@ -58,6 +69,10 @@ def low(s):
     return s.lower() if s else None
 
 
+def second(t):  # PowerShell gives a socket's time in whole seconds
+    return t[:19] if t else None
+
+
 def micro(t):  # WMI times stop at the microsecond
     return t[:26] if t else None
 
@@ -93,293 +108,306 @@ def compare(name, key, ours, first, last, fields, explained=lambda r: None):
 
 
 # --------------------------------------------------------------- processes
-h, procs, _ = read(folder, "processes")
-assert h["platform"] == "windows" and h["collected_as"]["elevated"] is True
-assert h["collected_as"]["user"]["sid"] == planted["sid"], h["collected_as"]
+with section("processes"):
+    h, procs, _ = read(folder, "processes")
+    assert h["platform"] == "windows" and h["collected_as"]["elevated"] is True
+    assert h["collected_as"]["user"]["sid"] == planted["sid"], h["collected_as"]
 
-def short(r):
-    """A process that began after the first PowerShell list."""
-    return (r.get("start_utc") or "") > max(p["start"] or "" for p in before["processes"])
+    def short(r):
+        """A process that began after the first PowerShell list."""
+        return (r.get("start_utc") or "") > max(p["start"] or "" for p in before["processes"])
 
 
-compare("processes", (lambda r: (r["pid"], micro(r.get("start_utc"))), lambda r: (r["pid"], micro(r["start"]))),
-        procs, before["processes"], after["processes"], {
-            "name": (lambda r: r["name"], lambda r: r["name"]),
-            "parent": (lambda r: (r.get("parent") or {}).get("pid", 0), lambda r: r["ppid"]),
-            "session_id": (lambda r: r.get("session_id"), lambda r: r["session"]),
-        },
-        lambda r: "began after the first PowerShell list and was over before the second" if short(r) else None)
-by = {(r["pid"], micro(r.get("start_utc"))): r for r in procs}
-fails, more = [], collections.Counter()
-for p in after["processes"]:
-    r = by.get((p["pid"], micro(p["start"])))
-    if not r:
-        continue
-    for f, mine, his in (("image_path", low(r.get("image_path")), low(p["path"])),
-                         ("command_line", (r.get("command_line") or "").strip(), (p["command_line"] or "").strip()),
-                         ("user", (r.get("user") or {}).get("sid"), p["sid"])):
-        if same(mine, his):
-            more[f + " equal"] += 1
-        elif not his:
-            more[f + " only pounce has"] += 1
-        elif f in r.get("unread", {}):
-            fails.append("%s %s: could not be read (%s), PowerShell has it" % (p["name"], f, r["unread"][f]))
-        else:
-            fails.append("%s %s: %r, PowerShell %r" % (p["name"], f, mine, his))
-print(" ", dict(more))
-report("processes", fails)
+    # WMI gives the Idle and System processes the time Windows started
+    def born(pid, t):
+        return (pid, None if pid in (0, 4) else micro(t))
 
-us = [r for r in procs if r["pid"] == planted["pid"]]
-assert len(us) == 1, us
-us = us[0]
-print("  planted:", json.dumps(us, ensure_ascii=False))
-assert us["command_line"].endswith(planted["arguments"]) and "caf\u00e9" in us["command_line"]
-assert us["parent"]["pid"] == planted["parent"] and us["parent"]["status"] == "exited"
-assert low(us["image_path"]) == low(planted["exe"])
-assert us["user"]["sid"] == planted["sid"] and us["architecture"] == "x64" and us["elevated"] is True
-assert re.fullmatch("[0-9a-f]{64}", us["image_sha256"])
-x86 = [r for r in procs if r["pid"] == planted["x86_pid"]][0]
-assert x86["architecture"] == "x86" and "syswow64" in low(x86["image_path"]), x86
-collector = [r for r in procs if r["pid"] == h["collector"]["pid"]][0]
-assert low(collector["name"]) == "pounce.exe"
+    compare("processes", (lambda r: born(r["pid"], r.get("start_utc")), lambda r: born(r["pid"], r["start"])),
+            procs, before["processes"], after["processes"], {
+                "name": (lambda r: r["name"], lambda r: r["name"]),
+                "parent": (lambda r: (r.get("parent") or {}).get("pid", 0), lambda r: r["ppid"]),
+                "session_id": (lambda r: r.get("session_id"), lambda r: r["session"]),
+            },
+            lambda r: "began after the first PowerShell list and was over before the second" if short(r) else None)
+    by = {born(r["pid"], r.get("start_utc")): r for r in procs}
+    fails, more = [], collections.Counter()
+    for p in before["processes"]:  # only this one has the owners
+        r = by.get(born(p["pid"], p["start"]))
+        if not r:
+            continue
+        for f, mine, his in (("image_path", low(r.get("image_path")), low(p["path"])),
+                             ("command_line", (r.get("command_line") or "").strip(), (p["command_line"] or "").strip()),
+                             ("user", (r.get("user") or {}).get("sid"), p["sid"])):
+            if same(mine, his):
+                more[f + " equal"] += 1
+            elif not his:
+                more[f + " only pounce has"] += 1
+            elif f in r.get("unread", {}):
+                fails.append("%s %s: could not be read (%s), PowerShell has it" % (p["name"], f, r["unread"][f]))
+            else:
+                fails.append("%s %s: %r, PowerShell %r" % (p["name"], f, mine, his))
+    print(" ", dict(more))
+    report("processes", fails)
+
+    us = [r for r in procs if r["pid"] == planted["pid"]]
+    assert len(us) == 1, us
+    us = us[0]
+    print("  planted:", json.dumps(us, ensure_ascii=False))
+    assert us["command_line"].endswith(planted["arguments"]) and "caf\u00e9" in us["command_line"]
+    assert us["parent"]["pid"] == planted["parent"] and us["parent"]["status"] == "exited"
+    assert low(us["image_path"]) == low(planted["exe"])
+    assert us["user"]["sid"] == planted["sid"] and us["architecture"] == "x64" and us["elevated"] is True
+    assert re.fullmatch("[0-9a-f]{64}", us["image_sha256"])
+    x86 = [r for r in procs if r["pid"] == planted["x86_pid"]][0]
+    assert x86["architecture"] == "x86" and "syswow64" in low(x86["image_path"]), x86
+    collector = [r for r in procs if r["pid"] == h["collector"]["pid"]][0]
+    assert low(collector["name"]) == "pounce.exe"
 
 # ----------------------------------------------------------------- sockets
-_, socks, problems = read(folder, "sockets")
-assert not problems
-STATE = {"SynReceived": "syn_received", "SynSent": "syn_sent", "FinWait1": "fin_wait_1", "FinWait2": "fin_wait_2",
-         "CloseWait": "close_wait", "LastAck": "last_ack", "TimeWait": "time_wait", "DeleteTCB": "delete_tcb"}
+with section("sockets"):
+    _, socks, problems = read(folder, "sockets")
+    assert not problems
+    STATE = {"SynReceived": "syn_received", "SynSent": "syn_sent", "FinWait1": "fin_wait_1", "FinWait2": "fin_wait_2",
+             "CloseWait": "close_wait", "LastAck": "last_ack", "TimeWait": "time_wait", "DeleteTCB": "delete_tcb"}
 
 
-def addr(a):
-    a, _, scope = a.partition("%")
-    return str(ipaddress.ip_address(a)) + ("%" + scope if scope and scope != "0" else "")
+    def addr(a):
+        a, _, scope = a.partition("%")
+        return str(ipaddress.ip_address(a)) + ("%" + scope if scope and scope != "0" else "")
 
 
-def tcp_key(la, lp, ra, rp):
-    return (addr(la), lp, addr(ra) if ra else None, rp)
+    def tcp_key(la, lp, ra, rp):
+        return (addr(la), lp, addr(ra) if ra else None, rp)
 
 
-def ps_tcp(rows):
-    out = [r for r in rows if r["state"] not in ("Bound", "100")]
-    print("  PowerShell's Bound rows, which this list does not have:", len(rows) - len(out))
-    return out
+    def ps_tcp(rows):
+        out = [r for r in rows if r["state"] not in ("Bound", "100")]
+        print("  PowerShell's Bound rows, which this list does not have:", len(rows) - len(out))
+        return out
 
 
-def listening(r):
-    return r["state"] == "Listen"
+    def listening(r):
+        return r["state"] == "Listen"
 
 
-def ps_key(r):
-    return tcp_key(r["la"], r["lp"], None if listening(r) else r["ra"], None if listening(r) else r["rp"])
+    def ps_key(r):
+        return tcp_key(r["la"], r["lp"], None if listening(r) else r["ra"], None if listening(r) else r["rp"])
 
 
-# a connection is not stable for long, so only the listeners of both must be there
-stable = [r for r in ps_tcp(before["tcp"]) if listening(r)]
-stable2 = [r for r in ps_tcp(after["tcp"]) if listening(r)]
-tcp = [r for r in socks if r["protocol"] == "tcp"]
-fields = {
-    "pid": (lambda r: r.get("pid"), lambda r: r["pid"]),
-    "created_utc": (lambda r: micro(r.get("created_utc")), lambda r: micro(r["created"])),
-}
-compare("tcp listeners", (lambda r: tcp_key(r["local_address"], r["local_port"], None, None), ps_key),
-        [r for r in tcp if r["state"] == "listen"], stable, stable2, fields)
-conn = {ps_key(r): r for r in ps_tcp(before["tcp"]) + ps_tcp(after["tcp"]) if not listening(r)}
-fails, seen = [], 0
-for r in tcp:
-    p = conn.get(tcp_key(r["local_address"], r["local_port"], r.get("remote_address"), r.get("remote_port")))
-    if p and STATE.get(p["state"], low(p["state"])) == r["state"]:
-        seen += 1
-        if (r.get("pid") or 0) != p["pid"]:
-            fails.append("%s pid %s, PowerShell %s" % (r, r.get("pid"), p["pid"]))
-print("  connections compared:", seen)
-report("tcp connections", fails)
-if not seen:
-    fail("no TCP connection was compared")
-compare("udp", (lambda r: (addr(r["local_address"]), r["local_port"], r.get("pid")), lambda r: (addr(r["la"]), r["lp"], r["pid"])),
-        [r for r in socks if r["protocol"] == "udp"], before["udp"], after["udp"],
-        {"created_utc": fields["created_utc"]}, lambda r: "short-lived")
-P = planted["ports"]
-for proto, a, port, st in (("tcp", "127.0.0.1", P["tcp4"], "listen"), ("tcp", "::1", P["tcp6"], "listen"),
-                           ("udp", "127.0.0.1", P["udp4"], None), ("tcp", "127.0.0.1", P["client"], "established")):
-    m = [r for r in socks if (r["protocol"], r["local_address"], r["local_port"], r.get("state")) == (proto, a, port, st)]
-    assert len(m) == 1 and m[0]["pid"] == planted["pid"] and m[0]["process_start_utc"] == us["start_utc"], (proto, a, port, m)
-    if st == "established":
-        assert m[0]["remote_port"] == P["tcp4"], m
-print("  planted sockets: all four found, with the planted process")
+    # a connection is not stable for long, so only the listeners of both must be there
+    stable = [r for r in ps_tcp(before["tcp"]) if listening(r)]
+    stable2 = [r for r in ps_tcp(after["tcp"]) if listening(r)]
+    tcp = [r for r in socks if r["protocol"] == "tcp"]
+    fields = {
+        "pid": (lambda r: r.get("pid"), lambda r: r["pid"]),
+        "created_utc": (lambda r: second(r.get("created_utc")), lambda r: second(r["created"])),
+    }
+    compare("tcp listeners", (lambda r: tcp_key(r["local_address"], r["local_port"], None, None), ps_key),
+            [r for r in tcp if r["state"] == "listen"], stable, stable2, fields)
+    conn = {ps_key(r): r for r in ps_tcp(before["tcp"]) + ps_tcp(after["tcp"]) if not listening(r)}
+    fails, seen = [], 0
+    for r in tcp:
+        p = conn.get(tcp_key(r["local_address"], r["local_port"], r.get("remote_address"), r.get("remote_port")))
+        if p and STATE.get(p["state"], low(p["state"])) == r["state"]:
+            seen += 1
+            if (r.get("pid") or 0) != p["pid"]:
+                fails.append("%s pid %s, PowerShell %s" % (r, r.get("pid"), p["pid"]))
+    print("  connections compared:", seen)
+    report("tcp connections", fails)
+    if not seen:
+        fail("no TCP connection was compared")
+    compare("udp", (lambda r: (addr(r["local_address"]), r["local_port"], r.get("pid")), lambda r: (addr(r["la"]), r["lp"], r["pid"])),
+            [r for r in socks if r["protocol"] == "udp"], before["udp"], after["udp"],
+            {"created_utc": fields["created_utc"]}, lambda r: "short-lived")
+    P = planted["ports"]
+    for proto, a, port, st in (("tcp", "127.0.0.1", P["tcp4"], "listen"), ("tcp", "::1", P["tcp6"], "listen"),
+                               ("udp", "127.0.0.1", P["udp4"], None), ("tcp", "127.0.0.1", P["client"], "established")):
+        m = [r for r in socks if (r["protocol"], r["local_address"], r["local_port"], r.get("state")) == (proto, a, port, st)]
+        assert len(m) == 1 and m[0]["pid"] == planted["pid"] and m[0]["process_start_utc"] == us["start_utc"], (proto, a, port, m)
+        if st == "established":
+            assert m[0]["remote_port"] == P["tcp4"], m
+    print("  planted sockets: all four found, with the planted process")
 
 # ------------------------------------------------------------------- pipes
-_, pipes, _ = read(folder, "named_pipes")
-one = (lambda r: r["name"], lambda r: r)
-compare("named_pipes", one, pipes, before["pipes"], after["pipes"], {}, lambda r: "short-lived")
-assert any(r["name"] == "fcat-planted-pipe" for r in pipes)
+with section("pipes"):
+    _, pipes, _ = read(folder, "named_pipes")
+    one = (lambda r: r["name"], lambda r: r)
+    compare("named_pipes", one, pipes, before["pipes"], after["pipes"], {}, lambda r: "short-lived")
+    assert any(r["name"] == "fcat-planted-pipe" for r in pipes)
 
 # ---------------------------------------------------------------- services
-_, svcs, _ = read(folder, "services")
-START = {"Boot": "boot", "System": "system", "Auto": "automatic", "Manual": "manual", "Disabled": "disabled"}
-TYPE = {"Own Process": "own_process", "Share Process": "share_process", "Kernel Driver": "kernel_driver",
-        "File System Driver": "file_system_driver", "Recognizer Driver": "recognizer_driver"}
-unlisted = [r for r in svcs if r["state"] == "not_listed"]
-print("  not listed by the service manager:", [r["name"] for r in unlisted])
-driver = lambda r: r["service_type"].endswith("_driver")
+with section("services"):
+    _, svcs, _ = read(folder, "services")
+    START = {"Boot": "boot", "System": "system", "Auto": "automatic", "Manual": "manual", "Disabled": "disabled"}
+    TYPE = {"Own Process": "own_process", "Share Process": "share_process", "Kernel Driver": "kernel_driver",
+            "File System Driver": "file_system_driver", "Recognizer Driver": "recognizer_driver"}
+    unlisted = [r for r in svcs if r["state"] == "not_listed"]
+    print("  not listed by the service manager:", [r["name"] for r in unlisted])
+    driver = lambda r: r["service_type"].endswith("_driver")
 
 
-def drv(p):  # WMI expands a driver's path in its own way; the file is what matters
-    p = low(p or "")
-    for a, b in (("\\??\\", ""), ("\\systemroot\\", "c:\\windows\\")):
-        if p.startswith(a):
-            p = b + p[len(a):]
-    return p
+    def drv(p):  # WMI expands a driver's path in its own way; the file is what matters
+        p = low(p or "")
+        for a, b in (("\\??\\", ""), ("\\systemroot\\", "c:\\windows\\")):
+            if p.startswith(a):
+                p = b + p[len(a):]
+        return p
 
 
-compare("services", (lambda r: low(r["name"]), lambda r: low(r["name"])),
-        [r for r in svcs if r["state"] != "not_listed"], before["services"], after["services"], {
-            "display_name": (lambda r: r.get("display_name"), lambda r: r["display"]),
-            "start_type": (lambda r: r.get("start_type"), lambda r: START.get(r["start"], r["start"])),
-            "state": (lambda r: r["state"], lambda r: low(r["state"]).replace(" ", "_")),
-            "pid": (lambda r: r.get("pid"), lambda r: r["pid"]),
-            "account": (lambda r: None if driver(r) else low(r.get("account")), lambda r: None if r["driver"] else low(r["account"])),
-            "command": (lambda r: drv(r.get("image_path")) if driver(r) else r.get("command"),
-                        lambda r: drv(r["command"]) if r["driver"] else r["command"]),
-            "service_type": (lambda r: r["service_type"] if r["service_type"] in TYPE.values() else None,
-                             lambda r: TYPE.get(r["type"])),
-            "delayed_start": (lambda r: bool(r.get("delayed_start")), lambda r: bool(r["delayed"])),
-        })
-s = [r for r in svcs if r["name"] == "fcat-planted"][0]
-print("  planted:", json.dumps(s))
-assert s["command"] == planted["service_command"] and s["state"] == "stopped" and s["start_type"] == "manual"
-assert low(s["image_path"]).endswith("\\system32\\svchost.exe") and s["description"] == "Planted by CI"
-assert s["failure_command"] == "C:\\fcat\\failed.exe -x" and s["account"] == "LocalSystem"
-assert not any(low(r["name"]) == "fcat-hidden" for r in before["services"]), "the hidden service is not hidden"
-s = [r for r in svcs if r["name"] == "fcat-hidden"][0]
-print("  hidden:", json.dumps(s))
-assert s["state"] == "not_listed" and s["command"].endswith("-k fcat-hidden")
+    compare("services", (lambda r: low(r["name"]), lambda r: low(r["name"])),
+            [r for r in svcs if r["state"] != "not_listed"], before["services"], after["services"], {
+                "display_name": (lambda r: r.get("display_name"), lambda r: r["display"]),
+                "start_type": (lambda r: r.get("start_type"), lambda r: START.get(r["start"], r["start"])),
+                "state": (lambda r: r["state"], lambda r: low(r["state"]).replace(" ", "_")),
+                "pid": (lambda r: r.get("pid"), lambda r: r["pid"]),
+                "account": (lambda r: None if driver(r) else low(r.get("account")), lambda r: None if r["driver"] else low(r["account"])),
+                "command": (lambda r: drv(r.get("image_path")) if driver(r) else r.get("command"),
+                            lambda r: drv(r["command"]) if r["driver"] else r["command"]),
+                "service_type": (lambda r: r["service_type"] if r["service_type"] in TYPE.values() else None,
+                                 lambda r: TYPE.get(r["type"])),
+                "delayed_start": (lambda r: bool(r.get("delayed_start")), lambda r: bool(r["delayed"])),
+            })
+    s = [r for r in svcs if r["name"] == "fcat-planted"][0]
+    print("  planted:", json.dumps(s))
+    assert s["command"] == planted["service_command"] and s["state"] == "stopped" and s["start_type"] == "manual"
+    assert low(s["image_path"]).endswith("\\system32\\svchost.exe") and s["description"] == "Planted by CI"
+    assert s["failure_command"] == "C:\\fcat\\failed.exe -x" and s["account"] == "LocalSystem"
+    assert not any(low(r["name"]) == "fcat-hidden" for r in before["services"]), "the hidden service is not hidden"
+    s = [r for r in svcs if r["name"] == "fcat-hidden"][0]
+    print("  hidden:", json.dumps(s))
+    assert s["state"] == "not_listed" and s["command"].endswith("-k fcat-hidden")
 
 # --------------------------------------------------------- kernel, modules
-_, kern, _ = read(folder, "kernel_modules")
-assert kern[0]["name"] == "ntoskrnl.exe" and kern[0]["load_order"] == 0
-loaded = {low(k["path"]) for k in kern}
-running = [r for r in after["services"] if r["driver"] and r["state"] == "Running" and r["command"]]
-miss = [r["name"] for r in running if drv(r["command"]) not in loaded]
-print("  running drivers of Win32_SystemDriver that are loaded: %d of %d; not there: %s" % (len(running) - len(miss), len(running), miss))
-# a driver can run inside another image (ntoskrnl) or be loaded under a second name
-if len(miss) > len(running) // 20:
-    fail("kernel_modules: %s" % miss)
+with section("kernel, modules"):
+    _, kern, _ = read(folder, "kernel_modules")
+    assert kern[0]["name"] == "ntoskrnl.exe" and kern[0]["load_order"] == 0
+    loaded = {low(k["path"]) for k in kern}
+    running = [r for r in after["services"] if r["driver"] and r["state"] == "Running" and r["command"]]
+    miss = [r["name"] for r in running if drv(r["command"]) not in loaded]
+    print("  running drivers of Win32_SystemDriver that are loaded: %d of %d; not there: %s" % (len(running) - len(miss), len(running), miss))
+    # a driver can run inside another image (ntoskrnl) or be loaded under a second name
+    if len(miss) > len(running) // 20:
+        fail("kernel_modules: %s" % miss)
 
-_, mods, problems = read(folder, "modules")
-ours = {(m["pid"], m["base"]): m for m in mods}
-starts = {(p["pid"], micro(p["start"])) for p in before["processes"]} & {(p["pid"], micro(p["start"])) for p in after["processes"]}
-alive = {p for p, _ in starts}
-unreadable = {p["about"].get("pid") for p in problems}
-fails, n, only = [], 0, 0
-for m in before["modules"]:
-    if m["pid"] not in alive:
-        continue
-    o = ours.get((m["pid"], m["base"]))
-    if not o:
-        if m["pid"] in unreadable:
-            fails.append("PowerShell reads the modules of %s and pounce does not" % m["pid"])
-        only += 1
-        continue
-    n += 1
-    if o["size_bytes"] != m["size"] or os.path.basename(low(o["path"]).replace("\\", "/")) != os.path.basename(low(m["path"]).replace("\\", "/")):
-        fails.append("%s, PowerShell %s" % (o, m))
-print("  modules equal: %d; unloaded between the two: %d" % (n, only))
-if only > n // 50 or not n:
-    fail("modules: %d of PowerShell's are missing" % only)
-report("modules", fails)
-assert any(m["pid"] == planted["pid"] and low(m["path"]).endswith("\\ntdll.dll") for m in mods)
+    _, mods, problems = read(folder, "modules")
+    ours = {(m["pid"], m["base"]): m for m in mods}
+    starts = {(p["pid"], micro(p["start"])) for p in before["processes"]} & {(p["pid"], micro(p["start"])) for p in after["processes"]}
+    alive = {p for p, _ in starts}
+    unreadable = {p["about"].get("pid") for p in problems}
+    fails, n, only = [], 0, 0
+    for m in before["modules"]:
+        if m["pid"] not in alive:
+            continue
+        o = ours.get((m["pid"], m["base"]))
+        if not o:
+            if m["pid"] in unreadable:
+                fails.append("PowerShell reads the modules of %s and pounce does not" % m["pid"])
+            only += 1
+            continue
+        n += 1
+        if o["size_bytes"] != m["size"] or os.path.basename(low(o["path"]).replace("\\", "/")) != os.path.basename(low(m["path"]).replace("\\", "/")):
+            fails.append("%s, PowerShell %s" % (o, m))
+    print("  modules equal: %d; unloaded between the two: %d" % (n, only))
+    if only > n // 50 or not n:
+        fail("modules: %d of PowerShell's are missing" % only)
+    report("modules", fails)
+    assert any(m["pid"] == planted["pid"] and low(m["path"]).endswith("\\ntdll.dll") for m in mods)
 
 # --------------------------------------------------------------------- WMI
-_, wmi, _ = read(folder, "wmi_subscriptions")
-def ref(p):
-    m = re.search(r'Name="([^"]*)"', p or "")
-    return m.group(1) if m else p
+with section("WMI"):
+    _, wmi, _ = read(folder, "wmi_subscriptions")
+    def ref(p):
+        m = re.search(r'Name="([^"]*)"', p or "")
+        return m.group(1) if m else p
 
 
-wkey = (lambda r: (low(r["namespace"]).replace("\\", "/"), r["class"], r.get("name") or ref(r["properties"].get("Filter"))),
-        lambda r: (r["namespace"], r["class"], r["name"] or r["filter"]))
-compare("wmi_subscriptions", wkey, wmi, before["wmi"], before["wmi"], {
-    "query": (lambda r: r["properties"].get("Query"), lambda r: r["query"]),
-    "command": (lambda r: r["properties"].get("CommandLineTemplate"), lambda r: r["command"]),
-    "consumer": (lambda r: ref(r["properties"].get("Consumer")), lambda r: r["consumer"]),
-    "creator": (lambda r: (r.get("creator") or {}).get("sid"), lambda r: r["sid"]),
-}, lambda r: "in a namespace PowerShell was not asked for" if low(r["namespace"]) not in ("root\\subscription", "root\\default") else None)
-ours = {r["part"]: r for r in wmi if "fcat-planted" in json.dumps(r)}
-assert set(ours) == {"filter", "consumer", "binding"}, ours
-print("  planted:", json.dumps(ours["consumer"]))
-assert ours["filter"]["properties"]["Query"] == planted["query"]
-assert ours["consumer"]["properties"]["CommandLineTemplate"] == planted["consumer"]
-assert ours["consumer"]["creator"]["sid"] == planted["sid"]
-assert ours["filter"]["object_path"] in ours["binding"]["properties"]["Filter"]
+    wkey = (lambda r: (low(r["namespace"]).replace("\\", "/"), r["class"], r.get("name") or ref(r["properties"].get("Filter"))),
+            lambda r: (r["namespace"], r["class"], r["name"] or r["filter"]))
+    compare("wmi_subscriptions", wkey, wmi, before["wmi"], before["wmi"], {
+        "query": (lambda r: r["properties"].get("Query"), lambda r: r["query"]),
+        "command": (lambda r: r["properties"].get("CommandLineTemplate"), lambda r: r["command"]),
+        "consumer": (lambda r: ref(r["properties"].get("Consumer")), lambda r: r["consumer"]),
+        "creator": (lambda r: (r.get("creator") or {}).get("sid"), lambda r: r["sid"]),
+    }, lambda r: "in a namespace PowerShell was not asked for" if low(r["namespace"]) not in ("root\\subscription", "root\\default") else None)
+    ours = {r["part"]: r for r in wmi if "fcat-planted" in json.dumps(r)}
+    assert set(ours) == {"filter", "consumer", "binding"}, ours
+    print("  planted:", json.dumps(ours["consumer"]))
+    assert ours["filter"]["properties"]["Query"] == planted["query"]
+    assert ours["consumer"]["properties"]["CommandLineTemplate"] == planted["consumer"]
+    assert ours["consumer"]["creator"]["sid"] == planted["sid"]
+    assert ours["filter"]["object_path"] in ours["binding"]["properties"]["Filter"]
 
 # ---------------------------------------------------------------- Defender
-d = before["defender"]
-if d and os.path.exists(os.path.join(folder, "defender.jsonl")):
-    _, defs, _ = read(folder, "defender")
-    fails, n = [], 0
-    for cls, part in (("MSFT_MpComputerStatus", "status"), ("MSFT_MpPreference", "preference")):
-        r = [x for x in defs if x["class"] == cls][0]["properties"]
-        for k, v in d[part].items():
-            n += 1
-            if not same(r.get(k), v):
-                fails.append("%s: %r, PowerShell %r" % (k, r.get(k), v))
-    print("  Defender values compared:", n)
-    report("defender", fails)
-else:
-    print("defender: PowerShell %s, pounce's file %s" % ("has it" if d else "has none", os.listdir(folder)))
-    if d:
-        fail("defender: PowerShell has it and pounce does not")
+with section("Defender"):
+    d = before["defender"]
+    if d and os.path.exists(os.path.join(folder, "defender.jsonl")):
+        _, defs, _ = read(folder, "defender")
+        fails, n = [], 0
+        for cls, part in (("MSFT_MpComputerStatus", "status"), ("MSFT_MpPreference", "preference")):
+            r = [x for x in defs if x["class"] == cls][0]["properties"]
+            for k, v in d[part].items():
+                n += 1
+                if not same(r.get(k), v):
+                    fails.append("%s: %r, PowerShell %r" % (k, r.get(k), v))
+        print("  Defender values compared:", n)
+        report("defender", fails)
+    else:
+        print("defender: PowerShell %s, pounce's file %s" % ("has it" if d else "has none", os.listdir(folder)))
+        if d:
+            fail("defender: PowerShell has it and pounce does not")
 
 # ---------------------------------------------------- software and hotfixes
-_, soft, problems = read(folder, "software")
-assert not problems
-sid = planted["sid"]
+with section("software and hotfixes"):
+    _, soft, problems = read(folder, "software")
+    assert not problems
+    sid = planted["sid"]
 
 
-def root(k):
-    k = low(k).replace("hkcu:", "hku\\" + low(sid)).replace("hklm:", "hklm")
-    return k
+    def root(k):
+        k = low(k).replace("hkcu:", "hku\\" + low(sid)).replace("hklm:", "hklm")
+        return k
 
 
-mine = [r for r in soft if r["scope"] == "machine" or low(r["user"]["sid"]) == low(sid)]
-compare("software", (lambda r: low(r["key"]), lambda r: root(r["root"]) + "\\" + low(r["key"])), mine, before["software"], before["software"], {
-    "name": (lambda r: r.get("name"), lambda r: r["name"]),
-    "version": (lambda r: r.get("version"), lambda r: str(r["version"]) if r["version"] else None),
-    "publisher": (lambda r: r.get("publisher"), lambda r: r["publisher"]),
-    "install_date": (lambda r: r.get("install_date"), lambda r: r["date"]),
-    "uninstall_command": (lambda r: r.get("uninstall_command"), lambda r: r["uninstall"]),
-})
-s = [r for r in soft if r["key"].endswith("fcat-planted")][0]
-assert s["name"] == "Forensicat planted caf\u00e9" and s["hidden"] is True and s["scope"] == "user", s
-_, hot, _ = read(folder, "hotfixes")
-compare("hotfixes", (lambda r: r["id"], lambda r: r["id"]), hot, before["hotfixes"], before["hotfixes"], {
-    "description": (lambda r: r.get("description"), lambda r: r["description"]),
-    "installed_by": (lambda r: r.get("installed_by"), lambda r: r["by"])})
-_, shadows, _ = read(folder, "shadow_copies")
-assert [s["own"] for s in shadows].count(True) == 1, shadows
+    mine = [r for r in soft if r["scope"] == "machine" or low(r["user"]["sid"]) == low(sid)]
+    compare("software", (lambda r: low(r["key"]), lambda r: root(r["root"]) + "\\" + low(r["key"])), mine, before["software"], before["software"], {
+        "name": (lambda r: r.get("name"), lambda r: r["name"]),
+        "version": (lambda r: r.get("version"), lambda r: str(r["version"]) if r["version"] else None),
+        "publisher": (lambda r: r.get("publisher"), lambda r: r["publisher"]),
+        "install_date": (lambda r: r.get("install_date"), lambda r: r["date"]),
+        "uninstall_command": (lambda r: r.get("uninstall_command"), lambda r: r["uninstall"]),
+    })
+    s = [r for r in soft if r["key"].endswith("fcat-planted")][0]
+    assert s["name"] == "Forensicat planted caf\u00e9" and s["hidden"] is True and s["scope"] == "user", s
+    _, hot, _ = read(folder, "hotfixes")
+    compare("hotfixes", (lambda r: r["id"], lambda r: r["id"]), hot, before["hotfixes"], before["hotfixes"], {
+        "description": (lambda r: r.get("description"), lambda r: r["description"]),
+        "installed_by": (lambda r: r.get("installed_by"), lambda r: r["by"])})
+    _, shadows, _ = read(folder, "shadow_copies")
+    assert [s["own"] for s in shadows].count(True) == 1, shadows
 
 # ------------------------------------------------------------------- files
-_, files, _ = read(folder, "files")
-mine = {low(f["path"]): f for f in files}
-fails, n, gone = [], 0, 0
-for p in before["files"]:
-    f = mine.get(low(p["path"]))
-    if not f:
-        gone += 1
-        continue
-    n += 1
-    for k, v in (("sha256", p["sha256"]), ("size_bytes", p["size"]), ("modified_utc", p["modified"])):
-        if f.get(k) != v:
-            fails.append("%s %s: %r, PowerShell %r" % (p["path"], k, f.get(k), v))
-    for k, v in (("company", p["company"]), ("file_version", p["version"]), ("original_name", p["original"])):
-        if not same((f.get(k) or "").strip(), (v or "").strip()):
-            fails.append("%s %s: %r, PowerShell %r" % (p["path"], k, f.get(k), v))
-print("  files compared: %d; named by no list of pounce's: %d" % (n, gone))
-report("files", fails)
-if n < 100:
-    fail("only %d files compared" % n)
-if us["image_sha256"] != mine[low(us["image_path"])]["sha256"]:
-    fail("the planted process and the file list disagree on its hash")
+with section("files"):
+    _, files, _ = read(folder, "files")
+    mine = {low(f["path"]): f for f in files}
+    fails, n, gone = [], 0, 0
+    for p in before["files"]:
+        f = mine.get(low(p["path"]))
+        if not f:
+            gone += 1
+            continue
+        n += 1
+        for k, v in (("sha256", p["sha256"]), ("size_bytes", p["size"]), ("modified_utc", p["modified"])):
+            if f.get(k) != v:
+                fails.append("%s %s: %r, PowerShell %r" % (p["path"], k, f.get(k), v))
+        for k, v in (("company", p["company"]), ("file_version", p["version"]), ("original_name", p["original"])):
+            if not same((f.get(k) or "").strip(), (v or "").strip()):
+                fails.append("%s %s: %r, PowerShell %r" % (p["path"], k, f.get(k), v))
+    print("  files compared: %d; named by no list of pounce's: %d" % (n, gone))
+    report("files", fails)
+    if n < 100:
+        fail("only %d files compared" % n)
+    if us["image_sha256"] != mine[low(us["image_path"])]["sha256"]:
+        fail("the planted process and the file list disagree on its hash")
 
 print()
 if bad:

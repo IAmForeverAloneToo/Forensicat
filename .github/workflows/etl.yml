@@ -6,6 +6,16 @@ name: etl
 
 on:
   pull_request:
+    # Everything but what these checks do not read; the last pattern that matches decides. The
+    # scope workflow lists what a change skips. On main everything runs.
+    paths:
+      - '**'
+      - '!crates/pounce/**'
+      - '!docs/**'
+      - '!README.md'
+      - '!eval/**'
+      - '!.github/workflows/**'
+      - .github/workflows/etl.yml
   push:
     branches: [main]
   workflow_dispatch:
@@ -14,9 +24,10 @@ on:
 permissions:
   contents: read
 
-# A newer commit on a pull request replaces the run of the older one (as in ci.yml).
+# A newer commit on a pull request replaces the run of the older one; every commit on main
+# is run in full (as in ci.yml).
 concurrency:
-  group: etl-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: etl-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

@@ -10,8 +10,9 @@ and `tests/fixtures/srum-samples.lock` (SRUM databases), `tests/fixtures/pst-sam
 (Outlook PST and OST files), `tests/fixtures/etl-samples.lock` (ETL trace logs),
 `tests/fixtures/image-samples.lock` (disk images), `tests/fixtures/image-tree.lock` (samples
 laid out as a Windows volume, for disk images), `tests/fixtures/winact-samples.lock` (Windows
-Timeline, push notification and WebCache databases) and `tests/fixtures/linux-samples.lock` (Linux
-login records, logs and shell histories),
+Timeline, push notification and WebCache databases), `tests/fixtures/task-bits-samples.lock`
+(scheduled tasks and BITS databases) and `tests/fixtures/linux-samples.lock` (Linux login records,
+logs and shell histories),
 each described in its own section below, pin every sample to an
 upstream commit, path, size and SHA-256, and `scripts/fetch-samples.sh` downloads them
 from that commit and refuses any file whose hash differs. Tests and CI use the fetched copies.
@@ -379,6 +380,28 @@ where Forensicat's SOFTWARE pairing rules look ([srum.md](srum.md#applications-a
 The header versions are what each database's own header records. As with the other sets, a code
 licence does not state terms for the sample files, so none is committed. What Forensicat reads from them
 and how the output is checked is in [srum.md](srum.md).
+
+## Scheduled task and BITS samples
+
+`tests/fixtures/task-bits-samples.lock` pins 220 files, fetched with `bash scripts/fetch-samples.sh
+.samples-task-bits tests/fixtures/task-bits-samples.lock`. The dissect.target files are in Git LFS
+upstream; the script downloads the objects.
+
+| Local path | Upstream repository and commit, path | Files | Code licence | What it covers |
+|---|---|---:|---|---|
+| `win10-aptsimulator/Windows/System32/Tasks/` | [AndrewRathbun/DFIRArtifactMuseum](https://github.com/AndrewRathbun/DFIRArtifactMuseum) `b26e860e0168a47870da9ce8e7681b87691c7ab7`, `Windows/ScheduledTasks/Win10/APTSimulatorVM/` | 202 | MIT | the Task Scheduler folder of a Windows 10 machine after APTSimulator ran |
+| `server2022-aptsimulator/Windows/System32/Tasks/` | the same, `Windows/ScheduledTasks/Server2022/APTSimulatorVM/` | 2 | MIT | two tasks of a Windows Server 2022 machine |
+| `jobs/wintask.job` | [log2timeline/plaso](https://github.com/log2timeline/plaso) `34d63daad1beee52006f93de75ff17934700e3af`, `test_data/wintask.job` | 1 | Apache-2.0 | Windows 7, a daily trigger, a last run |
+| `jobs/At1.job` | [puffyCid/artemis](https://github.com/puffyCid/artemis) `73aec52819ec45805f7ba242cd8faafa26af6006`, `forensics/tests/test_data/windows/tasks/win10/At1.job` | 1 | MIT | Windows 10, a task made with `NetScheduleJobAdd`, once, never run, signed |
+| `jobs/AtTask.job`, `tasks/dissect/MapsToastTask` | [fox-it/dissect.target](https://github.com/fox-it/dissect.target) `46c4a45c3548df9e6fa87cedf027a55222af6c2d`, `tests/_data/plugins/os/windows/tasks/` | 2 | AGPL-3.0 | Windows XP, one daily, one weekly and two kinds of monthly trigger; a task with five trigger events |
+| `server2019/Downloader/`, `server2025/Downloader/` | the same at `1a0548415235d498672c1a7607597bb895c997ff` (the head of [pull request 1476](https://github.com/fox-it/dissect.target/pull/1476)), `tests/_data/plugins/os/windows/bits/ese/` | 8 | AGPL-3.0 | `qmgr.db` with `edb.log`, `edb.chk` and `qmgr.jfm`: downloads, uploads, errors, ranges, notify commands (header 10.0.17763 and 10.0.26100), clean |
+| `velociraptor/Downloader/qmgr.db` | [Velocidex/velociraptor](https://github.com/Velocidex/velociraptor) `562dc323751a396277e1f50dacfc62570b84bc13`, `artifacts/testdata/files/` | 1 | AGPL-3.0 | header 10.0.26100, dirty, one live job and many deleted |
+| `artemis-win10/`, `artemis-win11/Downloader/qmgr.db` | puffyCid/artemis at the commit above, `forensics/tests/test_data/windows/ese/{win10,win11}/` | 2 | MIT | header 10.0.19045 and 10.0.22000, dirty |
+| `artemis-win81/Downloader/qmgr0.dat` | the same, `forensics/tests/test_data/windows/bits/win81/` | 1 | MIT | the older queue file, Windows 8.1 |
+
+As with the other sets, a code licence does not state terms for the sample files, so none is
+committed. What Forensicat reads from them and how the output is checked is in
+[tasks-bits.md](tasks-bits.md).
 
 ## Windows Timeline, notification and WebCache samples
 

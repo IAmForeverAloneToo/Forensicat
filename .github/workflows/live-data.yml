@@ -1,0 +1,121 @@
+# pounce's live data (docs/live-data-format.md) on a real Windows machine:
+# made-up processes, sockets, services and a WMI subscription are planted, and
+# every list is compared with PowerShell's, taken just before and just after.
+# Also the Windows unit tests of the readers. Kept out of ci.yml so other
+# threads' CI changes do not collide.
+name: live-data
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "tools/live-eval/**"
+      - "docs/live-data-format.md"
+      - ".github/workflows/live-data.yml"
+      - "Cargo.*"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer commit on a pull request replaces the run of the older one (as in ci.yml).
+concurrency:
+  group: live-data-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  windows:
+    name: Live data against PowerShell (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # actions/checkout cannot fetch from this SHA-256 repository
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Build pounce.exe
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo build --locked --release -p pounce
+
+      - name: Plant
+        shell: pwsh
+        run: tools/live-eval/plant.ps1 -Out "$env:RUNNER_TEMP\planted"
+
+      - name: PowerShell's lists, before
+        shell: pwsh
+        run: tools/live-eval/reference.ps1 -Full -Out "$env:RUNNER_TEMP\before.json"
+
+      # the quick profile, with the list of program files added to it
+      - name: pounce's lists
+        run: |
+          cat > "$RUNNER_TEMP/files.yaml" <<'Y'
+          targets:
+            - id: live.files
+              phase: live
+              scope: host
+              kind: live
+              live: file
+              profiles: [quick]
+              dest: 09_LiveData/live/files.jsonl
+          Y
+          set +e
+          ./target/release/pounce.exe --foreground --profile quick --targets "$(cygpath -w "$RUNNER_TEMP/files.yaml")" \
+            --out "$(cygpath -w "$RUNNER_TEMP/live")"
+          rc=$?; set -e
+          test $rc -eq 0 -o $rc -eq 3
+          grep -E "live data:|live\.|snapshot" "$RUNNER_TEMP"/live/*.log
+
+      - name: PowerShell's lists, after
+        shell: pwsh
+        run: tools/live-eval/reference.ps1 -Out "$env:RUNNER_TEMP\after.json"
+
+      - name: Compare
+        run: |
+          mkdir "$RUNNER_TEMP/x"
+          python -m pip install -q --require-hashes -r tools/live-eval/requirements.txt
+          # tar does not take a folder written the Windows way
+          zstd -dc "$RUNNER_TEMP"/live/pounce_*.tar.zst | (cd "$RUNNER_TEMP/x" && tar -xf - --wildcards '09_LiveData/live/*')
+          PYTHONIOENCODING=utf-8 python -I tools/live-eval/compare.py "$RUNNER_TEMP/x/09_LiveData/live" \
+            "$RUNNER_TEMP/planted/planted.json" "$RUNNER_TEMP/before.json" "$RUNNER_TEMP/after.json"
+
+      - name: Take the planted things away
+        if: always()
+        shell: pwsh
+        run: tools/live-eval/plant.ps1 -Out "$env:RUNNER_TEMP\planted" -Remove
+
+      - name: Unit tests of the readers and the format
+        if: "!cancelled()"
+        run: cargo test --locked --release -p forensicat-core -p pounce live
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-data-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/x/09_LiveData/live
+            ${{ runner.temp }}/live/*.log
+            ${{ runner.temp }}/before.json
+            ${{ runner.temp }}/after.json
+            ${{ runner.temp }}/planted/planted.json

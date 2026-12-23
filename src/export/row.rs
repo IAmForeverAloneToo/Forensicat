@@ -329,6 +329,8 @@ pub fn from_event(v: &Value) -> Result<Row, String> {
         a @ crate::linux::AUDIT => crate::linux::rows::audit(&v[a], &mut row),
         a @ crate::linux::SHELL_HISTORY => crate::linux::rows::history(&v[a], &mut row),
         a @ crate::linux::PACKAGE_LOG => crate::linux::rows::packages(&v[a], &mut row),
+        crate::artifacts::SCHEDULED_TASK => scheduled_task(v, &mut row),
+        crate::bits::ARTIFACT => bits(v, &mut row),
         a if crate::browser::ARTIFACTS.contains(&a) => webhist(v, a, &mut row),
         _ => generic(v, &mut row),
     }
@@ -1421,6 +1423,116 @@ fn push_notification(v: &Value, row: &mut Row) {
         "Windows push notification {}",
         b["record"].as_str().unwrap_or("")
     );
+    if let Some(o) = b.as_object() {
+        flatten("", o, &[], &mut row.extra);
+    }
+}
+
+/// Scheduled tasks. A .job file: Plaso data types `windows:tasks:job` and
+/// `windows:tasks:trigger` (source "JOB", sourcetype "Windows Scheduled Task
+/// Job"; Plaso places a trigger's end whether or not the file marks it as
+/// set, Forensicat only when it does). Plaso has no task XML parser; those rows are
+/// Forensicat's own, with the same source and descriptions.
+fn scheduled_task(v: &Value, row: &mut Row) {
+    let t = &v["scheduled_task"];
+    let job = t["format"] == "job";
+    row.source_short = "JOB";
+    row.source_long = if job {
+        "Windows Scheduled Task Job".into()
+    } else {
+        "Windows Scheduled Task".into()
+    };
+    let kind = t["kind"].as_str().unwrap_or("");
+    row.descriptions = vec![match kind {
+        "last_run" => DESC_LAST_RUN,
+        "trigger_start" => DESC_SCHEDULED_START,
+        "trigger_end" => DESC_SCHEDULED_END,
+        _ => "Last Registered Time",
+    }
+    .into()];
+    let path = v["source"]["relative_path"].as_str().unwrap_or("");
+    let name =
+        text_of(&t["uri"]).unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path).to_string());
+    let commands: Vec<String> = t["commands"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(scalar_text)
+        .collect();
+    let commands = commands.join("; ");
+    let trigger = text_of(&t["trigger"]["type"]).map(|x| format!(" Trigger type: {x}"));
+    row.short = format!("Task: {name} Runs: {commands}");
+    let mut d = format!("Task: {name}");
+    for (label, key) in [
+        ("Description", "description"),
+        ("Author", "author"),
+        ("Run as", "run_as"),
+    ] {
+        if let Some(x) = text_of(&t[key]) {
+            d.push_str(&format!(" {label}: {x}"));
+        }
+    }
+    d.push_str(&format!(" Runs: {commands}"));
+    d.push_str(&trigger.unwrap_or_default());
+    if t["enabled"] == false {
+        d.push_str(" (disabled)");
+    }
+    row.desc = d;
+    row.user = t["run_as"].get(0).and_then(text_of);
+    row.label = format!("Scheduled task {name} {kind}");
+    if let Some(o) = t.as_object() {
+        flatten("", o, &[], &mut row.extra);
+    }
+}
+
+/// BITS jobs (qmgr.db, qmgr0.dat, qmgr1.dat). Plaso has no BITS parser;
+/// these rows are Forensicat's own.
+fn bits(v: &Value, row: &mut Row) {
+    let b = &v[crate::bits::ARTIFACT];
+    let file = b["record"] == "file";
+    row.source_short = "LOG";
+    row.source_long = if file {
+        "BITS File".into()
+    } else {
+        "BITS Job".into()
+    };
+    row.descriptions = vec![match b["event"].as_str().unwrap_or("") {
+        "job_modified" | "file_source_modified" => DESC_MODIFICATION,
+        "job_accessed" => DESC_ACCESS,
+        "job_completed" => DESC_END,
+        _ => DESC_CREATION,
+    }
+    .into()];
+    let name = text_of(&b["name"]).unwrap_or_else(|| "-".into());
+    let urls = text_of(&b[if file { "remote_url" } else { "urls" }]).unwrap_or_default();
+    let what = if file { "BITS file of job" } else { "BITS job" };
+    row.short = format!("{what}: {name} URL: {urls}");
+    let mut d = format!("{what}: {name}");
+    for (label, key) in [
+        ("Job identifier", "job_id"),
+        ("Description", "description"),
+        ("Type", "type"),
+        ("State", "state"),
+        ("Owner", "owner_sid"),
+        ("Created by", "created_by"),
+        ("Notify command", "notify_command"),
+        ("Notify arguments", "notify_arguments"),
+        ("URL", "urls"),
+        ("Local file", "local_files"),
+        ("URL", "remote_url"),
+        ("Local file", "local_file"),
+    ] {
+        if let Some(x) = text_of(&b[key]) {
+            d.push_str(&format!(" {label}: {x}"));
+        }
+    }
+    if b["recovered"] == true {
+        d.push_str(" (recovered)");
+    }
+    row.desc = d;
+    row.user = text_of(&b["owner_sid"]);
+    row.size = b["bytes_total"].as_u64();
+    row.label = format!("{what} {name} {urls}");
     if let Some(o) = b.as_object() {
         flatten("", o, &[], &mut row.extra);
     }

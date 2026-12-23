@@ -21,3 +21,4 @@ image_export-*.log.gz
 .samples-winact/
 .samples-srum/
 .samples-linux/
+.samples-task-bits/

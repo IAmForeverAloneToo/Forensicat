@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -74,6 +75,14 @@ def load_ref(path):
     return ref, errs
 
 
+def make_ref(src, refp):
+    if not os.path.exists(refp):
+        with open(refp + ".tmp", "w", encoding="utf-8") as w:
+            subprocess.run([sys.executable, "-I", os.path.join(HERE, "ref_pyevtx.py"), src, "--include-inactive"],
+                           stdout=w, check=True)
+        os.replace(refp + ".tmp", refp)
+
+
 def main():
     samples, out, cache, expected_path = sys.argv[1:5]
     write = "--write-expected" in sys.argv
@@ -88,17 +97,17 @@ def main():
             by_rel.setdefault(o["source"]["relative_path"], []).append(o)
     results = {}
     wrefs = windows_refs(samples)
+    refs = {fe["relative_path"]: os.path.join(cache, fe["relative_path"].replace("/", "__") + ".ref.jsonl")
+            for fe in manifest["files"] if fe.get("artifact") == "evtx"}
+    # python-evtx takes minutes on the larger logs, so the dumps are made side by side
+    with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
+        for made in [pool.submit(make_ref, os.path.join(samples, *rel.split("/")), refp) for rel, refp in refs.items()]:
+            made.result()
     for fe in manifest["files"]:
         if fe.get("artifact") != "evtx":
             continue
         rel = fe["relative_path"]
-        src = os.path.join(samples, *rel.split("/"))
-        refp = os.path.join(cache, rel.replace("/", "__") + ".ref.jsonl")
-        if not os.path.exists(refp):
-            with open(refp + ".tmp", "w", encoding="utf-8") as w:
-                subprocess.run([sys.executable, "-I", os.path.join(HERE, "ref_pyevtx.py"), src, "--include-inactive"],
-                               stdout=w, check=True)
-            os.replace(refp + ".tmp", refp)
+        refp = refs[rel]
         ref, ref_errs = load_ref(refp)
         tmp = os.path.join(cache, "_cand.jsonl")
         with open(tmp, "w", encoding="utf-8") as w:

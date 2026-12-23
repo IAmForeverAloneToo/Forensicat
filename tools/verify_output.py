@@ -868,6 +868,7 @@ def check_linux_event(h, o, f):
                     got = (struct.unpack_from(end + "h", rec)[0], struct.unpack_from(end + "i", rec, 4)[0],
                            _cstr(rec[8:40]), _cstr(rec[44:76]), _cstr(rec[76:332]))
                     want = (b["type"], b["pid"], b["terminal"], b["user"], b["host"])
+                usec = usec if 0 <= usec < 10**6 else 0   # damaged: Forensicat takes the whole second and notes it
                 ft = (sec + UNIX_DIFF) * 10**7 + usec * 10
                 if got == want and (t["status"] != "valid" or ft == t["filetime"]):
                     return []

@@ -68,8 +68,15 @@ it (journalctl's `__REALTIME_TIMESTAMP`, microseconds, UTC):
 | `xor_hash` | the entry's own hash, as journalctl shows it at the end of `__CURSOR` |
 | `linked` | `false` when the entry chain does not lead to the entry (see below) |
 | `source_time` | `_SOURCE_REALTIME_TIMESTAMP` as UTC, the time the sender gave the message, when it has one |
+| `parsed` | what the message says, for the programs [linux-logs.md](linux-logs.md) lists: a login, a `sudo` command, a cron job, an account or crontab change, a firewall packet. The same `action` and fields as for a syslog line |
 | `fields` | every field by name, in the order stored; a name given more than once is a list |
 | `undecoded` | fields that could not be read, with the reason and offset |
+
+`parsed` goes by `SYSLOG_IDENTIFIER`, or `_COMM` without one, and by the first `MESSAGE`. Any user can
+write a message under any identifier. The fields whose name starts with an underscore are the ones journald
+adds itself and a sender [cannot alter](https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html),
+so the pivot rows for journal entries show `_UID` and `_EXE` (for firewall packets `_TRANSPORT`) beside the message: an
+"Accepted publickey" from `_UID` 1000 did not come from the system's sshd.
 
 `locator` gives the entry's `file_offset`, `seqnum` and position (`item`).
 
@@ -129,8 +136,8 @@ hashes were checked and how many did not match, and every boot with its first an
   within the same budget as registry hives.
 - One file may decompress to 2 GiB, or 32 times its size if that is more, so that a small hostile file
   cannot fill the memory. One value may be 768 MiB, systemd's own limit.
-- Entries are not translated: message catalogue texts (`MESSAGE_ID`) are not looked up, and what a
-  message means (a login, a `sudo`) is left to the analyst.
+- Entries are not translated: message catalogue texts (`MESSAGE_ID`) are not looked up. What a message
+  means is decoded for the programs [linux-logs.md](linux-logs.md) lists and no others.
 - Journals exported as text (`journalctl -o export` or `-o json`) are not read.
 
 ## Verification

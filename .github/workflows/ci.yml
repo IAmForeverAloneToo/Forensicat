@@ -16,7 +16,7 @@ name: ci
 on:
   pull_request:
     # Everything but what these checks do not read; the last pattern that matches decides. The
-    # scope workflow lists what a change leaves out. On main everything runs.
+    # scope workflow lists what a change skips. On main everything runs.
     paths:
       - '**'
       - '!crates/pounce/**'
@@ -37,11 +37,11 @@ on:
 permissions:
   contents: read
 
-# A newer commit on a pull request replaces the run of the older one. On main a run is never
-# cut short; of the runs waiting behind it only the newest is kept. github.workflow is
-# "release" when release.yml calls this file, so a release never shares main's group.
+# A newer commit on a pull request replaces the run of the older one. On main the group is the
+# commit's own, so every merge is run in full and none is cut short or replaced.
+# github.workflow is "release" when release.yml calls this file.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

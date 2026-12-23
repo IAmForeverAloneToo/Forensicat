@@ -176,16 +176,17 @@ On Windows, the CI workflow `collector.yml` runs on GitHub's Windows Server
 2025 runner: `selftest-vss`, a live `standard` collection with a shadow copy
 (the first one took 674 files and read 5.7 GB, all complete, verified, with
 the snapshot removed afterwards), `wlp.exe` on that collection, and a
-detached run. What has not run: the two field tests below, which need a real
-Windows 10 or 11 machine and Falcon RTR.
+detached run. Of the two field tests below, the snapshot test has passed on
+one desktop Windows machine; the Falcon RTR test has not been run.
 
 During a long read, such as a large `$MFT` under xz, the status file names
 the file being read (`file`) and moves `bytes_read` every two seconds or so.
 
 ## Field tests
 
-Two things in the design could only be settled on real systems. Both are
-prepared; neither has been run.
+Two things in the design could only be settled on real systems. The first,
+under Falcon RTR, has not been run. The second has passed on one desktop
+Windows machine; Windows 11 has not been tested.
 
 ### 1. Detached run under Falcon RTR
 

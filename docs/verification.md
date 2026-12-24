@@ -539,6 +539,11 @@ Linux log and application log checks have workflows of their own (`collector.yml
 `live-data.yml`, `memory.yml`, `etl.yml`, `disk-image.yml`, `journal.yml`, `tasks-bits.yml`,
 `linux-logs.yml`, `app-logs.yml`).
 
+`linux-vm.yml` boots ten Linux systems and tests `pounce` in each
+([pounce-linux.md](pounce-linux.md#virtual-machines)). It is the one workflow that names what it
+reads: it runs when a change touches the Linux part of `pounce` or these tests, on `main` when any
+crate changes, and every week. When a pull request does not run it, the `scope` table leaves it out.
+
 To add a check, write it as a shell function in the script of its artifact and start it with
 `par "name" function` next to the others. `scripts/ci/par.sh` runs as many at once as the runner has
 processors, prints each one's output and exit status, and fails the step when any of them failed,

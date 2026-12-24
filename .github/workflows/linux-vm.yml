@@ -1,0 +1,109 @@
+# pounce on real, booted Linux systems (docs/pounce-linux.md, "Virtual machines"): each
+# distribution's own kernel, with SELinux or AppArmor on, xfs, btrfs, ext4 and LVM disks, and a
+# session that ends while pounce runs. tools/linux-vm/images.json has the systems.
+#
+# This is one job. A pull request runs it only when it changes the Linux part of pounce or these
+# tests. It also runs on main when any crate changes, every week (a new runner image, or images
+# that a mirror took away), and by hand. GitHub's x64 Linux
+# runners have /dev/kvm, though GitHub does not promise it; the arm64 ones do not have it.
+name: linux-vm
+
+on:
+  pull_request:
+    paths:
+      - crates/pounce/src/linux/**
+      - crates/pounce/targets/linux.yaml
+      - tools/linux-vm/**
+      - .github/workflows/linux-vm.yml
+  push:
+    branches: [main]
+    paths:
+      - crates/**
+      - tools/linux-vm/**
+      - tools/linux-collector/**
+      - .github/workflows/linux-vm.yml
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      repeat:
+        description: Boot each system this many times
+        default: '1'
+      only:
+        description: Systems, with commas (empty for all)
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-vm-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+  TARGET: x86_64-unknown-linux-musl
+
+jobs:
+  machines:
+    name: pounce in virtual machines
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      # actions/checkout cannot fetch from this SHA-256 repository (see ci.yml).
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --format='checked out %H %s'
+
+      - name: Let this user open /dev/kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          ls -l /dev/kvm
+          test -r /dev/kvm -a -w /dev/kvm
+
+      - name: Install the pinned Rust toolchain, musl and QEMU
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "$TARGET"
+          bash scripts/ci/apt.sh musl-tools zstd qemu-system-x86 qemu-utils genisoimage xfsprogs btrfs-progs
+
+      - name: Build the static pounce and forensicat, and fetch the images meanwhile
+        run: |
+          df -h / "$RUNNER_TEMP"
+          python3 -I tools/linux-vm/vm.py fetch "$RUNNER_TEMP/images" > "$RUNNER_TEMP/fetch.txt" 2>&1 & fetch=$!
+          cargo build --locked --release -p pounce --target "$TARGET"
+          cargo build --locked --release -p forensicat
+          # an image that could not be had fails that system in the next step, not the others
+          wait $fetch || true
+          cat "$RUNNER_TEMP/fetch.txt"
+          df -h /
+
+      - name: Boot each system and test pounce in it
+        env:
+          ONLY: ${{ inputs.only }}
+          REPEAT: ${{ inputs.repeat || '1' }}
+        run: |
+          python3 -I tools/linux-vm/vm.py run "$RUNNER_TEMP/images" "target/$TARGET/release/pounce" \
+            target/release/forensicat "$RUNNER_TEMP/machines" --only "$ONLY" --repeat "$REPEAT" --jobs 4
+
+      - name: Keep the reports and consoles of a failed run
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/machines"; cd "$RUNNER_TEMP/machines"; find . -name report.txt -o -name console.txt | tar -czf "$RUNNER_TEMP/reports.tar.gz" -T -
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: linux-vm-reports
+          path: ${{ runner.temp }}/reports.tar.gz
+          if-no-files-found: ignore

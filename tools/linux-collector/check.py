@@ -6,7 +6,7 @@ said about it (reference.sh), and against its own rules.
 
 Needs GNU tar and zstd. Prints what differs and exits 1 if anything does.
 """
-import argparse, collections, csv, io, json, os, pathlib, subprocess, sys
+import argparse, collections, csv, hashlib, io, json, pathlib, re, subprocess, sys
 
 ap = argparse.ArgumentParser()
 ap.add_argument("folder", type=pathlib.Path)
@@ -14,8 +14,10 @@ ap.add_argument("--reference", type=pathlib.Path)
 ap.add_argument("--after", type=pathlib.Path,
                 help="reference.sh run again after pounce: what changed between the two is not held against it")
 ap.add_argument("--planted", action="store_true", help="plant.sh ran on the host")
+ap.add_argument("--not-planted", action="append", default=[], help="a planted file that was taken away again")
 ap.add_argument("--partial-ok", action="store_true", help="failures are expected (not root)")
 ap.add_argument("--allow-change", action="append", default=[], help="path prefix that may change between the two")
+ap.add_argument("--getcap", type=pathlib.Path, help="what getcap -r /usr /opt /home /root printed on the host")
 a = ap.parse_args()
 bad = []
 
@@ -62,9 +64,22 @@ for f in m["files"]:
     if f["status"] != "complete" and not a.partial_ok:
         bad.append(f"{f['source']} is {f['status']}: {f['error']}")
 
+def whole(f, sparse):
+    """The SHA-256 of a sparse file as it reads on the host, from the data that was stored of it."""
+    h, at, data = hashlib.sha256(), 0, io.BytesIO(member(f["path"]))
+    zeros = lambda n: [h.update(bytes(min(n - i, 1 << 24))) for i in range(0, n, 1 << 24)]
+    for start, length in sparse["extents"]:
+        zeros(start - at)
+        h.update(data.read(length))
+        at = start + length
+    zeros(sparse["logical_size"] - at)
+    return h.hexdigest()
+
+
 have = collections.defaultdict(set)
 for f in stored:
-    have[f["source"]].add(f["sha256"])
+    sparse = f.get("sparse")
+    have[f["source"]].add(whole(f, sparse) if sparse else f["sha256"])
 secret = {s["source"]: s["sha256"] for s in m.get("sensitive_files", [])}
 links = {l["source"] for l in m.get("links", [])}
 
@@ -140,9 +155,14 @@ if a.planted:
     for f in ("/etc/shadow", "/etc/NetworkManager/system-connections/wifi.nmconnection",
               "/etc/ssh/ssh_host_made_up_key", "/etc/app/deploy.conf", "/var/lib/cloud/instances/i-1/obj.pkl"):
         want[f] = "secret"
+    # a folder on the way can be a link: /var/lib/cloud/instance is, after a real boot
+    at = a.reference / "real" if a.reference else None
+    pairs = at.read_text().split("\0") if at else []
+    real = dict(zip(pairs[::2], pairs[1::2]))
+    for f in a.not_planted:
+        del want[f]
     for f, kind in want.items():
-        # a folder on the way can be a link: /var/lib/cloud/instance is, after a real boot
-        if kind == "file" and f not in have and os.path.realpath(f) not in have:
+        if kind == "file" and f not in have and real.get(f) not in have:
             bad.append(f"planted file not collected: {f}")
         if kind == "secret" and (f not in secret or f in have or not secret[f]):
             bad.append(f"planted secret not recorded as one: {f}")
@@ -157,6 +177,18 @@ if a.planted:
                  ("owner_not_in_passwd.csv", "/tmp/nobodys"), ("recent_binaries.csv", "/usr/local/bin/suid-cat")):
         if f not in {r["FullName"] for r in listing(n)}:
             bad.append(f"{n} does not list {f}")
+
+if a.getcap:
+    want = {}
+    for l in a.getcap.read_text().splitlines():
+        path, caps = l.replace(" = ", " ").rsplit(" ", 1)
+        want[path] = set(re.split("[=+]", caps)[0].split(","))
+    got = {r["FullName"]: set(re.split("[ ,]", r["Permitted"].lower()))
+           for r in csv.DictReader(io.StringIO(member("01_FileSystem/capabilities.csv").decode("utf-8-sig"), newline=""))
+           if r["FullName"].startswith(("/usr/", "/opt/", "/home/", "/root/"))}
+    print(f"file capabilities: getcap {len(want)}, pounce {len(got)}")
+    if want != got or "/usr/local/bin/cap-cat" not in got:
+        bad.append(f"file capabilities differ: {sorted(set(want) ^ set(got)) or (want, got)}")
 
 print(f"{m['host']['os']}: {len(stored)} files, {len(secret)} secrets recorded, {len(links)} links, targets {dict(states)}")
 for b in bad[:60]:

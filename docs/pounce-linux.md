@@ -80,9 +80,17 @@ Listings pounce writes itself are in numbered folders.
   with a map in the manifest (`sparse`).
 - The walk of the disk stays out of `/proc`, `/sys`, `/run`, `/dev` (except
   `/dev/shm`), network file systems and FUSE mounts that lead elsewhere.
+- A disk that systemd mounts on first use, as `/efi` on Rocky Linux 9, is
+  walked when it is mounted. When it is not, the walk stays out, because going
+  in would mount it, and the manifest says so.
 - A folder another user has mounted with FUSE refuses even root. It is named
   as not read, and the rest of the folder around it is taken.
 - pounce's own output is left out of what it collects.
+
+Where SELinux is enforcing, systemd may not start a program that lies in
+`/tmp` (seen on Rocky Linux 8 and 9, Fedora and Leap 16, not on CentOS 7). To start pounce as a service there, put it in
+`/usr/local/bin` or run `chcon -t bin_t pounce` first. Started from a shell or
+with `sudo` it runs from anywhere.
 
 A network mount inside a folder that a target takes (a home on NFS, say) is
 read like any other. If its server no longer answers, the run waits for it;
@@ -195,6 +203,63 @@ runs them on GitHub's x64 and arm64 Ubuntu runners:
 - `crates/pounce/tests/linux.rs`: odd names, links, sparse files, refused
   files, secrets, from a made-up tree.
 
-Not tested: a host with SELinux enforcing, kernels older than the runner's,
-and file systems other than ext4, overlayfs and tmpfs. Virtual machines for these
-are roadmap piece F2.
+### Virtual machines
+
+A container has the kernel of the machine it runs on. `tools/linux-vm/` boots
+the distributions' own cloud images in QEMU, so that pounce runs on their
+kernels, with their SELinux or AppArmor on:
+
+| System | Kernel | Disks | |
+|---|---|---|---|
+| CentOS 7.9 | 3.10 | xfs, btrfs | SELinux enforcing |
+| Amazon Linux 2 | 5.10 | xfs, btrfs | |
+| Rocky Linux 8.10 | 4.18 | xfs | SELinux enforcing |
+| Rocky Linux 9.9 | 5.14 | xfs on LVM | SELinux enforcing |
+| Debian 12 | 6.1 | ext4, xfs, btrfs | AppArmor |
+| Ubuntu 24.04 | 6.8 | ext4, xfs, btrfs | AppArmor |
+| Amazon Linux 2023 | 6.1 | xfs, btrfs | SELinux permissive |
+| openSUSE Leap 15.6 | 6.4 | xfs, btrfs | AppArmor |
+| openSUSE Leap 16.1 | 6.12 | xfs, btrfs | SELinux enforcing |
+| Fedora 45 | 7.2 | btrfs with subvolumes, xfs | SELinux enforcing |
+
+SLES itself needs a registration to download, so openSUSE Leap stands in for
+it. `images.json` pins every image by SHA-256 and says what the booted system
+must be; a machine with another kernel, root file system or SELinux state
+fails the test. When a publisher has replaced a pinned image, its current one
+is used, checked against the publisher's own hash, and the output says so.
+
+Each machine gets two more disks: xfs, which holds a web root, and btrfs, which
+holds a user's home where the kernel knows btrfs. Both are mounted so that
+every read is recorded. Then:
+
+- `plant.sh`, `reference.sh` and `check.py` do what they do in containers,
+  with `getcap -r` for the capability list and a 512 MiB sparse log.
+- The access times of all files on the two disks are the same after the run as
+  before it; reading one with `cat` afterwards does change its time.
+- Birth times are the same as those of `stat`. CentOS 7's kernel has no statx,
+  and there none is given.
+- pounce runs four times: as root over SSH, detached from an SSH session that
+  ends at once, as a systemd service, and as an ordinary user.
+- The logs hold no SELinux or AppArmor refusal of pounce. A copy started as a
+  service from `/tmp`, which SELinux does refuse, shows that such a refusal
+  would be seen.
+- `/efi` or `/boot/efi`, where systemd mounts it on first use, is in the body
+  file when it is mounted, and stays unmounted when it is not.
+- `forensicat verify` finds the collection intact, and `forensicat timeline`
+  has the test's own SSH login from the systemd journal and from the login
+  records (as many as `last` lists), the system's start, and auditd's events.
+  journald goes on writing while its journal is copied. In 5 of the first 200
+  machines the copy ended with an entry that was only half linked in. `forensicat`
+  reads that entry and gives a warning, and the test accepts that one warning
+  for the machine's own `system.journal`, up to five entries.
+
+`python3 tools/linux-vm/vm.py run <images> <pounce> <forensicat> <results>`
+does all of it, without root. On GitHub's runner, which has `/dev/kvm`, a
+machine takes 45 to 100 seconds with four at once, and all ten take 3 to 4
+minutes. Without KVM a machine takes 5 to 10 minutes. The workflow
+`linux-vm.yml` runs it on `main` when any crate changes and every week, on
+pull requests that change the Linux part of pounce or these tests, and by
+hand with `repeat` to boot each system several times.
+
+Not tested: arm64 kernels (GitHub's arm64 runners cannot start virtual
+machines), Secure Boot, network file systems, and SLES and RHEL themselves.

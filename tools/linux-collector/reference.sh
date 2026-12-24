@@ -5,18 +5,12 @@
 #   files  "<sha256>  <path>"   regular files under the folders taken whole
 #   links  "<path>"             symbolic links under them
 #   names  "<path>"             every name on the local file systems
+#   real   "<path>" "<path>"    where a planted file is stored that is under a linked folder
 set -eu
 out="$1"
 mkdir -p "$out"
-: > "$out/files"; : > "$out/links"; : > "$out/unreadable"
+: > "$out/files"; : > "$out/links"
 
-one() {
-    if s=$(sha256sum < "$1" 2>/dev/null); then
-        printf '%s  %s\000' "${s%% *}" "$1" >> "$out/files"
-    else
-        printf '%s\000' "$1" >> "$out/unreadable"
-    fi
-}
 # real folders only: /lib and /var/run are links on most systems
 for d in /etc /var/log /run/log/journal /var/spool/cron /var/spool/at \
          /run/systemd/system /run/systemd/transient /run/systemd/generator \
@@ -26,9 +20,16 @@ for d in /etc /var/log /run/log/journal /var/spool/cron /var/spool/at \
          /root/.config/systemd/user /home/ann/.config/systemd/user; do
     [ -d "$d" ] && [ ! -L "$d" ] || continue
     find "$d" -type l -print0 2>/dev/null >> "$out/links" || :
-    find "$d" -type f -print 2>/dev/null > "$out/.list" || :
-    while IFS= read -r f; do one "$f"; done < "$out/.list"
+    # many files to a sha256sum; one at a time where a name holds a backslash, which it would escape
+    find "$d" -type f ! -path '*\\*' -exec sha256sum {} + 2>/dev/null | tr '\n' '\000' >> "$out/files" || :
+    find "$d" -type f -path '*\\*' -print 2>/dev/null > "$out/.list" || :
+    while IFS= read -r f; do
+        ! s=$(sha256sum < "$f" 2>/dev/null) || printf '%s  %s\000' "${s%% *}" "$f" >> "$out/files"
+    done < "$out/.list"
 done
 rm -f "$out/.list"
 find / \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /var/run \
     -o -path /var/lock -o -path "$out" \) -prune -o -print0 2>/dev/null > "$out/names" || :
+for f in /var/lib/cloud/instance/user-data.txt; do
+    [ ! -e "$f" ] || printf '%s\000%s\000' "$f" "$(readlink -f "$f")"
+done > "$out/real"

@@ -1,0 +1,145 @@
+{
+  "centos7": {
+    "title": "CentOS 7.9",
+    "url": "https://cloud.centos.org/centos/7/images/CentOS-7-x86_64-GenericCloud-2009.qcow2c",
+    "sha256": "7ba4513d96591496213a07bbe25e3eb643d61491924c8548a91815b420fd9827",
+    "expect": {
+      "kernel": "3.10.0-",
+      "root_fs": "xfs",
+      "selinux": "Enforcing",
+      "homes": "btrfs"
+    }
+  },
+  "amzn2": {
+    "title": "Amazon Linux 2",
+    "url": "https://cdn.amazonlinux.com/os-images/2.0.20261223.0/kvm/amzn2-kvm-2.0.20261223.0-x86_64.xfs.gpt.qcow2",
+    "sha256": "d2a85970c735f76b99b0ae404c7a9aa61056dc8f506903c6272eb2b4a848f491",
+    "expect": {
+      "kernel": "5.10.",
+      "root_fs": "xfs",
+      "homes": "btrfs"
+    },
+    "disk": "25G",
+    "when_gone": {
+      "sums": "https://cdn.amazonlinux.com/os-images/latest/kvm/SHA256SUMS",
+      "file": "amzn2-kvm-.*-x86_64\\.xfs\\.gpt\\.qcow2"
+    }
+  },
+  "rocky8": {
+    "title": "Rocky Linux 8.10",
+    "url": "https://dl.rockylinux.org/pub/rocky/8/images/x86_64/Rocky-8-GenericCloud-Base-8.10-20240528.0.x86_64.qcow2",
+    "sha256": "e56066c58606191e96184de9a9183a3af33c59bcbd8740d8b10ca054a7a89c14",
+    "expect": {
+      "kernel": "4.18.0-",
+      "root_fs": "xfs",
+      "selinux": "Enforcing",
+      "homes": "none"
+    },
+    "when_gone": {
+      "sums": "https://dl.rockylinux.org/pub/rocky/8/images/x86_64/Rocky-8-GenericCloud-Base.latest.x86_64.qcow2.CHECKSUM",
+      "file": "Rocky-8-GenericCloud-Base.*\\.qcow2"
+    }
+  },
+  "rocky9-lvm": {
+    "title": "Rocky Linux 9, root on LVM",
+    "url": "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-LVM-9.9-20261112.0.x86_64.qcow2",
+    "sha256": "8550b1a1b6cda61becae2ab3baa3d2f3f01c7c0be4b6ac5bbc398cfcd2b2a252",
+    "expect": {
+      "kernel": "5.14.0-",
+      "root_fs": "xfs",
+      "selinux": "Enforcing",
+      "root_device": "/dev/mapper/",
+      "homes": "none"
+    },
+    "when_gone": {
+      "sums": "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-LVM.latest.x86_64.qcow2.CHECKSUM",
+      "file": "Rocky-9-GenericCloud-LVM.*\\.qcow2"
+    }
+  },
+  "debian12": {
+    "title": "Debian 12",
+    "url": "https://cloud.debian.org/images/cloud/bookworm/20261217-2695/debian-12-genericcloud-amd64-20261217-2695.qcow2",
+    "sha256": "bb108e06add4bcab69b0a4d2129d5cdb9024c51a996d9b8c0ff83993e07db3cb",
+    "expect": {
+      "kernel": "6.1.0-",
+      "root_fs": "ext4",
+      "homes": "btrfs",
+      "apparmor": "Y"
+    },
+    "when_gone": {
+      "sums": "https://cloud.debian.org/images/cloud/bookworm/latest/SHA512SUMS",
+      "file": "debian-12-genericcloud-amd64\\.qcow2"
+    }
+  },
+  "ubuntu2404": {
+    "title": "Ubuntu 24.04",
+    "url": "https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img",
+    "sha256": "ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2",
+    "expect": {
+      "kernel": "6.8.0-",
+      "root_fs": "ext4",
+      "apparmor": "Y",
+      "homes": "btrfs"
+    },
+    "when_gone": {
+      "sums": "https://cloud-images.ubuntu.com/releases/noble/release/SHA256SUMS",
+      "file": "ubuntu-24\\.04-server-cloudimg-amd64\\.img"
+    }
+  },
+  "al2023": {
+    "title": "Amazon Linux 2023",
+    "url": "https://cdn.amazonlinux.com/al2023/os-images/2023.12.20261219.0/kvm/al2023-kvm-2023.12.20261219.0-kernel-6.1-x86_64.xfs.gpt.qcow2",
+    "sha256": "b6cecd47f1f5c4012c490d6a975fa6135e71eb603b73793d8be6c7163ebd02ff",
+    "expect": {
+      "kernel": "6.1.",
+      "root_fs": "xfs",
+      "homes": "btrfs"
+    },
+    "disk": "25G",
+    "when_gone": {
+      "sums": "https://cdn.amazonlinux.com/al2023/os-images/latest/kvm/SHA256SUMS",
+      "file": "al2023-kvm-.*-kernel-6\\.1-x86_64\\.xfs\\.gpt\\.qcow2"
+    }
+  },
+  "leap156": {
+    "title": "openSUSE Leap 15.6 (built from SLES 15 SP6)",
+    "url": "https://download.opensuse.org/distribution/leap/15.6/appliances/openSUSE-Leap-15.6-Minimal-VM.x86_64-15.6.0-Cloud-Build19.146.qcow2",
+    "sha256": "0a5720416d423f98aacaa793a57d56ec045e3dd25cd88713952660ad00da53bd",
+    "expect": {
+      "kernel": "6.4.0-",
+      "homes": "btrfs",
+      "root_fs": "xfs",
+      "apparmor": "Y"
+    },
+    "when_gone": {
+      "sums": "https://download.opensuse.org/distribution/leap/15.6/appliances/openSUSE-Leap-15.6-Minimal-VM.x86_64-Cloud.qcow2.sha256",
+      "file": "openSUSE-Leap-15\\.6-Minimal-VM\\.x86_64-.*\\.qcow2"
+    }
+  },
+  "leap161": {
+    "title": "openSUSE Leap 16.1 (built from SLES 16.1)",
+    "url": "https://download.opensuse.org/distribution/leap/16.1/appliances/Leap-16.1-Minimal-VM.x86_64-Cloud-Build4.8.qcow2",
+    "sha256": "cc1e8168318d0d87ce6ad5ac7407eb1c76aef7d17e70b1d9d3e90f904959113a",
+    "expect": {
+      "kernel": "6.12.0-",
+      "homes": "btrfs",
+      "root_fs": "xfs",
+      "selinux": "Enforcing"
+    },
+    "when_gone": {
+      "sums": "https://download.opensuse.org/distribution/leap/16.1/appliances/Leap-16.1-Minimal-VM.x86_64-Cloud.qcow2.sha256",
+      "file": "Leap-16\\.1-Minimal-VM\\.x86_64-.*\\.qcow2"
+    }
+  },
+  "fedora45": {
+    "title": "Fedora 45",
+    "url": "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2",
+    "sha256": "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0",
+    "expect": {
+      "kernel": "7.",
+      "root_fs": "btrfs",
+      "selinux": "Enforcing",
+      "homes": "btrfs"
+    }
+  }
+}

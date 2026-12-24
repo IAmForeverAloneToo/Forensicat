@@ -108,10 +108,20 @@ jobs:
       - name: Volatility finds the marker
         run: |
           python -m pip install -q --require-hashes -r tools/memory-eval/requirements.txt
-          mkdir /d/fcat/x1
-          time zstd -dc /d/fcat/one/pounce_*.tar.zst | (cd /d/fcat/x1 && tar -xf - --wildcards '12_Memory/*' manifest.json)
-          time PYTHONIOENCODING=utf-8 python -I tools/memory-eval/check.py 'D:\fcat\x1' 'D:\fcat\planted\planted.json' 'D:\fcat\x1\12_Memory\physical_memory.raw'
-          rm -rf /d/fcat/x1 /d/fcat/one/*.tar.zst
+          # check.py ends with 3 when Windows moved so much memory meanwhile that
+          # the image cannot be judged: one more image then has to pass
+          for try in 1 2; do
+            if [ $try = 2 ]; then
+              /d/fcat/bin/pounce.exe --foreground --profile quick --lsass --include pagefile --out 'D:\fcat\one' || test $? -eq 3
+            fi
+            mkdir /d/fcat/x1
+            time zstd -dc /d/fcat/one/pounce_*.tar.zst | (cd /d/fcat/x1 && tar -xf - --wildcards '12_Memory/*' manifest.json)
+            rc=0
+            time PYTHONIOENCODING=utf-8 python -I tools/memory-eval/check.py 'D:\fcat\x1' 'D:\fcat\planted\planted.json' 'D:\fcat\x1\12_Memory\physical_memory.raw' || rc=$?
+            rm -rf /d/fcat/x1 /d/fcat/one/*.tar.zst
+            [ $rc = 3 ] || break
+          done
+          exit $rc
 
       # WinPmem again, now as any tool a responder may bring
       - name: Take the memory with the responder's own tool
@@ -125,15 +135,21 @@ jobs:
             --memory-tool-args 'acquire --nosparse {out}.raw' --memory-tool-sha256 $(printf '0%.0s' {1..64}) --out 'D:\fcat\refused'
           test $? -eq 3 || exit 1
           grep -q "not the tool --memory-tool-sha256 names" /d/fcat/refused/*.log || exit 1
-          time /d/fcat/bin/pounce.exe --foreground --profile quick --memory-tool 'D:\fcat\own\capture.exe' \
-            --memory-tool-args 'acquire --nosparse {out}.raw' --memory-tool-sha256 $WINPMEM_SHA256 --out 'D:\fcat\two'
-          rc=$?; set -e
-          grep -iE "memory|WARN|ERROR|finished|verify" /d/fcat/two/*.log
-          test $rc -eq 0 -o $rc -eq 3
-          mkdir /d/fcat/x2
-          zstd -dc /d/fcat/two/pounce_*.tar.zst | (cd /d/fcat/x2 && tar -xf - --wildcards '12_Memory/*' manifest.json)
-          cat /d/fcat/x2/12_Memory/memory_tool_output.txt | tail -20
-          PYTHONIOENCODING=utf-8 python -I tools/memory-eval/check.py 'D:\fcat\x2' 'D:\fcat\planted\planted.json' 'D:\fcat\x2\12_Memory\physical_memory.raw' --image-only
+          for try in 1 2; do
+            time /d/fcat/bin/pounce.exe --foreground --profile quick --memory-tool 'D:\fcat\own\capture.exe' \
+              --memory-tool-args 'acquire --nosparse {out}.raw' --memory-tool-sha256 $WINPMEM_SHA256 --out 'D:\fcat\two'
+            rc=$?
+            grep -iE "memory|WARN|ERROR|finished|verify" /d/fcat/two/*.log
+            test $rc -eq 0 -o $rc -eq 3 || exit 1
+            mkdir /d/fcat/x2
+            zstd -dc /d/fcat/two/pounce_*.tar.zst | (cd /d/fcat/x2 && tar -xf - --wildcards '12_Memory/*' manifest.json) || exit 1
+            tail -20 /d/fcat/x2/12_Memory/memory_tool_output.txt
+            PYTHONIOENCODING=utf-8 python -I tools/memory-eval/check.py 'D:\fcat\x2' 'D:\fcat\planted\planted.json' 'D:\fcat\x2\12_Memory\physical_memory.raw' --image-only
+            rc=$?
+            rm -rf /d/fcat/x2 /d/fcat/two
+            [ $rc = 3 ] || break
+          done
+          exit $rc
 
       - name: End the planted processes
         if: always()

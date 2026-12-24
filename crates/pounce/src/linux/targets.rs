@@ -78,13 +78,22 @@ impl Engine<'_> {
     ) -> Result<(), Fatal> {
         let work = self.work.clone();
         let id = t.id.clone();
-        let res = walk::walk(src, &work, &mut |_| self.progress(None, Some(&id), false));
+        let res = walk::walk(src, &work, &mut || {
+            self.progress(None, Some(&id), false);
+            crate::stop::check()?;
+            // its lists go to the same disk as the collection
+            self.reserve.check().map_err(std::io::Error::other)
+        });
         let w = match res {
             Ok(w) => w,
             Err(e) => {
+                // half lists are of no use, and take room
+                for e in std::fs::read_dir(&work).into_iter().flatten().flatten() {
+                    let _ = std::fs::remove_file(e.path());
+                }
+                crate::stop::check().map_err(Fatal)?;
                 acc.failed += 1;
-                acc.notes
-                    .push(format!("could not write to the work folder: {e}"));
+                acc.notes.push(format!("the walk was given up: {e}"));
                 return Ok(());
             }
         };

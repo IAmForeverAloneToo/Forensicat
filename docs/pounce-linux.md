@@ -24,7 +24,8 @@ status file, and exits. `--foreground` waits for the end. `pounce status`,
 `pounce verify` and `pounce targets` work as on Windows.
 
 The output files can be read by the user who ran it only, and the run lowers
-its own CPU priority (nice 10).
+its own CPU and disk priority (nice 19 and the idle class), unless it is given
+`--priority` or runs the quick profile.
 
 **Without root** it still runs, takes what that user can read, warns in the
 log and the manifest, and names every file and target it was refused. Such a
@@ -35,13 +36,14 @@ run normally ends with exit code 3, since some targets are partial or failed.
 | 0 | Every target was collected, absent, recorded or left out, and every file is complete |
 | 3 | The collection is intact, but some files or targets are partial or failed; the manifest names each with its reason |
 | 2 | The collection does not verify |
-| 1 | The run stopped on an error |
+| 1 | The run stopped on an error, or was stopped |
 | 64 | Wrong usage |
 
 | Option | On Linux |
 |---|---|
 | `--profile quick\|standard\|full` | quick runs 27 targets, standard and full 38. Quick leaves out the walk of the whole disk, browsers and web content, and takes the main text logs in place of all of `/var/log`. |
 | `--skip <group>` | `filesystem_walk`, `web_content`, `containers` |
+| `--priority`, `--low-impact` | [Pace](pounce.md#pace); priority leaves out the walk of the whole disk unless `--include filesystem_walk` is given |
 | `--sensitive include\|exclude` | see [Secrets](#secrets) |
 | `--source <dir> --os linux` | Read a copied tree, or a mounted disk, as a Linux system. Without `--os` pounce works out which system the folder holds. |
 | `--no-vss`, `--volume` | Windows only |
@@ -192,6 +194,9 @@ runs them on GitHub's x64 and arm64 Ubuntu runners:
 - A live run on the runner itself: `getcap -r` against the capability list,
   a detached run, a run without statx (as on kernels before 4.11), a run next
   to a mount that refuses root, and `forensicat` on the result.
+- `run_control.py`: pounce killed at every write of its status file, a disk
+  that fills up, the priority, and the clock check
+  ([Checks](pounce.md#checks)).
 - `crates/pounce/tests/linux.rs`: odd names, links, sparse files, refused
   files, secrets, from a made-up tree.
 

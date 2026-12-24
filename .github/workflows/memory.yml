@@ -12,7 +12,9 @@ on:
       - "crates/pounce/src/windows/memory/**"
       - "crates/pounce/src/command.rs"
       - "crates/pounce/src/windows/ntfs.rs"
+      - "crates/pounce/src/cleanup.rs"
       - "tools/memory-eval/**"
+      - "tools/windows-collector/**"
       - ".github/workflows/memory.yml"
   push:
     branches: [main]
@@ -21,7 +23,9 @@ on:
       - "crates/pounce/src/windows/memory/**"
       - "crates/pounce/src/command.rs"
       - "crates/pounce/src/windows/ntfs.rs"
+      - "crates/pounce/src/cleanup.rs"
       - "tools/memory-eval/**"
+      - "tools/windows-collector/**"
       - ".github/workflows/memory.yml"
   workflow_dispatch:
 
@@ -95,6 +99,10 @@ jobs:
           ls -l /d/fcat/one
           df -h /d
           test $rc -eq 0 -o $rc -eq 3
+
+      - name: Killed with the driver loaded, then cleanup
+        if: "!cancelled()"
+        run: python -I tools/windows-collector/run_control.py 'D:\fcat\bin\pounce.exe' 'D:\fcat' --memory
 
       - name: The driver is gone
         if: "!cancelled()"

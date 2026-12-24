@@ -10,18 +10,17 @@ mod trust;
 
 #[cfg(windows)]
 pub use dump::cmd_dump_process;
+#[cfg(windows)]
+pub use pmem::remove_left;
 
 use forensicat_core::targets::{expand, fill, Select, Target};
 
 use crate::engine::{Acc, Engine, Fatal};
 use crate::source::Source as _;
 
-/// What a large file of a memory target must leave free on the disk the
-/// collection goes to.
-const RESERVE: u64 = 1 << 30;
-
 const NOT_LIVE: &str = "memory is taken from the running host only (this run reads --source)";
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn mib(n: u64) -> String {
     format!("{} MiB", n.div_ceil(1 << 20))
 }
@@ -52,20 +51,6 @@ fn paging_files(listed: &[String], select: Option<Select>) -> Vec<(String, Strin
 }
 
 impl Engine<'_> {
-    /// Refuse what would fill the disk. A file can turn out not to compress
-    /// at all.
-    pub(crate) fn room(&self, size: u64) -> Result<(), String> {
-        match crate::os::free_space(&self.work) {
-            Some(free) if free < size.saturating_add(RESERVE) => Err(format!(
-                "{} free where the collection goes, and this could take {} and must leave {}",
-                mib(free),
-                mib(size),
-                mib(RESERVE)
-            )),
-            _ => Ok(()),
-        }
-    }
-
     pub(crate) fn t_memory_file(
         &mut self,
         t: &Target,
@@ -177,7 +162,7 @@ impl Engine<'_> {
             ));
             return false;
         }
-        if let Err(e) = self.room(size) {
+        if let Err(e) = self.reserve.room(size) {
             acc.failed += 1;
             acc.notes.push(format!("{host} not taken: {e}"));
             return false;
@@ -219,6 +204,7 @@ mod imp {
     use std::time::{Duration, Instant};
 
     use forensicat_core::manifest::FileStatus;
+    use forensicat_core::status::{Made, MadeKind, MadeState};
     use forensicat_core::targets::{Select, Target};
     use forensicat_core::writer::{sha256_file, Codec};
     use serde_json::json;
@@ -360,7 +346,7 @@ mod imp {
                 )));
             }
             let ram = physical_memory();
-            if let Err(e) = self.room(ram) {
+            if let Err(e) = self.reserve.room(ram) {
                 return Ok(Err(format!("no memory image: {e}")));
             }
             // whatever happens next, what is written so far is whole
@@ -377,14 +363,15 @@ mod imp {
                 acc.notes
                     .push("compressed at xz's fastest setting, to be done sooner".into());
             }
-            let back = match foreground_mode() {
-                Ok(()) => true,
-                Err(e) => {
-                    self.log
-                        .warn(&format!("the image is read at background priority: {e}"));
-                    false
-                }
-            };
+            let back = !self.priority
+                && match foreground_mode() {
+                    Ok(()) => true,
+                    Err(e) => {
+                        self.log
+                            .warn(&format!("the image is read at background priority: {e}"));
+                        false
+                    }
+                };
             let started = Instant::now();
             let r = match tool {
                 Tool::WinPmem(p) => self.winpmem(t, p, &sha, acc),
@@ -443,9 +430,19 @@ mod imp {
             let file = PathBuf::from(format!(r"{root}\{service}.sys"));
             if let Some((st, p)) = &mut self.status {
                 st.notes.push(format!(
-                    "WinPmem's driver was loaded for this run as the service {service}; if the run is killed, remove it with: {}",
+                    "WinPmem's driver was loaded for this run as the service {service}; if the run is killed, remove it with pounce cleanup, or with: {}",
                     Driver::removal(&service, &file)
                 ));
+                st.made.push(Made {
+                    kind: MadeKind::Driver,
+                    state: MadeState::Making,
+                    since_utc: now_utc(),
+                    id: None,
+                    volume: None,
+                    service: Some(service.clone()),
+                    file: Some(file.to_string_lossy().into_owned()),
+                    before: Vec::new(),
+                });
                 let _ = crate::engine::write_status(st, p);
             }
             let said_at = self.spool_path();
@@ -460,18 +457,26 @@ mod imp {
             ));
             let mut driver = match Driver::load(tool, &service, &file, &out) {
                 Ok(d) => d,
+                Err(e) if !e.contains("NOT cleanly removed") => {
+                    self.driver_is(MadeState::Removed);
+                    return Ok(Err(format!("{e}; {}", said(&said_at))));
+                }
                 Err(e) => return Ok(Err(format!("{e}; {}", said(&said_at)))),
             };
             self.log.info(&format!(
                 "driver loaded as the service {service}, from {}",
                 file.display()
             ));
+            self.driver_is(MadeState::Present);
             let r = self.read_device(t, tool, sha, acc);
             // unloaded before anything else, whether that worked or not
             match driver.unload() {
-                Ok(()) => self.log.info(&format!(
-                    "driver unloaded; the service {service}, its file and {DEVICE} are gone"
-                )),
+                Ok(()) => {
+                    self.driver_is(MadeState::Removed);
+                    self.log.info(&format!(
+                        "driver unloaded; the service {service}, its file and {DEVICE} are gone"
+                    ));
+                }
                 Err(e) => {
                     self.log.error(&e);
                     self.warnings.push(e.clone());
@@ -489,6 +494,20 @@ mod imp {
                 acc,
             )?;
             Ok(r)
+        }
+
+        fn driver_is(&mut self, state: MadeState) {
+            if let Some((st, p)) = &mut self.status {
+                if let Some(m) = st
+                    .made
+                    .iter_mut()
+                    .rev()
+                    .find(|m| m.kind == MadeKind::Driver)
+                {
+                    m.state = state;
+                }
+                let _ = crate::engine::write_status(st, p);
+            }
         }
 
         fn read_device(
@@ -575,7 +594,7 @@ mod imp {
             acc: &mut Acc,
         ) -> Result<Result<(), String>, Fatal> {
             // the tool's file and the compressed copy of it, both
-            if let Err(e) = self.room(ram.saturating_mul(2)) {
+            if let Err(e) = self.reserve.room(ram.saturating_mul(2)) {
                 return Ok(Err(format!("no memory image: {e}")));
             }
             let dir = self.work.join("memory");
@@ -600,6 +619,7 @@ mod imp {
                 Ok(f) => f,
                 Err(e) => return Ok(Err(format!("{}: {e}", said_at.display()))),
             };
+            let mut low = None;
             let r = command::run_while(
                 tool,
                 &args,
@@ -607,10 +627,17 @@ mod imp {
                 Duration::from_secs(4 * 3600),
                 &mut || {
                     self.progress(None, Some(&t.id), false);
-                    true
+                    low = self.reserve.check().err();
+                    low.is_none() && crate::stop::asked().is_none()
                 },
             );
             drop(out);
+            if let Some(e) = low {
+                // half an image, in the way of everything still to come
+                let _ = std::fs::remove_dir_all(&dir);
+                return Ok(Err(format!("{line}: stopped: {e}")));
+            }
+            crate::stop::check().map_err(Fatal)?;
             let mut problem = match r {
                 Ok(Outcome::Exited(0)) => None,
                 Ok(Outcome::Exited(c)) => Some(format!("{line}: exit code {c}")),
@@ -752,9 +779,9 @@ mod imp {
                 stopped = if n > max {
                     Some(format!("over the {max}-byte limit"))
                 } else {
-                    self.room(n).err()
+                    self.reserve.room(n).err()
                 };
-                stopped.is_none()
+                stopped.is_none() && crate::stop::asked().is_none()
             });
             drop(out);
             let n = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
@@ -802,6 +829,7 @@ mod imp {
             };
             let _ = std::fs::remove_file(&file);
             let _ = std::fs::remove_file(&said_at);
+            crate::stop::check().map_err(Fatal)?;
             Ok(r)
         }
     }

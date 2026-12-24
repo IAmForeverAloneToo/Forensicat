@@ -1,6 +1,9 @@
 //! pounce: the Forensicat collector. See docs/pounce.md.
 
+mod cleanup;
+mod clock;
 mod command;
+mod config;
 mod engine;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -10,8 +13,10 @@ mod memory;
 mod os;
 #[cfg(any(windows, test))]
 mod pe_version;
+mod reserve;
 mod run;
 mod source;
+mod stop;
 mod windows;
 
 use std::collections::BTreeSet;
@@ -38,6 +43,7 @@ USAGE
                                    root; without root, a Linux run takes what it can)
   pounce status [file-or-folder]   show a run's status file
   pounce verify <collection>       check a collection against its manifest
+  pounce cleanup [run] [options]   remove what a run that was killed left on this host
   pounce targets [options]         list the targets and whether a run would take them
   pounce selftest-vss [--out DIR]  Windows: snapshot, raw NTFS and file API reads agree
 
@@ -68,6 +74,17 @@ COLLECT OPTIONS
   --memory-tool-sha256 <hash>      do not run it unless it has this SHA-256
   --lsass                          Windows: dump lsass.exe too (it holds the credentials of
                                    whoever is signed in; never taken otherwise)
+  --priority, --low-impact         normal priority, all cores, the quick profile's targets first
+                                   and slow ones (Windows.old, filesystem_walk) left out
+                                   unless --include names them; or in the background on one
+                                   core. Default: low impact; priority with --profile quick
+  --min-free-space <size>          stop taking files when less than this is free where the
+                                   collection goes (default 1GiB; 0 turns this off)
+  --time-server <host[:port]>      ask this time server once how wrong the host's clock is
+  --cleanup                        when the run has succeeded, delete pounce.toml, the memory
+                                   tool, the target list and pounce from pounce's folder
+  --config <file>, --no-config     read this settings file, or none; by default pounce.toml
+                                   beside pounce is read. An option wins over the file
   --targets <file.yaml>            add or replace targets (same keys as the built-in list)
   --foreground                     run in this process instead of detaching
   --no-vss                         Windows: read the live volume, no snapshot (locked files fail;
@@ -79,10 +96,20 @@ COLLECT OPTIONS
   --volume <X:>                    Windows: the drive letter recorded for --source
                                    (default C:)
 
+CLEANUP OPTIONS
+  pounce cleanup with nothing else looks at every run where runs go by default; name a folder, a
+  status file or a collection for others. It keeps what was collected.
+  --output                         delete the named run's collection, manifest, log and status
+                                   file too, once the collection has been verified
+  --force                          with --output: also when it does not verify
+  --snapshot <id>                  delete this snapshot, which cleanup listed as uncertain
+  --tools                          delete pounce and what it was given, as --cleanup does
+
 Without --foreground, pounce starts a detached copy of itself, prints the run ID and
 the status file, and exits. Exit codes: 0 complete, 3 complete with partial or failed
 files or targets (named in the manifest), 2 the collection does not verify, 1 the run stopped
-on an error, 64 usage.";
+on an error or was stopped, 64 usage. status: 5 still running. cleanup: 0 nothing is
+left, 3 something is, 5 a run is still going.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -97,6 +124,7 @@ fn main() -> ExitCode {
         }
         Some("status") => cmd_status(&args[1..]),
         Some("verify") => cmd_verify(&args[1..]),
+        Some("cleanup") => cleanup::cmd_cleanup(&args[1..]),
         Some("targets") => cmd_targets(&args[1..]),
         #[cfg(windows)]
         Some("selftest-vss") => windows::selftest::cmd_selftest_vss(&args[1..]),
@@ -155,7 +183,43 @@ struct Opts {
     memory: memory::Asked,
     positional: Vec<String>,
     manifest_sha256: Option<String>,
+    /// `--priority` or `--low-impact`.
+    priority: Option<bool>,
+    min_free_space: Option<u64>,
+    time_server: Option<String>,
+    cleanup: bool,
+    config: Option<PathBuf>,
+    no_config: bool,
+    // of `pounce cleanup`
+    output: bool,
+    force: bool,
+    tools: bool,
+    snapshot: Option<String>,
+    /// The options given on the command line, by their settings key.
+    given: BTreeSet<String>,
+    /// The settings that come from the settings file, and which file.
+    from_file: BTreeSet<&'static str>,
+    used: Option<config::Used>,
+    /// What the log should say of the settings.
+    notes: Vec<String>,
 }
+
+impl Opts {
+    /// Refuse an option of another command. `own` are the keys of this one's.
+    fn only(&self, command: &str, own: &[&str]) -> Result<(), String> {
+        match self.given.iter().find(|g| !own.contains(&g.as_str())) {
+            Some(g) => Err(format!(
+                "--{} is not an option of pounce {command}",
+                g.replace('_', "-")
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The options of `pounce cleanup` and `pounce verify`, which a collection
+/// has no use for.
+const NOT_FOR_A_RUN: &[&str] = &["output", "force", "tools", "snapshot", "manifest_sha256"];
 
 fn parse_opts(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -168,6 +232,12 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
     };
     while i < args.len() {
         let a = args[i].as_str();
+        if let Some(n) = a.strip_prefix("--") {
+            o.given.insert(match n {
+                "priority" | "low-impact" => "pace".into(),
+                n => n.replace('-', "_"),
+            });
+        }
         match a {
             "--profile" => {
                 let v = val(&mut i, a)?;
@@ -210,6 +280,31 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--memory-tool-args" => o.memory.args = Some(val(&mut i, a)?),
             "--memory-tool-sha256" => o.memory.sha256 = Some(val(&mut i, a)?),
             "--lsass" => o.memory.lsass = true,
+            "--priority" | "--low-impact" => {
+                let p = a == "--priority";
+                if o.priority.is_some_and(|q| q != p) {
+                    return Err("--priority and --low-impact exclude each other".into());
+                }
+                o.priority = Some(p);
+            }
+            "--min-free-space" => {
+                let v = val(&mut i, a)?;
+                o.min_free_space = Some(targets::parse_size(&v).ok_or_else(|| {
+                    format!("--min-free-space {v}: not a size (write 2GiB, 500MiB or bytes)")
+                })?);
+            }
+            "--time-server" => {
+                let v = val(&mut i, a)?;
+                clock::server(&v)?;
+                o.time_server = Some(v);
+            }
+            "--cleanup" => o.cleanup = true,
+            "--config" => o.config = Some(PathBuf::from(val(&mut i, a)?)),
+            "--no-config" => o.no_config = true,
+            "--output" => o.output = true,
+            "--force" => o.force = true,
+            "--tools" => o.tools = true,
+            "--snapshot" => o.snapshot = Some(val(&mut i, a)?),
             "--targets" => o.targets = Some(PathBuf::from(val(&mut i, a)?)),
             "--foreground" => o.foreground = true,
             "--no-vss" => o.no_vss = true,
@@ -245,6 +340,14 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         i += 1;
     }
     Ok(o)
+}
+
+fn pace_name(priority: bool) -> &'static str {
+    if priority {
+        "priority"
+    } else {
+        "low-impact"
+    }
 }
 
 fn exe_dir() -> PathBuf {
@@ -299,6 +402,7 @@ fn load_targets(o: &Opts) -> Result<Loaded, String> {
 fn memory_plan(o: &Opts, profile: &str) -> Result<memory::Plan, String> {
     let dir = exe_dir();
     let mut beside = Vec::new();
+    let mut notes = Vec::new();
     if cfg!(windows) && o.source.is_none() && os_of(o) == Os::Windows {
         beside = std::fs::read_dir(&dir)
             .map(|d| {
@@ -308,20 +412,106 @@ fn memory_plan(o: &Opts, profile: &str) -> Result<memory::Plan, String> {
             })
             .unwrap_or_default();
         beside.sort();
+        // a tool nobody named runs as administrator because of its name and
+        // place, so it must not be one that any user could have put there
+        beside.retain(|n| {
+            if !memory::is_winpmem(n) {
+                return true;
+            }
+            match os::trusted(&dir.join(n)) {
+                Ok(()) => true,
+                Err(e) => {
+                    notes.push(format!(
+                        "{n} is beside pounce but not used: {e}. Name it with --memory-tool if it is yours"
+                    ));
+                    false
+                }
+            }
+        });
     }
-    memory::plan(&o.memory, profile, &dir, &beside)
+    match memory::plan(&o.memory, profile, &dir, &beside) {
+        Ok(mut p) => {
+            p.notes.extend(notes);
+            if p.source == "flag" && !o.given.contains("memory") && !o.given.contains("memory_tool")
+            {
+                p.source = "pounce.toml";
+            }
+            Ok(p)
+        }
+        Err(e) if notes.is_empty() => Err(e),
+        Err(e) => Err(format!("{e}. {}", notes.join("; "))),
+    }
+}
+
+/// Take the groups of the other system's list out of what a settings file
+/// asks for: one file can serve both.
+fn drop_other_groups(o: &mut Opts, list: &[Target]) -> Result<(), String> {
+    let other = match os_of(o) {
+        Os::Windows => LINUX_TARGETS,
+        Os::Linux => windows::TARGETS,
+    };
+    let other = targets::parse_list(other).map_err(|e| format!("built-in target list: {e}"))?;
+    let has = |l: &[Target], g: &str| {
+        l.iter().any(|t| {
+            [&t.opt_in, &t.skip_option]
+                .into_iter()
+                .flatten()
+                .any(|x| x == g)
+        })
+    };
+    let mut notes = Vec::new();
+    for key in ["include", "skip"] {
+        if !o.from_file.contains(key) {
+            continue;
+        }
+        let set = if key == "include" {
+            &mut o.includes
+        } else {
+            &mut o.skips
+        };
+        set.retain(|g| {
+            let keep = has(list, g) || !has(&other.targets, g);
+            if !keep {
+                notes.push(format!(
+                    "{key} {g} in the settings file is for the other system"
+                ));
+            }
+            keep
+        });
+    }
+    // an option wins over the file here too
+    if o.given.contains("skip") && !o.given.contains("include") {
+        o.includes = &o.includes - &o.skips;
+    } else if o.given.contains("include") && !o.given.contains("skip") {
+        o.skips = &o.skips - &o.includes;
+    }
+    o.notes.extend(notes);
+    Ok(())
 }
 
 fn selection(o: &Opts, list: &[Target]) -> Result<Selection, String> {
-    let opt_ins: BTreeSet<&str> = list.iter().filter_map(|t| t.opt_in.as_deref()).collect();
+    // a slow target is asked for by its group's name as well
+    let opt_ins: BTreeSet<&str> = list
+        .iter()
+        .filter_map(|t| t.opt_in.as_deref().or(t.group().filter(|_| t.slow)))
+        .collect();
     let skippable: BTreeSet<&str> = list
         .iter()
         .filter_map(|t| t.skip_option.as_deref())
         .collect();
+    // say where a wrong name is, when it is not on the command line
+    let place = |key: &str| {
+        if o.from_file.contains(key) && !o.given.contains(key) {
+            format!("in {}: {key}", config::NAME)
+        } else {
+            format!("--{key}")
+        }
+    };
     for i in &o.includes {
         if !opt_ins.contains(i.as_str()) {
             return Err(format!(
-                "--include {i}: the groups are {}",
+                "{} {i}: the groups are {}",
+                place("include"),
                 opt_ins.iter().copied().collect::<Vec<_>>().join(", ")
             ));
         }
@@ -329,12 +519,17 @@ fn selection(o: &Opts, list: &[Target]) -> Result<Selection, String> {
     for s in &o.skips {
         if !skippable.contains(s.as_str()) {
             return Err(format!(
-                "--skip {s}: the groups are {}",
+                "{} {s}: the groups are {}",
+                place("skip"),
                 skippable.iter().copied().collect::<Vec<_>>().join(", ")
             ));
         }
     }
+    if let Some(g) = o.includes.intersection(&o.skips).next() {
+        return Err(format!("--include {g} and --skip {g} exclude each other"));
+    }
     let profile = o.profile.clone().unwrap_or_else(|| "standard".into());
+    let priority = o.priority.unwrap_or(profile == "quick");
     Ok(Selection {
         memory: memory_plan(o, &profile)?,
         lsass: o.memory.lsass,
@@ -342,13 +537,25 @@ fn selection(o: &Opts, list: &[Target]) -> Result<Selection, String> {
         includes: o.includes.clone(),
         skips: o.skips.clone(),
         sensitive: o.sensitive.unwrap_or(false),
+        priority,
     })
 }
 
 // ------------------------------------------------------------------ status
 
+/// Where runs write when nothing else is said: the settings file's `out`, or
+/// pounce's own folder.
+fn results_dir() -> PathBuf {
+    let own = exe_dir();
+    config::apply(&[], Opts::default(), &own)
+        .ok()
+        .and_then(|o| o.out)
+        .filter(|p| p.is_dir())
+        .unwrap_or(own)
+}
+
 fn find_status(arg: Option<&String>) -> Result<PathBuf, String> {
-    let p = arg.map(PathBuf::from).unwrap_or_else(exe_dir);
+    let p = arg.map(PathBuf::from).unwrap_or_else(results_dir);
     if p.is_file() {
         return Ok(p);
     }
@@ -376,7 +583,7 @@ fn find_status(arg: Option<&String>) -> Result<PathBuf, String> {
 }
 
 fn cmd_status(args: &[String]) -> i32 {
-    let o = match parse_opts(args) {
+    let o = match parse_opts(args).and_then(|o| o.only("status", &[]).map(|()| o)) {
         Ok(o) => o,
         Err(e) => return usage_err(&e),
     };
@@ -384,42 +591,54 @@ fn cmd_status(args: &[String]) -> i32 {
         Ok(p) => p,
         Err(e) => return usage_err(&e),
     };
-    let st = match Status::read(&path) {
+    let mut st = match Status::read(&path) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("pounce: {}: {e}", path.display());
             return 1;
         }
     };
-    println!("{}", serde_json::to_string_pretty(&st).unwrap_or_default());
-    let running = matches!(st.state, State::Starting | State::Running);
-    if running {
-        if let Some(pid) = st.pid {
-            if os::pid_alive(pid) == Some(false) {
-                println!(
-                    "\ninterrupted: the collector (pid {pid}) is no longer running and the run did not finish; \
-                     the {} segment(s) listed above were written whole",
-                    st.segments.len()
-                );
-                return 1;
-            }
+    let now = cleanup::now(&st);
+    // the collector cannot say this of itself once it is gone
+    if let cleanup::Now::Gone(_) = now {
+        st.state = State::Interrupted;
+    }
+    let mut text = serde_json::to_string_pretty(&st).unwrap_or_default();
+    let code = match now {
+        cleanup::Now::Finished => match st.state {
+            State::Complete => 0,
+            State::CompleteWithProblems => 3,
+            _ => 1,
+        },
+        cleanup::Now::Gone(why) => {
+            text.push_str(&format!(
+                "\n\ninterrupted: {why}; the {} segment(s) listed above were written whole (pounce verify checks them)",
+                st.segments.len()
+            ));
+            1
         }
-        println!(
-            "\nrunning: phase {}, {} file(s) stored",
-            st.phase.as_deref().unwrap_or("-"),
-            st.files_stored
-        );
-        return 5;
+        cleanup::Now::Running | cleanup::Now::Unknown => {
+            text.push_str(&format!(
+                "\n\nrunning: phase {}, {} file(s) stored",
+                st.phase.as_deref().unwrap_or("-"),
+                st.files_stored
+            ));
+            5
+        }
+    };
+    if cleanup::leaves(&path, &st) && code != 5 {
+        text.push_str(&format!(
+            "\n\nit left something on this host: pounce cleanup \"{}\" removes it",
+            path.display()
+        ));
     }
-    match st.state {
-        State::Complete => 0,
-        State::CompleteWithProblems => 3,
-        _ => 1,
-    }
+    println!("{text}");
+    code
 }
 
 fn cmd_verify(args: &[String]) -> i32 {
-    let o = match parse_opts(args) {
+    let o = match parse_opts(args).and_then(|o| o.only("verify", &["manifest_sha256"]).map(|()| o))
+    {
         Ok(o) => o,
         Err(e) => return usage_err(&e),
     };
@@ -431,15 +650,30 @@ fn cmd_verify(args: &[String]) -> i32 {
     rep.exit_code()
 }
 
+/// The options of a run, its settings file read, and its target list.
+fn settle(args: &[String]) -> Result<(Opts, Loaded), String> {
+    let o = parse_opts(args)?;
+    if let Some(g) = NOT_FOR_A_RUN.iter().find(|g| o.given.contains(**g)) {
+        return Err(format!(
+            "--{} is not an option of a run",
+            g.replace('_', "-")
+        ));
+    }
+    let mut o = config::apply(args, o, &exe_dir())?;
+    let loaded = load_targets(&o)?;
+    drop_other_groups(&mut o, &loaded.0.targets)?;
+    Ok((o, loaded))
+}
+
 fn cmd_targets(args: &[String]) -> i32 {
-    let o = match parse_opts(args) {
-        Ok(o) => o,
-        Err(e) => return usage_err(&e),
-    };
-    let (list, notes, _) = match load_targets(&o) {
+    let (o, (list, mut notes, _)) = match settle(args) {
         Ok(x) => x,
         Err(e) => return usage_err(&e),
     };
+    if let Some(u) = &o.used {
+        notes.push(format!("settings from {}", u.path.display()));
+    }
+    notes.extend(o.notes.iter().cloned());
     let list = list.targets;
     let sel = match selection(&o, &list) {
         Ok(s) => s,
@@ -452,9 +686,10 @@ fn cmd_targets(args: &[String]) -> i32 {
         text.push_str(&format!("# {n}\n"));
     }
     text.push_str(&format!(
-        "# {}, profile {}{}; {} targets\n",
+        "# {}, profile {}, {}{}; {} targets\n",
         os_of(&o).name(),
         sel.profile,
+        pace_name(sel.priority),
         if os_of(&o) == Os::Windows {
             format!(", memory {}", sel.memory.level.name())
         } else {

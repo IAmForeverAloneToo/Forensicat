@@ -295,7 +295,8 @@ or `crash_dumps`:
 
 - `pagefile.sys` and `swapfile.sys`, on every volume the registry says has one,
   and `hiberfil.sys`. Windows keeps them open, so pounce reads their clusters
-  from the live volume with its NTFS reader. They change while they are read;
+  from the live volume with its NTFS reader. They change while they are read.
+  A page file of nothing but zeros is one Windows has not needed yet;
 - `crash_dumps`: the dump file and folder CrashControl names (by default
   `MEMORY.DMP` and `Minidump`), `LiveKernelReports`, and the users'
   `AppData\Local\CrashDumps`.
@@ -413,6 +414,13 @@ whose file is gone, one PowerShell connected to the internet), and their dumps
 must hold what was planted. Windows' own tools must find no trace of the
 driver afterwards. The image is then taken once more with WinPmem as the
 responder's own tool, and a tool with the wrong hash must not be run.
+
+Last, the workflow takes memory until Windows has moved over 500 MiB into its
+page file, and compares pounce's copy with what
+[dissect.ntfs](https://github.com/fox-it/dissect.ntfs) reads from the disk at
+the same place. At least half of the pages in use must be the same, since
+Windows goes on writing in between. A page file that Windows has not needed
+yet is all zeros on the disk as well.
 
 On Windows, the CI workflow `collector.yml` runs on GitHub's Windows Server
 2025 runner: `selftest-vss`, a live `standard` collection with a shadow copy

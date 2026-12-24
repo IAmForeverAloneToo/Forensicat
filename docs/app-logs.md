@@ -25,7 +25,7 @@ the log itself states, or else with the collection's own time zone (from its SYS
 | `teamviewer_log` | `connections_incoming.txt`, `Connections.txt` | UTC ([Ben's IR Notes](https://benleeyr.wordpress.com/2020/05/19/teamviewer-forensics-tested-on-v15/), [RULER](https://ruler-project.github.io/RULER/remote/TeamViewer/)) |
 | `screenconnect_config` | a server's `User.xml`; a client's `user.config` | as the XML writes it |
 | `screenconnect_database` | a server's `Session.db` (SQLite), read like the [browser databases](browser.md), with a `-wal` or `-journal` beside it | .NET ticks, UTC |
-| `powershell_history` | PSReadLine's `*_history.txt` | none: the file holds commands only ([History.cs](https://github.com/PowerShell/PSReadLine/blob/master/PSReadLine/History.cs)) |
+| `powershell_history` | PSReadLine's `*_history.txt`, also under the name `PSReadLine_history.txt` some collectors give it | none: the file holds commands only ([History.cs](https://github.com/PowerShell/PSReadLine/blob/master/PSReadLine/History.cs)) |
 | `cmtrace_log` | any log in the format Configuration Manager's CMTrace reads: Intune's `IntuneManagementExtension.log`, `AppWorkload.log`, `AgentExecutor.log` and others | local, sometimes with a number (below) |
 
 ### Defender's header

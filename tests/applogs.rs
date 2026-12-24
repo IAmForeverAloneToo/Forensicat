@@ -456,6 +456,12 @@ fn renamed_cut_empty_and_wrong_files() {
     put(&inp, "renamed/anydesk-copy.log", crlf(AD_SVC));
     put(&inp, "renamed/tv.bak", crlf(TV_LOG));
     put(&inp, "renamed/ime-copy.txt", crlf(INTUNE));
+    // the name the older DFIR collector gives a history
+    put(
+        &inp,
+        "05_UserData/ana/PSReadLine_history.txt",
+        crlf(HISTORY),
+    );
     let out = root.join("out");
     let o = run(&inp, &out, &[]);
     assert_eq!(code(&o), 3, "{}", String::from_utf8_lossy(&o.stderr));
@@ -482,6 +488,10 @@ fn renamed_cut_empty_and_wrong_files() {
         .unwrap()
         .contains("no \"End Scan\" line"));
     assert!(codes(&out).contains(&"warning text.invalid_encoding".to_string()));
+    let h = events(&out, "PSReadLine_history.txt");
+    assert_eq!(h.len(), 3);
+    assert_eq!(h[0]["powershell_history"]["user"], "ana");
+    assert!(h[0]["powershell_history"]["host"].is_null());
     // the content decides, not the name
     let r = events(&out, "renamed/defender.txt");
     assert_eq!(r.len(), 10);

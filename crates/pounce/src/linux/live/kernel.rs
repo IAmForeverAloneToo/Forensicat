@@ -8,7 +8,7 @@ use forensicat_core::live::{Account, BpfProgram, KernelModule, List};
 
 use super::files::Files;
 use super::process::Clock;
-use crate::linux::source::Ids;
+use crate::linux::source::{self, Ids};
 use crate::live::Taken;
 
 /// A module's name as the kernel has it: file names can have `-` for `_`.
@@ -29,7 +29,7 @@ fn module_files(dir: &Path) -> BTreeMap<String, String> {
             m.entry(n).or_insert_with(|| p.to_string());
         }
     };
-    let dep = std::fs::read_to_string(dir.join("modules.dep")).unwrap_or_default();
+    let dep = source::read_text(dir.join("modules.dep")).unwrap_or_default();
     for l in dep.lines() {
         if let Some((p, _)) = l.split_once(':') {
             let p = dir.join(p);

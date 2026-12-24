@@ -10,6 +10,7 @@ use forensicat_core::live::{Account, Container, Process};
 use serde_json::{json, Value};
 
 use super::process::Known;
+use crate::linux::source;
 use crate::live::Taken;
 
 /// A home folder that can hold a user's own containers.
@@ -49,7 +50,7 @@ fn mount(from: &str, to: &str, write: bool) -> String {
 }
 
 fn load(p: &Path) -> Result<Value, String> {
-    let b = fs::read(p).map_err(|e| e.to_string())?;
+    let b = source::read(p).map_err(|e| e.to_string())?;
     serde_json::from_slice(&b).map_err(|e| format!("not JSON: {e}"))
 }
 
@@ -307,7 +308,7 @@ fn storage(
                 let run = |f: &str| {
                     runs.iter().find_map(|r| {
                         let f = r.join(&layer).join(&id).join("userdata").join(f);
-                        fs::read_to_string(f).ok()
+                        source::read_text(f).ok()
                     })
                 };
                 // under the storage folder, or for CRI-O and temporary
@@ -374,7 +375,7 @@ fn by_id(id: &str, known: &BTreeMap<u32, Known>) -> Option<u32> {
 
 /// `graphroot = "/x"` and the like in a storage.conf.
 fn setting(conf: &Path, key: &str) -> Option<PathBuf> {
-    let t = fs::read_to_string(conf).ok()?;
+    let t = source::read_text(conf).ok()?;
     t.lines()
         .filter_map(|l| l.split_once('='))
         .find(|(k, _)| k.trim() == key)
@@ -409,7 +410,7 @@ fn containerd(run: &Path, known: &BTreeMap<u32, Known>, t: &mut Taken<Container>
                 }
             }
             c.pid = alive(
-                fs::read_to_string(d.path().join("init.pid"))
+                source::read_text(d.path().join("init.pid"))
                     .ok()
                     .and_then(|p| p.trim().parse().ok()),
                 known,

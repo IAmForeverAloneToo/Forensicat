@@ -106,6 +106,8 @@ wrote itself.
   says so.
 - `syslog.zero_bytes`, `syslog.lines_without_a_time`, `text.invalid_encoding`, `audit.malformed_line`:
   the rest of the file is read. Of errors about single lines, 50 of a kind are written, then their count.
+- What `journalctl` writes about its own listing (`-- Logs begin at ... --`, `-- Reboot --`) is not a
+  message and gives no event. Red Hat's installer leaves such a file in `/var/log/anaconda`.
 - A line over 4 MiB is cut, with a note. No file is held whole in memory.
 
 A `lastlog` is as long as its highest user ID says, so with directory accounts it can be terabytes of

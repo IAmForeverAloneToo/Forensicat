@@ -24,13 +24,15 @@ fn lockdown() -> Option<String> {
     Some(s[at + 1..].split(']').next()?.to_string())
 }
 
-/// Whether this process has the capability that reading physical memory needs.
-fn may_read_memory() -> bool {
-    const CAP_SYS_RAWIO: u32 = 17;
+const CAP_SYS_RAWIO: u32 = 17;
+const CAP_SYS_PTRACE: u32 = 19;
+
+/// Whether this process has a capability, or the kernel does not say.
+fn capable(cap: u32) -> bool {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     let eff = status.lines().find_map(|l| l.strip_prefix("CapEff:"));
     eff.and_then(|x| u64::from_str_radix(x.trim(), 16).ok())
-        .is_none_or(|x| x >> CAP_SYS_RAWIO & 1 == 1)
+        .is_none_or(|x| x >> cap & 1 == 1)
 }
 
 /// What stands behind a refusal, where the system says so.
@@ -39,7 +41,7 @@ fn blocked_by() -> &'static str {
         "; reading physical memory needs root"
     } else if lockdown().as_deref() == Some("confidentiality") {
         "; the kernel is locked down (confidentiality), which keeps its memory from root as well until the next boot"
-    } else if !may_read_memory() {
+    } else if !capable(CAP_SYS_RAWIO) {
         "; this process has no CAP_SYS_RAWIO, as in most containers and some services"
     } else {
         ""

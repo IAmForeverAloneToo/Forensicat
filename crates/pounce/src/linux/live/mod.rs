@@ -75,6 +75,8 @@ fn procs(p: &process::Pass, sockets: &[Socket]) -> Vec<Proc> {
                 name: q.name.clone(),
                 path: q.image_path.clone(),
                 deleted: q.image_deleted == Some(true),
+                path_denied: q.unread.contains_key("image_path"),
+                sockets_denied: q.unread.contains_key("handles"),
                 outside: outside
                     .remove(&q.pid)
                     .unwrap_or_default()

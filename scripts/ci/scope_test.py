@@ -25,7 +25,7 @@ def table(*changed):
 
 CASES = [
     # the parser, what it is built from, its samples, tools and scripts: everything runs
-    (["src/mft_source.rs"], {"live-data"}),
+    (["src/mft_source.rs"], set()),
     (["Cargo.lock"], set()),
     (["crates/forensicat-core/src/lib.rs"], set()),
     (["vendor/notatin/src/lib.rs"], set()),
@@ -59,8 +59,8 @@ for changed, want in CASES:
     assert code == 0 and left == want, (changed, code, left, want)
 docs = [f"docs/{i}.md" for i in range(300)]
 assert table(*docs) == (0, ALL)
-assert table(*docs, "src/run.rs") == (1, {"live-data"})  # GitHub reads 300 files and may miss the last
-assert table(*docs[1:], "src/run.rs") == (0, {"live-data"})
+assert table(*docs, "src/run.rs") == (1, set())  # GitHub reads 300 files and may miss the last
+assert table(*docs[1:], "src/run.rs") == (0, set())
 # no workflow skips a tool or script that it, or a script it calls, names
 named = 0
 for f in sorted(Path(".github/workflows").glob("*.yml")):

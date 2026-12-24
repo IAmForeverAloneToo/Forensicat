@@ -128,6 +128,11 @@ def expected_macb(o):
         return {"created": "...B", "modified": "M..."}.get(o["outlook_pst"]["kind"], "....")
     if a == "systemd_journal":
         return "M..."  # Plaso's written_time: Content Modification Time
+    if a == "live_data":
+        # Forensicat's own rows (docs/live-data.md)
+        return {"system_started": ".A..", "process_started": ".A..", "socket_opened": "...B",
+                "shadow_copy_created": "...B", "file_created": "...B", "file_modified": "M...",
+                "service_key_modified": "M...", "software_key_modified": "M..."}.get(o[a]["kind"], "....")
     if a in BROWSER_KIND_MACB_ARTIFACTS:
         # by the time description Plaso's browser plugins give each time
         # (docs/browser.md), under the mediator rules above; "Last Visited

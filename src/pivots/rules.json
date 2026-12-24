@@ -1,6 +1,6 @@
 {
   "schema": "forensicat.pivot-rules/1",
-  "version": "2026-12-23.3",
+  "version": "2026-12-24.1",
   "pivots": [
     {"name": "execution", "title": "Execution", "summary": "Programs that ran: process creation events, scheduled task actions, Prefetch files, Program Compatibility Assistant launches, and the BAM and UserAssist registry entries. On Linux: programs the audit log saw start, sudo and cron commands, and shell histories."},
     {"name": "logon", "title": "Logon and authentication", "summary": "Logons, failed logons, logoffs, explicit-credential use, privileged logons, Kerberos and NTLM validation, and session reconnects. On Linux: login records and the logins, sessions and failures in the auth and audit logs."},
@@ -90,7 +90,9 @@
     "bash-history": {"title": "bash(1), Linux manual page", "url": "https://man7.org/linux/man-pages/man1/bash.1.html", "used_for": "That bash writes times to its history only when HISTTIMEFORMAT is set, and when it saves the file."},
     "shadow-useradd": {"title": "shadow source: useradd.c (4.17.4)", "url": "https://github.com/shadow-maint/shadow/blob/4.17.4/src/useradd.c", "used_for": "useradd's 'new user' and 'new group' messages."},
     "shadow-usermod": {"title": "shadow source: usermod.c (4.17.4)", "url": "https://github.com/shadow-maint/shadow/blob/4.17.4/src/usermod.c", "used_for": "usermod's messages for changed accounts and group members."},
-    "iptables-log": {"title": "iptables-extensions(8), LOG target", "url": "https://man7.org/linux/man-pages/man8/iptables-extensions.8.html", "used_for": "That the kernel logs the packets a LOG rule matches."}
+    "iptables-log": {"title": "iptables-extensions(8), LOG target", "url": "https://man7.org/linux/man-pages/man8/iptables-extensions.8.html", "used_for": "That the kernel logs the packets a LOG rule matches."},
+    "ms-ntquerysysteminformation": {"title": "Microsoft Learn: NtQuerySystemInformation function (winternl.h)", "url": "https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation", "used_for": "SystemProcessInformation returns a SYSTEM_PROCESS_INFORMATION structure for each process running in the system: where pounce's process list comes from on Windows."},
+    "ms-getextendedtcptable": {"title": "Microsoft Learn: GetExtendedTcpTable function (iphlpapi.h)", "url": "https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable", "used_for": "The table of TCP endpoints with the process that owns each: where pounce's TCP socket list comes from on Windows."}
   },
   "rules": [
     {"id": "execution.process_created_security", "pivot": "execution", "title": "Process created (Security 4688)", "artifact": "evtx",
@@ -497,6 +499,18 @@
     {"id": "network.linux_journal_firewall_packet", "pivot": "network", "title": "Packet logged by the Linux firewall (systemd journal)", "artifact": "systemd_journal",
      "where": [{"field": "/systemd_journal/parsed/action", "op": "equals", "values": ["firewall_packet"]}],
      "fields": ["/systemd_journal/parsed/source_ip", "/systemd_journal/parsed/source_port", "/systemd_journal/parsed/dest_ip", "/systemd_journal/parsed/dest_port", "/systemd_journal/parsed/protocol", "/systemd_journal/parsed/interface_in", "/systemd_journal/parsed/interface_out", "/systemd_journal/parsed/rule", "/systemd_journal/fields/_HOSTNAME", "/systemd_journal/fields/SYSLOG_IDENTIFIER", "/systemd_journal/fields/_TRANSPORT", "/systemd_journal/fields/_EXE", "/systemd_journal/fields/_UID"],
-     "refs": ["iptables-log", "systemd-journal-fields"], "note": "Only packets a LOG rule matched. Any user can write an entry under the name kernel; _TRANSPORT is what journald saw itself, and is kernel for a real one."}
+     "refs": ["iptables-log", "systemd-journal-fields"], "note": "Only packets a LOG rule matched. Any user can write an entry under the name kernel; _TRANSPORT is what journald saw itself, and is kernel for a real one."},
+    {"id": "execution.live_process", "pivot": "execution", "title": "Process that was running when the system was collected",
+     "artifact": "live_data", "where": [{"field": "/live_data/list", "op": "equals", "values": ["process"]}, {"field": "/live_data/kind", "op": "equals", "values": ["process_started", "seen"]}],
+     "fields": ["/live_data/record/name", "/live_data/record/pid", "/live_data/record/image_path", "/live_data/record/command_line", "/live_data/record/user/sid", "/live_data/record/user/uid", "/live_data/record/logon_id", "/live_data/host"],
+     "refs": ["ms-ntquerysysteminformation"], "note": "One row per process in the list, at its start time. live/processes.jsonl has the same processes with the Prefetch, event log, SRUM and Amcache records that belong to each (docs/live-data.md)."},
+    {"id": "network.live_connection", "pivot": "network", "title": "TCP connection that was open when the system was collected",
+     "artifact": "live_data", "where": [{"field": "/live_data/list", "op": "equals", "values": ["socket"]}, {"field": "/live_data/record/state", "op": "equals", "values": ["established", "syn_sent", "syn_received", "fin_wait_1", "fin_wait_2", "close_wait", "closing", "last_ack", "time_wait"]}],
+     "fields": ["/live_data/record/process_name", "/live_data/record/pid", "/live_data/record/local_address", "/live_data/record/local_port", "/live_data/record/remote_address", "/live_data/record/remote_port", "/live_data/record/state", "/live_data/host"],
+     "refs": ["ms-getextendedtcptable"], "note": "Connections within the host are here too. Listening ports and UDP sockets, which have no remote address, are on the timeline and not in this view. Windows names no process for a connection in time_wait."},
+    {"id": "persistence.live_wmi_consumer", "pivot": "persistence", "title": "WMI event consumer registered on the running system",
+     "artifact": "live_data", "where": [{"field": "/live_data/list", "op": "equals", "values": ["wmi_subscription"]}, {"field": "/live_data/record/part", "op": "equals", "values": ["consumer"]}],
+     "fields": ["/live_data/record/class", "/live_data/record/name", "/live_data/record/namespace", "/live_data/record/creator/sid", "/live_data/record/properties/CommandLineTemplate", "/live_data/record/properties/ExecutablePath", "/live_data/record/properties/ScriptText", "/live_data/record/properties/ScriptFileName", "/live_data/host"],
+     "refs": ["attack-t1546-003"], "note": "What runs when a permanent subscription fires. The time is when the list was read: WMI keeps no creation time. The filter that starts it and the binding between them are on the timeline. Windows has one of its own, SCM Event Log Consumer."}
   ]
 }

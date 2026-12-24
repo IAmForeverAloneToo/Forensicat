@@ -121,8 +121,9 @@ def match_text(r):
                   "srum": "SRUM record", "linux_login_records": "Linux login record",
                   "linux_login_database": "lastlog2 or wtmpdb row", "linux_syslog": "syslog line",
                   "linux_audit": "Linux audit event", "shell_history": "shell history command",
-              "systemd_journal": "systemd journal entry",
-                  "scheduled_task": "scheduled task event", "bits": "BITS queue event"}[
+                  "systemd_journal": "systemd journal entry",
+                  "scheduled_task": "scheduled task event", "bits": "BITS queue event",
+                  "live_data": "live-data record"}[
             r["artifact"]
         ])
     for c in r.get("where", []):
@@ -226,7 +227,7 @@ The rules are data (`src/pivots/rules.json`, compiled into the binary); the sema
 
 - **Artifact.** A rule applies to one artifact: `evtx`, `mft`, `usn`, `registry_hive`, `prefetch`,
   `lnk`, `jump_list`, `recycle_bin`, `pca`, `powershell_transcript`, `firewall_log`,
-  `chromium_history`, `firefox_places`, `firefox_downloads`, `srum`, `scheduled_task`, `bits`,
+  `chromium_history`, `firefox_places`, `firefox_downloads`, `srum`, `scheduled_task`, `bits`, `live_data`,
   `linux_login_records`, `linux_login_database`, `linux_syslog`, `linux_audit` or `shell_history`.
 - **EVTX candidates.** An EVTX event is a candidate for a rule when its provider name is one
   of the rule's providers and its log (channel) is one of the rule's logs, both compared

@@ -1,8 +1,11 @@
 # pounce's live data (docs/live-data-format.md) on a real Windows machine:
 # made-up processes, sockets, services and a WMI subscription are planted, and
 # every list is compared with PowerShell's, taken just before and just after.
-# Also the Windows unit tests of the readers. Kept out of ci.yml so other
-# threads' CI changes do not collide.
+# Then forensicat reads the collection and joins the processes with the event log,
+# Prefetch, SRUM and Amcache of the same machine (docs/live-data.md): planted
+# programs, one with a process ID that was used before, must be joined with their
+# own records only, and every field is compared with a second program's.
+# Also the Windows unit tests of the readers.
 name: live-data
 
 on:
@@ -10,11 +13,11 @@ on:
     paths:
       # as in etl.yml: only what these checks do not read is taken away
       - '**'
-      - '!src/**'
       - '!tests/**'
       - '!scripts/**'
       - '!tools/**'
       - tools/live-eval/**
+      - tools/verify_live.py
       - '!docs/**'
       - docs/live-data-format.md
       - '!README.md'
@@ -62,18 +65,27 @@ jobs:
           git checkout -q FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
-      - name: Build pounce.exe
+      - name: Build pounce.exe and forensicat.exe
         run: |
           rustup show active-toolchain || rustup toolchain install
-          cargo build --locked --release -p pounce
+          cargo build --locked --release -p pounce -p forensicat
 
       - name: Plant
         shell: pwsh
         run: tools/live-eval/plant.ps1 -Out "$env:RUNNER_TEMP\planted"
 
+      - name: Plant programs whose records are known
+        shell: pwsh
+        run: tools/live-eval/plant-joins.ps1 -Out "$env:RUNNER_TEMP\joins"
+
       - name: PowerShell's lists, before
         shell: pwsh
         run: tools/live-eval/reference.ps1 -Full -Out "$env:RUNNER_TEMP\before.json"
+
+      # SRUM is written once an hour, and when its service stops
+      - name: Have Windows write SRUM
+        shell: pwsh
+        run: Restart-Service DPS -Force; Start-Sleep 10
 
       # the quick profile, with the list of program files added to it
       - name: pounce's lists
@@ -108,10 +120,25 @@ jobs:
           PYTHONIOENCODING=utf-8 python -I tools/live-eval/compare.py "$RUNNER_TEMP/x/09_LiveData/live" \
             "$RUNNER_TEMP/planted/planted.json" "$RUNNER_TEMP/before.json" "$RUNNER_TEMP/after.json"
 
+      - name: Join the processes with the machine's records
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          set +e
+          ./target/release/forensicat.exe timeline "$(ls "$RUNNER_TEMP"/live/pounce_*.tar.zst)" --out "$RUNNER_TEMP/timeline"
+          rc=$?; set -e
+          test $rc -eq 0 -o $rc -eq 3
+          sed -n '/^## Live data/,/^## [^L]/p' "$RUNNER_TEMP/timeline/report.md"
+          python -I tools/live-eval/check_joins.py "$RUNNER_TEMP/timeline" "$RUNNER_TEMP/joins/joins.json" \
+            --need srum --least event_log=50,srum=20,amcache=20
+          python -I tools/verify_live.py "$RUNNER_TEMP/timeline" --require 50
+
       - name: Take the planted things away
         if: always()
         shell: pwsh
-        run: tools/live-eval/plant.ps1 -Out "$env:RUNNER_TEMP\planted" -Remove
+        run: |
+          tools/live-eval/plant.ps1 -Out "$env:RUNNER_TEMP\planted" -Remove
+          tools/live-eval/plant-joins.ps1 -Out "$env:RUNNER_TEMP\joins" -Remove
 
       - name: Unit tests of the readers and the format
         if: "!cancelled()"

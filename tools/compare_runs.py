@@ -4,8 +4,8 @@ usage: python -I tools/compare_runs.py [--input-may-differ] <output-dir-a> <outp
 
 timeline.jsonl, errors.jsonl, report.md, every pivot file the manifest
 lists (pivots/<name>.jsonl), the exports timeline.l2t.csv and
-timeline.body, and the Sigma files sigma/hits.jsonl and sigma/rules.jsonl
-when either run wrote them must be byte-identical (a file only
+timeline.body, live/processes.jsonl, and the Sigma files sigma/hits.jsonl and
+sigma/rules.jsonl when either run wrote them must be byte-identical (a file only
 one run has is a difference), and
 manifest.json must be equal once its documented run metadata ("run": start and
 finish time, worker count, arguments, working directory, host) is removed. Used
@@ -58,7 +58,7 @@ def main():
         for p in (m.get("pivots") or {}).get("pivots", {}).values():
             if p["file"] not in names:
                 names.append(p["file"])
-    for name in ("timeline.l2t.csv", "timeline.body", "sigma/hits.jsonl", "sigma/rules.jsonl"):
+    for name in ("timeline.l2t.csv", "timeline.body", "live/processes.jsonl", "sigma/hits.jsonl", "sigma/rules.jsonl"):
         if os.path.exists(os.path.join(a, name)) or os.path.exists(os.path.join(b, name)):
             names.append(name)
     for name in names:

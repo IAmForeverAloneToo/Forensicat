@@ -37,7 +37,7 @@ pub const PIVOT_NAMES: [&str; 6] = [
     "network",
 ];
 
-const ARTIFACTS: [&str; 23] = [
+const ARTIFACTS: [&str; 24] = [
     "evtx",
     "mft",
     "usn",
@@ -61,6 +61,7 @@ const ARTIFACTS: [&str; 23] = [
     crate::linux::AUDIT,
     crate::linux::SHELL_HISTORY,
     crate::journal::ARTIFACT,
+    crate::live::ARTIFACT,
 ];
 
 #[derive(Debug, Clone, Deserialize)]

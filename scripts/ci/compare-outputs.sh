@@ -9,7 +9,7 @@ source scripts/ci/par.sh
 linux="$1"; windows="$2"
 same() { python3 -I tools/compare_runs.py "$linux/$1" "$windows/$2"; }
 par "EVTX and MFT" same out-linux out-samples-win
-for t in reg art usn pivots shell logs br brsyn srum winact winsyn pst; do
+for t in reg art usn pivots shell logs br brsyn srum live winact winsyn pst; do
   par "$t" same "out-$t-linux" "out-$t-win"
 done
 par "Sigma rules" same forensicat-sigmahq sigma/out-msvc

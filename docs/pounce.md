@@ -515,8 +515,8 @@ Placeholders are listed at the top of `windows.yaml`.
 The list was ported from `Invoke-DFIRCollector.ps1` 1.34.0 in the DFIR
 repository. The scripts there are unchanged. Same artifacts, same collection
 paths (`01_FileSystem` to `11_OtherVolumes`), same order. What was added since
-comes from the KapeFiles targets or the page each target's `upstream` names. Not ported, or done
-differently:
+comes from the KapeFiles targets or the page each target's `upstream` names.
+Not ported, or done differently:
 
 - **Live data the script gathers with PowerShell cmdlets or WMI** comes from
   pounce's own readers and is written in one format, not as the script's CSV
@@ -619,7 +619,13 @@ On Windows, the CI workflow `collector.yml` runs on GitHub's Windows Server
 2025 runner: `selftest-vss`, a live `standard` collection with a shadow copy
 (the first one took 674 files and read 5.7 GB, all complete, verified, with
 the snapshot removed afterwards), `forensicat.exe` on that collection, and a
-detached run. Of the two field tests below, the snapshot test has passed on
+detached run. Before the live run `tools/windows-collector/other_drives.py`
+gives the machine three virtual disks: NTFS, a Dev Drive (ReFS) and exFAT.
+Afterwards it checks what pounce took from each, a file that another program
+held open included, which only a snapshot gives.
+`tools/windows-collector/compare_old.py` compares a collection with one the
+DFIR script made just before on the same host; the script is private, so that
+comparison is made by hand. Of the two field tests below, the snapshot test has passed on
 one desktop Windows machine; the Falcon RTR test has not been run.
 
 During a long read, such as a large `$MFT` under xz, the status file names

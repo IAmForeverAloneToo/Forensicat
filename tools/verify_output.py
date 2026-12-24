@@ -1352,13 +1352,22 @@ def check_journal_event(h, o, counts):
     values = {k: list(v) if isinstance(v, list) else [v] for k, v in b["fields"].items()}
     undecoded = {u["data_offset"] for u in b.get("undecoded", [])}
     shown = sum(map(len, values.values())) + len(b.get("undecoded", []))
-    if shown != len(offsets) and not any("lists" in n for n in o.get("notes", [])):
+    cut = next((m for m in (re.match(r"the entry lists (\d+) fields, .* the first (\d+) were read$", n) for n in o.get("notes", [])) if m), None)
+    if cut:  # a damaged size; the event says how far it was read
+        if int(cut[1]) != len(offsets):
+            probs.append("entry has %d items, the event says %s" % (len(offsets), cut[1]))
+        offsets = offsets[: int(cut[2])]
+    if shown != len(offsets):
         probs.append("entry has %d items, the event shows %d" % (len(offsets), shown))
     for at in offsets:
         if at in undecoded:
             continue
         h.seek(at)
-        kind, flags, size = struct.unpack("<BB6xQ", h.read(16))
+        start = h.read(16)
+        if len(start) < 16:
+            probs.append("the event does not say that item %d is outside the file" % at)
+            continue
+        kind, flags, size = struct.unpack("<BB6xQ", start)
         h.seek(at + (72 if compact else 64))
         data = h.read(size - (72 if compact else 64))
         if flags == 1:

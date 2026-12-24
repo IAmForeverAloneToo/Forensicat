@@ -30,7 +30,7 @@ KINDS = ["bit", "bytes", "zero4k", "random4k", "cut", "hole", "flag", "size", "c
 
 def used(b):
     """End of the last object: journald allocates zeros after it."""
-    return len(b.rstrip(b"\0")) + 8
+    return min(len(b), len(b.rstrip(b"\0")) + 8)
 
 
 def objects(b):

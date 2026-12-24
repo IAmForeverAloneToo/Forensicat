@@ -43,6 +43,8 @@ class Row:
         self.kind, self.member, self.final = "", "", self.want
         if unpack.startswith("gz:"):
             self.kind, self.final = "gz", unpack[3:]
+        elif unpack.startswith("zst:"):
+            self.kind, self.final = "zst", unpack[4:]
         elif unpack.startswith(("zip:", "7z:")):
             self.kind, rest = unpack.split(":", 1)
             self.member, self.final = rest.rsplit("|", 1)
@@ -91,6 +93,9 @@ def unpack(row, src, out):
     elif row.kind == "xz":
         with lzma.open(src) as i, open(out, "wb") as o:
             shutil.copyfileobj(i, o)
+    elif row.kind == "zst":
+        with open(src, "rb") as i, open(out, "wb") as o:
+            subprocess.run(["zstd", "-dqc"], stdin=i, stdout=o)
     elif row.kind == "zip":
         with zipfile.ZipFile(src) as z, z.open(row.member) as i, open(out, "wb") as o:
             shutil.copyfileobj(i, o)
@@ -111,6 +116,8 @@ def main():
     missing = [r for r, ok in zip(rows, have) if not ok]
     if any(r.kind == "7z" for r in missing) and not shutil.which("7z"):
         sys.exit("fetch-samples: a sample is inside a 7-Zip archive upstream and needs the 7z command")
+    if any(r.kind == "zst" for r in missing) and not shutil.which("zstd"):
+        sys.exit("fetch-samples: a sample is Zstandard-compressed upstream and needs the zstd command")
     failed = 0
     if missing:
         work = os.path.join(dest, ".fetch")

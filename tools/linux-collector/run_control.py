@@ -5,6 +5,7 @@ purpose, and check what it says and leaves (docs/pounce.md, Interrupted runs).
   clock     a time server of our own, ahead, behind, and not there
   pace      the priority of the running process, as the kernel tells it
   kill      killed at every write of its status file, once each
+  command   stopped and killed while a program of the host runs: it ends too
   space     a small disk with a reserve, and one that really fills up
 
 Needs root (for the small disk), strace and util-linux.
@@ -171,6 +172,42 @@ def kill():
     assert load(out, ".status.json")["state"].startswith("complete")
 
 
+def command():
+    targets = base / "targets.yaml"
+    targets.write_text("""targets:
+  - id: slow
+    phase: commands
+    scope: host
+    kind: command
+    profiles: [quick]
+    timeout_secs: 250
+    dest: 09_LiveData
+    runs:
+      - {file: sleep.txt, any: ["sleep 247.25"]}
+""")
+
+    def asleep():
+        return subprocess.run(["pgrep", "-f", "^[^ ]*sleep 247.25$"], capture_output=True, text=True).stdout.split()
+
+    for how, code in [("terminate", 1), ("kill", -9)]:
+        out = base / f"command-{how}"
+        out.mkdir()
+        p = subprocess.Popen([pounce, "--foreground", "--profile", "quick", "--targets", str(targets),
+                              "--out", str(out)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        while not asleep():
+            assert p.poll() is None, p.returncode
+            time.sleep(0.02)
+        t = time.time()
+        getattr(p, how)()
+        assert p.wait(30) == code, p.returncode
+        time.sleep(0.2)
+        assert not asleep(), "the program outlived the run"
+        run("cleanup", one(out, ".status.json"), code=0)
+        no_leftovers(out)
+        assert load(out, ".status.json")["state"] == "interrupted"
+        print(f"command {how}: over after {time.time() - t:.1f} s, and the program with it")
+
+
 def space():
     src = tree(big=60 << 20)
     disk = base / "disk"
@@ -209,7 +246,7 @@ def space():
         subprocess.run(["umount", str(disk)], check=True)
 
 
-for part in (clock, pace, kill, space):
+for part in (clock, pace, kill, command, space):
     t = time.time()
     part()
     print(f"== {part.__name__} passed in {time.time() - t:.1f} s", flush=True)

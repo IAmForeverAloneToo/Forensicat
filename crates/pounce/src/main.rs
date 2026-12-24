@@ -7,6 +7,8 @@ mod config;
 mod engine;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(windows, target_os = "linux"))]
+mod live;
 mod log;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod memory;
@@ -61,7 +63,8 @@ COLLECT OPTIONS
   --skip <name>                    leave out a group (Windows: windows_old,
                                    credential_hives, live_data: process, socket
                                    and other live lists; Linux: filesystem_walk,
-                                   web_content, containers)
+                                   web_content, containers, live_data,
+                                   commands, package_checks)
   --memory none|triage|targeted|full
                                    Windows: none; the live lists; and dumps of the
                                    processes the target list's rules pick; and an image of
@@ -452,12 +455,8 @@ fn drop_other_groups(o: &mut Opts, list: &[Target]) -> Result<(), String> {
     };
     let other = targets::parse_list(other).map_err(|e| format!("built-in target list: {e}"))?;
     let has = |l: &[Target], g: &str| {
-        l.iter().any(|t| {
-            [&t.opt_in, &t.skip_option]
-                .into_iter()
-                .flatten()
-                .any(|x| x == g)
-        })
+        l.iter()
+            .any(|t| t.opt_in.iter().chain(&t.skip_option).any(|x| x == g))
     };
     let mut notes = Vec::new();
     for key in ["include", "skip"] {
@@ -497,7 +496,7 @@ fn selection(o: &Opts, list: &[Target]) -> Result<Selection, String> {
         .collect();
     let skippable: BTreeSet<&str> = list
         .iter()
-        .filter_map(|t| t.skip_option.as_deref())
+        .flat_map(|t| t.skip_option.iter().map(String::as_str))
         .collect();
     // say where a wrong name is, when it is not on the command line
     let place = |key: &str| {

@@ -105,7 +105,7 @@ pub fn lstat(p: &Path) -> io::Result<Stat> {
     }
 }
 
-fn fstat(f: &File) -> io::Result<Stat> {
+pub fn fstat(f: &File) -> io::Result<Stat> {
     match rustix::fs::statx(
         f,
         c"",

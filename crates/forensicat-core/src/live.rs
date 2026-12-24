@@ -1,6 +1,6 @@
 //! Live data: what a running system reported about itself (processes,
 //! sockets, services and so on), as JSON Lines. The collectors write it
-//! (pounce on Windows; Linux uses the same records) and the parser reads it.
+//! (pounce, on Windows and Linux) and the parser reads it.
 //! docs/live-data-format.md describes every record and field.
 //!
 //! One file holds one list. Its first line is a [`Header`], its last an
@@ -98,6 +98,16 @@ lists! {
     Hotfix = "hotfix" => Hotfix,
     /// Volume shadow copies.
     ShadowCopy = "shadow_copy" => ShadowCopy,
+    /// Files, pipes and other things each process has open (Linux).
+    OpenFile = "open_file" => OpenFile,
+    /// Unix domain sockets (Linux).
+    UnixSocket = "unix_socket" => UnixSocket,
+    /// Sockets that see whole network packets, as a sniffer's do (Linux).
+    PacketSocket = "packet_socket" => PacketSocket,
+    /// Programs loaded into the kernel's BPF machine (Linux).
+    BpfProgram = "bpf_program" => BpfProgram,
+    /// Containers, whichever program runs them (Linux).
+    Container = "container" => Container,
     /// Facts about the program files the other lists name.
     File = "file" => FileFacts,
 }
@@ -209,7 +219,8 @@ pub struct Process {
     pub parent: Option<Parent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_path: Option<String>,
-    /// SHA-256 of the file now at `image_path`.
+    /// SHA-256 of the file now at `image_path`; on Linux of the program that
+    /// is running, even when its file is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_sha256: Option<String>,
     /// As the process was started. May hold passwords.
@@ -249,6 +260,68 @@ pub struct Process {
     pub cpu_kernel_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_bytes: Option<u64>,
+    // Linux from here on
+    /// The program's file has been deleted or replaced since the start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_deleted: Option<bool>,
+    /// The arguments one by one, when `command_line` alone does not tell where
+    /// each ends.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arguments: Vec<String>,
+    /// The account that started it, when that is not `user`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub real_user: Option<Account>,
+    /// The account that logged in to the session it comes from, whatever it
+    /// became since (`sudo`, `su`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_user: Option<Account>,
+    /// Its group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<Group>,
+    /// Effective capabilities, `0x` and hexadecimal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<String>,
+    /// `running`, `sleeping`, `disk_sleep`, `stopped`, `traced`, `zombie`,
+    /// `dead`, `idle`, or the kernel's letter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// Code of the kernel itself, not a program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel_thread: Option<bool>,
+    /// Process group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_group: Option<u32>,
+    /// `pts/0`, `tty1`, or `major:minor`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
+    /// The process that traces it (a debugger, or injected code).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traced_by: Option<u32>,
+    /// Its root folder, when that is not `/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_directory: Option<String>,
+    /// The container its control group names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container_id: Option<String>,
+    /// Its control group, which under systemd names its unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_group: Option<String>,
+    /// Its ID inside its own PID namespace, when that is another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace_pid: Option<u32>,
+    /// Namespace (`mnt`, `net`, `pid`, `user`) to its number.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub namespaces: BTreeMap<String, u64>,
+    /// Memory it can run code from that no file is behind: made by a
+    /// just-in-time compiler, unpacked, or injected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unbacked_code: Vec<Region>,
+    /// Environment variables whose values are kept.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub environment: BTreeMap<String, String>,
+    /// Names of the other environment variables: their values can be secrets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub environment_withheld: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unread: Unread,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -268,6 +341,9 @@ pub struct Module {
     /// Load address, `0x` and hexadecimal.
     pub base: String,
     pub size_bytes: u64,
+    /// The file has been deleted or replaced since it was loaded (Linux).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<bool>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unread: Unread,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -276,7 +352,7 @@ pub struct Module {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Socket {
-    /// `tcp` or `udp`.
+    /// `tcp` or `udp`; on Linux also `udplite`, `raw` and `icmp`.
     pub protocol: String,
     /// `ipv4` or `ipv6`.
     pub family: String,
@@ -305,6 +381,22 @@ pub struct Socket {
     /// The service or program Windows names as the owner inside the process.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_module: Option<String>,
+    // Linux from here on
+    /// For `raw`: the IP protocol it receives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ip_protocol: Option<u8>,
+    /// Other processes that hold the same socket.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_pids: Vec<u32>,
+    /// The account that opened it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<Account>,
+    /// The socket's number, which `open_file` records have too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inode: Option<u64>,
+    /// The network namespace it is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_namespace: Option<u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unread: Unread,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -373,6 +465,13 @@ pub struct Service {
     /// Last write time of the service's registry key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_modified_utc: Option<String>,
+    // Linux from here on
+    /// The unit file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit_file: Option<String>,
+    /// Files that change the unit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drop_ins: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unread: Unread,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -392,6 +491,24 @@ pub struct KernelModule {
     /// Position in the kernel's load order, from 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load_order: Option<u32>,
+    // Linux from here on
+    /// `live`, `loading`, `unloading`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// Modules that use it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_by: Vec<String>,
+    /// The kernel's letters for what is unusual about it: `O` out of tree, `E`
+    /// unsigned, `P` proprietary, `F` forced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taint: Option<String>,
+    /// The checksum of its source that the build put in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_version: Option<String>,
+    /// `false`: the kernel has a folder for it under `/sys/module` and does
+    /// not list it in `/proc/modules`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listed: Option<bool>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unread: Unread,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -474,6 +591,9 @@ pub struct Software {
     /// Last write time of the registry key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_modified_utc: Option<String>,
+    /// What the package manager says of it, when that is not plainly installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unread: Unread,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -515,6 +635,228 @@ pub struct ShadowCopy {
     pub lossy: Lossy,
 }
 
+/// A part of a process's memory.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Region {
+    /// Address, `0x` and hexadecimal.
+    pub base: String,
+    pub size_bytes: u64,
+    /// What the process may do there: `r-x`, `rwx`.
+    pub access: String,
+    /// What the kernel or the process calls it: `[heap]`, `[anon:name]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// A group on Linux.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Group {
+    pub gid: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// Something a process has open.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenFile {
+    pub pid: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_start_utc: Option<String>,
+    pub fd: u32,
+    /// `file`, `memory` (a file that exists in memory only), `socket`, `pipe`,
+    /// `kernel` (`anon_inode`), or the word the kernel uses.
+    pub kind: String,
+    /// The path, or what the kernel calls it.
+    pub path: String,
+    /// `read`, `write` or `read_write`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<String>,
+    /// The file has no name any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<bool>,
+    /// For a socket or pipe: the number both ends' records have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inode: Option<u64>,
+    /// For a deleted file: how much it holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unread: Unread,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lossy: Lossy,
+}
+
+/// A Unix domain socket.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnixSocket {
+    /// `stream`, `datagram` or `seqpacket`.
+    pub socket_type: String,
+    /// `listen`, `unconnected`, `connecting`, `connected`, `disconnecting`.
+    pub state: String,
+    pub inode: u64,
+    /// Its path. A name in the abstract namespace begins with `@`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// A process that holds it. Left out when none was found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_start_utc: Option<String>,
+    /// Other processes that hold it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_pids: Vec<u32>,
+    /// The network namespace it is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_namespace: Option<u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unread: Unread,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lossy: Lossy,
+}
+
+/// A packet socket: it receives whole frames, whoever they are for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PacketSocket {
+    /// `raw` or `datagram`.
+    pub socket_type: String,
+    /// The Ethernet protocol it receives, `0x0003` for all of them.
+    pub protocol: String,
+    pub inode: u64,
+    /// The interface it is bound to: its name, or its number when the name is
+    /// not known. Left out for all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interface: Option<String>,
+    /// A process that holds it. Left out when none was found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_start_utc: Option<String>,
+    /// Other processes that hold it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_pids: Vec<u32>,
+    /// The account that opened it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<Account>,
+    /// The network namespace it is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_namespace: Option<u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unread: Unread,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lossy: Lossy,
+}
+
+/// A BPF program loaded in the kernel.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BpfProgram {
+    pub id: u32,
+    /// `kprobe`, `tracepoint`, `xdp`, `cgroup_skb` and so on, or the number.
+    pub program_type: String,
+    /// A hash of its instructions, 16 hexadecimal digits.
+    pub tag: String,
+    /// At most 15 characters, as its loader gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// When it was loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loaded_utc: Option<String>,
+    /// The account that loaded it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<Account>,
+    /// Size of its translated instructions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u32>,
+    /// The BPF maps it uses, by ID.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub maps: Vec<u32>,
+    /// Processes that hold it. None for one that is pinned or attached only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pids: Vec<u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unread: Unread,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lossy: Lossy,
+}
+
+/// A container, as the files of the program that runs it describe it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Container {
+    /// `docker`, `podman`, `cri-o` or `containerd`.
+    pub engine: String,
+    pub id: String,
+    /// Name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Image, as it was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// Image ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_id: Option<String>,
+    /// For a rootless container: whose it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<Account>,
+    /// `running`, `paused`, `restarting`, `created`, `exited`, `dead`, or
+    /// `not_running` when only that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// Its first process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// How it ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i64>,
+    /// When it was made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_utc: Option<String>,
+    /// When it last started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_utc: Option<String>,
+    /// When it last ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_utc: Option<String>,
+    /// What it runs. May hold passwords.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// It has every right root has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub privileged: Option<bool>,
+    /// Capabilities given to it beyond the usual ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities_added: Vec<String>,
+    /// Namespaces it shares with the host: `net`, `pid`, `ipc`, `uts`, `user`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_namespaces: Vec<String>,
+    /// Host folders and volumes it sees: `source:destination:rw` or `:ro`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mounts: Vec<String>,
+    /// Ports it publishes: `0.0.0.0:8080->80/tcp`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<String>,
+    /// Network mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_mode: Option<String>,
+    /// When it is started again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_policy: Option<String>,
+    /// Kubernetes pod, `namespace/name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pod: Option<String>,
+    /// The file this came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_path: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unread: Unread,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lossy: Lossy,
+}
+
 /// One program file, listed once however many lists name it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileFacts {
@@ -547,6 +889,32 @@ pub struct FileFacts {
     pub version_number: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original_name: Option<String>,
+    // Linux from here on
+    /// When its owner, mode, content or name last changed (ctime).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_utc: Option<String>,
+    /// Owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Account>,
+    /// Group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<Group>,
+    /// Permissions in octal, `0755`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// Inode number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inode: Option<u64>,
+    /// Device of its file system, `major:minor`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// Read through a process that still uses it: it has no name any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<bool>,
+    /// The mount namespace `path` is in, when that is not the collector's: a
+    /// container has its own `/usr/bin/bash`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mount_namespace: Option<u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unread: Unread,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1077,6 +1445,11 @@ mod tests {
             ("hotfix", "Hotfix"),
             ("shadow_copy", "ShadowCopy"),
             ("file", "FileFacts"),
+            ("open_file", "OpenFile"),
+            ("unix_socket", "UnixSocket"),
+            ("packet_socket", "PacketSocket"),
+            ("bpf_program", "BpfProgram"),
+            ("container", "Container"),
         ] {
             assert!(List::from_name(list).is_some());
             let section = DOC
@@ -1110,6 +1483,6 @@ mod tests {
                 assert!(fields.contains(&n), "{list}.{n} is not a field");
             }
         }
-        assert_eq!(List::ALL.len(), 12);
+        assert_eq!(List::ALL.len(), 17);
     }
 }

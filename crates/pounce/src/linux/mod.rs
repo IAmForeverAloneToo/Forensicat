@@ -2,7 +2,9 @@
 //! and Docker folders of a host, the walk of its file systems, and the
 //! Linux-only target kinds. The target list is `targets/linux.yaml`.
 
+pub mod command;
 pub mod host;
+pub mod live;
 pub mod names;
 pub mod source;
 mod targets;
@@ -271,6 +273,29 @@ pub fn host_ctx(src: &LinuxSource, log: &mut Log) -> (HostCtx, Host, Vec<String>
         host,
         notes,
     )
+}
+
+/// Where container engines keep their files on this host.
+pub fn container_places(src: &LinuxSource, h: &Host, users: &[User]) -> live::Places {
+    live::Places {
+        docker: h.docker_roots.iter().map(|r| src.os_path(r)).collect(),
+        homes: users
+            .iter()
+            .map(|u| {
+                let path = src.os_path(&u.rel);
+                // the owner of the folder is whose containers they are
+                let uid = source::lstat(&path).ok().map(|s| s.uid);
+                live::Home {
+                    owner: forensicat_core::live::Account {
+                        uid,
+                        name: uid.and_then(|u| src.ids.users.get(&u).cloned()),
+                        sid: None,
+                    },
+                    path,
+                }
+            })
+            .collect(),
+    }
 }
 
 /// The name this host gives itself.

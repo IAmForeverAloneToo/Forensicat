@@ -24,8 +24,11 @@ for run in a b; do
     docker run --rm -v "$res/$run:/out" busybox chown -R "$me" /out
     echo "== nothing but pounce, as $what: exit $code"
     tail -4 "$res/$run.txt"
-    # nothing here is out of an ordinary user's reach, so both runs are complete
-    test $code = 0
-    python3 "$here/check.py" "$res/$run"
+    # nothing here is out of an ordinary user's reach but the kernel's list of BPF programs
+    case $run in
+        a) test $code = 0; python3 "$here/check.py" "$res/$run" ;;
+        b) test $code = 3; python3 "$here/check.py" "$res/$run" --partial-ok
+           grep -E "WARN +(Partial|Failed)" "$res"/b/*.log | grep -v "Failed    live.bpf_programs" && exit 1 ;;
+    esac
 done
 grep -q "not run as root" "$res"/b/*.log

@@ -5,8 +5,11 @@
 # rootfs/ at its own path, once, by the first target that matches it, so later
 # targets can overlap earlier ones. Generated listings go in numbered folders.
 #
-# Commands (ps, ss, journalctl, package checks ...) are not here yet: this
-# list is the files.
+# Three kinds of target read the running system. Live lists (`kind: live`) are
+# read by pounce itself. Commands (`kind: command`) keep what the host's own
+# programs print: each run gives one file from the first of its command lines
+# whose program is there and succeeds. The package checks are commands that
+# read every installed file, so they come last.
 
 # Files whose contents are secret, whichever target finds them. By default
 # their path, owner, size, times and SHA-256 are recorded without the contents;
@@ -53,6 +56,30 @@ secrets:
   - path: "~/.config/rclone/rclone.conf"
   - path: "~/.gnupg/secring.gpg"
   - path: "~/.gnupg/openpgp-revocs.d/**"
+  - path: "~/{.pypirc,.terraformrc}"
+  - path: "~/.terraform.d/**"
+    public: ["checkpoint_*"]
+  - path: "~/.config/gh/hosts.yml"
+  - path: "~/.config/ngrok/**"
+  - path: "~/.ngrok2/**"
+  # AI coding agents: sign-in tokens, and lists of servers with their keys
+  - path: "~/.claude/.credentials.json"
+  - path: "~/.config/claude/.credentials.json"
+  - path: "~/.claude.json*"
+  - path: "~/{.codex,.gemini,.copilot,.cursor}/{auth,oauth_creds,mcp,mcp-config,mcp-oauth-tokens}*.json"
+  - path: "~/.copilot/config.json"
+  - path: "~/{.codex,.gemini,.copilot,.cursor}/.env"
+  # Kerberos tickets and what SSSD keeps of the directory: password hashes
+  - path: "tmp/krb5cc*"
+  - path: "var/lib/sss/db/**"
+  - path: "var/lib/sss/secrets/**"
+  # what a Kubernetes node or a cloud agent signs in with
+  - path: "var/lib/kubelet/{pki,kubeconfig,bootstrap-kubeconfig}/**"
+  - path: "var/lib/kubelet/{kubeconfig,bootstrap-kubeconfig}"
+  - path: "var/lib/rancher/**/{token,agent-token,node-token,cred,tls}"
+  - path: "var/lib/rancher/**/{cred,tls}/**"
+  - path: "var/lib/amazon/ssm/**/credentials"
+  - path: "var/lib/amazon/ssm/Vault/**"
   # VS Code tunnel and server access tokens
   - path: "~/{.vscode,.vscode-cli}/**/token.json"
   - path: "~/{.vscode-server,.vscode-server-insiders}/**/*token*"
@@ -77,6 +104,127 @@ targets:
     profiles: [quick, standard, full]
     path: "proc/net/{arp,route,ipv6_route,dev}"
     dest: "rootfs/{path}"
+  # Read before anything else is done, though they are written where they stand
+  # in this list. pounce reads them itself, so a replaced ps does not matter.
+  - id: live.processes
+    description: "Running processes: program and its hash, command line, accounts, container, capabilities"
+    upstream: pounce
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: process
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/processes.jsonl
+  - id: live.sockets
+    description: "TCP, UDP, raw and ping sockets of every network namespace, with the processes that hold them"
+    upstream: pounce
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: socket
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/sockets.jsonl
+  - id: live.unix_sockets
+    description: "Unix sockets, with the processes that hold them"
+    upstream: pounce
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: unix_socket
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/unix_sockets.jsonl
+  - id: live.packet_sockets
+    description: "Sockets that see whole packets, as a sniffer's do"
+    upstream: pounce
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: packet_socket
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/packet_sockets.jsonl
+  - id: live.open_files
+    description: "What each process has open, deleted files and files in memory included"
+    upstream: pounce
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: open_file
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/open_files.jsonl
+  - id: live.modules
+    description: "Program files and libraries each process has mapped"
+    upstream: pounce
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: module
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/modules.jsonl
+  - id: live.kernel_modules
+    description: "Kernel modules, those missing from the kernel's own list included"
+    upstream: pounce
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: kernel_module
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/kernel_modules.jsonl
+  - id: live.bpf_programs
+    description: "BPF programs in the kernel and who holds them"
+    upstream: pounce
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: bpf_program
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/bpf_programs.jsonl
+  - id: live.containers
+    description: "Containers of Docker, Podman (users' own too), CRI-O and containerd"
+    upstream: pounce
+    phase: live
+    scope: host
+    kind: live
+    skip_option: [live_data, containers]
+    live: container
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/containers.jsonl
+  - id: live.services
+    description: "systemd services with their programs and drop-in files"
+    upstream: pounce
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: service
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/services.jsonl
+  - id: live.software
+    description: "Installed packages of dpkg, RPM, apk and pacman"
+    upstream: pounce
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: software
+    profiles: [quick, standard, full]
+    dest: 09_LiveData/live/software.jsonl
+  - id: live.files
+    description: "Size, times, owner and hashes of each program file the other lists name"
+    upstream: pounce
+    phase: live
+    scope: host
+    kind: live
+    skip_option: live_data
+    live: file
+    dest: 09_LiveData/live/files.jsonl
   - id: live.deleted_programs
     description: Programs of running processes whose file has been deleted
     upstream: UAC 04c24b9 artifacts/live_response/process/deleted.yaml; gap analysis 2026-12-14
@@ -93,8 +241,27 @@ targets:
     scope: system
     kind: file
     profiles: [quick, standard, full]
-    path: "proc/{mounts,partitions,modules,meminfo,version,cmdline,uptime,stat}"
+    path: "proc/{mounts,partitions,modules,meminfo,version,cmdline,uptime,stat,swaps,mdstat,cpuinfo,interrupts,filesystems,locks,keys}"
     dest: "rootfs/{path}"
+  - id: live.kernel_state
+    description: Whether the kernel is tainted, and settings that decide what can be seen or loaded
+    upstream: gap analysis 2026-12-14 (kernel documentation, admin-guide/tainted-kernels)
+    phase: live
+    scope: system
+    kind: file
+    profiles: [quick, standard, full]
+    path: "{item}"
+    items: ["proc/sys/kernel/{tainted,modules_disabled,unprivileged_bpf_disabled,core_pattern,randomize_va_space,kptr_restrict,dmesg_restrict,hostname,ostype,osrelease}", "proc/sys/kernel/yama/ptrace_scope", "sys/kernel/security/{lockdown,lsm}", "sys/kernel/tracing/{kprobe_events,uprobe_events,enabled_functions}", "sys/kernel/debug/kprobes/list"]
+    dest: "rootfs/{path}"
+  - id: live.bpf_pinned
+    description: Listing of pinned BPF programs and maps
+    upstream: gap analysis 2026-12-14 (UAC 04c24b9 artifacts/live_response/system/bpftool.yaml)
+    phase: live
+    scope: system
+    kind: listing
+    profiles: [quick, standard, full]
+    path: sys/fs/bpf
+    dest: 09_LiveData/bpf_pinned.csv
 
   # ------------------------------------------------------------ file systems
   # before anything is copied, so that its access times are the host's
@@ -145,6 +312,195 @@ targets:
     path: "{item}"
     items: [Desktop, Downloads]
     dest: "05_UserData/{user}/{item}_listing.csv"
+
+  # ------------------------------------------- what the host's own programs say
+  # After the walk, because running a program moves its access time. A program
+  # that another account than root can change is not run.
+  - id: commands.network
+    description: "Addresses, routes, neighbours, sockets and name servers"
+    upstream: *linux
+    phase: commands
+    scope: host
+    kind: command
+    skip_option: commands
+    profiles: [quick, standard, full]
+    timeout_secs: 30
+    dest: 08_Network
+    runs:
+      - {file: ip_addr.txt, any: ["ip -d addr", "ip addr", "ifconfig -a"]}
+      - {file: ip_link.txt, any: ["ip -s link", "netstat -i"]}
+      - {file: ip_route.txt, any: ["ip route show table all", "ip route", "route -n", "netstat -rn"]}
+      - {file: ip_route6.txt, any: ["ip -6 route show table all"]}
+      - {file: ip_rule.txt, any: ["ip rule"]}
+      - {file: ip_neigh.txt, any: ["ip neigh", "arp -an"]}
+      - {file: ip_netns.txt, any: ["ip netns list"]}
+      - {file: sockets.txt, any: ["ss -tulwpanoe", "ss -tuwpan", "netstat -tuwpanoe", "netstat -tuwpan", "netstat -tuan"]}
+      - {file: packet_sockets.txt, any: ["ss -0pbn"]}
+      - {file: socket_summary.txt, any: ["ss -s", "netstat -s"]}
+      - {file: resolvectl_status.txt, any: ["resolvectl status --no-pager", "systemd-resolve --status --no-pager"], needs: [systemd-resolved]}
+  - id: commands.firewall
+    description: "Firewall rules. Asking for them can load the kernel modules that hold them"
+    upstream: *linux
+    phase: commands
+    scope: host
+    kind: command
+    skip_option: commands
+    timeout_secs: 60
+    dest: 08_Network
+    runs:
+      - {file: iptables.txt, any: ["iptables-save"]}
+      - {file: ip6tables.txt, any: ["ip6tables-save"]}
+      - {file: nft_ruleset.txt, any: ["nft list ruleset"]}
+      - {file: ufw_status.txt, any: ["ufw status verbose"]}
+      - {file: firewalld_zones.txt, any: ["firewall-cmd --list-all-zones"], needs: [firewalld]}
+  - id: commands.remote_access
+    description: "Tailscale, ZeroTier and WireGuard networks this host is in"
+    upstream: gap analysis 2026-12-14
+    phase: commands
+    scope: host
+    kind: command
+    skip_option: commands
+    profiles: [quick, standard, full]
+    timeout_secs: 30
+    dest: 08_Network
+    runs:
+      - {file: tailscale_status.txt, any: ["tailscale status"], needs: [tailscaled]}
+      - {file: tailscale_ip.txt, any: ["tailscale ip"], needs: [tailscaled]}
+      - {file: zerotier_info.txt, any: ["zerotier-cli info"], needs: [zerotier-one]}
+      - {file: zerotier_networks.txt, any: ["zerotier-cli listnetworks"], needs: [zerotier-one]}
+      - {file: wireguard.txt, any: ["wg show all"]}
+  - id: commands.sessions
+    description: "Who is logged in, and the processes as the host's ps shows them, to compare with live.processes"
+    upstream: *linux
+    phase: commands
+    scope: host
+    kind: command
+    skip_option: commands
+    profiles: [quick, standard, full]
+    timeout_secs: 30
+    dest: 09_LiveData
+    runs:
+      - {file: who.txt, any: ["who -a", "who"]}
+      - {file: w.txt, any: ["w -i", "w"]}
+      - {file: loginctl_sessions.txt, any: ["loginctl list-sessions --no-pager"], needs: [systemd-logind]}
+      - {file: loginctl_users.txt, any: ["loginctl list-users --no-pager"], needs: [systemd-logind]}
+      - {file: wtmpdb_last.txt, any: ["wtmpdb last"]}
+      - {file: ps.txt, any: ["ps -eww -o pid,ppid,user,lstart,tty,stat,time,args", "ps auxww", "ps -ef", "ps w", "ps"]}
+  - id: commands.system
+    description: "Kernel messages, clock, hardware and mandatory access control"
+    upstream: *linux
+    phase: commands
+    scope: host
+    kind: command
+    skip_option: commands
+    timeout_secs: 30
+    dest: 02_SystemConfig
+    runs:
+      - {file: dmesg.txt, any: ["dmesg --time-format iso", "dmesg -T", "dmesg"]}
+      - {file: uname.txt, any: ["uname -a"]}
+      - {file: time.txt, any: ["timedatectl status --no-pager", "date"]}
+      - {file: chrony_tracking.txt, any: ["chronyc -n tracking"], needs: [chronyd]}
+      - {file: sysctl.txt, any: ["sysctl -a"]}
+      - {file: lscpu.txt, any: ["lscpu"]}
+      - {file: lspci.txt, any: ["lspci -nn"]}
+      - {file: lsusb.txt, any: ["lsusb"]}
+      - {file: dmidecode.txt, any: ["dmidecode"]}
+      - {file: selinux.txt, any: ["sestatus -v", "sestatus", "getenforce"]}
+      - {file: apparmor.txt, any: ["aa-status", "apparmor_status"]}
+      - {file: audit_rules.txt, any: ["auditctl -l"]}
+      - {file: audit_status.txt, any: ["auditctl -s"]}
+  - id: commands.storage
+    description: "Mounts, disks, volumes and swap"
+    upstream: *linux
+    phase: commands
+    scope: host
+    kind: command
+    skip_option: commands
+    profiles: [quick, standard, full]
+    timeout_secs: 30
+    dest: 01_FileSystem
+    runs:
+      - {file: findmnt.txt, any: ["findmnt -A", "mount"]}
+      - {file: df.txt, any: ["df -hTl", "df -h", "df"]}
+      - {file: lsblk.txt, any: ["lsblk -O", "lsblk -a", "lsblk"]}
+      - {file: blkid.txt, any: ["blkid"]}
+      - {file: fdisk.txt, any: ["fdisk -l"]}
+      - {file: loop_devices.txt, any: ["losetup -a"]}
+      - {file: lvm_pvs.txt, any: ["pvs -v", "pvs"]}
+      - {file: lvm_vgs.txt, any: ["vgs -v", "vgs"]}
+      - {file: lvm_lvs.txt, any: ["lvs -a -v", "lvs"]}
+  - id: commands.startup
+    description: "systemd units and timers, OpenRC and SysV services, queued at jobs"
+    upstream: *linux
+    phase: commands
+    scope: host
+    kind: command
+    skip_option: commands
+    profiles: [quick, standard, full]
+    timeout_secs: 60
+    dest: 07_Persistence
+    runs:
+      - {file: systemd_unit_files.txt, any: ["systemctl list-unit-files --no-pager --full"], needs: [systemd]}
+      - {file: systemd_units.txt, any: ["systemctl list-units --all --no-pager --full"], needs: [systemd]}
+      - {file: systemd_timers.txt, any: ["systemctl list-timers --all --no-pager --full"], needs: [systemd]}
+      - {file: systemd_sockets.txt, any: ["systemctl list-sockets --all --no-pager --full"], needs: [systemd]}
+      - {file: journal_boots.txt, any: ["journalctl --list-boots --no-pager"]}
+      - {file: openrc_status.txt, any: ["rc-status --all"]}
+      - {file: openrc_runlevels.txt, any: ["rc-update show -v"]}
+      - {file: chkconfig.txt, any: ["chkconfig --list"]}
+      - {file: atq.txt, any: ["atq"]}
+  - id: commands.software
+    description: "Snap and Flatpak packages, and core dumps systemd knows of"
+    upstream: *linux
+    phase: commands
+    scope: host
+    kind: command
+    skip_option: commands
+    timeout_secs: 60
+    dest: 04_Execution
+    runs:
+      - {file: snap_list.txt, any: ["snap list --all"], needs: [snapd]}
+      - {file: flatpak_list.txt, any: ["flatpak list --system --columns=all", "flatpak list"]}
+      - {file: coredumps.txt, any: ["coredumpctl list --no-pager"]}
+  - id: commands.bpf
+    description: "BPF programs, links and network hooks as bpftool shows them"
+    upstream: UAC 04c24b9 artifacts/live_response/system/bpftool.yaml; gap analysis 2026-12-14
+    phase: commands
+    scope: host
+    kind: command
+    skip_option: commands
+    profiles: [quick, standard, full]
+    timeout_secs: 30
+    dest: 09_LiveData
+    runs:
+      - {file: bpftool_prog.txt, any: ["bpftool prog show"]}
+      - {file: bpftool_link.txt, any: ["bpftool link show"]}
+      - {file: bpftool_net.txt, any: ["bpftool net show"]}
+  - id: commands.containers
+    description: "What the container engines and hypervisors say, when they run. Users' own Podman containers are in live.containers"
+    upstream: *linux
+    phase: commands
+    scope: host
+    kind: command
+    skip_option: [commands, containers]
+    profiles: [quick, standard, full]
+    timeout_secs: 60
+    dest: 09_LiveData/containers
+    runs:
+      - {file: docker_ps.txt, any: ["docker ps -a --no-trunc"], needs: [dockerd]}
+      - {file: docker_images.txt, any: ["docker images -a --digests --no-trunc"], needs: [dockerd]}
+      - {file: docker_networks.txt, any: ["docker network ls --no-trunc"], needs: [dockerd]}
+      - {file: docker_volumes.txt, any: ["docker volume ls"], needs: [dockerd]}
+      - {file: docker_info.txt, any: ["docker info"], needs: [dockerd]}
+      - {file: podman_ps.txt, any: ["podman ps -a --no-trunc"]}
+      - {file: podman_images.txt, any: ["podman images -a --digests --no-trunc"]}
+      - {file: crictl_ps.txt, any: ["crictl ps -a --no-trunc", "k3s crictl ps -a --no-trunc"], needs: [containerd, crio, k3s-server, k3s-agent]}
+      - {file: crictl_pods.txt, any: ["crictl pods --no-trunc", "k3s crictl pods --no-trunc"], needs: [containerd, crio, k3s-server, k3s-agent]}
+      - {file: crictl_images.txt, any: ["crictl images --digests --no-trunc", "k3s crictl images --digests --no-trunc"], needs: [containerd, crio, k3s-server, k3s-agent]}
+      - {file: lxc_list.txt, any: ["lxc list", "incus list"], needs: [lxd, incusd]}
+      - {file: lxc_ls.txt, any: ["lxc-ls -f"]}
+      - {file: machinectl.txt, any: ["machinectl list --all --no-pager"], needs: [systemd-machined]}
+      - {file: virsh_list.txt, any: ["virsh -r list --all"], needs: [libvirtd, virtqemud]}
 
   # -------------------------------------------------------------------- logs
   - id: logs.login_records
@@ -244,6 +600,58 @@ targets:
     path: "var/spool/{at,cron}"
     dest: "rootfs/{path}"
 
+  - id: execution.package_download_listings
+    description: "Names and times of packages apt, dnf, yum, zypper and pacman downloaded"
+    upstream: gap analysis 2026-12-14
+    phase: execution
+    scope: system
+    kind: listing
+    depth: 4
+    path: "{item}"
+    items: ["var/cache/apt/archives", "var/cache/{dnf,yum,libdnf5}", "var/cache/zypp/packages", "var/cache/pacman/pkg"]
+    dest: 04_Execution/package_downloads_listing.csv
+  - id: execution.package_databases
+    description: "dpkg's and apk's lists of what is installed"
+    upstream: UAC 04c24b9 artifacts/live_response/packages (the files behind dpkg and apk)
+    phase: execution
+    scope: system
+    kind: file
+    path: "{item}"
+    items: ["var/lib/dpkg/{status,status-old,diversions,statoverride}", "var/lib/dpkg/status.d/*", "lib/apk/db/{installed,scripts.tar,triggers}", "usr/lib/apk/db/{installed,scripts.tar,triggers}"]
+    dest: "rootfs/{path}"
+  - id: execution.core_dump_listing
+    description: "Names and times of core dumps"
+    upstream: gap analysis 2026-12-14
+    phase: execution
+    scope: system
+    kind: listing
+    profiles: [quick, standard, full]
+    depth: 2
+    path: "{item}"
+    items: ["var/lib/systemd/coredump", "var/crash", "var/lib/apport/coredump", "var/spool/abrt"]
+    dest: 04_Execution/core_dump_listing.csv
+  - id: execution.crash_reports
+    description: "What ABRT and kdump wrote about crashes, without the memory"
+    upstream: gap analysis 2026-12-14
+    phase: execution
+    scope: system
+    kind: file
+    max_file_bytes: 20MiB
+    path: "{item}"
+    items: ["var/spool/abrt/*/{executable,cmdline,reason,time,uid,username,package,backtrace,core_backtrace}", "var/crash/*/{vmcore-dmesg.txt,kexec-dmesg.log}"]
+    dest: "rootfs/{path}"
+  - id: execution.kerberos_sssd
+    description: "Kerberos tickets and SSSD's copy of the directory"
+    upstream: gap analysis 2026-12-14
+    phase: execution
+    scope: system
+    kind: file
+    profiles: [quick, standard, full]
+    sensitive: true
+    path: "{item}"
+    items: ["tmp/krb5cc*", "var/lib/sss/db/*"]
+    dest: "rootfs/{path}"
+
   # --------------------------------------------------------------- user data
   - id: userdata.ssh
     description: SSH folder; private keys are secrets
@@ -328,6 +736,108 @@ targets:
     max_file_bytes: 100MiB
     path: "{item}"
     items: ["{.vscode-cli,.vscode}/*.json", ".vscode/cli/*.json", ".vscode/cli/*.log", ".vscode-cli/*.log", "{.vscode,.vscode-insiders}/extensions/extensions.json"]
+    dest: "rootfs/{path}"
+
+  - id: userdata.more_credentials
+    description: "Credentials of the GitHub, PyPI, Terraform and ngrok command lines"
+    upstream: gap analysis 2026-12-14
+    phase: userdata
+    scope: user
+    kind: file
+    profiles: [quick, standard, full]
+    sensitive: true
+    public: [config.yml, "checkpoint_*"]
+    path: "{item}"
+    items: [".config/gh/{hosts.yml,config.yml}", "{.pypirc,.terraformrc}", ".terraform.d/*", ".config/ngrok/*", ".ngrok2/*"]
+    dest: "rootfs/{path}"
+  - id: userdata.ai_agents
+    description: "Settings, hooks, commands and rules of AI coding agents, which can make them run programs"
+    upstream: gap analysis 2026-12-14
+    phase: userdata
+    scope: user
+    kind: file
+    profiles: [quick, standard, full]
+    scan_keys: true
+    max_file_bytes: 20MiB
+    path: "{item}"
+    items: [".claude/{*.json,*.md,.credentials.json}", ".config/claude/{*.json,*.md,.credentials.json}", ".claude.json*", ".claude/plugins/*.json", ".claude/{hooks,commands,agents,skills}/**/*", ".codex/{*.json,*.toml,*.md,.env}", ".codex/{rules,prompts,skills}/**/*", ".gemini/{*.json,*.md,.env}", ".gemini/{commands,extensions}/**/*", ".copilot/*", ".cursor/{*.json,.env}", ".cursor/{rules,hooks,commands}/**/*"]
+    dest: "rootfs/{path}"
+  - id: userdata.ai_agent_sessions
+    description: "What AI coding agents were asked and what they ran"
+    upstream: gap analysis 2026-12-14
+    phase: userdata
+    scope: user
+    kind: file
+    scan_keys: true
+    max_file_bytes: 100MiB
+    path: "{item}"
+    items: [".claude/*.jsonl", ".config/claude/*.jsonl", ".claude/{projects,todos,shell-snapshots,debug}/**/*", ".codex/*.jsonl", ".codex/{sessions,archived_sessions,log}/**/*", ".gemini/{tmp,history}/**/*", ".copilot/{logs,session-state,history-session-state}/**/*", ".cursor/projects/**/*.jsonl"]
+    dest: "rootfs/{path}"
+  - id: userdata.npm_logs
+    description: "npm's logs of what it was asked to install"
+    upstream: gap analysis 2026-12-14
+    phase: userdata
+    scope: user
+    kind: file
+    profiles: [quick, standard, full]
+    path: ".npm/_logs/*"
+    dest: "rootfs/{path}"
+  - id: userdata.package_cache_listings
+    description: "Names and times of what pip, npm, uv and yarn downloaded"
+    upstream: gap analysis 2026-12-14
+    phase: userdata
+    scope: user
+    kind: listing
+    depth: 3
+    path: "{item}"
+    items: [".cache/pip", ".npm/_cacache/index-v5", ".cache/uv", ".cache/yarn"]
+    dest: "05_UserData/{user}/package_cache_listing.csv"
+  - id: userdata.trash
+    description: "Where each file in the desktop's bin came from and when it was deleted"
+    upstream: gap analysis 2026-12-14 (freedesktop.org Trash specification)
+    phase: userdata
+    scope: user
+    kind: dir
+    profiles: [quick, standard, full]
+    path: ".local/share/Trash/info"
+    dest: "rootfs/{path}"
+  - id: userdata.trash_files
+    description: "The files in the desktop's bin, up to 50 MiB each"
+    upstream: gap analysis 2026-12-14 (freedesktop.org Trash specification)
+    phase: userdata
+    scope: user
+    kind: dir
+    scan_keys: true
+    max_file_bytes: 50MiB
+    path: ".local/share/Trash/files"
+    dest: "rootfs/{path}"
+  - id: userdata.vscode_desktop
+    description: "VS Code, VSCodium and Cursor settings, logs and local file history"
+    upstream: gap analysis 2026-12-14
+    phase: userdata
+    scope: user
+    kind: file
+    sidecars: sqlite
+    scan_keys: true
+    max_file_bytes: 100MiB
+    roots:
+      code: .config/Code
+      insiders: .config/Code - Insiders
+      codium: .config/VSCodium
+      cursor: .config/Cursor
+    path: "{root}/{item}"
+    items: ["User/*.json", "User/History/**/*", "User/globalStorage/state.vscdb", "User/globalStorage/storage.json", "User/workspaceStorage/*/workspace.json", "logs/**/*.log"]
+    dest: "rootfs/{path}"
+  - id: userdata.notebooks
+    description: "IPython history, and Jupyter's settings and running servers"
+    upstream: gap analysis 2026-12-14
+    phase: userdata
+    scope: user
+    kind: file
+    sidecars: sqlite
+    scan_keys: true
+    path: "{item}"
+    items: [".ipython/profile_*/{history.sqlite,ipython_config.py}", ".ipython/profile_*/startup/*", ".jupyter/*", ".local/share/jupyter/runtime/*.json"]
     dest: "rootfs/{path}"
 
   # ---------------------------------------------------------------- browsers
@@ -485,3 +995,107 @@ targets:
     scan_keys: true
     path: var/lib/cloud
     dest: "rootfs/{path}"
+  - id: containers.podman_files
+    description: "Each Podman or CRI-O container's configuration, and the list of images"
+    upstream: gap analysis 2026-12-14 (Podman and containers/storage documentation)
+    phase: containers
+    scope: system
+    kind: file
+    profiles: [quick, standard, full]
+    skip_option: containers
+    sidecars: sqlite
+    scan_keys: true
+    max_file_bytes: 200MiB
+    path: "{item}"
+    items: ["var/lib/containers/storage/*-containers/{containers.json,volatile-containers.json}", "var/lib/containers/storage/*-containers/*/userdata/config.json", "var/lib/containers/storage/*-images/images.json", "var/lib/containers/storage/db.sql", "var/lib/containers/storage/libpod/bolt_state.db"]
+    dest: "rootfs/{path}"
+  - id: containers.podman_rootless
+    description: "The same for the containers users run themselves"
+    upstream: gap analysis 2026-12-14 (Podman and containers/storage documentation)
+    phase: containers
+    scope: user
+    kind: file
+    profiles: [quick, standard, full]
+    skip_option: containers
+    sidecars: sqlite
+    scan_keys: true
+    max_file_bytes: 200MiB
+    path: "{item}"
+    items: [".local/share/containers/storage/*-containers/{containers.json,volatile-containers.json}", ".local/share/containers/storage/*-containers/*/userdata/config.json", ".local/share/containers/storage/*-images/images.json", ".local/share/containers/storage/db.sql", ".local/share/containers/storage/libpod/bolt_state.db"]
+    dest: "rootfs/{path}"
+  - id: containers.podman_logs
+    description: "Each Podman container's output, up to 2 GiB a file"
+    upstream: gap analysis 2026-12-14 (Podman documentation, --log-driver k8s-file)
+    phase: containers
+    scope: system
+    kind: file
+    skip_option: containers
+    max_file_bytes: 2GiB
+    path: "var/lib/containers/storage/*-containers/*/userdata/ctr.log"
+    dest: "rootfs/{path}"
+  - id: containers.podman_rootless_logs
+    description: "The same for the containers users run themselves"
+    upstream: gap analysis 2026-12-14 (Podman documentation, --log-driver k8s-file)
+    phase: containers
+    scope: user
+    kind: file
+    skip_option: containers
+    max_file_bytes: 2GiB
+    path: ".local/share/containers/storage/*-containers/*/userdata/ctr.log"
+    dest: "rootfs/{path}"
+  - id: containers.kubernetes_node
+    description: "What a Kubernetes node is told to run: kubelet settings, static pods, K3s and RKE2 manifests; and which credentials it has"
+    upstream: gap analysis 2026-12-14 (Kubernetes, K3s and RKE2 documentation)
+    phase: containers
+    scope: system
+    kind: file
+    profiles: [quick, standard, full]
+    skip_option: containers
+    scan_keys: true
+    path: "{item}"
+    items: ["var/lib/kubelet/{config.yaml,kubeadm-flags.env,cpu_manager_state}", "var/lib/rancher/{k3s,rke2}/server/manifests/**/*.yaml", "var/lib/rancher/{k3s,rke2}/agent/pod-manifests/*", "var/lib/rancher/{k3s,rke2}/agent/etc/containerd/config.toml*", "var/lib/kubelet/{kubeconfig,bootstrap-kubeconfig}", "var/lib/kubelet/pki/*", "var/lib/rancher/{k3s,rke2}/server/{token,agent-token,node-token}", "var/lib/rancher/{k3s,rke2}/server/cred/*"]
+    dest: "rootfs/{path}"
+  - id: containers.aws_ssm
+    description: "What AWS Systems Manager ran here: Run Command documents, output and sessions"
+    upstream: gap analysis 2026-12-14 (AWS Systems Manager documentation)
+    phase: containers
+    scope: system
+    kind: dir
+    profiles: [quick, standard, full]
+    scan_keys: true
+    max_file_bytes: 100MiB
+    exclude: [download, update, packages, localcommands]
+    path: "var/lib/amazon/ssm"
+    dest: "rootfs/{path}"
+  - id: containers.azure_run_command
+    description: "Scripts Azure Run Command and extensions brought here, with their output"
+    upstream: gap analysis 2026-12-14 (Azure Linux agent documentation)
+    phase: containers
+    scope: system
+    kind: file
+    profiles: [quick, standard, full]
+    scan_keys: true
+    max_file_bytes: 100MiB
+    path: "{item}"
+    items: ["var/lib/waagent/run-command/**/*", "var/lib/waagent/run-command-handler/**/*", "var/lib/waagent/custom-script/**/*", "var/lib/waagent/*/config/*.settings", "var/lib/waagent/*/status/*.status"]
+    dest: "rootfs/{path}"
+
+  # ----------------------------------------------------------- package checks
+  # Installed files that differ from what their package had. They read every
+  # file of every package, so they run last, after all else has been copied.
+  - id: packages.integrity
+    description: "Installed files that no longer match their package (dpkg, RPM, pacman, apk)"
+    upstream: *linux
+    phase: packages
+    scope: host
+    kind: command
+    skip_option: [commands, package_checks]
+    slow: true
+    timeout_secs: 1800
+    dest: 04_Execution/package_checks
+    runs:
+      - {file: dpkg_verify.txt, any: ["dpkg --verify"]}
+      - {file: debsums.txt, any: ["debsums -c"]}
+      - {file: rpm_verify.txt, any: ["rpm -Va --noscripts"]}
+      - {file: pacman_check.txt, any: ["pacman -Qkk"]}
+      - {file: apk_audit.txt, any: ["apk audit --system"]}

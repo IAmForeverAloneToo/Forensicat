@@ -499,6 +499,14 @@ fn collect(
     });
     // asked now, so that the answer is there when the rest is
     let asking = o.time_server.as_deref().map(clock::start);
+    #[cfg(target_os = "linux")]
+    let mut live_data = (live && linux).then(|| {
+        crate::linux::live::Live::capture(
+            &crate::engine::live_lists(&list.targets, sel),
+            sel.sensitive,
+            &mut log,
+        )
+    });
     if let Err(e) = std::fs::create_dir_all(&p.work) {
         return fail_early(
             &mut st,
@@ -632,6 +640,10 @@ fn collect(
     #[cfg(target_os = "linux")]
     {
         engine.linux = linux_src.as_ref().zip(linux_host.as_ref());
+        if let (Some(mut l), Some((src, h))) = (live_data.take(), engine.linux) {
+            l.places = crate::linux::container_places(src, h, &host.users);
+            engine.live = Some(Box::new(l));
+        }
     }
     engine.raw = ntfs.as_ref();
     engine.raw_note = raw_note;

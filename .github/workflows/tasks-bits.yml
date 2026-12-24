@@ -18,7 +18,7 @@ permissions:
 
 # A newer commit on a pull request replaces the run of the older one (as in ci.yml).
 concurrency:
-  group: tasks-bits-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: tasks-bits-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

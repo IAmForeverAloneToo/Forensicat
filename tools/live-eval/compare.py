@@ -169,7 +169,7 @@ with section("processes"):
         r = by.get(born(p["pid"], p["start"]))
         if not r:
             continue
-        for f, mine, his in (("image_path", low(r.get("image_path")), low(p["path"]) and ntpath.normpath(low(p["path"]))),
+        for f, mine, his in (("image_path", low(r.get("image_path")), low(p["path"]) and ntpath.normpath(low(p["path"]).removeprefix("\\\\?\\"))),
                              ("command_line", (r.get("command_line") or "").strip(), (p["command_line"] or "").strip()),
                              ("user", (r.get("user") or {}).get("sid"), p["sid"])):
             if same(mine, his):
@@ -297,18 +297,21 @@ with section("services"):
     unlisted = [r for r in svcs if r["state"] == "not_listed"]
     print("  not listed by the service manager:", [r["name"] for r in unlisted])
     keys = {low(k["name"]): k for k in before["service_keys"]}
-    # the process lists are from other moments than pounce's list of services. Only
-    # the later ones count: a number the first one has can be given to a new process
-    seen_pids = {p["pid"] for p in after["processes"] + procs}
+    # a process that is in both PowerShell lists was there all the time, and so was
+    # what it hosts; pounce's list may differ from both for a process that was not
+    always = {pid for pid, _ in stayed}
     pids = [{low(r["name"]): r["pid"] for r in x["services"]} for x in (before, after)]
 
     def briefly(r, f, p, q):
         if f not in ("state", "pid"):
             return None
-        if r.get("pid") and r["pid"] not in seen_pids and p == q and p in ("stopped", 0):
-            return "%s ran for a moment between the lists, in process %d, which no later process list has" % (r["name"], r["pid"])
         first, last = (x.get(low(r["name"])) for x in pids)
-        if r["state"] in ("stopped", "stop_pending", "start_pending") and first and last and first != last:
+        if first == last and first in always:
+            return None  # it never stopped
+        if r.get("pid"):
+            if r["pid"] not in always:
+                return "%s ran between the lists, in process %d, which was not there for both" % (r["name"], r["pid"])
+        elif first and last and first != last:
             return "%s was started again between the lists, in process %d and then %d" % (r["name"], first, last)
 
     driver = lambda r: r["service_type"].endswith("_driver")

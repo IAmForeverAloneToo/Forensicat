@@ -20,9 +20,10 @@ on:
 permissions:
   contents: read
 
-# A newer commit on a pull request replaces the run of the older one (as in ci.yml).
+# A newer commit on a pull request replaces the run of the older one; every commit on main
+# is run in full (as in ci.yml).
 concurrency:
-  group: live-data-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: live-data-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

@@ -18,6 +18,8 @@ image_only = "--image-only" in sys.argv
 want = json.loads(planted.read_text("utf-8-sig"))
 manifest = json.loads((root / "manifest.json").read_text("utf-8"))
 failures = []
+# what the "vol" program that pip installs runs
+VOL = "import sys; sys.argv[0] = 'vol'; from volatility3.cli import main; main()"
 
 
 def check(ok, what):
@@ -32,7 +34,7 @@ def holds(path, text):
 
 
 def vol(*args):
-    cmd = [sys.executable, "-m", "volatility3.cli", "-q", "-r", "json", "-f", str(image), *args]
+    cmd = [sys.executable, "-I", "-c", VOL, "-q", "-r", "json", "-f", str(image), *args]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=1200)
     if r.returncode:
         print(r.stdout[-2000:], r.stderr[-4000:])

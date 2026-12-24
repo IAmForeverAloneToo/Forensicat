@@ -15,12 +15,18 @@ import collections
 import datetime
 import json
 import os
+import re
 
 
 def ticks(s):
     d = datetime.datetime.fromisoformat(s[:19]) - datetime.datetime(1601, 1, 1)
     frac = s[19:].lstrip(".").rstrip("Z").split("+")[0]
     return (d.days * 86400 + d.seconds) * 10**7 + int((frac + "0000000")[:7])
+
+
+def on_volume(path):
+    r"""The path without its volume: an event can name it as \Device\HarddiskVolume3 or as D:."""
+    return re.sub(r"^([a-z]:|\\device\\harddiskvolume\d+)(?=\\)", "", path.lower())
 
 
 def spread(what, deltas):
@@ -112,12 +118,15 @@ def main():
             # every program that got this ID before; Windows may have given it to others in between
             had = sorted(x for x in by_pid[p["pid"]] if x[0] < r["time"]["filetime"] and x[1] not in
                          {c["timeline_line"] for c in e["creation"]})
-            check(any(x[2] == p["earlier_path"].lower() for x in had), f"{who}: no event of the earlier program")
+            seen = [f"{x[2]} {(ticks(p['earlier_start_utc']) - x[0]) / 1e7:.3f} s before the known start" for x in had]
+            check(any(on_volume(x[2]) == on_volume(p["earlier_path"]) for x in had),
+                  f"{who}: no event of the earlier program {p['earlier_path']}, only {seen}")
             check(earlier.get("timeline_line") in {x[1] for x in had if x[0] == had[-1][0]},
                   f"{who}: not the last earlier creation event")
             check(e["not_joined"]["before_its_start"] >= 1, f"{who}: the earlier process's events are not set aside")
             print("reused process ID: this process has", len(e["creation"]), "creation event and",
                   e["not_joined"]["before_its_start"], "earlier events are not joined;", len(had), "programs had the ID before it")
+            print("the event names the earlier program as", [x[2] for x in had if on_volume(x[2]) == on_volume(p["earlier_path"])])
 
         f = r["prefetch"]["files"]
         if r["prefetch"]["status"] == "joined":

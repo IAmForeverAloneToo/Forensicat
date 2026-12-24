@@ -22,6 +22,8 @@ use crate::source::{Consume, Source};
 const SPARSE_FROM: u64 = 256 << 20;
 /// The most a `/proc` file may hold.
 const PROC_MAX: u64 = 64 << 20;
+/// The most `read` takes.
+const READ_MAX: u64 = 256 << 20;
 
 /// What statx says, or lstat on a kernel without it (before 4.11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,6 +306,37 @@ pub fn open(p: &Path) -> io::Result<File> {
     }
 }
 
+/// The same, but through a link where the last name is one, as `/proc/<pid>/exe` is.
+/// Only an ordinary file: a pipe or device is not even opened.
+pub fn open_followed(p: &Path) -> io::Result<File> {
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
+    let st = rustix::fs::stat(p)?;
+    if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
+        return Err(io::Error::other("not an ordinary file"));
+    }
+    match rustix::fs::open(p, flags | OFlags::NOATIME, Mode::empty()) {
+        Err(rustix::io::Errno::PERM) => Ok(rustix::fs::open(p, flags, Mode::empty())?.into()),
+        r => Ok(r?.into()),
+    }
+}
+
+/// A whole configuration or database file that pounce itself needs to know.
+/// `std::fs::read` would change its access time, and wait forever on a pipe
+/// that a user put in its place.
+pub fn read(p: &Path) -> io::Result<Vec<u8>> {
+    let mut b = Vec::new();
+    open_followed(p)?.take(READ_MAX + 1).read_to_end(&mut b)?;
+    if b.len() as u64 > READ_MAX {
+        return Err(io::Error::other("larger than 256 MiB"));
+    }
+    Ok(b)
+}
+
+/// The same, as text.
+pub fn read_text(p: impl AsRef<Path>) -> io::Result<String> {
+    String::from_utf8(read(p.as_ref())?).map_err(io::Error::other)
+}
+
 /// The data extents of a sparse file, or None when the file system cannot say.
 fn extents(f: &File, size: u64) -> Option<Vec<(u64, u64)>> {
     let mut out = Vec::new();
@@ -495,5 +528,45 @@ impl Source for LinuxSource {
 
     fn changed_while_read(&self) -> bool {
         self.changed.get()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A user chooses what is in some of the files pounce asks: container
+    /// settings in a home, for one.
+    #[test]
+    fn own_reads_leave_no_trace_and_cannot_hang() {
+        let d = std::env::temp_dir().join(format!("pounce-read-{}", std::process::id()));
+        std::fs::create_dir(&d).unwrap();
+        let f = d.join("containers.json");
+        std::fs::write(&f, "[]").unwrap();
+        // older than the last write, so that relatime records the next read
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let set = std::fs::FileTimes::new().set_accessed(old);
+        File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_times(set)
+            .unwrap();
+        let link = d.join("link");
+        std::os::unix::fs::symlink(&f, &link).unwrap();
+        assert_eq!(read(&f).unwrap(), b"[]");
+        assert_eq!(read_text(&link).unwrap(), "[]");
+        let accessed = || std::fs::metadata(&f).unwrap().accessed().unwrap();
+        assert_eq!(accessed(), old);
+
+        let pipe = d.join("pipe");
+        rustix::fs::mknodat(CWD, &pipe, FileType::Fifo, Mode::RUSR, 0).unwrap();
+        assert_eq!(read(&pipe).unwrap_err().to_string(), "not an ordinary file");
+        assert!(read(&d).is_err());
+
+        let big = d.join("big");
+        File::create(&big).unwrap().set_len(READ_MAX + 1).unwrap();
+        assert_eq!(read(&big).unwrap_err().to_string(), "larger than 256 MiB");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

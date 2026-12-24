@@ -8,7 +8,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ALL = {"ci", "etl", "disk-image", "collector", "tasks-bits", "journal", "linux-logs", "live-data", "memory",
-       "linux-collector"}
+       "linux-collector", "app-logs"}
 COLLECTOR = {"collector", "live-data", "memory", "linux-collector"}
 # the collector on Windows only: nothing of the parser, its samples or scripts
 WINDOWS = {"live-data", "memory"}
@@ -45,6 +45,7 @@ CASES = [
     ([".github/workflows/etl.yml"], ALL - {"etl"}),
     ([".github/workflows/ci.yml"], ALL - {"ci"}),
     # the tools only one workflow uses
+    (["tools/applog-eval/run.sh"], ALL - {"app-logs"}),
     (["tools/etl-eval/compare_dissect.py"], ALL - {"etl"}),
     (["tools/live-eval/compare.py"], ALL - {"live-data"}),
     (["tools/memory-eval/check.py"], ALL - {"memory"}),
@@ -53,6 +54,7 @@ CASES = [
     (["tools/linux-eval/a.py"], ALL - {"linux-logs"}),
     (["tools/linux-collector/check.py"], ALL - {"linux-collector"}),
     (["tools/disk-image/a.py"], ALL - {"disk-image"}),
+    (["tools/linux-vm/vm.py"], ALL),  # linux-vm.yml, which names what it reads, runs it
     # shared tools, and new ones nobody has named yet
     (["tools/verify_output.py"], WINDOWS),
     (["tools/export-eval/a.py"], WINDOWS),

@@ -10,11 +10,11 @@ use forensicat_core::live::Software;
 use serde_json::json;
 
 use crate::linux::command::{find, output, NotFound};
-use crate::linux::source::iso;
+use crate::linux::source::{self, iso};
 use crate::live::Taken;
 
 fn read(p: impl AsRef<Path>) -> Option<String> {
-    fs::read(p)
+    source::read(p.as_ref())
         .ok()
         .map(|b| String::from_utf8_lossy(&b).into_owned())
 }

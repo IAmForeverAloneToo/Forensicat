@@ -7,6 +7,7 @@ use std::path::Path;
 
 use forensicat_core::manifest::Clock;
 
+use super::source;
 use crate::log::{now_utc, Log};
 use crate::source::iso_ticks;
 
@@ -89,7 +90,9 @@ pub fn low_impact(log: &mut Log) {
 }
 
 fn configured(file: &str, keys: &[&str], out: &mut Vec<String>) {
-    let Ok(b) = std::fs::read(file) else { return };
+    let Ok(b) = source::read(Path::new(file)) else {
+        return;
+    };
     for l in String::from_utf8_lossy(&b).lines() {
         let l = l.trim();
         let word = l.split([' ', '\t', '=']).next().unwrap_or_default();
@@ -170,7 +173,7 @@ fn sources() -> Vec<String> {
 pub fn clock() -> Clock {
     let host_utc = now_utc();
     // the system's own zone, whatever TZ says where pounce was started
-    let zone = std::fs::read("/etc/localtime")
+    let zone = source::read(Path::new("/etc/localtime"))
         .ok()
         .and_then(|b| jiff::tz::TimeZone::tzif("system", &b).ok());
     let name = std::fs::canonicalize("/etc/localtime")
@@ -181,7 +184,7 @@ pub fn clock() -> Clock {
                 .map(|x| x.1.to_string())
         })
         .or_else(|| {
-            let t = std::fs::read_to_string("/etc/timezone").ok()?;
+            let t = source::read_text("/etc/timezone").ok()?;
             Some(t.trim().to_string()).filter(|s| !s.is_empty())
         });
     let boot = std::fs::read_to_string("/proc/stat").ok().and_then(|s| {

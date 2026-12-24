@@ -323,7 +323,15 @@ fn terminal_name(n: u32) -> Option<String> {
         (4, m) if m < 64 => format!("tty{m}"),
         (4, m) => format!("ttyS{}", m - 64),
         (5, 1) => "console".into(),
-        _ => format!("{major}:{minor}"),
+        // ttyAMA0, hvc0, ttyUSB0: the kernel has their names
+        _ => std::fs::read_to_string(format!("/sys/dev/char/{major}:{minor}/uevent"))
+            .ok()
+            .and_then(|u| {
+                u.lines()
+                    .find_map(|l| l.strip_prefix("DEVNAME="))
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| format!("{major}:{minor}")),
     })
 }
 
@@ -1042,6 +1050,7 @@ mod tests {
         assert_eq!(terminal_name(0), None);
         assert_eq!(terminal_name(0x401).as_deref(), Some("tty1"));
         assert_eq!(terminal_name(0x440).as_deref(), Some("ttyS0"));
+        assert_eq!(terminal_name(0xfff01).as_deref(), Some("4095:1"));
         // minor 300 of major 136 is split over the number
         assert_eq!(
             terminal_name((136 << 8) | (300 & 0xff) | ((300 & 0xff00) << 12)).as_deref(),

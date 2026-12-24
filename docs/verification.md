@@ -426,6 +426,16 @@ bits_parser (31 live and 342 carved jobs). Run by hand: the comparison with diss
 only: the native Windows run, and the comparison with Task Scheduler and BITS on tasks and transfers
 made on the runner.
 
+## Linux login records and text logs
+
+The checks and their results are in [linux-logs.md](linux-logs.md#verification). Run locally on
+Linux: `tests/linux.rs`, the sample test (`tests/linux_samples.rs`), the independent output check
+(`tools/verify_output.py`, all 361 public events and all 5,026 of the made systems read back), the
+export check (l2tcsv and body file), and `tools/linux-eval/run.sh`: `last`, `lastb`, `lastlog`,
+`lastlog2`, `wtmpdb`, `utmpdump`, `ausearch`, bash, zsh, fish and Plaso, with every difference in a
+counted category. Run in CI only: the tests on Windows. Not verified:
+[linux-logs.md](linux-logs.md#not-verified).
+
 ## Windows Timeline, push notifications and WebCache
 
 The checks and their results on the 28 pinned files are in
@@ -439,6 +449,15 @@ and 866 SQLite rows; one WebCache value dissect.esedb reads differently from For
 in the fixture) and with Plaso (every Plaso event joined with every value equal; each Forensicat-only event
 in a named category), and the l2tcsv comparison with Plaso's own. Run in CI only: the native Windows
 runs.
+
+## systemd journals
+
+The checks and their results are in [journal.md](journal.md#verification). They run in the
+`journal` workflow: every field of 24 pinned public journals compared with journalctl and Plaso, the
+same for journals that six distributions write during the run, damaged copies of those, systemd's
+own fuzzing corpus, a 100,000 entry journal within a memory limit, and the tests and samples
+natively on Windows. Not verified: the seals of sealed files, and big-endian machines (the format is
+little endian everywhere, but no journal from such a machine was available).
 
 ## ETL
 
@@ -506,8 +525,9 @@ and a short last job compares their outputs:
 | `package`, `release-smoke` | `windows-build`; `linux-checks` | the release zip, and a run of the program in it on clean machines |
 | `ez-reference` | `windows-build` | Eric Zimmerman's tools |
 
-The collector, ETL, disk image and scheduled task and BITS checks have workflows of their own
-(`collector.yml`, `etl.yml`, `disk-image.yml`, `tasks-bits.yml`).
+The collector, live data, ETL, disk image, systemd journal, scheduled task and BITS, and Linux log
+checks have workflows of their own (`collector.yml`, `linux-collector.yml`, `live-data.yml`, `etl.yml`,
+`disk-image.yml`, `journal.yml`, `tasks-bits.yml`, `linux-logs.yml`).
 
 To add a check, write it as a shell function in the script of its artifact and start it with
 `par "name" function` next to the others. `scripts/ci/par.sh` runs as many at once as the runner has
@@ -520,7 +540,8 @@ commit on a pull request stops the runs of the older one; a run on `main` is nev
 A pull request runs only the workflows whose `paths` list matches a file it changes. The lists name
 what a workflow does **not** read, so anything new or unknown runs everything: only the collector's
 own code, documents, the throwaway crates in `eval/`, one workflow's own file and one workflow's own
-tools are skipped by the others. A skipped check is never shown as a pass: the `scope` workflow
+tools are skipped by the others. `scope.py` fails when a workflow that runs on
+`main` names what it reads instead, or lets a newer merge replace its waiting run. A skipped check is never shown as a pass: the `scope` workflow
 (`scripts/ci/scope.py`) lists every check with "runs" or "skipped, not run" in its summary, and adds
 each skipped one to the pull request's checks as "Skipped". On `main` every check runs for every
 merge, and all of `ci.yml` runs again before a release.

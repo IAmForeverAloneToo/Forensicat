@@ -53,15 +53,7 @@ fn record(path: &str, status: FileStatus) -> FileRecord {
         origin: "snapshot".into(),
         target: "test".into(),
         status,
-        size: None,
-        bytes_read: None,
-        sha256: None,
-        segment: None,
-        error: None,
-        created_utc: None,
-        modified_utc: None,
-        accessed_utc: None,
-        mft_record: None,
+        ..FileRecord::default()
     }
 }
 
@@ -144,6 +136,7 @@ fn build(dir: &Path, codec: Codec, recorded_problems: bool) -> (PathBuf, Vec<u8>
         final_segment_offset: 0,
         files: recs,
         sensitive_files: vec![],
+        links: vec![],
         targets: vec![],
         phases: vec![],
         snapshots: vec![],

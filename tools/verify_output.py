@@ -50,6 +50,10 @@ input files and checks:
   - Defender DetectionHistory events: the locator's value (32-bit size, 32-bit
     type, data) holds the event's FILETIME: as its whole 8-byte data for the
     resource times, and inside the ThreatTracking value for its start time
+  - systemd journal events: the locator's offset holds an entry object whose
+    sequence number, times, boot ID and hash equal the event's, the event has
+    as many field values as the entry has items, and every field stored
+    without compression (and every XZ one) has the bytes the event shows
   - scheduled task events: a task XML's time as written (time.raw) is in the file's
     text; a .job file's last run is the SYSTEMTIME, and a trigger's start or end the
     date words, at the event's offset. The digits give the wall clock, checked as for
@@ -66,6 +70,7 @@ import collections
 import datetime
 import hashlib
 import json
+import lzma
 import os
 import re
 import struct
@@ -920,6 +925,147 @@ def check_log_event(h, o, f):
     return probs
 
 
+# --- Linux (src/linux): each record or line read again at its locator ---------
+# struct utmp and struct lastlog as utmp(5) and lastlog.h give them: 32-bit
+# times on x86 and ARM, 64-bit ones on s390x and aarch64, either byte order.
+
+LINUX_ARTIFACTS = ("linux_login_records", "linux_syslog", "linux_audit", "shell_history", "package_log")
+UNIX_DIFF = 11644473600
+_linux_cache = {}
+
+
+def _linux_data(h, sid):
+    """The file's bytes, decompressed by Python (gzip, xz) or zstd(1)."""
+    if sid not in _linux_cache:
+        import gzip
+        import lzma
+        import subprocess
+        import zlib
+        h.seek(0)
+        data = h.read()
+        if data[:2] == b"\x1f\x8b":
+            try:
+                data = gzip.decompress(data)
+            except (EOFError, OSError, zlib.error):   # a damaged file: as far as it goes
+                d = zlib.decompressobj(31)
+                data = b"".join(_until_error(d.decompress, data))
+        elif data[:6] == b"\xfd7zXZ\x00":
+            data = b"".join(_until_error(lzma.LZMADecompressor().decompress, data))
+        elif data[:4] == b"\x28\xb5\x2f\xfd":
+            data = subprocess.run(["zstd", "-dcq"], input=data, stdout=subprocess.PIPE).stdout
+        _linux_cache[sid] = [data, None]
+    return _linux_cache[sid]
+
+
+def _until_error(f, data):
+    import lzma
+    import zlib
+    for i in range(0, len(data), 64):
+        try:
+            yield f(data[i:i + 64])
+        except (EOFError, zlib.error, lzma.LZMAError):
+            return
+
+
+def _cstr(b):
+    return b.split(b"\0")[0].decode("utf-8", "replace") or None
+
+
+def check_linux_event(h, o, f):
+    a, loc, t = o["source"]["artifact"], o["locator"], o["time"]
+    b = o[a]
+    cached = _linux_data(h, o["source"]["source_id"])
+    data = cached[0]
+    at = loc.get("file_offset", loc.get("decompressed_offset"))
+    if a == "linux_login_records":
+        seen = []
+        for end in "<>":
+            for wide in (False, True):
+                if "uid" in loc:
+                    size, i = 296 if wide else 292, 8 if wide else 4
+                    rec = data[at:at + size]
+                    if loc.get("original_offset", at) != loc["uid"] * size or len(rec) < size:
+                        continue
+                    sec, usec = struct.unpack_from(end + ("q" if wide else "I"), rec)[0], 0
+                    got = (_cstr(rec[i:i + 32]), _cstr(rec[i + 32:i + 288]))
+                    want = (b["terminal"], b["host"])
+                else:
+                    size = 400 if wide else 384
+                    rec = data[at:at + size]
+                    if at != loc["record"] * size or len(rec) < size:
+                        continue
+                    sec, usec = struct.unpack_from(end + "qq", rec, 344) if wide else struct.unpack_from(end + "II", rec, 340)
+                    got = (struct.unpack_from(end + "h", rec)[0], struct.unpack_from(end + "i", rec, 4)[0],
+                           _cstr(rec[8:40]), _cstr(rec[44:76]), _cstr(rec[76:332]))
+                    want = (b["type"], b["pid"], b["terminal"], b["user"], b["host"])
+                usec = usec if 0 <= usec < 10**6 else 0   # damaged: Forensicat takes the whole second and notes it
+                ft = (sec + UNIX_DIFF) * 10**7 + usec * 10
+                if got == want and (t["status"] != "valid" or ft == t["filetime"]):
+                    return []
+                seen.append((got, ft))
+        return ["no layout of the record at %d gives %r and %s: %r" % (at, want, t["filetime"], seen)]
+    if cached[1] is None:
+        cached[1] = _decode_lines(data)
+    n = loc.get("line")
+    if not n or n > len(cached[1]):
+        return ["line %r is not in the file" % n]
+    off, text = cached[1][n - 1]
+    probs = []
+    if off != at:
+        probs.append("line %d starts at byte %d, locator says %d" % (n, off, at))
+    if a == "linux_audit":
+        m = re.search(r"msg=audit\((\d+)\.(\d+):(\d+)\)", text)
+        if not m or int(m.group(3)) != loc["serial"]:
+            probs.append("line %d is not of audit event %d" % (n, loc["serial"]))
+        elif t["filetime"] != (int(m.group(1)) + UNIX_DIFF) * 10**7 + int((m.group(2) + "0" * 7)[:7]):
+            probs.append("time %s is not line %d's %s.%s" % (t["filetime"], n, m.group(1), m.group(2)))
+        return probs
+    if a == "shell_history":
+        if t["status"] == "valid":
+            sec = str(t["filetime"] // 10**7 - UNIX_DIFF)
+            if not any(sec in x for _, x in cached[1][max(0, n - 2):n + 2]):
+                probs.append("no time %s beside line %d" % (sec, n))
+        return probs
+    raw = t.get("raw")
+    if raw is None or raw not in text:
+        return probs + ["time as written %r is not on line %d" % (raw, n)]
+    if t["status"] == "invalid":
+        return probs
+    local = t.get("local")
+    if t["status"] == "valid" and not local:   # the line has its own offset
+        iso = re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", raw.replace("Z", "+00:00").replace(" ", "T"))
+        d = datetime.datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", iso))
+        if d.tzinfo is None:
+            return probs + ["%r has no offset but the time is UTC with no local time" % raw]
+        want = (d - datetime.datetime(1601, 1, 1, tzinfo=datetime.timezone.utc)) // datetime.timedelta(microseconds=1)
+        if want != t["filetime"] // 10:
+            probs.append("time as written %r is not FILETIME %d" % (raw, t["filetime"]))
+        return probs
+    wall = local["wall_clock"]
+    digits = [int(x) for x in re.findall(r"\d+", wall)]
+    m = re.match(r"([A-Z][a-z]{2}) +(\d+) (?:(\d{4}) )?(\d\d):(\d\d):(\d\d)", raw)
+    if m:
+        g = [int(x) if x else None for x in m.groups()[1:]]
+        want = [g[1], "JanFebMarAprMayJunJulAugSepOctNovDec".index(m.group(1)) // 3 + 1, g[0]] + g[2:]
+        if want[0] is None:
+            want = want[1:]
+            digits = digits if wall.startswith("--") else digits[1:]
+    else:
+        want = [int(x) for x in re.findall(r"\d+", raw)]
+    k = min(len(want), 6 if len(digits) > 5 and not wall.startswith("--") else 5)
+    if digits[:k] != want[:k]:
+        probs.append("wall clock %s does not match %r" % (wall, raw))
+    if t["status"] == "valid":
+        lw = _wall(wall)
+        m = re.fullmatch(r"([+-])(\d\d):(\d\d)(?::(\d\d))?", local["utc_offset"])
+        if lw is None or not m:
+            return probs + ["unreadable local time"]
+        bias = (int(m.group(2)) * 3600 + int(m.group(3)) * 60 + int(m.group(4) or 0)) * (1 if m.group(1) == "+" else -1)
+        if lw - bias * 10**7 != t["filetime"]:
+            probs.append("local %s %s is not FILETIME %d" % (wall, local["utc_offset"], t["filetime"]))
+    return probs
+
+
 SRUM_OLE_EPOCH = 109205 * 864000000000   # 1899-12-30 as FILETIME ticks
 SRUM_FILETIME_EVENTS = {
     "network_connectivity": ("ConnectStartTime",),
@@ -1034,6 +1180,72 @@ PST_TIME_FIELDS = {
 }
 
 
+def journal_shows(v, data):
+    """Whether an event's field value `v` stands for the bytes `data`."""
+    if isinstance(v, str):
+        return v.encode() == data
+    if "omitted" in v:
+        return v["size"] == len(data)
+    start = v["text"].encode() if "text" in v else bytes.fromhex(v["hex"])
+    if not v.get("truncated"):
+        return start == data and v["size"] == len(data)
+    return (data.startswith(start) and v["size"] == len(data)
+            and v["sha256"] == hashlib.sha256(data).hexdigest())
+
+
+def check_journal_event(h, o, counts):
+    """A systemd journal entry against its bytes (systemd's
+    JOURNAL_FILE_FORMAT). Every field of every entry is compared with
+    journalctl and Plaso too (tools/journal-eval)."""
+    probs = []
+    loc, b = o["locator"], o["systemd_journal"]
+    h.seek(0)
+    head = h.read(16)
+    if head[:8] != b"LPKSHHRH":
+        return ["no journal header"]
+    compact = struct.unpack_from("<I", head, 12)[0] & 16
+    h.seek(loc["file_offset"])
+    fixed = h.read(64)
+    kind, _, size, seqnum, realtime, monotonic = struct.unpack_from("<BB6xQQQQ", fixed)
+    if kind != 3:
+        return ["no entry object at %d" % loc["file_offset"]]
+    ours = (b["seqnum"], b["realtime_us"], b["monotonic_us"], b["boot_id"], b["xor_hash"])
+    theirs = (seqnum, realtime, monotonic, fixed[40:56].hex(), "%016x" % struct.unpack_from("<Q", fixed, 56))
+    if ours != theirs:
+        probs.append("entry says %r, event %r" % (theirs, ours))
+    if o["time"]["status"] == "valid" and o["time"]["filetime"] != realtime * 10 + 116444736000000000:
+        probs.append("event time is not the entry's realtime %d" % realtime)
+    items = h.read(size - 64)
+    offsets = [x[0] for x in struct.iter_unpack("<I" if compact else "<Q8x", items)]
+    values = {k: list(v) if isinstance(v, list) else [v] for k, v in b["fields"].items()}
+    undecoded = {u["data_offset"] for u in b.get("undecoded", [])}
+    shown = sum(map(len, values.values())) + len(b.get("undecoded", []))
+    if shown != len(offsets) and not any("lists" in n for n in o.get("notes", [])):
+        probs.append("entry has %d items, the event shows %d" % (len(offsets), shown))
+    for at in offsets:
+        if at in undecoded:
+            continue
+        h.seek(at)
+        kind, flags, size = struct.unpack("<BB6xQ", h.read(16))
+        h.seek(at + (72 if compact else 64))
+        data = h.read(size - (72 if compact else 64))
+        if flags == 1:
+            data = lzma.decompress(data)
+        elif flags:
+            counts["fields_zstd_or_lz4_not_read"] += 1
+            continue
+        name, _, value = data.partition(b"=")
+        left = values.get(name.decode("utf-8", "replace"), [])
+        hit = next((i for i, v in enumerate(left) if journal_shows(v, value)), None)
+        if kind != 1 or hit is None:
+            probs.append("field %r at %d is not in the event" % (name, at))
+        else:
+            left.pop(hit)
+            counts["fields"] += 1
+    counts["entries"] += 1
+    return probs
+
+
 def check_pst_event(h, o, f):
     """An Outlook PST/OST event against its file and its own body: the file
     is a store ([MS-PST] 2.2.2.6 dwMagic !BDN), the node is a normal message
@@ -1075,7 +1287,7 @@ def check_pst_event(h, o, f):
     return probs
 
 
-BROWSER_ARTIFACTS = ("chromium_history", "chromium_cookies", "chromium_autofill", "chromium_extension_activity",
+BROWSER_ARTIFACTS = ("chromium_history", "chromium_cookies", "chromium_autofill", "chromium_extension_activity", "linux_login_database",
                      "firefox_places", "firefox_cookies", "firefox_downloads",
                      "windows_timeline", "windows_push_notifications")
 # Windows' own SQLite databases name the time column in the event's field
@@ -1083,6 +1295,7 @@ BROWSER_ARTIFACTS = ("chromium_history", "chromium_cookies", "chromium_autofill"
 # notification table FILETIMEs and the handler table SQLite UTC text
 # (CURRENT_TIMESTAMP, "YYYY-MM-DD HH:MM:SS"). The values are compared with
 # Plaso and dissect (tools/winact-eval).
+LINUX_SQLITE = ("linux_login_database",)
 WINDOWS_SQLITE = ("windows_timeline", "windows_push_notifications")
 WEBKIT_DIFF = 11644473600 * 10**7   # 1601 to 1970 in FILETIME ticks
 # (artifact, kind) -> the column the time is in. The encoding is the browser's:
@@ -1197,7 +1410,12 @@ def check_browser_event(o, f, inp, dbs, tmp):
         return probs
     kind = b["kind"]
     col = t.get("field", "").split()[-1] if a in WINDOWS_SQLITE else BROWSER_TIME_COLUMN.get((a, kind), "?")
-    if a in WINDOWS_SQLITE:
+    if a in LINUX_SQLITE:   # "Lastlog2.Time" seconds, "wtmp.Login" and "wtmp.Logout" microseconds
+        table, col = t["field"].split(".")
+        if table != loc["table"] or not isinstance(row.get(col), int):
+            return probs + ["%s row has no %s" % (loc["table"], t["field"])]
+        want = row[col] * (10**7 if table == "Lastlog2" else 10) + WEBKIT_DIFF
+    elif a in WINDOWS_SQLITE:
         if col not in row:
             return probs + ["%s row has no column %s" % (loc["table"], col)]
         v = row[col]
@@ -1261,10 +1479,12 @@ def main(out, inp):
     reg_counts = collections.Counter()
     shell_counts = collections.Counter()
     log_counts = collections.Counter()
+    linux_counts = collections.Counter()
     srum_counts = collections.Counter()
     etl_counts = collections.Counter()
     etl_cache = EtlCache()
     pst_counts = collections.Counter()
+    journal_counts = collections.Counter()
     webcache_counts = collections.Counter()
     task_bits_counts = collections.Counter()
     browser_counts = collections.Counter()
@@ -1312,6 +1532,9 @@ def main(out, inp):
             elif s.get("artifact") in LOG_ARTIFACTS:
                 problems.extend("event line %d: %s" % (n, p) for p in check_log_event(h, o, f))
                 log_counts[s["artifact"]] += 1
+            elif s.get("artifact") in LINUX_ARTIFACTS:
+                problems.extend("event line %d: %s" % (n, p) for p in check_linux_event(h, o, f))
+                linux_counts[s["artifact"]] += 1
             elif s.get("artifact") == "srum":
                 problems.extend("event line %d: %s" % (n, p) for p in check_srum_event(h, o, f))
                 srum_counts[o["srum"]["kind"]] += 1
@@ -1330,6 +1553,8 @@ def main(out, inp):
             elif s.get("artifact") == "outlook_pst":
                 problems.extend("event line %d: %s" % (n, p) for p in check_pst_event(h, o, f))
                 pst_counts[o["outlook_pst"]["kind"]] += 1
+            elif s.get("artifact") == "systemd_journal":
+                problems.extend("event line %d: %s" % (n, p) for p in check_journal_event(h, o, journal_counts))
             else:
                 h.seek(loc["file_offset"])
                 hdr = h.read(24)
@@ -1349,7 +1574,7 @@ def main(out, inp):
                     if ft != o["written_time"].get("filetime") and o["written_time"]["status"] == "valid":
                         problems.append("event line %d: header FILETIME %d, event says %s" % (n, ft, o["written_time"].get("filetime")))
             for tk in ("time", "written_time"):
-                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache", "scheduled_task", "bits") + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS:
+                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits") + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS:
                     continue
                 t = o[tk]
                 if t["status"] == "valid":
@@ -1362,7 +1587,7 @@ def main(out, inp):
                     problems.append("event line %d: bad time status" % n)
             key = (0, o["time"]["filetime"]) if o["time"]["status"] == "valid" else (1, 0)
             # the new artifacts break ties by the event's index in its file
-            tie = loc["item"] if s.get("artifact") in SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + ("srum", "outlook_pst", "etl", "webcache", "scheduled_task", "bits") else loc["file_offset"]
+            tie = loc["item"] if s.get("artifact") in SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + ("srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits") else loc["file_offset"]
             key = key + (s["relative_path"].encode("utf-8"), tie)
             if prev is not None and key < prev:
                 problems.append("event line %d: out of order" % n)
@@ -1424,10 +1649,12 @@ def main(out, inp):
         "registry_key_events": dict(sorted(reg_counts.items())),
         "artifact_events": dict(sorted(shell_counts.items())),
         "log_events_read_back": dict(sorted(log_counts.items())),
+        "linux_events_read_back": dict(sorted(linux_counts.items())),
         "srum_events_read_back": dict(sorted(srum_counts.items())),
         "etl_events_read_back": dict(sorted(etl_counts.items())),
         "browser_events_read_back": dict(sorted(browser_counts.items())),
         "outlook_pst_events_read_back": dict(sorted(pst_counts.items())),
+        "journal_read_back": dict(sorted(journal_counts.items())),
         "webcache_events_read_back": dict(sorted(webcache_counts.items())),
         "task_and_bits_events_read_back": dict(sorted(task_bits_counts.items())),
         "problems": problems[:50],

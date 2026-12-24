@@ -16,6 +16,7 @@ on:
       - '!docs/**'
       - '!README.md'
       - '!eval/**'
+      - '!scripts/ci/scope*.py'
       - '!.github/workflows/**'
       - .github/workflows/tasks-bits.yml
   push:

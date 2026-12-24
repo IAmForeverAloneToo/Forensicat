@@ -12,6 +12,7 @@ log2timeline-*.log.gz
 .samples-browser/
 .samples-browser-schema/
 .samples-etl/
+.samples-journal/
 .samples-image/
 .samples-image-tree/
 psort-*.log.gz
@@ -20,4 +21,5 @@ image_export-*.log.gz
 .samples-pst-mutated/
 .samples-winact/
 .samples-srum/
+.samples-linux/
 .samples-task-bits/

@@ -24,6 +24,7 @@ on:
       - docs/pivots.md   # tests/pivots.rs compares it with the rules
       - '!README.md'
       - '!eval/**'
+      - '!scripts/ci/scope*.py'
       - '!tools/etl-eval/**'
       - '!tools/task-bits-eval/**'
       - '!tools/disk-image/**'
@@ -128,7 +129,7 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustc -vV
-          bash scripts/ci/apt.sh gcc-mingw-w64-x86-64
+          bash scripts/ci/apt.sh gcc-mingw-w64-x86-64-win32   # the variant gcc-mingw-w64-x86-64 picks by default
 
       - name: Build the release binary, and cross-build the static Windows x64 one (MinGW-w64)
         env:
@@ -274,6 +275,8 @@ jobs:
           bash scripts/fetch-samples.sh .samples-logs tests/fixtures/logs-samples.lock
           bash scripts/fetch-samples.sh .samples-browser tests/fixtures/browser-samples.lock
           bash scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
+          bash scripts/fetch-samples.sh .samples-linux tests/fixtures/linux-samples.lock
+          bash scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock
           bash scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
           bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
           # Some SRUM samples are inside 7-Zip archives upstream (each member pinned by SHA-256)
@@ -534,6 +537,8 @@ jobs:
           bash scripts/fetch-samples.sh .samples-logs tests/fixtures/logs-samples.lock
           bash scripts/fetch-samples.sh .samples-browser tests/fixtures/browser-samples.lock
           bash scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
+          bash scripts/fetch-samples.sh .samples-linux tests/fixtures/linux-samples.lock
+          bash scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock
           bash scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
           bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
           # Some SRUM samples are inside 7-Zip archives upstream (each member pinned by SHA-256)
@@ -995,7 +1000,7 @@ jobs:
           "timeline.jsonl sha256 $h"
           if ($h -ne 'c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb') { throw "timeline.jsonl differs from docs/release.md" }
           $r = (Get-FileHash -Algorithm SHA256 C:\forensicat-smoke\pc-check\out\report.md).Hash.ToLower()
-          if ($r -ne '0601a806f98a094b428b01b962a7345a09d3502a4ccefe1bfce92cf183ad622f') { throw "report.md differs from docs/release.md ($r)" }
+          if ($r -ne '43e10249569cadff3a393bf8ee3e987565b226b99184d8c95d05a6d419d1b3b0') { throw "report.md differs from docs/release.md ($r)" }
 
   # Eric Zimmerman's PECmd, LECmd, JLECmd and RBCmd are the second public
   # reference for Prefetch, LNK, jump lists and the Recycle Bin (Plaso is the

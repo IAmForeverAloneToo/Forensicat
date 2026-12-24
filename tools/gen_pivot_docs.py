@@ -118,7 +118,10 @@ def match_text(r):
                       "powershell_transcript": "PowerShell transcript event", "firewall_log": "Windows Firewall log line",
                   "chromium_history": "Chromium History row", "firefox_places": "Firefox places.sqlite row",
                   "firefox_downloads": "Firefox downloads.sqlite row",
-                  "srum": "SRUM record", "scheduled_task": "scheduled task event", "bits": "BITS queue event"}[
+                  "srum": "SRUM record", "linux_login_records": "Linux login record",
+                  "linux_login_database": "lastlog2 or wtmpdb row", "linux_syslog": "syslog line",
+                  "linux_audit": "Linux audit event", "shell_history": "shell history command",
+                  "scheduled_task": "scheduled task event", "bits": "BITS queue event"}[
             r["artifact"]
         ])
     for c in r.get("where", []):
@@ -222,8 +225,8 @@ The rules are data (`src/pivots/rules.json`, compiled into the binary); the sema
 
 - **Artifact.** A rule applies to one artifact: `evtx`, `mft`, `usn`, `registry_hive`, `prefetch`,
   `lnk`, `jump_list`, `recycle_bin`, `pca`, `powershell_transcript`, `firewall_log`,
-  `chromium_history`, `firefox_places`, `firefox_downloads`, `srum`,
-  `scheduled_task` or `bits`.
+  `chromium_history`, `firefox_places`, `firefox_downloads`, `srum`, `scheduled_task`, `bits`,
+  `linux_login_records`, `linux_login_database`, `linux_syslog`, `linux_audit` or `shell_history`.
 - **EVTX candidates.** An EVTX event is a candidate for a rule when its provider name is one
   of the rule's providers and its log (channel) is one of the rule's logs, both compared
   ignoring ASCII case. An event with no provider or no channel is never a candidate. The rule's
@@ -245,7 +248,7 @@ The rules are data (`src/pivots/rules.json`, compiled into the binary); the sema
   event; non-EVTX rules use pointers (`/event/path` for `$MFT`, `/usn/path/full_path` for USN,
   `/registry/key_path` for hives, `/prefetch/...`, `/lnk/...`, `/pca/...`,
   `/powershell_transcript/...`, `/firewall_log/...`, `/chromium_history/...`, `/firefox_places/...`,
-  `/firefox_downloads/...`, `/srum/...`, `/scheduled_task/...` and `/bits/...` for the other artifacts' bodies, and
+  `/firefox_downloads/...`, `/srum/...`, `/scheduled_task/...`, `/bits/...`, `/linux_syslog/...` and so on for the other artifacts' bodies, and
   `/source/relative_path` for the file's path in the input, which uses `/`). A field with several
   values holds when any value does.
 - **Paths.** `$MFT` and USN paths are volume-rooted (`\\Windows\\Prefetch\\X.pf`). Registry key

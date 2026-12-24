@@ -7,7 +7,7 @@
 Every `forensicat timeline` run writes six filtered views of the timeline it has just written:
 `pivots/execution.jsonl`, `pivots/logon.jsonl`, `pivots/persistence.jsonl`, `pivots/lateral_movement.jsonl`, `pivots/powershell.jsonl`, `pivots/network.jsonl`.
 Each row points at one timeline line that a pivot rule matched. Rule set version
-**2026-12-23.1** (70 rules, schema `forensicat.pivot-rules/1`).
+**2026-12-23.2** (84 rules, schema `forensicat.pivot-rules/1`).
 
 A pivot row is a lead for an analyst to read, not a detection: most rules select a kind of
 event (a network logon, a service install), and almost all such events are routine. The rules
@@ -67,8 +67,8 @@ The rules are data (`src/pivots/rules.json`, compiled into the binary); the sema
 
 - **Artifact.** A rule applies to one artifact: `evtx`, `mft`, `usn`, `registry_hive`, `prefetch`,
   `lnk`, `jump_list`, `recycle_bin`, `pca`, `powershell_transcript`, `firewall_log`,
-  `chromium_history`, `firefox_places`, `firefox_downloads`, `srum`,
-  `scheduled_task` or `bits`.
+  `chromium_history`, `firefox_places`, `firefox_downloads`, `srum`, `scheduled_task`, `bits`,
+  `linux_login_records`, `linux_login_database`, `linux_syslog`, `linux_audit` or `shell_history`.
 - **EVTX candidates.** An EVTX event is a candidate for a rule when its provider name is one
   of the rule's providers and its log (channel) is one of the rule's logs, both compared
   ignoring ASCII case. An event with no provider or no channel is never a candidate. The rule's
@@ -90,7 +90,7 @@ The rules are data (`src/pivots/rules.json`, compiled into the binary); the sema
   event; non-EVTX rules use pointers (`/event/path` for `$MFT`, `/usn/path/full_path` for USN,
   `/registry/key_path` for hives, `/prefetch/...`, `/lnk/...`, `/pca/...`,
   `/powershell_transcript/...`, `/firewall_log/...`, `/chromium_history/...`, `/firefox_places/...`,
-  `/firefox_downloads/...`, `/srum/...`, `/scheduled_task/...` and `/bits/...` for the other artifacts' bodies, and
+  `/firefox_downloads/...`, `/srum/...`, `/scheduled_task/...`, `/bits/...`, `/linux_syslog/...` and so on for the other artifacts' bodies, and
   `/source/relative_path` for the file's path in the input, which uses `/`). A field with several
   values holds when any value does.
 - **Paths.** `$MFT` and USN paths are volume-rooted (`\Windows\Prefetch\X.pf`). Registry key
@@ -106,7 +106,7 @@ reference is cited.
 
 ### Execution (`pivots/execution.jsonl`)
 
-Programs that ran: process creation events, scheduled task actions, Prefetch files, Program Compatibility Assistant launches, and the BAM and UserAssist registry entries.
+Programs that ran: process creation events, scheduled task actions, Prefetch files, Program Compatibility Assistant launches, and the BAM and UserAssist registry entries. On Linux: programs the audit log saw start, sudo and cron commands, and shell histories.
 
 | Rule | Matches | Fields shown | Sources | Evidence |
 |---|---|---|---|---|
@@ -119,6 +119,11 @@ Programs that ran: process creation events, scheduled task actions, Prefetch fil
 | `execution.userassist_registry`<br>UserAssist entry: program started from Explorer (NTUSER.DAT) | registry key; `/registry/event_type` equals `userassist_entry`; `/registry/parsed/name` not starts with `UEME_CTL` | `/registry/parsed/name`, `/registry/parsed/name_with_known_folder_path`, `/registry/parsed/run_count`, `/registry/parsed/guid` | [winregkb-userassist](#ref-winregkb-userassist), [stevens-userassist](#ref-stevens-userassist) | 1 case, 2 look-alikes<br>no labelled public sample |
 | `execution.prefetch_run`<br>Run time recorded in a Prefetch file | Prefetch event; `/prefetch/kind` equals `run` | `/prefetch/executable`, `/prefetch/run_slot`, `/prefetch/run_count`, `/prefetch/prefetch_hash` | [libyal-scca](#ref-libyal-scca), [jpcert-wmic](#ref-jpcert-wmic), [jpcert-wmiexec](#ref-jpcert-wmiexec) | 2 cases, 1 look-alike<br>Plaso and Eric Zimmerman Prefetch samples (Windows XP to 10, MAM compressed included): every one of their 124 run times, no other |
 | `execution.pca_app_launch`<br>Program launch recorded by the Program Compatibility Assistant (PcaAppLaunchDic.txt) | PCA event; `/pca/kind` equals `app_launch` | `/pca/path`, `/pca/time_text` | [fortuna-pca](#ref-fortuna-pca), [velociraptor-pca](#ref-velociraptor-pca) | 1 case, 2 look-alikes<br>Plaso and DFIR Artifact Museum PcaAppLaunchDic.txt samples: every one of their 59 entries, no other |
+| `execution.linux_audit_program`<br>Program run on Linux (audit EXECVE) | Linux audit event; `/linux_audit/kind` equals `program_executed` | `/linux_audit/command`, `/linux_audit/exe`, `/linux_audit/cwd`, `/linux_audit/user`, `/linux_audit/login_user`, `/linux_audit/effective_user`, `/linux_audit/pid`, `/linux_audit/ppid`, `/linux_audit/terminal`, `/linux_audit/tty`, `/linux_audit/success`, `/linux_audit/keys`, `/linux_audit/node` | [linux-audit-messages](#ref-linux-audit-messages) | 1 case, 1 look-alike<br>no labelled public sample |
+| `execution.linux_audit_sudo`<br>Command run with sudo (audit USER_CMD) | Linux audit event; `/linux_audit/kind` equals `sudo_command` | `/linux_audit/command`, `/linux_audit/cwd`, `/linux_audit/exe`, `/linux_audit/user`, `/linux_audit/login_user`, `/linux_audit/result`, `/linux_audit/terminal`, `/linux_audit/node` | [linux-audit-messages](#ref-linux-audit-messages) | 1 case, 1 look-alike<br>no labelled public sample |
+| `execution.linux_sudo_command`<br>Command run or refused with sudo (syslog) | syslog line; `/linux_syslog/parsed/action` equals `sudo_command` or `sudo_denied` | `/linux_syslog/parsed/action`, `/linux_syslog/parsed/user`, `/linux_syslog/parsed/target_user`, `/linux_syslog/parsed/command`, `/linux_syslog/parsed/cwd`, `/linux_syslog/parsed/terminal`, `/linux_syslog/parsed/reason`, `/linux_syslog/host` | [sudoers-log](#ref-sudoers-log) | 1 case, 1 look-alike<br>no labelled public sample |
+| `execution.linux_cron_command`<br>Command started by cron (syslog) | syslog line; `/linux_syslog/parsed/action` equals `cron_command` | `/linux_syslog/parsed/user`, `/linux_syslog/parsed/command`, `/linux_syslog/host` | [cronie-command](#ref-cronie-command) | 1 case, 1 look-alike<br>no labelled public sample |
+| `execution.shell_history`<br>Command in a shell's history | shell history command; `/shell_history/kind` equals `command` | `/shell_history/user`, `/shell_history/shell`, `/shell_history/command`, `/shell_history/number` | [bash-history](#ref-bash-history) | 1 case, 1 look-alike<br>no labelled public sample |
 
 Notes:
 
@@ -130,10 +135,15 @@ Notes:
 - `execution.userassist_registry`: Programs and shortcuts started through Explorer (Start menu, desktop, Explorer windows), not every process. Microsoft does not document the data. Version 3 counts (Windows 2000 to Vista) are shown less 5, floored at 0 (Plaso subtracts 5 only above 5, regipy always); the raw count is in the timeline event as run_count_raw. Entries with a zero time (often a count of 0) are kept, with the time marked not valid.
 - `execution.prefetch_run`: One row per recorded run time: run_slot 0 is the last run, 1 to 7 the earlier ones (Windows 8 and later keep eight). run_count is the file's total, which can exceed the times it still records.
 - `execution.pca_app_launch`: Windows 11 22H2 and later. Only programs launched through Explorer are recorded, so a program missing here may still have run. PcaGeneralDb0/1.txt lines (compatibility errors and application exits) stay in the timeline and are not rows here: no public source gives their columns' meaning.
+- `execution.linux_audit_program`: Only when an audit rule logged execve. login_user is the account that logged in (auid), user the one the program ran as.
+- `execution.linux_audit_sudo`: The same command is usually in the auth log too (execution.linux_sudo_command).
+- `execution.linux_sudo_command`: A long command goes on in lines of its own (sudo_command_continued), which are in the timeline and not here.
+- `execution.linux_cron_command`: Cron logs that it started the command, not how it ended.
+- `execution.shell_history`: A command typed, not proof that it ran. bash writes times only when HISTTIMEFORMAT is set; a command without one has no time here. History is easy to edit, switch off or lose.
 
 ### Logon and authentication (`pivots/logon.jsonl`)
 
-Logons, failed logons, logoffs, explicit-credential use, privileged logons, Kerberos and NTLM validation, and session reconnects.
+Logons, failed logons, logoffs, explicit-credential use, privileged logons, Kerberos and NTLM validation, and session reconnects. On Linux: login records and the logins, sessions and failures in the auth and audit logs.
 
 | Rule | Matches | Fields shown | Sources | Evidence |
 |---|---|---|---|---|
@@ -146,15 +156,23 @@ Logons, failed logons, logoffs, explicit-credential use, privileged logons, Kerb
 | `logon.kerberos_service_ticket`<br>Kerberos service ticket requested (Security 4769) | provider `Microsoft-Windows-Security-Auditing`; log `Security`; event ID 4769 | `TargetUserName`, `ServiceName`, `IpAddress`, `Status`, `TicketEncryptionType` | [ms-4769](#ref-ms-4769) | 1 case, 1 look-alike<br>EVTX-ATTACK-SAMPLES: samaccount_spoofing_CVE-2021-42287_CVE-2021-42278_DC_securitylogs.evtx (2) |
 | `logon.ntlm_validation`<br>NTLM credential validation (Security 4776) | provider `Microsoft-Windows-Security-Auditing`; log `Security`; event ID 4776 | `TargetUserName`, `Workstation`, `PackageName`, `Status` | [ms-4776](#ref-ms-4776) | 2 cases, 1 look-alike<br>EVTX-ATTACK-SAMPLES: remote_pwd_reset_rpc_mimikatz_postzerologon_target_DC.evtx (1) |
 | `logon.session_reconnect_disconnect`<br>Session reconnected or disconnected (Security 4778, 4779) | provider `Microsoft-Windows-Security-Auditing`; log `Security`; event ID 4778, 4779 | `AccountName`, `AccountDomain`, `SessionName`, `ClientName`, `ClientAddress` | [ms-4778](#ref-ms-4778), [ms-4779](#ref-ms-4779), [jpcert-mstsc](#ref-jpcert-mstsc) | 2 cases, 2 look-alikes<br>no labelled public sample |
+| `logon.linux_login_record`<br>Login, logout or failed login (wtmp, btmp, utmp, lastlog) | Linux login record; `/linux_login_records/kind` equals `login` or `logout` or `failed_login` or `last_login` | `/linux_login_records/kind`, `/linux_login_records/file`, `/linux_login_records/user`, `/linux_login_records/terminal`, `/linux_login_records/host`, `/linux_login_records/address`, `/linux_login_records/pid`, `/linux_login_records/session_end` | [man-utmp](#ref-man-utmp), [utillinux-last](#ref-utillinux-last) | 4 cases, 1 look-alike<br>no labelled public sample |
+| `logon.linux_login_database`<br>Login or logout (lastlog2, wtmpdb) | lastlog2 or wtmpdb row; `/linux_login_database/kind` equals `login` or `logout` or `last_login` | `/linux_login_database/kind`, `/linux_login_database/file`, `/linux_login_database/user`, `/linux_login_database/terminal`, `/linux_login_database/host`, `/linux_login_database/service` | [utillinux-lastlog2](#ref-utillinux-lastlog2), [wtmpdb-readme](#ref-wtmpdb-readme) | 1 case, 1 look-alike<br>no labelled public sample |
+| `logon.linux_auth_log`<br>Login, session, su or failed authentication (syslog) | syslog line; `/linux_syslog/parsed/action` equals `ssh_login_accepted` or `ssh_login_failed` or `ssh_invalid_user` or `ssh_max_auth_attempts` or `authentication_failure` or `session_opened` or `session_closed` or `su_success` or `su_failed` or `login_accepted` or `login_failed` or `login_session_new` or `login_session_logged_out` or `login_session_removed` | `/linux_syslog/parsed/action`, `/linux_syslog/parsed/user`, `/linux_syslog/parsed/by_user`, `/linux_syslog/parsed/target_user`, `/linux_syslog/parsed/source_ip`, `/linux_syslog/parsed/source_port`, `/linux_syslog/parsed/source_host`, `/linux_syslog/parsed/method`, `/linux_syslog/parsed/key_fingerprint`, `/linux_syslog/parsed/service`, `/linux_syslog/parsed/terminal`, `/linux_syslog/host` | [openssh-auth](#ref-openssh-auth), [linux-pam-unix-session](#ref-linux-pam-unix-session) | 2 cases, 1 look-alike<br>no labelled public sample |
+| `logon.linux_audit`<br>Login, authentication or session (audit) | Linux audit event; `/linux_audit/kind` equals `login` or `logout` or `authentication` or `session_started` or `session_ended` or `login_session` | `/linux_audit/kind`, `/linux_audit/account`, `/linux_audit/operation`, `/linux_audit/result`, `/linux_audit/address`, `/linux_audit/host`, `/linux_audit/terminal`, `/linux_audit/exe`, `/linux_audit/user`, `/linux_audit/login_user`, `/linux_audit/session`, `/linux_audit/node` | [linux-audit-messages](#ref-linux-audit-messages) | 1 case, 1 look-alike<br>no labelled public sample |
 
 Notes:
 
 - `logon.kerberos_tgt`: Recorded on domain controllers.
 - `logon.kerberos_service_ticket`: Recorded on domain controllers.
+- `logon.linux_login_record`: utmp and lastlog repeat logins that wtmp has. A logout names only the terminal; session_end on the login is how last pairs them.
+- `logon.linux_login_database`: The databases that replace lastlog and wtmp on newer distributions.
+- `logon.linux_auth_log`: Cron and sudo open sessions too; service says which program did. One SSH login gives several of these.
+- `logon.linux_audit`: result is what the program reported: a failed login is one of these events with result failed.
 
 ### Persistence (`pivots/persistence.jsonl`)
 
-Services, scheduled tasks (events, task XML and .job files), accounts and group membership, WMI event subscriptions, autostart registry keys and values, service keys, Startup folder files, and BITS jobs that run a program.
+Services, scheduled tasks (events, task XML and .job files), accounts and group membership, WMI event subscriptions, autostart registry keys and values, service keys, Startup folder files, and BITS jobs that run a program. On Linux: account, group, password and crontab changes.
 
 | Rule | Matches | Fields shown | Sources | Evidence |
 |---|---|---|---|---|
@@ -177,6 +195,9 @@ Services, scheduled tasks (events, task XML and .job files), accounts and group 
 | `persistence.startup_folder_mft`<br>File in a Startup folder ($MFT timestamps) | `$MFT` record; `/event/path` contains `\Start Menu\Programs\Startup\` | `/event/path`, `/event/attribute`, `/event/macb`, `/event/in_use` | [attack-t1547-001](#ref-attack-t1547-001) | 1 case, 1 look-alike<br>omerbenamram `$MFT` sample: every Startup folder record (Windows XP layout), no other |
 | `persistence.startup_folder_usn`<br>File change in a Startup folder (USN journal) | USN record; `/usn/path/full_path` contains `\Start Menu\Programs\Startup\` | `/usn/path/full_path`, `/usn/reasons` | [attack-t1547-001](#ref-attack-t1547-001) | 1 case, 1 look-alike<br>SZECHUAN USN journal (DFIR Artifact Museum): its 7 Startup folder records, no other |
 | `persistence.startup_folder_lnk`<br>Shortcut (LNK) collected from a Startup folder | LNK event; `/source/relative_path` contains `/Start Menu/Programs/Startup/`; `/lnk/kind` equals `target_times` | `/source/relative_path`, `/lnk/local_path`, `/lnk/network_path`, `/lnk/arguments`, `/lnk/macb` | [attack-t1547-001](#ref-attack-t1547-001) | 2 cases, 2 look-alikes<br>no labelled public sample |
+| `persistence.linux_account_change`<br>Account, group or password changed (syslog) | syslog line; `/linux_syslog/parsed/action` equals `user_added` or `user_deleted` or `user_changed` or `user_locked` or `user_unlocked` or `group_added` or `group_deleted` or `group_member_added` or `group_member_removed` or `password_changed` | `/linux_syslog/parsed/action`, `/linux_syslog/parsed/user`, `/linux_syslog/parsed/uid`, `/linux_syslog/parsed/group`, `/linux_syslog/parsed/gid`, `/linux_syslog/parsed/shell`, `/linux_syslog/parsed/home`, `/linux_syslog/program`, `/linux_syslog/host` | [shadow-useradd](#ref-shadow-useradd), [shadow-usermod](#ref-shadow-usermod) | 1 case, 1 look-alike<br>no labelled public sample |
+| `persistence.linux_account_change_audit`<br>Account, group or password changed (audit) | Linux audit event; `/linux_audit/kind` equals `account_change` | `/linux_audit/account`, `/linux_audit/operation`, `/linux_audit/result`, `/linux_audit/exe`, `/linux_audit/user`, `/linux_audit/login_user`, `/linux_audit/terminal`, `/linux_audit/node` | [linux-audit-messages](#ref-linux-audit-messages) | 1 case, 1 look-alike<br>no labelled public sample |
+| `persistence.linux_crontab_change`<br>A crontab replaced or edited (syslog) | syslog line; `/linux_syslog/parsed/action` equals `crontab_replaced` or `crontab_edited` or `crontab_deleted` | `/linux_syslog/parsed/action`, `/linux_syslog/parsed/user`, `/linux_syslog/parsed/crontab_of`, `/linux_syslog/host` | [cronie-command](#ref-cronie-command) | 1 case, 2 look-alikes<br>no labelled public sample |
 
 Notes:
 
@@ -190,10 +211,13 @@ Notes:
 - `persistence.service_registry`: Every Services subkey with Type and Start values, in every control set: hundreds per hive, most of them Windows' own. The time is the key's last-write time, which Windows also updates. A newly installed service is also in Security 4697 and System 7045 when those logs were collected.
 - `persistence.startup_folder_usn`: Only records whose path was resolved from a collected $MFT.
 - `persistence.startup_folder_lnk`: Matches on where the shortcut was collected from (its path in the input), so it needs a collection that keeps the folder layout. The time is one of the target's times as the shortcut recorded them; macb says which.
+- `persistence.linux_account_change`: Installing packages adds system accounts the same way.
+- `persistence.linux_account_change_audit`: Installing packages adds system accounts the same way.
+- `persistence.linux_crontab_change`: The log says whose crontab changed, not what is in it. Files put into /etc/cron.d leave no such line.
 
 ### Lateral movement (`pivots/lateral_movement.jsonl`)
 
-Traces of remote logons, RDP, admin-share and PsExec use, remote services and tasks, WMI and WinRM/WinRS execution.
+Traces of remote logons, RDP, admin-share and PsExec use, remote services and tasks, WMI and WinRM/WinRS execution. On Linux: accepted SSH logins.
 
 | Rule | Matches | Fields shown | Sources | Evidence |
 |---|---|---|---|---|
@@ -212,6 +236,7 @@ Traces of remote logons, RDP, admin-share and PsExec use, remote services and ta
 | `lateral_movement.winrs_process_security`<br>Process started by WinRsHost.exe (Security 4688) | provider `Microsoft-Windows-Security-Auditing`; log `Security`; event ID 4688; `ParentProcessName` path ends with `\winrshost.exe` | `NewProcessName`, `CommandLine`, `ParentProcessName`, `SubjectUserName` | [ms-4688](#ref-ms-4688), [jpcert-winrs](#ref-jpcert-winrs) | 1 case, 1 look-alike<br>no labelled public sample |
 | `lateral_movement.winrs_process_sysmon`<br>Process started by WinRsHost.exe (Sysmon 1) | provider `Microsoft-Windows-Sysmon`; log `Microsoft-Windows-Sysmon/Operational`; event ID 1; `ParentImage` path ends with `\winrshost.exe` | `Image`, `CommandLine`, `ParentImage`, `ParentCommandLine`, `User` | [ms-sysmon](#ref-ms-sysmon), [jpcert-winrs](#ref-jpcert-winrs) | 1 case, 1 look-alike<br>EVTX-ATTACK-SAMPLES: LM_winrm_exec_sysmon_1_winrshost.evtx (1) |
 | `lateral_movement.winrm_log`<br>WinRM / PowerShell remoting activity (WinRM Operational log) | provider `Microsoft-Windows-WinRM`; log `Microsoft-Windows-WinRM/Operational`; any event ID | `username`, `authenticationMechanism`, `#1`, `#2` | [mandiant-ps-logging](#ref-mandiant-ps-logging), [jpcert-winrm](#ref-jpcert-winrm), [jpcert-winrs](#ref-jpcert-winrs) | 2 cases, 2 look-alikes<br>EVTX-ATTACK-SAMPLES: RemotePowerShell_MS_Windows-Remote_Management_EventID_169.evtx (6); LM_winrm_target_wrmlogs_91_wsmanShellStarted_poorLog.evtx (1) |
+| `lateral_movement.linux_ssh_login`<br>SSH login accepted from an address (syslog) | syslog line; `/linux_syslog/parsed/action` equals `ssh_login_accepted` | `/linux_syslog/parsed/user`, `/linux_syslog/parsed/source_ip`, `/linux_syslog/parsed/source_port`, `/linux_syslog/parsed/source_host`, `/linux_syslog/parsed/method`, `/linux_syslog/parsed/key_type`, `/linux_syslog/parsed/key_fingerprint`, `/linux_syslog/host` | [openssh-auth](#ref-openssh-auth) | 1 case, 2 look-alikes<br>no labelled public sample |
 
 Notes:
 
@@ -227,6 +252,7 @@ Notes:
 - `lateral_movement.wmi_child_process_security`: ParentProcessName exists from Windows 10 / Server 2016; older 4688 records cannot match.
 - `lateral_movement.winrs_process_security`: ParentProcessName exists from Windows 10 / Server 2016; older 4688 records cannot match.
 - `lateral_movement.winrm_log`: Every event of the log: the references describe the log, not specific event IDs. It holds both inbound and outbound connections.
+- `lateral_movement.linux_ssh_login`: The address can be anywhere: whether it is another machine of the same network is for the analyst.
 
 ### PowerShell (`pivots/powershell.jsonl`)
 
@@ -252,7 +278,7 @@ Notes:
 
 ### Network (`pivots/network.jsonl`)
 
-Network connections and DNS queries recorded by the Windows Filtering Platform, Sysmon and the Windows Firewall log, BITS transfers and the jobs of the BITS queue, files downloaded by Chromium-family browsers and Firefox, and the per-application network use and network connections that SRUM records.
+Network connections and DNS queries recorded by the Windows Filtering Platform, Sysmon and the Windows Firewall log, BITS transfers and the jobs of the BITS queue, files downloaded by Chromium-family browsers and Firefox, and the per-application network use and network connections that SRUM records. On Linux: packets the kernel's firewall logged.
 
 | Rule | Matches | Fields shown | Sources | Evidence |
 |---|---|---|---|---|
@@ -268,6 +294,7 @@ Network connections and DNS queries recorded by the Windows Filtering Platform, 
 | `network.browser_download_firefox_legacy`<br>Firefox download (downloads.sqlite, Firefox 25 and earlier) | Firefox downloads.sqlite row; `/firefox_downloads/kind` equals `download_started` | `/firefox_downloads/source`, `/firefox_downloads/target`, `/firefox_downloads/referrer`, `/firefox_downloads/mimeType`, `/firefox_downloads/maxBytes`, `/firefox_downloads/state`, `/firefox_downloads/sqlite_view` | [mozilla-download-history](#ref-mozilla-download-history) | 1 case, 1 look-alike<br>Plaso downloads.sqlite sample: its one download, no other |
 | `network.srum_network_usage`<br>Per-application network use recorded by SRUM (network usage table) | SRUM record; `/srum/kind` equals `network_usage`; `/srum/event` equals `recorded` | `/srum/app`, `/srum/user_sid`, `/srum/user_name`, `/srum/columns/BytesSent`, `/srum/columns/BytesRecvd`, `/srum/interface_type`, `/srum/columns/InterfaceLuid`, `/srum/columns/L2ProfileId` | [plaso-srum](#ref-plaso-srum), [magnet-srum](#ref-magnet-srum), [isc-srum-dump](#ref-isc-srum-dump) | 1 case, 2 look-alikes<br>Plaso and DFIR Artifact Museum SRUDB.dat samples (Windows 10, 11, Server 2022): every one of their 3,198 network usage records, no other |
 | `network.srum_network_connectivity`<br>Network connection recorded by SRUM (network connectivity table) | SRUM record; `/srum/kind` equals `network_connectivity`; `/srum/event` equals `ConnectStartTime` | `/srum/columns/ConnectStartTime_utc`, `/srum/columns/ConnectedTime`, `/srum/interface_type`, `/srum/columns/InterfaceLuid`, `/srum/columns/L2ProfileId`, `/srum/columns/L2ProfileFlags` | [plaso-srum](#ref-plaso-srum), [magnet-srum](#ref-magnet-srum) | 1 case, 2 look-alikes<br>Plaso and DFIR Artifact Museum SRUDB.dat samples: every one of their 390 connection starts, no other |
+| `network.linux_firewall_packet`<br>Packet logged by the Linux firewall (kernel log) | syslog line; `/linux_syslog/parsed/action` equals `firewall_packet` | `/linux_syslog/parsed/source_ip`, `/linux_syslog/parsed/source_port`, `/linux_syslog/parsed/dest_ip`, `/linux_syslog/parsed/dest_port`, `/linux_syslog/parsed/protocol`, `/linux_syslog/parsed/interface_in`, `/linux_syslog/parsed/interface_out`, `/linux_syslog/parsed/rule`, `/linux_syslog/host` | [iptables-log](#ref-iptables-log) | 1 case, 1 look-alike<br>no labelled public sample |
 
 Notes:
 
@@ -280,6 +307,7 @@ Notes:
 - `network.browser_download_firefox_legacy`: The moz_downloads table of the separate downloads.sqlite that Firefox used before version 26; one row per download at its startTime.
 - `network.srum_network_usage`: One row per SRUM record: the bytes one application sent and received on one interface over the interval SRUM summarised. The time is when SRUM wrote the record (it writes hourly and at shutdown), not when the traffic happened, and a row names no remote address. app is null when the id map holds no name for the AppId.
 - `network.srum_network_connectivity`: One row per network connectivity record, at its ConnectStartTime (Plaso: the last time the connection was established). ConnectedTime is the connection's duration as SRUM recorded it, in units no cited source states. Forensicat does not resolve L2ProfileId to a wireless network name.
+- `network.linux_firewall_packet`: Only packets a LOG rule matched. The rule's own prefix, when it sets one, is the only sign of whether it was dropped (ufw writes [UFW BLOCK]).
 
 ## Verification
 
@@ -287,7 +315,7 @@ Every check below runs on Linux and, in CI, natively on Windows x64 (except the 
 failure, which uses a Unix shell file-size limit).
 
 - **Synthetic cases** (`tests/fixtures/pivots/cases.jsonl`, generated by `make_cases.py`
-  beside it): 219 timeline events, each naming exactly the rules it must match (often none).
+  beside it): 248 timeline events, each naming exactly the rules it must match (often none).
   Every rule has at least one true match and at least one look-alike: the same event ID from
   another provider or log (several taken from real records in the pinned benign samples), a
   neighbouring event ID, a near-miss path or value. `tests/pivots.rs` evaluates every case
@@ -322,7 +350,7 @@ failure, which uses a Unix shell file-size limit).
   and of the Linux and Windows runs.
 
 Rules with no labelled public sample, which rest on the synthetic cases and the cited
-documentation (some of them still produce rows in the sample runs, recomputed by the checker): `execution.scheduled_task_action`, `execution.prefetch_file_usn`, `execution.bam_registry`, `execution.userassist_registry`, `logon.special_privileges`, `logon.session_reconnect_disconnect`, `persistence.service_installed_security`, `persistence.scheduled_task_registered`, `persistence.wmi_subscription_wmi_activity`, `persistence.autostart_registry_value`, `persistence.service_registry`, `persistence.startup_folder_lnk`, `lateral_movement.rdp_session`, `lateral_movement.psexec_pipe`, `lateral_movement.scheduled_task_registered`, `lateral_movement.winrs_process_security`, `powershell.module_logging`, `powershell.process_created_security`, `network.wfp_connection_blocked`.
+documentation (some of them still produce rows in the sample runs, recomputed by the checker): `execution.scheduled_task_action`, `execution.prefetch_file_usn`, `execution.bam_registry`, `execution.userassist_registry`, `logon.special_privileges`, `logon.session_reconnect_disconnect`, `persistence.service_installed_security`, `persistence.scheduled_task_registered`, `persistence.wmi_subscription_wmi_activity`, `persistence.autostart_registry_value`, `persistence.service_registry`, `persistence.startup_folder_lnk`, `lateral_movement.rdp_session`, `lateral_movement.psexec_pipe`, `lateral_movement.scheduled_task_registered`, `lateral_movement.winrs_process_security`, `powershell.module_logging`, `powershell.process_created_security`, `network.wfp_connection_blocked`, `execution.linux_audit_program`, `execution.linux_audit_sudo`, `execution.linux_sudo_command`, `execution.linux_cron_command`, `execution.shell_history`, `logon.linux_login_record`, `logon.linux_login_database`, `logon.linux_auth_log`, `logon.linux_audit`, `persistence.linux_account_change`, `persistence.linux_account_change_audit`, `persistence.linux_crontab_change`, `lateral_movement.linux_ssh_login`, `network.linux_firewall_packet`.
 
 ## Known gaps
 
@@ -623,6 +651,58 @@ Cited by: `network.browser_download_chromium`
 <a id="ref-mozilla-download-history"></a>**mozilla-download-history**: [Firefox source: toolkit/components/downloads/DownloadHistory.sys.mjs (mozilla-central f0f8ee76aec083407118a7b6daf6ebe4bc926544)](https://hg.mozilla.org/mozilla-central/file/f0f8ee76aec083407118a7b6daf6ebe4bc926544/toolkit/components/downloads/DownloadHistory.sys.mjs)  
 Used for: A download is a page annotation in places.sqlite: downloads/destinationFileURI, written when the download starts, and downloads/metaData (JSON with state, endTime in milliseconds and fileSize), written when it stops.  
 Cited by: `network.browser_download_firefox`, `network.browser_download_firefox_legacy`
+
+<a id="ref-man-utmp"></a>**man-utmp**: [utmp(5), Linux manual page](https://man7.org/linux/man-pages/man5/utmp.5.html)  
+Used for: The record types and fields of utmp, wtmp and btmp; that wtmp records logins and logouts and an empty name is a logout.  
+Cited by: `logon.linux_login_record`
+
+<a id="ref-utillinux-last"></a>**utillinux-last**: [util-linux: last(1), lastb(1) (v2.41)](https://github.com/util-linux/util-linux/blob/v2.41/login-utils/last.1.adoc)  
+Used for: That btmp holds the bad login attempts, and how last pairs a login with its end.  
+Cited by: `logon.linux_login_record`
+
+<a id="ref-utillinux-lastlog2"></a>**utillinux-lastlog2**: [util-linux: liblastlog2 README (v2.41)](https://github.com/util-linux/util-linux/blob/v2.41/liblastlog2/README.md)  
+Used for: That lastlog2.db replaces lastlog and holds each account's last login.  
+Cited by: `logon.linux_login_database`
+
+<a id="ref-wtmpdb-readme"></a>**wtmpdb-readme**: [wtmpdb README (v0.73.0)](https://github.com/thkukuk/wtmpdb/blob/v0.73.0/README.md)  
+Used for: That wtmp.db replaces wtmp and holds logins, logouts and boots.  
+Cited by: `logon.linux_login_database`
+
+<a id="ref-openssh-auth"></a>**openssh-auth**: [OpenSSH source: auth.c (V_10_0_P1)](https://github.com/openssh/openssh-portable/blob/V_10_0_P1/auth.c)  
+Used for: The 'Accepted' and 'Failed' messages of sshd with method, account, address and port.  
+Cited by: `logon.linux_auth_log`, `lateral_movement.linux_ssh_login`
+
+<a id="ref-linux-pam-unix-session"></a>**linux-pam-unix-session**: [Linux-PAM source: pam_unix_sess.c (v1.7.0)](https://github.com/linux-pam/linux-pam/blob/v1.7.0/modules/pam_unix/pam_unix_sess.c)  
+Used for: The 'session opened for user' and 'session closed' messages.  
+Cited by: `logon.linux_auth_log`
+
+<a id="ref-sudoers-log"></a>**sudoers-log**: [sudo: sudoers(5), log format (1.9.16p2)](https://github.com/sudo-project/sudo/blob/SUDO_1_9_16p2/docs/sudoers.man.in)  
+Used for: The fields of sudo's log lines and the lines for refused commands.  
+Cited by: `execution.linux_sudo_command`
+
+<a id="ref-cronie-command"></a>**cronie-command**: [cronie source: do_command.c (1.7.2)](https://github.com/cronie-crond/cronie/blob/cronie-1.7.2/src/do_command.c)  
+Used for: That crond logs each command it starts as CMD with the account.  
+Cited by: `execution.linux_cron_command`, `persistence.linux_crontab_change`
+
+<a id="ref-linux-audit-messages"></a>**linux-audit-messages**: [Linux Audit documentation: message dictionary](https://github.com/linux-audit/audit-documentation/blob/main/specs/messages/message-dictionary.csv)  
+Used for: What each audit record type means.  
+Cited by: `execution.linux_audit_program`, `execution.linux_audit_sudo`, `logon.linux_audit`, `persistence.linux_account_change_audit`
+
+<a id="ref-bash-history"></a>**bash-history**: [bash(1), Linux manual page](https://man7.org/linux/man-pages/man1/bash.1.html)  
+Used for: That bash writes times to its history only when HISTTIMEFORMAT is set, and when it saves the file.  
+Cited by: `execution.shell_history`
+
+<a id="ref-shadow-useradd"></a>**shadow-useradd**: [shadow source: useradd.c (4.17.4)](https://github.com/shadow-maint/shadow/blob/4.17.4/src/useradd.c)  
+Used for: useradd's 'new user' and 'new group' messages.  
+Cited by: `persistence.linux_account_change`
+
+<a id="ref-shadow-usermod"></a>**shadow-usermod**: [shadow source: usermod.c (4.17.4)](https://github.com/shadow-maint/shadow/blob/4.17.4/src/usermod.c)  
+Used for: usermod's messages for changed accounts and group members.  
+Cited by: `persistence.linux_account_change`
+
+<a id="ref-iptables-log"></a>**iptables-log**: [iptables-extensions(8), LOG target](https://man7.org/linux/man-pages/man8/iptables-extensions.8.html)  
+Used for: That the kernel logs the packets a LOG rule matches.  
+Cited by: `network.linux_firewall_packet`
 
 ## Changing the rules
 

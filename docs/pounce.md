@@ -428,6 +428,24 @@ address. What lies between the memory ranges is zeros, and so is a page the
 driver cannot read. `physical_memory.json` beside it lists the ranges and
 every unreadable stretch.
 
+pounce reads every page on one processor. WinPmem's driver points one
+page-table entry at each page in turn and does not flush the old translation
+(`pte_remap_rogue_page` in its
+[source](https://github.com/Velocidex/WinPmem/blob/v4.1.dev1/src/pte_mmap.c)),
+so a read that Windows moves to another processor can go on with an earlier
+page. Without this, about 4 pages in a million were wrong on GitHub's
+machines, and nothing showed it. With it, none of 10 million was put together
+from two pages. If you run WinPmem as [your own tool](#the-full-image), its
+own program does the reading, and pounce cannot help there.
+
+**An image is not a snapshot.** It takes from half a minute to several, and
+Windows goes on working. It can also move pages meanwhile: in one of 22 test
+images about 64,000 of 1.3 million test pages were not where the page tables
+said, and the memory of two of six test processes could not be reached. When
+Volatility lists a process but finds nothing in it, search the raw image for
+the text as well, use the process's dump if there is one, and take another
+image if the host is still there.
+
 **When Volatility 3 does not find the kernel** ("A translation layer
 requirement was not fulfilled"), the image need not be damaged. Version
 2.28.2 looks for Windows' page tables in a few ranges of addresses only, and
@@ -643,6 +661,11 @@ whose file is gone, one PowerShell connected to the internet), and their dumps
 must hold what was planted. Windows' own tools must find no trace of the
 driver afterwards. The image is then taken once more with WinPmem as the
 responder's own tool, and a tool with the wrong hash must not be run.
+
+Another planted process holds 2 GiB of numbered pages. The workflow looks up
+each one in the image, and none that pounce read may go on with another page's
+content. If Windows moved over 1,000 of them, and the marker is lost with them,
+the image counts as undecided, not as passed, and a second one has to pass.
 
 Last, the workflow takes memory until Windows has moved over 500 MiB into its
 page file, and compares pounce's copy with what

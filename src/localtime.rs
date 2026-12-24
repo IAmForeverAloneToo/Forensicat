@@ -198,7 +198,7 @@ impl Zone {
         })
     }
 
-    fn standard_offset(&self) -> i32 {
+    pub(crate) fn standard_offset(&self) -> i32 {
         -(self.bias + self.standard_bias)
     }
 

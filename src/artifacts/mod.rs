@@ -545,6 +545,10 @@ pub struct Stats {
     /// (`crate::pst`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pst: Option<serde_json::Value>,
+    /// Application logs: encoding, time zone, the UTC offsets a log states
+    /// (`crate::applogs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_log: Option<Box<serde_json::Value>>,
     /// Linux logs: compression, time zone and what supplied a missing year
     /// (`crate::linux`).
     #[serde(skip_serializing_if = "Option::is_none")]

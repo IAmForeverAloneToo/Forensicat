@@ -363,6 +363,7 @@ fn tool_meta() -> Value {
             "webcache": {"decoder": crate::srum::DECODER, "source": crate::srum::DECODER_SOURCE},
             "bits_database": {"decoder": crate::srum::DECODER, "source": crate::srum::DECODER_SOURCE},
             "etl": {"decoder": crate::etl::DECODER, "source": crate::etl::DECODER_SOURCE},
+            "application_logs": {"decoder": crate::applogs::DECODER, "source": crate::applogs::DECODER_SOURCE, "artifacts": crate::applogs::ARTIFACTS},
             "linux": {"decoder": crate::linux::DECODER, "source": crate::linux::DECODER_SOURCE, "artifacts": crate::linux::ARTIFACTS},
             "systemd_journal": {"decoder": crate::journal::DECODER, "source": crate::journal::DECODER_SOURCE},
             "outlook_pst": {"decoder": crate::pst::DECODER, "source": crate::pst::DECODER_SOURCE},
@@ -1249,6 +1250,9 @@ fn run_inner(
             crate::linux::AUDIT, crate::linux::SHELL_HISTORY, crate::linux::PACKAGE_LOG,
             crate::journal::ARTIFACT,
             crate::artifacts::SCHEDULED_TASK, crate::bits::ARTIFACT,
+            crate::applogs::DEFENDER_LOG, crate::applogs::ANYDESK, crate::applogs::TEAMVIEWER,
+            crate::applogs::SCREENCONNECT, crate::applogs::SCREENCONNECT_DATABASE,
+            crate::applogs::POWERSHELL_HISTORY, crate::applogs::CMTRACE,
         ],
         "collections": collections,
         "time_zone": &time_zone,
@@ -1732,6 +1736,27 @@ fn process_one(
         r.input_changed |= r.entry.sha256.as_deref() != Some(&sha_before);
         return Ok(r);
     }
+    match crate::applogs::detect(&d.rel, &d.abs) {
+        Ok(crate::applogs::Detection::Found(kind)) => {
+            let mut r = process_applog(d, ev, kind, cx, sink)?;
+            r.input_changed |= r.entry.sha256.as_deref() != Some(&sha_before);
+            return Ok(r);
+        }
+        Ok(crate::applogs::Detection::Unsupported(why)) => {
+            return Ok(JobResult {
+                input_changed: discover::sha256_file(&d.abs).ok().as_ref() != Some(&sha_before),
+                entry: base(
+                    source_id,
+                    Disposition::Unsupported,
+                    why,
+                    Some(sha_before),
+                    None,
+                ),
+                collector: None,
+            });
+        }
+        _ => {}
+    }
     match crate::linux::detect(&d.rel, &d.abs, cx.linux) {
         Ok(crate::linux::Detection::Found(kind, file)) => {
             let mut r = process_linux(d, ev, kind, &file, cx, sink)?;
@@ -1793,7 +1818,7 @@ fn process_one(
                 Ok(k.artifact())
             }
             Ok(crate::artifacts::Detection::Unsupported(why)) => Err(why),
-            _ => Err("not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript, Defender DetectionHistory, scheduled task, BITS queue or systemd journal signature, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline and push notification databases (SQLite, recognised by their tables), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), scheduled tasks (task XML and .job files), BITS databases (ESE, recognised by their Jobs and Files tables) and older BITS queue files, Outlook PST and OST files (recognised by the !BDN header), ETL trace logs, systemd journals (recognised by the LPKSHHRH signature), and Linux login records (wtmp, btmp, utmp, lastlog, lastlog2.db, wtmpdb), syslog files, audit logs, shell histories and package manager logs"),
+            _ => Err("not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript, Defender DetectionHistory, scheduled task, BITS queue or systemd journal signature, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline and push notification databases (SQLite, recognised by their tables), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), scheduled tasks (task XML and .job files), BITS databases (ESE, recognised by their Jobs and Files tables) and older BITS queue files, Outlook PST and OST files (recognised by the !BDN header), ETL trace logs, systemd journals (recognised by the LPKSHHRH signature), and Linux login records (wtmp, btmp, utmp, lastlog, lastlog2.db, wtmpdb), syslog files, audit logs, shell histories and package manager logs, and Defender support logs, AnyDesk, TeamViewer and ScreenConnect files, PowerShell command histories and CMTrace logs (Intune, Configuration Manager)"),
         }
     };
     let artifact = match artifact {
@@ -2204,7 +2229,8 @@ fn reconcile(
             // The event's index in its file is the tie-breaker; a file
             // offset is given only where the record has one place.
             a if crate::artifacts::ARTIFACTS.contains(&a)
-                || crate::linux::ARTIFACTS.contains(&a) =>
+                || crate::linux::ARTIFACTS.contains(&a)
+                || crate::applogs::ARTIFACTS.contains(&a) =>
             {
                 off = loc["item"].as_u64();
                 off.is_some()
@@ -3521,6 +3547,87 @@ fn process_pst(d: &Discovered, ev: &str, sink: &mut WorkerSink) -> io::Result<Jo
         reason,
         sha.clone(),
         Some(crate::pst::ARTIFACT),
+    );
+    e.events = events;
+    e.errors = errors;
+    e.warnings = warnings;
+    e.first_event_time = stats.first_time.and_then(format_ticks);
+    e.last_event_time = stats.last_time.and_then(format_ticks);
+    e.details = Some(stats);
+    Ok(JobResult {
+        entry: e,
+        input_changed: discover::sha256_file(&d.abs).ok() != sha,
+        collector: None,
+    })
+}
+
+/// One Windows application log (see `crate::applogs`).
+fn process_applog(
+    d: &Discovered,
+    ev: &str,
+    kind: crate::applogs::Kind,
+    cx: &JobCx,
+    sink: &mut WorkerSink,
+) -> io::Result<JobResult> {
+    sink.reset();
+    let sha = discover::sha256_file(&d.abs).ok();
+    let artifact = kind.artifact();
+    let src = SourceRef {
+        source_id: discover::source_id(&d.rel, sha.as_deref().unwrap_or("unreadable")),
+        relative_path: d.rel.clone(),
+        evidence_instance: ev.to_string(),
+        artifact,
+    };
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        crate::applogs::process(kind, &d.abs, &src, &cx.zone, &mut *sink)
+    }));
+    let stats = match res {
+        Ok(r) => r?,
+        Err(p) => {
+            let msg = p
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_else(|| "unknown panic".into());
+            let mut ctx = evtx_source::Ctx {
+                src: &src,
+                sink: &mut *sink,
+                stats: FileStats::default(),
+            };
+            ctx.emit_error(
+                Severity::Error,
+                "decode",
+                "forensicat.decoder_panic",
+                format!("decoder panicked; file abandoned at this point: {msg}"),
+                Locator::default(),
+            )?;
+            crate::artifacts::Stats::default()
+        }
+    };
+    let (events, errors, warnings) = (sink.n_events, sink.n_errors, sink.n_warnings);
+    let (disposition, reason) = match (errors > 0, events > 0) {
+        (false, true) => (Disposition::ParsedWithEvents, "decoded".to_string()),
+        (false, false) => (
+            Disposition::ParsedNoEvents,
+            crate::applogs::no_events_reason(kind),
+        ),
+        (true, true) => (
+            Disposition::Partial,
+            format!("decoded with {errors} error(s); see errors.jsonl"),
+        ),
+        (true, false) => (
+            Disposition::Failed,
+            format!("nothing could be read; {errors} error(s)"),
+        ),
+    };
+    let mut e = plain_entry(
+        d,
+        ev,
+        src.source_id.clone(),
+        disposition,
+        reason,
+        sha.clone(),
+        Some(artifact),
     );
     e.events = events;
     e.errors = errors;

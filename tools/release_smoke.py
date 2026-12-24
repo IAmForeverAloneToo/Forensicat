@@ -3,7 +3,7 @@
 
   release_smoke.py collect <pounce> <version> <out dir> [--container IMAGE]
       collects this machine (quick profile, in the foreground) and verifies the collection.
-      With --container, pounce runs in a new container of that image instead (Linux).
+      With --container, pounce runs in a new container of that Debian image instead (Linux).
   release_smoke.py parse <forensicat> <version> <collection> <out dir>
       verifies a collection with forensicat, and makes its timeline.
 
@@ -53,8 +53,9 @@ def collect(a):
     is_version(pounce, "pounce", a.version)
     options = ["--foreground", "--profile", "quick", "--case", "release-check", "--operator", "ci", "--out"]
     if a.container:
-        run(["docker", "run", "--rm", "--network", "none", "-v", f"{pounce.parent}:/pkg:ro", "-v", f"{out}:/out",
-             a.container, "/pkg/pounce", *options, "/out"], (0, 3))
+        # a new Debian container has no log with an entry in it; removing a package writes one
+        run(["docker", "run", "--rm", "--network", "none", "-v", f"{pounce.parent}:/pkg:ro", "-v", f"{out}:/out", a.container,
+             "sh", "-c", 'dpkg --purge tzdata && exec /pkg/pounce "$@"', "sh", *options, "/out"], (0, 3))
     else:
         run([pounce, *options, out], (0, 3))
     found = sorted(out.glob("pounce_*.tar.zst"))

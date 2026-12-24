@@ -9,7 +9,7 @@ This page is written for Windows; [pounce-linux.md](pounce-linux.md) says what
 differs on Linux.
 
 Not in phase 1, on purpose: deduplication, the clock check, the fast priority
-mode, memory acquisition, upload, encryption and chunked
+mode, upload, encryption and chunked
 parts. The design doc has the plan for each.
 
 ## Running it
@@ -50,11 +50,14 @@ what a test or a script that waits for the result wants.
 
 | Option | Meaning |
 |---|---|
-| `--profile quick\|standard\|full` | What to take. With the built-in list: quick 49 targets, standard 161, full 167 (`pounce targets --profile <p>` lists them). |
+| `--profile quick\|standard\|full` | What to take. With the built-in list: quick 48 targets, standard 163, full 177 (`pounce targets --profile <p>` lists them). |
 | `--sensitive include\|exclude` | Whether to take the contents of private keys, cloud tokens, credential files and DPAPI material. The default is `exclude`, which records that they exist; see [Secrets](#secrets). |
 | `--compression zstd\|xz` | zstd level 3 (default) or xz preset 9 extreme. |
 | `--case`, `--operator` | Written to the manifest and the log. |
-| `--include <group>` | Add an opt-in group: `search_index`, `browser_cache`, `recall_images`. The full profile includes them. |
+| `--memory none\|triage\|targeted\|full` | How much memory work to do; see [Memory](#memory-windows). The default is the profile's: quick `triage`, standard `targeted`, full `full`. |
+| `--memory-tool <exe>`, `--memory-tool-args "<args>"`, `--memory-tool-sha256 <hash>` | The program that takes the full image, its switches, and the hash it must have. |
+| `--lsass` | Dump `lsass.exe` too. |
+| `--include <group>` | Add an opt-in group: `search_index`, `browser_cache`, `recall_images`, `pagefile`, `swapfile`, `hiberfil`, `crash_dumps`. The full profile includes them. |
 | `--skip <group>` | Leave out `windows_old`, `credential_hives` or `live_data` (the lists in [Live data](#live-data)). |
 | `--targets <file.yaml>` | Add targets, or replace built-in ones with the same `id`. |
 | `--out <dir>` | Where the collection goes. If it is on the volume being collected, the manifest and log say so. |
@@ -108,21 +111,23 @@ Credential Manager, DPAPI and host key targets are in standard and full.
 2. Reads the live lists that change by the second (processes, sockets, modules
    and named pipes) into memory, with `SeDebugPrivilege` enabled so that other
    accounts' processes can be read.
-3. Creates a shadow copy of the system volume with `Win32_ShadowCopy.Create`
+3. With a memory level of `targeted` or more, stores those four lists, then
+   takes the memory image and the process dumps ([Memory](#memory-windows)).
+4. Creates a shadow copy of the system volume with `Win32_ShadowCopy.Create`
    (context `ClientAccessible`) and reads files from its device path with
    backup semantics. If the snapshot cannot be made, it reads the live volume
    and the log and manifest say so.
-4. Reads `$MFT`, `$Boot`, `$LogFile` and `$UsnJrnl:$J` / `$Max` from the same
+5. Reads `$MFT`, `$Boot`, `$LogFile` and `$UsnJrnl:$J` / `$Max` from the same
    snapshot through the raw device with the `sootmark-disk` NTFS reader, since
    those cannot be opened through the file API.
-5. Finds user profiles from the registry's `ProfileList` (skipping the
+6. Finds user profiles from the registry's `ProfileList` (skipping the
    service accounts), and the hives loaded under `HKEY_USERS` for per-user
    commands.
-6. Runs the network and live-state commands from `System32` with a timeout
+7. Runs the network and live-state commands from `System32` with a timeout
    (300 seconds unless the target says otherwise). Output goes to one text
    file per target; a non-zero exit code or a timeout is recorded.
-7. Reads the other live lists when their targets run.
-8. Deletes the snapshot and checks it is gone.
+8. Reads the other live lists when their targets run.
+9. Deletes the snapshot and checks it is gone.
 
 It does not follow junctions or symbolic links, and it does not open cloud
 placeholder files (OneDrive files whose content is not on the disk), because
@@ -148,7 +153,7 @@ the lists out with `--skip live_data`. See
 [What this data can expose](live-data-format.md#what-this-data-can-expose).
 
 They are read through Windows' own interfaces. pounce starts no shell for
-them, injects nothing into other processes and loads no driver. What that
+them, injects nothing into other processes and loads no driver for them. What that
 means for the result:
 
 - A rootkit that lies to the kernel's own interfaces is not seen through.
@@ -167,6 +172,137 @@ means for the result:
   not in the `quick` profile. The hashes of process images, services and
   drivers are in their own lists in every profile.
 
+## Memory (Windows)
+
+| Level | Takes |
+|---|---|
+| `none` | Nothing, the live lists included. |
+| `triage` | The live lists: processes, modules, sockets and the rest. |
+| `targeted` | And a dump of each process the target list's rules pick. |
+| `full` | And an image of the physical memory. |
+
+`--memory` decides. Without it, one `go-winpmem*.exe` beside `pounce.exe`
+means `full`, and otherwise the profile does. The full profile without a tool
+still takes everything else, and records the image as failed. Memory comes
+from a running Windows host only: with `--source`, or on Linux, these options
+are refused.
+
+Everything goes to `12_Memory/`. `forensicat` verifies it with the rest of
+the collection and does not unpack or read it. Analyse it with a memory tool
+such as [Volatility 3](https://github.com/volatilityfoundation/volatility3).
+
+**A memory image holds whatever the host was working with**: passwords,
+keys, documents, messages. Handle the collection accordingly.
+
+### The full image
+
+pounce has no memory driver of its own. It works with WinPmem, or with a tool
+you bring.
+
+**WinPmem.** Put `go-winpmem_amd64_1.0-rc2_signed.exe` from WinPmem's
+[release v4.1.dev1](https://github.com/Velocidex/WinPmem/releases/tag/v4.1.dev1)
+beside `pounce.exe`, or name it with `--memory-tool`. That is the release
+pounce is tested with (SHA-256
+`86691bb4af2c17dd9ec4834c04a99ad51e04f780a07d1b05bc382a5d1892e0c4`); with
+another one it warns. pounce:
+
+1. checks the tool's SHA-256, that the free space covers the whole memory and
+   1 GiB more, and that no WinPmem driver is loaded already;
+2. has the tool load its driver as the service `pounce_pmem_<pid>` from
+   `%SystemRoot%`, where only administrators can write;
+3. reads the memory from the driver's device straight into the collection, so
+   no second copy of it is written to the disk;
+4. stops the driver, deletes the service and the file, and checks that the
+   service, the device, the file and the kernel's own entry for the driver are
+   gone. If anything is left, the log, the manifest and the exit code say so,
+   with the command that removes it. The status file has that command from
+   before the driver is loaded, in case the run is killed.
+
+`physical_memory.raw` is a raw image: an offset in the file is a physical
+address. What lies between the memory ranges is zeros, and so is a page the
+driver cannot read. `physical_memory.json` beside it lists the ranges and
+every unreadable stretch.
+
+**When Volatility 3 does not find the kernel** ("A translation layer
+requirement was not fulfilled"), the image need not be damaged. Version
+2.28.2 looks for Windows' page tables in a few ranges of addresses only, and
+new Windows versions can keep them elsewhere. pounce records where they are:
+`cr3` in `physical_memory.json`. Put it, as a decimal number, in a file such
+as this one, and give that to Volatility in place of `-f`
+(`vol -c image.json windows.pslist`):
+
+```json
+{
+  "kernel.layer_name.class": "volatility3.framework.layers.intel.WindowsIntel32e",
+  "kernel.layer_name.page_map_offset": 8212480,
+  "kernel.layer_name.memory_layer.class": "volatility3.framework.layers.physical.FileLayer",
+  "kernel.layer_name.memory_layer.location": "file:///D:/case/physical_memory.raw"
+}
+```
+
+The risks, which the log and the manifest also name:
+
+- Reading physical memory can crash the host. WinPmem up to 4.1 has a known
+  way to do that ([CVE-2024-10972](https://nvd.nist.gov/vuln/detail/CVE-2024-10972)).
+- While it is loaded, an administrator's program can misuse the driver
+  ([CVE-2024-12668](https://nvd.nist.gov/vuln/detail/CVE-2024-12668)).
+- An endpoint product may block or report the driver.
+- WinPmem has no driver for Arm64 Windows, so there is no image there.
+
+**Your own tool.** `--memory-tool DumpIt.exe --memory-tool-args "... {out}.raw"`
+runs it with those arguments, `{out}` standing for a path without an extension
+in the run's work folder. Every file it writes there is stored under its own
+name. This needs twice the memory's size in free space. The command line is
+logged and kept in the manifest, so put no password in it. pounce does not
+know what such a tool leaves behind.
+
+The image is read at normal priority, unlike the rest of the run, because
+memory changes for as long as the reading takes. With `--compression xz` it is
+compressed at xz's fastest setting for the same reason.
+
+### Dumps of chosen processes
+
+Each is a full minidump, `12_Memory/processes/<name>_<pid>.dmp`, which
+debuggers and memory tools read. The rules are in the target list:
+
+- its program file is gone from the disk;
+- its program has no valid signature and lies where users can write: `Users`,
+  `ProgramData`, `Temp`, `Windows\Temp`, the Recycle Bin and a few more;
+- it is a script host or another Windows program that attackers borrow
+  (`powershell.exe`, `mshta.exe`, `rundll32.exe` and so on) and is connected
+  to a public address.
+
+Each rule takes 10 processes, 2 GiB each and 8 GiB in all at most; what the
+limit leaves out is named in the manifest. The target's notes say which
+process was picked and why. Signatures are checked without the network, so a
+certificate that was revoked still counts as valid.
+
+pounce dumps from a snapshot of the process, which keeps running. When
+Windows refuses the snapshot, the process itself is read and held for as long
+as that takes, and the log says so. A copy of pounce does the work, so a
+crash there does not end the run. Protected processes cannot be dumped, and
+pounce does not try to get around that.
+
+**`lsass.exe` is dumped with `--lsass` only**, whatever the level. It holds
+password hashes, tickets and keys of whoever is signed in. Many endpoint
+products report the attempt. If Windows runs it as a protected process, the
+dump fails and the target says so.
+
+### Page, swap, hibernation and crash files
+
+The full profile takes them, or `--include pagefile`, `swapfile`, `hiberfil`
+or `crash_dumps`:
+
+- `pagefile.sys` and `swapfile.sys`, on every volume the registry says has one,
+  and `hiberfil.sys`. Windows keeps them open, so pounce reads their clusters
+  from the live volume with its NTFS reader. They change while they are read;
+- `crash_dumps`: the dump file and folder CrashControl names (by default
+  `MEMORY.DMP` and `Minidump`), `LiveKernelReports`, and the users'
+  `AppData\Local\CrashDumps`.
+
+A file is left out, and named, when it might not fit on the disk the
+collection goes to.
+
 ## Targets
 
 The built-in lists are `crates/pounce/targets/windows.yaml` and `linux.yaml`,
@@ -178,9 +314,11 @@ the commit. Keys:
 | `id`, `description` | Name (`phase.what`) and a sentence. |
 | `upstream` | Where it was ported from, with the commit. |
 | `phase` | The run phase it belongs to; phases run in a fixed order, credential hives last. |
-| `scope` | `system`, `user` (each profile), `windows_old`, `windows_old_user`, `host` (commands and live data). Linux: `system`, `user`, `web_root`, `docker_root`. |
-| `kind` | `file`, `dir`, `ntfs_metadata`, `listing`, `command`, `recycle_bin`, `live`. Linux: `file`, `dir`, `listing`, `filesystem_walk`, `deleted_exe`, `shadow_summary`. |
+| `scope` | `system`, `user` (each profile), `windows_old`, `windows_old_user`, `host` (commands, live data and memory). Linux: `system`, `user`, `web_root`, `docker_root`. |
+| `kind` | `file`, `dir`, `ntfs_metadata`, `listing`, `command`, `recycle_bin`, `live`, `memory_image`, `process_dump`, `memory_file`. Linux: `file`, `dir`, `listing`, `filesystem_walk`, `deleted_exe`, `shadow_summary`. |
 | `live` | On a `live` target: which list. |
+| `select` | On a `process_dump`: `image_deleted`, `unsigned` (`items` are folders), `outside_connection` or `named` (`items` are program names), `lsass`. On a `memory_file`: `page_files` or `swap_files`, for those on other volumes too. |
+| `max_count` | On a `process_dump`: how many processes at most. |
 | `path`, `items`, `roots` | What to match. `*` and `?` match within one path component and `{a,b}` is an alternation within one component (an alternation containing `/` is refused; use `items`). `**` stands for any number of folders. Case matters on Linux only. |
 | `dest` | Where it goes in the collection. |
 | `exclude` | Globs left out of a `dir` target. |
@@ -214,7 +352,8 @@ differently:
   files: see [Live data](#live-data). Left out: environment variables (the
   persistent ones are in the collected hives), the clipboard, the
   `_COLLECTION_CONTEXT` summary (the manifest has it) and the Autoruns run.
-- **Memory**: not in phase 1.
+- **Memory**: the script runs a tool named with `-MemoryToolPath`. pounce does
+  more, and in its own way: see [Memory](#memory-windows).
 - **`11_OtherVolumes`** and the script's `ParseEventLogs` step: not ported.
 - **`collection_metadata.json`**: replaced by the manifest.
 - **The BAM/DAM text fallback**: not ported; the hives are collected.
@@ -265,6 +404,15 @@ Modules come and go the most, so up to one in 250 that both PowerShell lists
 have may be missing, and WMI's own host processes, which load modules to answer
 PowerShell, are not held to that. `netstat` and the services' registry keys are a second
 opinion where PowerShell leaves something out.
+
+The workflow `memory.yml` takes the memory of a GitHub Windows Server 2025
+machine with WinPmem. A program planted there holds a random text in its
+memory; Volatility 3 must find that process in the image and the text in the
+process's memory. The rules must pick the planted processes (one unsigned, one
+whose file is gone, one PowerShell connected to the internet), and their dumps
+must hold what was planted. Windows' own tools must find no trace of the
+driver afterwards. The image is then taken once more with WinPmem as the
+responder's own tool, and a tool with the wrong hash must not be run.
 
 On Windows, the CI workflow `collector.yml` runs on GitHub's Windows Server
 2025 runner: `selftest-vss`, a live `standard` collection with a shadow copy

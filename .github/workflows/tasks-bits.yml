@@ -22,6 +22,7 @@ on:
       - '!tools/linux-collector/**'
       - '!tools/linux-eval/**'
       - '!tools/live-eval/**'
+      - '!tools/memory-eval/**'
       - '!scripts/ci/scope*.py'
       - '!.github/workflows/**'
       - .github/workflows/tasks-bits.yml

@@ -124,7 +124,7 @@ pub fn ntfs_size_from_boot(head: &[u8]) -> Option<u64> {
     total.checked_add(1)?.checked_mul(bps)
 }
 
-type Disk = Box<dyn ReadSeek>;
+pub type Disk = Box<dyn ReadSeek>;
 pub trait ReadSeek: Read + Seek {}
 impl<T: Read + Seek> ReadSeek for T {}
 
@@ -306,28 +306,39 @@ impl NtfsSource {
         consume: &mut Consume<'_>,
     ) -> io::Result<()> {
         let e = self
-            .files
-            .iter()
-            .find(|f| {
-                f.kind == StreamKind::Data
-                    && f.stream.as_deref() == stream
-                    && f.path.len() == path.len()
-                    && f.path
-                        .iter()
-                        .zip(path)
-                        .all(|(a, b)| a.eq_ignore_ascii_case(b))
-            })
+            .find(path, stream)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "not on this volume"))?;
         self.read_entry(e, consume)
     }
 
-    fn read_entry(&self, e: &FileEntry, consume: &mut Consume<'_>) -> io::Result<()> {
+    /// A file or stream by its path components (case-insensitive).
+    pub fn find(&self, path: &[&str], stream: Option<&str>) -> Option<&FileEntry> {
+        self.files.iter().find(|f| {
+            f.kind == StreamKind::Data
+                && f.stream.as_deref() == stream
+                && f.path.len() == path.len()
+                && f.path
+                    .iter()
+                    .zip(path)
+                    .all(|(a, b)| a.eq_ignore_ascii_case(b))
+        })
+    }
+
+    pub fn read_entry(&self, e: &FileEntry, consume: &mut Consume<'_>) -> io::Result<()> {
+        self.read_from(&mut self.disk.borrow_mut(), e, consume)
+    }
+
+    /// Read the clusters of `e` from another view of the same volume.
+    pub fn read_from(
+        &self,
+        disk: &mut Disk,
+        e: &FileEntry,
+        consume: &mut Consume<'_>,
+    ) -> io::Result<()> {
         let meta = ts_meta(e);
         let size = e.size;
-        let mut disk = self.disk.borrow_mut();
-        self.vol.read(&mut *disk, e, &mut |r| {
-            consume(&mut r.take(size), size, &meta)
-        })
+        self.vol
+            .read(disk, e, &mut |r| consume(&mut r.take(size), size, &meta))
     }
 }
 

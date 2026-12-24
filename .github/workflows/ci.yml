@@ -30,6 +30,7 @@ on:
       - '!tools/linux-collector/**'
       - '!tools/linux-eval/**'
       - '!tools/live-eval/**'
+      - '!tools/memory-eval/**'
       - '!tools/task-bits-eval/**'
       - '!scripts/ci/scope*.py'
       - '!.github/workflows/**'

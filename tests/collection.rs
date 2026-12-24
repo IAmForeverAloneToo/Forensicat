@@ -39,6 +39,14 @@ fn files() -> Vec<(String, Vec<u8>)> {
         ("03_EventLogs/broken.evtx".into(), garbage),
         ("04_Execution/notes.txt".into(), b"not an artifact".to_vec()),
         (
+            "09_LiveData/live/process.jsonl".into(),
+            br#"{"record":"header","format":"forensicat.live/1","list":"process","platform":"windows","host":"WS042","taken_utc":"2026-12-14T01:01:01Z","collector":{"name":"pounce","version":"0","pid":9},"collected_as":{"elevated":true},"method":"test"}
+{"record":"process","pid":8,"name":"x.exe","image_path":"C:\\x.exe","start_utc":"2026-12-14T01:00:00Z"}
+{"record":"end","records":1,"problems":0,"finished_utc":"2026-12-14T01:01:02Z"}
+"#
+            .to_vec(),
+        ),
+        (
             "05_UserData/Jos\u{e9} \u{30e6}\u{30fc}\u{30b6}/x.txt".into(),
             b"x".to_vec(),
         ),
@@ -231,6 +239,7 @@ fn collection_and_its_unpacked_directory_give_the_same_outputs() {
         let c = code(&o);
         assert!(c == 0 || c == 3, "{}", String::from_utf8_lossy(&o.stderr));
         let want = comparable(&cdir.join("out-dir"));
+        assert!(want.contains_key("live/processes.jsonl"));
         let out = base.join(format!("out-{}", codec.method()));
         let o = run(&coll, &out, &["--workers", "2"]);
         let c = code(&o);

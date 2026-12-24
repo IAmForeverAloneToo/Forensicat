@@ -37,7 +37,7 @@ pub const PIVOT_NAMES: [&str; 6] = [
     "network",
 ];
 
-const ARTIFACTS: [&str; 29] = [
+const ARTIFACTS: [&str; 30] = [
     "evtx",
     "mft",
     "usn",
@@ -67,6 +67,7 @@ const ARTIFACTS: [&str; 29] = [
     crate::applogs::SCREENCONNECT,
     crate::applogs::SCREENCONNECT_DATABASE,
     crate::applogs::POWERSHELL_HISTORY,
+    crate::live::ARTIFACT,
 ];
 
 #[derive(Debug, Clone, Deserialize)]

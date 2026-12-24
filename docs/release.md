@@ -163,7 +163,7 @@ fetch a public sample; everything after it can run with the network off.
    Expected: `forensicat: complete: 1 file(s), 2261 event(s), 0 error line(s), ...`, exit status `0`,
    timeline.jsonl `c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb`, and report.md
    `91a8ee0030c4c3fa01bfdce4e0f591eb40abaaa9f4edee0efb03c3e29cb3d614` for v0.2.0. The newest build of
-   `main` gives `2fd7cb14cb761b7f87ec6d2ac38ff49b4ab3abada6e25c699b126251851a51ff`; CI checks that one.
+   `main` gives `3a4ab674eeaef38c08bd538032446188bee6272190dcc9c3d0af3ac55f1465cb`; CI checks that one.
 
    Builds from before the rename to Forensicat (`wlp.exe`) give timeline.jsonl
    `7d243d8fb73e3aa476479f8313aaff2a47be621eba1a93f9ca2017f015999844`, the same events under the
@@ -185,6 +185,8 @@ fetch a public sample; everything after it can run with the network off.
    | with journal messages decoded, before the Defender, remote access and Intune logs | `a06285ec0d848ee9b002f9d98469b821a7bab98aad42298a75af103727a361c9` |
    | with the Defender, remote access and Intune logs, before live data | `37dae297804446fa754fd1c58b314e0db83e36b4dc51d3410789ead4ba489678` |
    | with live data, before version 0.2.0 | `62e2c1b807b5bb086f18a4eec93af8cc9aa5a0d88682e6fe1cb034bdfe4576d3` |
+   | version 0.2.0 | `91a8ee0030c4c3fa01bfdce4e0f591eb40abaaa9f4edee0efb03c3e29cb3d614` |
+   | with the Windows databases (EventTranscript and others), before the other browser files | `2fd7cb14cb761b7f87ec6d2ac38ff49b4ab3abada6e25c699b126251851a51ff` |
 6. Send back the Windows edition, version and architecture from the last command, the exit
    status and the two hashes. Matching hashes mean the PC produced byte-for-byte the output that
    Linux and the CI Windows runners produce. Delete `$HOME\forensicat-check` afterwards.

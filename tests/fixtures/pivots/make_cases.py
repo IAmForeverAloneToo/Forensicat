@@ -675,6 +675,36 @@ case("BITS file source time", bits_queue("file", "file_source_modified"), [], ["
      "the last write time of the transferred file at its source, not a transfer")
 
 
+def live(list_, kind, **record):
+    """A record of a live-data list (docs/live-data.md)."""
+    N[0] += 1
+    return {"forensicat_schema": "forensicat.timeline.event/1", "time": dict(TIME, field="start_utc"),
+            "source": {"source_id": "forensicat-src-live", "relative_path": "09_LiveData/live/%s.jsonl" % list_,
+                       "evidence_instance": "synthetic", "artifact": "live_data"},
+            "locator": {"line": N[0], "item": N[0]},
+            "live_data": {"kind": kind, "list": list_, "platform": "windows", "host": "HOST1", "taken_utc": TIME["value"],
+                          "record": record or None}}
+
+
+LIVE_RULES = ["execution.live_process", "network.live_connection", "persistence.live_wmi_consumer"]
+case("Live process", live("process", "process_started", pid=4660, name="tool.exe", image_path="C:\\Tools\\tool.exe",
+     start_utc=TIME["value"], command_line="tool.exe -x", user={"sid": "S-1-5-18"}), LIVE_RULES[:1], LIVE_RULES[1:])
+case("Live process without a start time", live("process", "seen", pid=4, name="System"), LIVE_RULES[:1])
+case("System start from a process list", live("process", "system_started"), [], LIVE_RULES[:1], "the restart, not a process")
+case("Live module", live("module", "seen", pid=4660, process_name="tool.exe", path="C:\\Tools\\a.dll", base="0x1", size_bytes=1), [],
+     LIVE_RULES[:1], "a loaded file, not a process")
+SOCKET = {"protocol": "tcp", "family": "ipv4", "local_address": "192.0.2.10", "local_port": 50000, "pid": 4660, "process_name": "tool.exe"}
+case("Live TCP connection", live("socket", "socket_opened", **SOCKET, remote_address="198.51.100.7", remote_port=443,
+     state="established"), LIVE_RULES[1:2])
+case("Live listening socket", live("socket", "socket_opened", **SOCKET, state="listen"), [], LIVE_RULES[1:2], "nothing is connected")
+case("Live WMI consumer", live("wmi_subscription", "seen", part="consumer", namespace="root\\subscription",
+     **{"class": "CommandLineEventConsumer"}, name="Updater", properties={"CommandLineTemplate": "C:\\Users\\Public\\u.exe"}),
+     LIVE_RULES[2:])
+case("Live WMI filter", live("wmi_subscription", "seen", part="filter", namespace="root\\subscription",
+     **{"class": "__EventFilter"}, name="Updater", properties={"Query": "SELECT * FROM x"}), [], LIVE_RULES[2:],
+     "says when, not what runs; one row per consumer")
+
+
 def linux(artifact, kind, rel, **body):
     """An event of a Linux log or login record (docs/linux-logs.md)."""
     N[0] += 1

@@ -319,6 +319,7 @@ pub fn from_event(v: &Value) -> Result<Row, String> {
         "srum" => srum(v, &mut row),
         "etl" => etl(v, &mut row),
         crate::journal::ARTIFACT => systemd_journal(v, &mut row),
+        crate::live::ARTIFACT => live_data(v, &mut row),
         crate::pst::ARTIFACT => outlook_pst(v, &mut row),
         crate::browser::WINDOWS_TIMELINE => windows_timeline(v, &mut row),
         crate::browser::PUSH_NOTIFICATIONS => push_notification(v, &mut row),
@@ -1200,6 +1201,65 @@ fn systemd_journal(v: &Value, row: &mut Row) {
     row.short = desc.clone();
     row.desc = desc;
     row.label = format!("journal {}", reporter.as_deref().unwrap_or("entry"));
+    if let Some(o) = b.as_object() {
+        flatten("", o, &[], &mut row.extra);
+    }
+}
+
+/// Live data (docs/live-data.md). Plaso has no such source; these rows are
+/// Forensicat's own.
+fn live_data(v: &Value, row: &mut Row) {
+    let b = &v[crate::live::ARTIFACT];
+    let r = &b["record"];
+    let kind = b["kind"].as_str().unwrap_or("");
+    let list = b["list"].as_str().unwrap_or("");
+    row.source_short = "LOG";
+    row.source_long = "Live Data".into();
+    row.descriptions = vec![match kind {
+        "system_started" | "process_started" => DESC_START,
+        "socket_opened" | "shadow_copy_created" | "file_created" => DESC_CREATION,
+        "service_key_modified" | "software_key_modified" | "file_modified" => DESC_MODIFICATION,
+        // when the list was read, and Defender's detection times
+        _ => DESC_RECORDED,
+    }
+    .into()];
+    row.host = text_of(&b["host"]);
+    row.user = text_of(&r["user"]["name"]).or_else(|| text_of(&r["user"]["sid"]));
+    let what = match kind {
+        "seen" => format!("Live {list}"),
+        k => k.replace('_', " "),
+    };
+    let mut d = String::new();
+    for key in [
+        "name",
+        "id",
+        "class",
+        "part",
+        "pid",
+        "process_name",
+        "path",
+        "image_path",
+        "command_line",
+        "command",
+        "protocol",
+        "local_address",
+        "local_port",
+        "remote_address",
+        "remote_port",
+        "state",
+        "version",
+        "key",
+    ] {
+        if let Some(x) = text_of(&r[key]) {
+            d.push_str(&format!(" {}: {x}", key.replace('_', " ")));
+        }
+    }
+    row.short = format!("{what}:{d}");
+    row.desc = row.short.clone();
+    row.label = match text_of(&r["name"]).or_else(|| text_of(&r["path"])) {
+        Some(n) => format!("{what} {n}"),
+        None => what,
+    };
     if let Some(o) = b.as_object() {
         flatten("", o, &[], &mut row.extra);
     }

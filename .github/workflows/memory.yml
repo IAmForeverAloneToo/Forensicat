@@ -79,7 +79,98 @@ jobs:
           Get-CimInstance Win32_PageFileUsage | Format-Table Name, AllocatedBaseSize
           Get-CimInstance -Namespace root/Microsoft/Windows/DeviceGuard Win32_DeviceGuard | Format-List *Status*, *Running*
 
-      - name: Numbered pages
+      - name: Plant
+        shell: pwsh
+        run: |
+          tools/memory-eval/plant.ps1 -Out D:\fcat\planted
+          tools/memory-eval/driver-gone.ps1 -Before D:\fcat\drivers.txt
+
+      - name: Take the memory, with WinPmem beside pounce
+        run: |
+          /d/fcat/bin/pounce.exe targets --profile quick | sed -n '1p;/ memory/p'
+          set +e
+          time /d/fcat/bin/pounce.exe --foreground --profile quick --lsass --include pagefile --out 'D:\fcat\one'
+          rc=$?; set -e
+          grep -iE "memory|driver|dump|WARN|ERROR|finished|verify" /d/fcat/one/*.log
+          ls -l /d/fcat/one
+          df -h /d
+          test $rc -eq 0 -o $rc -eq 3
+
+      - name: Killed with the driver loaded, then cleanup
+        if: "!cancelled()"
+        run: python -I tools/windows-collector/run_control.py 'D:\fcat\bin\pounce.exe' 'D:\fcat' memory
+
+      - name: The driver is gone
+        if: "!cancelled()"
+        shell: pwsh
+        run: tools/memory-eval/driver-gone.ps1 -Before D:\fcat\drivers.txt -Compare
+
+      - name: Volatility finds the marker
         run: |
           python -m pip install -q --require-hashes -r tools/memory-eval/requirements.txt
-          PYTHONIOENCODING=utf-8 python tools/memory-eval/diag.py 18
+          # check.py ends with 3 when Windows moved so much memory meanwhile that
+          # the image cannot be judged: one more image then has to pass
+          for try in 1 2; do
+            if [ $try = 2 ]; then
+              /d/fcat/bin/pounce.exe --foreground --profile quick --lsass --include pagefile --out 'D:\fcat\one' || test $? -eq 3
+            fi
+            mkdir /d/fcat/x1
+            time zstd -dc /d/fcat/one/pounce_*.tar.zst | (cd /d/fcat/x1 && tar -xf - --wildcards '12_Memory/*' manifest.json)
+            rc=0
+            time PYTHONIOENCODING=utf-8 python -I tools/memory-eval/check.py 'D:\fcat\x1' 'D:\fcat\planted\planted.json' 'D:\fcat\x1\12_Memory\physical_memory.raw' || rc=$?
+            rm -rf /d/fcat/x1 /d/fcat/one/*.tar.zst
+            [ $rc = 3 ] || break
+          done
+          exit $rc
+
+      # WinPmem again, now as any tool a responder may bring
+      - name: Take the memory with the responder's own tool
+        if: "!cancelled()"
+        run: |
+          mkdir /d/fcat/own
+          mv /d/fcat/bin/go-winpmem*.exe /d/fcat/own/capture.exe
+          # not run when it is not the tool named
+          set +e
+          /d/fcat/bin/pounce.exe --foreground --profile quick --skip live_data --memory-tool 'D:\fcat\own\capture.exe' \
+            --memory-tool-args 'acquire --nosparse {out}.raw' --memory-tool-sha256 $(printf '0%.0s' {1..64}) --out 'D:\fcat\refused'
+          test $? -eq 3 || exit 1
+          grep -q "not the tool --memory-tool-sha256 names" /d/fcat/refused/*.log || exit 1
+          for try in 1 2; do
+            time /d/fcat/bin/pounce.exe --foreground --profile quick --memory-tool 'D:\fcat\own\capture.exe' \
+              --memory-tool-args 'acquire --nosparse {out}.raw' --memory-tool-sha256 $WINPMEM_SHA256 --out 'D:\fcat\two'
+            rc=$?
+            grep -iE "memory|WARN|ERROR|finished|verify" /d/fcat/two/*.log
+            test $rc -eq 0 -o $rc -eq 3 || exit 1
+            mkdir /d/fcat/x2
+            zstd -dc /d/fcat/two/pounce_*.tar.zst | (cd /d/fcat/x2 && tar -xf - --wildcards '12_Memory/*' manifest.json) || exit 1
+            tail -20 /d/fcat/x2/12_Memory/memory_tool_output.txt
+            PYTHONIOENCODING=utf-8 python -I tools/memory-eval/check.py 'D:\fcat\x2' 'D:\fcat\planted\planted.json' 'D:\fcat\x2\12_Memory\physical_memory.raw' --image-only
+            rc=$?
+            rm -rf /d/fcat/x2 /d/fcat/two
+            [ $rc = 3 ] || break
+          done
+          exit $rc
+
+      - name: End the planted processes
+        if: always()
+        shell: pwsh
+        run: tools/memory-eval/plant.ps1 -Out D:\fcat\planted -Remove
+
+      - name: Unit tests of the memory code
+        if: "!cancelled()"
+        run: cargo test --locked --release -p forensicat-core -p pounce memory
+
+      # last, because it takes nearly all the memory. Until something does,
+      # Windows leaves its page file unused, and all zeros
+      - name: A page file in use, against the disk
+        if: "!cancelled()"
+        run: |
+          python -m pip install -q --require-hashes -r tools/memory-eval/requirements.txt
+          python -I tools/memory-eval/pagefile.py fill 'D:\fcat\filled' &
+          for i in {1..60}; do test -e /d/fcat/filled && break; kill -0 $!; sleep 5; done
+          test -e /d/fcat/filled
+          /d/fcat/bin/pounce.exe --foreground --profile quick --skip live_data --memory none --include pagefile --out 'D:\fcat\three'
+          mkdir /d/fcat/x3
+          zstd -dc /d/fcat/three/pounce_*.tar.zst | (cd /d/fcat/x3 && tar -xf - --wildcards '12_Memory/*')
+          python -I tools/memory-eval/pagefile.py compare 'D:\fcat\x3'
+          kill $!

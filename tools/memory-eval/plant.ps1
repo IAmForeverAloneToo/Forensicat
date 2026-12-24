@@ -9,7 +9,7 @@ $dir = Join-Path $env:LOCALAPPDATA 'fcat-planted'
 
 if ($Remove) {
     $p = Get-Content $json -Raw | ConvertFrom-Json
-    foreach ($id in $p.marker_pid, $p.gone_pid, $p.connected_pid) {
+    foreach ($id in $p.marker_pid, $p.gone_pid, $p.connected_pid, $p.pages_pid) {
         Stop-Process -Id $id -Force -ErrorAction Continue
     }
     Start-Sleep 1
@@ -53,9 +53,19 @@ $c = Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.e
     -ArgumentList '-NoProfile', '-Command', $code
 $address = (Wait-File $ready).Trim()
 
+# 2 GB of numbered pages. Not in a folder of the user's, or pounce would pick
+# the process for a dump
+$pages = Join-Path $Out 'fcat-pages.exe'
+& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 "/out:$pages" "$PSScriptRoot\pages.cs"
+if ($LASTEXITCODE) { throw 'csc failed' }
+$numbered = Join-Path $Out 'pages.txt'
+$n = Start-Process $pages -ArgumentList "`"$numbered`"", 2048 -PassThru -WindowStyle Hidden
+$seed, $first, $size = (Wait-File $numbered).Split(' ')
+
 [ordered]@{
     marker_pid = $m.Id; marker = $text; marker_at = $at; gone_pid = $g.Id; gone = $goneText
     gone_deleted = -not (Test-Path $gone)
     connected_pid = $c.Id; address = $address
+    pages_pid = $n.Id; pages_seed = [long]$seed; pages_at = [long]$first; pages_size = [long]$size
 } | ConvertTo-Json | Set-Content -Encoding UTF8 $json
 Get-Content $json

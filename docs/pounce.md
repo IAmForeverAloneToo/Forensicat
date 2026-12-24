@@ -49,7 +49,7 @@ what a test or a script that waits for the result wants.
 
 | Option | Meaning |
 |---|---|
-| `--profile quick\|standard\|full` | What to take. With the built-in list: quick 55 targets, standard 206, full 220 (`pounce targets --profile <p>` lists them). |
+| `--profile quick\|standard\|full` | What to take. With the built-in list: quick 55 targets, standard 207, full 221 (`pounce targets --profile <p>` lists them). |
 | `--sensitive include\|exclude` | Whether to take the contents of private keys, cloud tokens, credential files and DPAPI material. The default is `exclude`, which records that they exist; see [Secrets](#secrets). |
 | `--compression zstd\|xz` | zstd level 3 (default) or xz preset 9 extreme. |
 | `--part-size [size]` | Write the collection as numbered parts of at most this size (1 GiB if none is given, at least 1 MiB); see [Parts](#parts-and-encryption). |

@@ -29,6 +29,15 @@ case $step in
 prepare)
     # let the first boot finish, so that it does not write while we compare
     if command -v cloud-init > /dev/null; then timeout 900 cloud-init status --wait > /dev/null 2>&1 || :; fi
+    # and the services that boot started: Rocky's kdump builds an initramfs in /var/tmp, whose
+    # folders were gone again while pounce listed them
+    for _ in $(seq 300); do
+        case $(systemctl is-system-running 2>/dev/null) in
+        initializing | starting) sleep 1 ;;
+        *) break ;;
+        esac
+    done
+    systemctl list-jobs --no-legend 2>/dev/null || :
     # timers that would install, index or rotate in the middle of the test
     for t in $(systemctl list-timers --all --no-legend 2>/dev/null | grep -o '[^ ]*\.timer'); do systemctl stop "$t" || :; done
     systemctl stop unattended-upgrades packagekit 2>/dev/null || :

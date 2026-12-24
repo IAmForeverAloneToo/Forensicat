@@ -442,6 +442,7 @@ dependencies = [
  "evtx",
  "forensicat-core",
  "jiff",
+ "liblzma",
  "memchr",
  "mft",
  "notatin",
@@ -456,6 +457,7 @@ dependencies = [
  "sootmark-disk",
  "sootmark-ese",
  "sootmark-ewf",
+ "sootmark-journal",
  "sootmark-prefetch",
  "sootmark-recyclebin",
  "sootmark-shell",
@@ -468,6 +470,7 @@ dependencies = [
  "windows-sys",
  "yaml-rust2",
  "zip",
+ "zstd",
 ]
 
 [[package]]
@@ -1569,6 +1572,15 @@ name = "sootmark-ewf"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4b37c68eabcc1117bb7004d62151af1166a21d249cbe1655ffdec97a9d0342f6"
+dependencies = [
+ "sootmark-common",
+]
+
+[[package]]
+name = "sootmark-journal"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63fdcc87fe543caccd99921f9ec635a6907f9d4f7d7b4f84e9c9c6493709d7ed"
 dependencies = [
  "sootmark-common",
 ]

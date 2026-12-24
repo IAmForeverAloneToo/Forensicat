@@ -440,6 +440,15 @@ in the fixture) and with Plaso (every Plaso event joined with every value equal;
 in a named category), and the l2tcsv comparison with Plaso's own. Run in CI only: the native Windows
 runs.
 
+## systemd journals
+
+The checks and their results are in [journal.md](journal.md#verification). They run in the
+`journal` workflow: every field of 24 pinned public journals compared with journalctl and Plaso, the
+same for journals that six distributions write during the run, damaged copies of those, systemd's
+own fuzzing corpus, a 100,000 entry journal within a memory limit, and the tests and samples
+natively on Windows. Not verified: the seals of sealed files, and big-endian machines (the format is
+little endian everywhere, but no journal from such a machine was available).
+
 ## ETL
 
 The checks and their results on the 8 pinned ETL files are in [etl.md](etl.md#verification). Run
@@ -506,8 +515,8 @@ and a short last job compares their outputs:
 | `package`, `release-smoke` | `windows-build`; `linux-checks` | the release zip, and a run of the program in it on clean machines |
 | `ez-reference` | `windows-build` | Eric Zimmerman's tools |
 
-The collector, ETL, disk image and scheduled task and BITS checks have workflows of their own
-(`collector.yml`, `etl.yml`, `disk-image.yml`, `tasks-bits.yml`).
+The collector, ETL, disk image, systemd journal, and scheduled task and BITS checks have workflows of
+their own (`collector.yml`, `etl.yml`, `disk-image.yml`, `journal.yml`, `tasks-bits.yml`).
 
 To add a check, write it as a shell function in the script of its artifact and start it with
 `par "name" function` next to the others. `scripts/ci/par.sh` runs as many at once as the runner has

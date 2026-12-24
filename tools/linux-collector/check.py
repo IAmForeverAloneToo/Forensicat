@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Check a pounce collection of a Linux host against what find and sha256sum
+said about it (reference.sh), and against its own rules.
+
+  check.py <collection folder> [--reference <folder>] [--planted] [--partial-ok]
+
+Needs GNU tar and zstd. Prints what differs and exits 1 if anything does.
+"""
+import argparse, collections, csv, io, json, os, pathlib, subprocess, sys
+
+ap = argparse.ArgumentParser()
+ap.add_argument("folder", type=pathlib.Path)
+ap.add_argument("--reference", type=pathlib.Path)
+ap.add_argument("--after", type=pathlib.Path,
+                help="reference.sh run again after pounce: what changed between the two is not held against it")
+ap.add_argument("--planted", action="store_true", help="plant.sh ran on the host")
+ap.add_argument("--partial-ok", action="store_true", help="failures are expected (not root)")
+ap.add_argument("--allow-change", action="append", default=[], help="path prefix that may change between the two")
+a = ap.parse_args()
+bad = []
+
+manifests = sorted(a.folder.glob("*.manifest.json"))
+if len(manifests) != 1:
+    sys.exit(f"{len(manifests)} manifests in {a.folder}")
+m = json.loads(manifests[0].read_text())
+col = a.folder / m["file_name"]
+left = [p.name for p in a.folder.iterdir() if p.name.startswith(m["collection"]) and p.name.endswith((".work", ".tmp"))]
+if left:
+    bad.append(f"left behind: {left}")
+
+# every stored file, read by GNU tar, against the manifest
+data, shas = {}, {}
+p = subprocess.Popen(["tar", "--zstd", "-xf", col, "--to-command",
+                      "printf '%s\\0' \"$TAR_FILENAME\"; sha256sum | cut -c1-64 | tr '\\n' '\\0'"],
+                     stdout=subprocess.PIPE)
+out = p.communicate()[0].split(b"\0")
+if p.returncode:
+    sys.exit(f"tar exit {p.returncode}")
+for name, sha in zip(out[::2], out[1::2]):
+    shas[name.decode()] = sha.decode()
+
+
+def member(name):
+    return subprocess.run(["tar", "--zstd", "-xOf", col, name], capture_output=True, check=True).stdout
+
+
+stored = [f for f in m["files"] if f["status"] != "failed"]
+for f in stored:
+    if shas.get(f["path"]) != f["sha256"]:
+        bad.append(f"stored bytes differ from the manifest: {f['path']}")
+extra = set(shas) - {f["path"] for f in stored}
+if len(extra) != 2:  # the log and the manifest itself
+    bad.append(f"entries the manifest does not list: {sorted(extra)[:5]}")
+
+states = collections.Counter(t["status"] for t in m["targets"])
+for t in m["targets"]:
+    if t["status"] in ("absent", "partial", "failed", "skipped") and not t["notes"]:
+        bad.append(f"target {t['id']} is {t['status']} with no reason")
+    if t["status"] in ("partial", "failed") and not a.partial_ok:
+        bad.append(f"target {t['id']} is {t['status']}: {t['notes']}")
+for f in m["files"]:
+    if f["status"] != "complete" and not a.partial_ok:
+        bad.append(f"{f['source']} is {f['status']}: {f['error']}")
+
+have = collections.defaultdict(set)
+for f in stored:
+    have[f["source"]].add(f["sha256"])
+secret = {s["source"]: s["sha256"] for s in m.get("sensitive_files", [])}
+links = {l["source"] for l in m.get("links", [])}
+
+if a.reference:
+    n = same = 0
+    recs = lambda name, at=a.reference: [r for r in (at / name).read_bytes().split(b"\0") if r] if at else []
+    shown = lambda b: b.decode("utf-8", "surrogateescape").encode("utf-8", "backslashreplace").decode()
+    later = {shown(r[66:]): r[:64].decode() for r in recs("files", a.after)}
+    moved = 0
+    for r in recs("files"):
+        sha, path = r[:64].decode(), shown(r[66:])
+        n += 1
+        got = have.get(path) or ({secret[path]} if path in secret else set())
+        if sha in got:
+            same += 1
+        elif a.after and later.get(path) != sha:
+            moved += 1
+        elif not any(path.startswith(x) for x in a.allow_change):
+            bad.append(f"{path}: " + ("not collected" if not got else "different content"))
+    for r in recs("links"):
+        if shown(r) not in links:
+            bad.append(f"{shown(r)}: link not recorded")
+    print(f"reference: {same} of {n} files have the same SHA-256, {len(recs('links'))} links recorded"
+          + (f"; {moved} changed meanwhile" if a.after else ""))
+    if n < 20:
+        bad.append("the reference is nearly empty")
+    walk = [t for t in m["targets"] if t["id"] == "filesystem.walk"][0]
+    if walk["status"] == "collected":
+        lines = member("01_FileSystem/bodyfile.txt").decode().splitlines()
+        body = set()
+        for l in lines:
+            f = l.split("|")
+            if len(f) != 11:
+                bad.append(f"body file line with {len(f)} fields: {l[:80]}")
+            name = f[1].split(" -> ")[0] if f[3].startswith("l") else f[1]
+            body.add(name.replace("\\x7C", "|").replace("\\x0A", "\n"))
+        want = {shown(r) for r in recs("names")}
+        then = {shown(r) for r in recs("names", a.after)} if a.after else want
+        skip = tuple(["/tmp/", "/out", "/dev/shm", "/var/tmp/"] + a.allow_change)
+        miss = sorted(x for x in (want & then) - body if not x.startswith(skip))
+        more = sorted(x for x in body - want - then if not x.startswith(skip))
+        print(f"body file: {len(body)} names, find has {len(want)}; {len(miss)} missing, {len(more)} more")
+        bad += [f"find has it, the body file does not: {x}" for x in miss[:10]]
+        bad += [f"the body file has it, find does not: {x}" for x in more[:10]]
+
+if a.planted:
+    want = {}
+    for h in ("/root", "/home/ann"):
+        for f in (".bash_history", ".zsh_history", ".python_history", ".local/share/fish/fish_history", ".bashrc",
+                  ".ssh/authorized_keys", ".ssh/known_hosts", ".ssh/id_ed25519.pub", ".gnupg/pubring.kbx",
+                  ".config/systemd/user/evil.service", ".config/autostart/evil.desktop",
+                  ".local/share/recently-used.xbel", ".mozilla/firefox/ab12.default/places.sqlite",
+                  ".mozilla/firefox/ab12.default/places.sqlite-wal", ".config/google-chrome/Local State",
+                  ".config/google-chrome/Default/History", ".config/google-chrome/Default/History-wal",
+                  ".config/google-chrome/Default/Network/Cookies", ".config/google-chrome/Profile 1/Bookmarks",
+                  ".vscode-server/data/logs/20261223T000000/remoteagent.log",
+                  ".vscode-server/extensions/extensions.json", ".vscode/cli/code_tunnel.json"):
+            want[f"{h}/{f}"] = "file"
+        for f in (".ssh/id_ed25519", ".aws/credentials", ".kube/config", ".docker/config.json",
+                  ".config/gcloud/credentials.db", ".netrc", ".gitconfig", ".gnupg/private-keys-v1.d/ABC.key",
+                  ".vscode/cli/token.json"):
+            want[f"{h}/{f}"] = "secret"
+    for f in ("/etc/cron.d/evil", "/etc/app/odd|name", "/etc/app/dev-disk\\x2duuid.swap", "/var/spool/cron/ann",
+              "/var/spool/at/a0001", "/var/log/wtmp.1", "/var/lib/lastlog/lastlog2.db",
+              "/var/lib/lastlog/lastlog2.db-wal", "/run/log/journal/0123/system.journal",
+              "/run/systemd/system/runtime.service", "/run/systemd/transient/run-u1.service",
+              "/usr/local/lib/systemd/system/local.service", "/usr/lib/systemd/system/planted.service",
+              "/usr/lib/systemd/system-generators/planted", "/var/www/html/index.php", "/var/www/html/up/SHELL.PHP",
+              "/var/www/html/.htaccess", "/data/site/cmd.jsp", "/var/lib/docker/containers/abc/config.v2.json",
+              "/var/lib/docker/containers/abc/abc-json.log", "/var/lib/cloud/instance/user-data.txt",
+              "/proc/net/tcp", "/proc/mounts"):
+        want[f] = "file"
+    for f in ("/etc/shadow", "/etc/NetworkManager/system-connections/wifi.nmconnection",
+              "/etc/ssh/ssh_host_made_up_key", "/etc/app/deploy.conf", "/var/lib/cloud/instances/i-1/obj.pkl"):
+        want[f] = "secret"
+    for f, kind in want.items():
+        # a folder on the way can be a link: /var/lib/cloud/instance is, after a real boot
+        if kind == "file" and f not in have and os.path.realpath(f) not in have:
+            bad.append(f"planted file not collected: {f}")
+        if kind == "secret" and (f not in secret or f in have or not secret[f]):
+            bad.append(f"planted secret not recorded as one: {f}")
+    if "/var/www/html/logo.png" in have:
+        bad.append("logo.png is not a script and was taken")
+    r = subprocess.run(["tar", "--zstd", "-xf", col, "--to-command",
+                        'if grep -a POUNCE_CANARY > /dev/null; then printf "%s\\n" "$TAR_FILENAME"; fi'],
+                       capture_output=True, text=True, check=True)
+    bad += [f"a made-up secret is in the collection: {f}" for f in r.stdout.splitlines()]
+    listing = lambda n: list(csv.DictReader(io.StringIO(member(f"01_FileSystem/{n}").decode("utf-8-sig"), newline="")))
+    for n, f in (("suid_sgid.csv", "/usr/local/bin/suid-cat"), ("world_writable.csv", "/tmp/dropped"),
+                 ("owner_not_in_passwd.csv", "/tmp/nobodys"), ("recent_binaries.csv", "/usr/local/bin/suid-cat")):
+        if f not in {r["FullName"] for r in listing(n)}:
+            bad.append(f"{n} does not list {f}")
+
+print(f"{m['host']['os']}: {len(stored)} files, {len(secret)} secrets recorded, {len(links)} links, targets {dict(states)}")
+for b in bad[:60]:
+    print("DIFFERENT", b)
+print("OK" if not bad else f"{len(bad)} difference(s)")
+sys.exit(bool(bad))

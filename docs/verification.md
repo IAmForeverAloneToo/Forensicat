@@ -516,7 +516,8 @@ and a short last job compares their outputs:
 | `ez-reference` | `windows-build` | Eric Zimmerman's tools |
 
 The collector, ETL, disk image, systemd journal, and scheduled task and BITS checks have workflows of
-their own (`collector.yml`, `etl.yml`, `disk-image.yml`, `journal.yml`, `tasks-bits.yml`).
+their own (`collector.yml`, `linux-collector.yml`, `live-data.yml`, `etl.yml`, `disk-image.yml`,
+`journal.yml`, `tasks-bits.yml`).
 
 To add a check, write it as a shell function in the script of its artifact and start it with
 `par "name" function` next to the others. `scripts/ci/par.sh` runs as many at once as the runner has

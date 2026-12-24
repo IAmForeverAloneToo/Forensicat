@@ -363,6 +363,7 @@ fn tool_meta() -> Value {
             "webcache": {"decoder": crate::srum::DECODER, "source": crate::srum::DECODER_SOURCE},
             "bits_database": {"decoder": crate::srum::DECODER, "source": crate::srum::DECODER_SOURCE},
             "etl": {"decoder": crate::etl::DECODER, "source": crate::etl::DECODER_SOURCE},
+            "linux": {"decoder": crate::linux::DECODER, "source": crate::linux::DECODER_SOURCE, "artifacts": crate::linux::ARTIFACTS},
             "systemd_journal": {"decoder": crate::journal::DECODER, "source": crate::journal::DECODER_SOURCE},
             "outlook_pst": {"decoder": crate::pst::DECODER, "source": crate::pst::DECODER_SOURCE},
             "browser_sqlite": {
@@ -444,6 +445,8 @@ pub struct JobCx<'a> {
     /// SOFTWARE hives decoded in the first wave that hold the keys the SRUM
     /// reader uses (empty in the first wave).
     pub software: Vec<crate::srum::SoftwareHive>,
+    /// The Linux systems in the input: their time zones and accounts.
+    pub linux: &'a crate::linux::Context,
     /// How a file that cannot be copied out of a ZIP or disk image is
     /// described (the `$MFT` paired with a journal).
     pub unreadable: &'static str,
@@ -706,6 +709,30 @@ fn run_inner(
         .filter(|d| d.kind == Kind::File && named_mft(d))
         .map(|d| (d.rel.clone(), d.abs.clone()))
         .collect();
+    // Linux systems (the folder above etc/): their time zones and accounts,
+    // before any of their logs is read
+    let linux = {
+        let manifest: Option<Value> = is_collection
+            .then(|| forensicat_core::verify::manifest_path(input))
+            .flatten()
+            .and_then(|p| fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok());
+        crate::linux::Context::build(&found, manifest.as_ref(), &mut |d| {
+            let limit = crate::linux::zone::READ_LIMIT;
+            if let Some(img) = &image {
+                return img.head(&d.rel, limit).map(<[u8]>::to_vec);
+            }
+            if let Some(z) = &mut zip {
+                let m = z.members.get(&d.rel)?;
+                return crate::zip_input::Spooler::prefix(&mut z.archive, *m, limit);
+            }
+            if d.kind == Kind::Symlink {
+                let t = fs::read_link(&d.abs).ok()?;
+                return Some(t.to_string_lossy().into_owned().into_bytes());
+            }
+            crate::registry::format::read_head(&d.abs, limit as usize).ok()
+        })
+    };
     // Registry hives (regf) are decoded first, so the input's time zone,
     // from its SYSTEM hive(s), is known before any file that records local
     // time (see crate::localtime).
@@ -771,6 +798,7 @@ fn run_inner(
             zone,
             sqlite_work: &sqlite_work,
             software,
+            linux: &linux,
             unreadable: if image.is_some() {
                 "file cannot be read from the disk image"
             } else {
@@ -1173,6 +1201,7 @@ fn run_inner(
             crate::collection_input::report_section(&input_meta),
             crate::collector::report_section(&collections),
             crate::registry::report::section(&files, &time_zone),
+            linux.report_section(),
             crate::export::report_section(&exported),
             crate::journal::report_section(&files),
             crate::pivots::report_section(&pivots),
@@ -1216,11 +1245,14 @@ fn run_inner(
             crate::artifacts::PCA, crate::artifacts::SETUPAPI, crate::artifacts::FIREWALL_LOG,
             crate::artifacts::POWERSHELL_TRANSCRIPT, crate::artifacts::DEFENDER_DETECTION,
             crate::srum::ARTIFACT, crate::webcache::ARTIFACT, crate::etl::ARTIFACT,
+            crate::linux::LOGIN_RECORDS, crate::linux::LOGIN_DATABASE, crate::linux::SYSLOG,
+            crate::linux::AUDIT, crate::linux::SHELL_HISTORY, crate::linux::PACKAGE_LOG,
             crate::journal::ARTIFACT,
             crate::artifacts::SCHEDULED_TASK, crate::bits::ARTIFACT,
         ],
         "collections": collections,
         "time_zone": &time_zone,
+        "linux_systems": linux.to_json(),
         "totals": totals,
         "files": files,
         "pivots": pivots.manifest(),
@@ -1700,6 +1732,27 @@ fn process_one(
         r.input_changed |= r.entry.sha256.as_deref() != Some(&sha_before);
         return Ok(r);
     }
+    match crate::linux::detect(&d.rel, &d.abs, cx.linux) {
+        Ok(crate::linux::Detection::Found(kind, file)) => {
+            let mut r = process_linux(d, ev, kind, &file, cx, sink)?;
+            r.input_changed |= r.entry.sha256.as_deref() != Some(&sha_before);
+            return Ok(r);
+        }
+        Ok(crate::linux::Detection::Unsupported(why)) => {
+            return Ok(JobResult {
+                input_changed: discover::sha256_file(&d.abs).ok().as_ref() != Some(&sha_before),
+                entry: base(
+                    source_id,
+                    Disposition::Unsupported,
+                    why,
+                    Some(sha_before),
+                    None,
+                ),
+                collector: None,
+            });
+        }
+        _ => {}
+    }
     let is_evtx =
         discover::has_evtx_magic(&d.abs).unwrap_or(false) || discover::has_evtx_extension(&d.rel);
     let mut shell_kind = None;
@@ -1740,7 +1793,7 @@ fn process_one(
                 Ok(k.artifact())
             }
             Ok(crate::artifacts::Detection::Unsupported(why)) => Err(why),
-            _ => Err("not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript, Defender DetectionHistory, scheduled task, BITS queue or systemd journal signature, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline and push notification databases (SQLite, recognised by their tables), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), scheduled tasks (task XML and .job files), BITS databases (ESE, recognised by their Jobs and Files tables) and older BITS queue files, Outlook PST and OST files (recognised by the !BDN header), ETL trace logs and systemd journals (recognised by the LPKSHHRH signature)"),
+            _ => Err("not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript, Defender DetectionHistory, scheduled task, BITS queue or systemd journal signature, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline and push notification databases (SQLite, recognised by their tables), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), scheduled tasks (task XML and .job files), BITS databases (ESE, recognised by their Jobs and Files tables) and older BITS queue files, Outlook PST and OST files (recognised by the !BDN header), ETL trace logs, systemd journals (recognised by the LPKSHHRH signature), and Linux login records (wtmp, btmp, utmp, lastlog, lastlog2.db, wtmpdb), syslog files, audit logs, shell histories and package manager logs"),
         }
     };
     let artifact = match artifact {
@@ -2150,7 +2203,9 @@ fn reconcile(
             }
             // The event's index in its file is the tie-breaker; a file
             // offset is given only where the record has one place.
-            a if crate::artifacts::ARTIFACTS.contains(&a) => {
+            a if crate::artifacts::ARTIFACTS.contains(&a)
+                || crate::linux::ARTIFACTS.contains(&a) =>
+            {
                 off = loc["item"].as_u64();
                 off.is_some()
             }
@@ -2481,7 +2536,7 @@ fn process_sqlite(
                     db_sid.clone(),
                     Disposition::Unsupported,
                     format!(
-                        "SQLite database whose tables match none of the databases Forensicat reads (Chromium History, Cookies, Web Data autofill, Extension Activity; Firefox places, cookies, downloads; Windows Timeline ActivitiesCache.db; Windows push notifications wpndatabase.db); tables: {}{}",
+                        "SQLite database whose tables match none of the databases Forensicat reads (Chromium History, Cookies, Web Data autofill, Extension Activity; Firefox places, cookies, downloads; Windows Timeline ActivitiesCache.db; Windows push notifications wpndatabase.db; Linux lastlog2.db and wtmpdb's wtmp.db); tables: {}{}",
                         if names.is_empty() { "none".to_string() } else { names.join(", ") },
                         if more > 0 { format!(" and {more} more") } else { String::new() }
                     ),
@@ -3466,6 +3521,88 @@ fn process_pst(d: &Discovered, ev: &str, sink: &mut WorkerSink) -> io::Result<Jo
         reason,
         sha.clone(),
         Some(crate::pst::ARTIFACT),
+    );
+    e.events = events;
+    e.errors = errors;
+    e.warnings = warnings;
+    e.first_event_time = stats.first_time.and_then(format_ticks);
+    e.last_event_time = stats.last_time.and_then(format_ticks);
+    e.details = Some(stats);
+    Ok(JobResult {
+        entry: e,
+        input_changed: discover::sha256_file(&d.abs).ok() != sha,
+        collector: None,
+    })
+}
+
+/// One Linux login record file or text log (see `crate::linux`).
+fn process_linux(
+    d: &Discovered,
+    ev: &str,
+    kind: crate::linux::Kind,
+    file: &crate::linux::source::Source,
+    cx: &JobCx,
+    sink: &mut WorkerSink,
+) -> io::Result<JobResult> {
+    sink.reset();
+    let sha = discover::sha256_file(&d.abs).ok();
+    let artifact = kind.artifact();
+    let src = SourceRef {
+        source_id: discover::source_id(&d.rel, sha.as_deref().unwrap_or("unreadable")),
+        relative_path: d.rel.clone(),
+        evidence_instance: ev.to_string(),
+        artifact,
+    };
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        crate::linux::process(kind, file, &src, cx.linux, &mut *sink)
+    }));
+    let stats = match res {
+        Ok(r) => r?,
+        Err(p) => {
+            let msg = p
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_else(|| "unknown panic".into());
+            let mut ctx = evtx_source::Ctx {
+                src: &src,
+                sink: &mut *sink,
+                stats: FileStats::default(),
+            };
+            ctx.emit_error(
+                Severity::Error,
+                "decode",
+                "forensicat.decoder_panic",
+                format!("decoder panicked; file abandoned at this point: {msg}"),
+                Locator::default(),
+            )?;
+            crate::artifacts::Stats::default()
+        }
+    };
+    let (events, errors, warnings) = (sink.n_events, sink.n_errors, sink.n_warnings);
+    let (disposition, reason) = match (errors > 0, events > 0) {
+        (false, true) => (Disposition::ParsedWithEvents, "decoded".to_string()),
+        (false, false) => (
+            Disposition::ParsedNoEvents,
+            crate::linux::no_events_reason(kind, &stats),
+        ),
+        (true, true) => (
+            Disposition::Partial,
+            format!("decoded with {errors} error(s); see errors.jsonl"),
+        ),
+        (true, false) => (
+            Disposition::Failed,
+            format!("nothing could be read; {errors} error(s)"),
+        ),
+    };
+    let mut e = plain_entry(
+        d,
+        ev,
+        src.source_id.clone(),
+        disposition,
+        reason,
+        sha.clone(),
+        Some(artifact),
     );
     e.events = events;
     e.errors = errors;

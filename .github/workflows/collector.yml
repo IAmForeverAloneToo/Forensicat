@@ -290,7 +290,8 @@ jobs:
         run: python -I tools/windows-collector/run_control.py target/release/pounce.exe "$(cygpath -w "$RUNNER_TEMP")"
 
       - name: The program tested above is the one BUILD-INFO.txt describes
-        run: grep -xF "pounce.exe sha256: $(sha256sum target/release/pounce.exe | cut -d' ' -f1)" target/release/BUILD-INFO.txt
+        run: |
+          grep -xF "pounce.exe sha256: $(sha256sum target/release/pounce.exe | cut -d' ' -f1)" target/release/BUILD-INFO.txt
 
       # What release.yml packages: only when everything above has passed.
       - uses: actions/upload-artifact@v4

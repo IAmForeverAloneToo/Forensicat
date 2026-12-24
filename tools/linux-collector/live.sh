@@ -107,4 +107,14 @@ python3 "$here/check.py" "$res/detached"
 
 echo "== forensicat reads it"
 "$forensicat" verify "$col" > "$res/verify.json"
-"$forensicat" timeline "$col" --out "$res/timeline"
+# one of the planted files is a journal by its name only: that has to be the one error
+code=0
+"$forensicat" timeline "$col" --out "$res/timeline" || code=$?
+python3 - "$res/timeline/errors.jsonl" $code <<'PY'
+import json, sys
+bad = [e for e in map(json.loads, open(sys.argv[1], encoding="utf-8")) if e["severity"] == "error"]
+for e in bad:
+    print(e["code"], e["source"]["relative_path"], e["message"])
+assert sys.argv[2] == "3" and [e["code"] for e in bad] == ["journal.not_a_journal"], sys.argv[2]
+assert bad[0]["source"]["relative_path"].endswith("/run/log/journal/0123/system.journal")
+PY

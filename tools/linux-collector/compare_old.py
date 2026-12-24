@@ -16,7 +16,12 @@ col = folder / m["file_name"]
 why, bad = collections.Counter(), []
 
 
+# a file with the content of an earlier one is a link to it, and has none of its own
+same = {f["path"]: f["same_as"] for f in m["files"] if f.get("same_as")}
+
+
 def member(name):
+    name = same.get(name, name)
     return subprocess.run(["tar", "--zstd", "-xOf", col, name], capture_output=True, check=True).stdout.decode("utf-8-sig", "replace")
 
 

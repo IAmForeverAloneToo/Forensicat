@@ -29,6 +29,7 @@ own terms:
 | Source names, time descriptions and message forms, from [Plaso](https://github.com/log2timeline/plaso) by the Plaso authors | the mapping in `src/export/row.rs` | Apache-2.0, the same text |
 | Sigma log source, event ID and field name tables, and the wording of one refusal, from [pySigma](https://github.com/SigmaHQ/pySigma), [pySigma-pipeline-windows](https://github.com/SigmaHQ/pySigma-pipeline-windows) and [pySigma-pipeline-sysmon](https://github.com/SigmaHQ/pySigma-pipeline-sysmon) by Thomas Patzke, frack113 and contributors | `src/sigma/logsource.rs`, `src/sigma/rule.rs` | published under LGPL-2.1-only; used here under GPL-3.0-only, as section 3 of LGPL-2.1 allows, [LICENSES/GPL-3.0-only.txt](../LICENSES/GPL-3.0-only.txt) |
 | Some collection paths, from [KapeFiles](https://github.com/EricZimmerman/KapeFiles) by Eric Zimmerman and contributors | the targets in `crates/pounce/targets/windows.yaml` whose `upstream` names KapeFiles | MIT, [LICENSES/MIT-KapeFiles.txt](../LICENSES/MIT-KapeFiles.txt) |
+| Some collection paths, from [UAC](https://github.com/tclahr/uac) (Unix-like Artifacts Collector) by Thiago Canozzo Lahr and contributors | the targets in `crates/pounce/targets/linux.yaml` whose `upstream` names UAC | Apache-2.0, [LICENSES/Apache-2.0.txt](../LICENSES/Apache-2.0.txt) |
 
 The release zip holds the texts that apply to `forensicat.exe` in `THIRD-PARTY-LICENSES.txt`; the
 `LICENSES` folder is in the repository only.

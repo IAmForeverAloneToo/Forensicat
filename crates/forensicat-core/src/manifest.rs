@@ -45,6 +45,9 @@ pub struct Manifest {
     /// or not its contents were taken.
     #[serde(default)]
     pub sensitive_files: Vec<SensitiveFile>,
+    /// Symbolic links met on the way (Linux runs only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<LinkRecord>,
     pub targets: Vec<TargetResult>,
     pub phases: Vec<Phase>,
     pub snapshots: Vec<Snapshot>,
@@ -71,7 +74,7 @@ pub struct Host {
     pub os: Option<String>,
     /// `live` (this host), `directory` or `ntfs_image` (--source).
     pub source: String,
-    /// The volume Windows is on (`C:`), or the --source path.
+    /// The volume Windows is on (`C:`), `/` on Linux, or the --source path.
     pub system_volume: String,
 }
 
@@ -111,7 +114,7 @@ pub struct Segment {
     pub tar_bytes: u64,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum FileStatus {
     /// Every byte of the source was read.
@@ -119,10 +122,54 @@ pub enum FileStatus {
     /// Stored, but not every byte could be read (see `error`, `bytes_read`).
     Partial,
     /// Nothing stored.
+    #[default]
     Failed,
 }
 
+/// What a Unix file system says about a file (Linux runs only).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct UnixMeta {
+    pub uid: u32,
+    /// The account with that ID in the host's `/etc/passwd`.
+    pub user: Option<String>,
+    pub gid: u32,
+    /// The group with that ID in the host's `/etc/group`.
+    pub group: Option<String>,
+    /// Permission bits in octal (`0644`, `4755`).
+    pub mode: String,
+    pub inode: u64,
+    /// `major:minor` of the device holding it.
+    pub device: String,
+    /// Last change of the inode (ctime).
+    pub changed_utc: Option<String>,
+}
+
+/// How a sparse file was stored: its data only, one extent after another.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Sparse {
+    /// The file's length on the host.
+    pub logical_size: u64,
+    /// `[offset, length]` of each data extent, in stored order. Everything
+    /// outside them reads as zeros.
+    pub extents: Vec<(u64, u64)>,
+}
+
+/// A symbolic link found while collecting (Linux runs only). The link is
+/// recorded; what it points to is collected when a target covers it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LinkRecord {
+    /// The link's path on the host.
+    pub source: String,
+    /// Where it points, as written in the link.
+    pub link_target: String,
+    /// The target that came across it.
+    pub target: String,
+    /// The link's own times and owner.
+    pub modified_utc: Option<String>,
+    pub unix: Option<UnixMeta>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct FileRecord {
     /// Path inside the collection (`/`-separated), unique.
     pub path: String,
@@ -153,6 +200,20 @@ pub struct FileRecord {
     pub accessed_utc: Option<String>,
     /// MFT record number and sequence, for a file read by the NTFS reader.
     pub mft_record: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unix: Option<UnixMeta>,
+    /// Set when `source` is a symbolic link: where it points. The content
+    /// and the times are those of the file it leads to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_target: Option<String>,
+    /// Set when only the data of a sparse file was stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sparse: Option<Sparse>,
+    /// The file's size or times changed between opening it and the last
+    /// read, so the copy can mix older and newer content. A log that grew
+    /// is stored up to its length when it was opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_while_read: Option<bool>,
 }
 
 /// A private key, token or credential file on the host. Its contents are in
@@ -177,6 +238,10 @@ pub struct SensitiveFile {
     pub created_utc: Option<String>,
     pub modified_utc: Option<String>,
     pub accessed_utc: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unix: Option<UnixMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_target: Option<String>,
     /// What could not be read of it.
     pub error: Option<String>,
 }

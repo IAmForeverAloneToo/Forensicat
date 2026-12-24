@@ -1373,6 +1373,9 @@ def journal_shows(v, data):
             and v["sha256"] == hashlib.sha256(data).hexdigest())
 
 
+JOURNAL_FIELDS_READ = 16384   # docs/journal.md
+
+
 def check_journal_event(h, o, counts):
     """A systemd journal entry against its bytes (systemd's
     JOURNAL_FILE_FORMAT). Every field of every entry is compared with
@@ -1400,7 +1403,12 @@ def check_journal_event(h, o, counts):
     values = {k: list(v) if isinstance(v, list) else [v] for k, v in b["fields"].items()}
     undecoded = {u["data_offset"] for u in b.get("undecoded", [])}
     shown = sum(map(len, values.values())) + len(b.get("undecoded", []))
-    if shown != len(offsets) and not any("lists" in n for n in o.get("notes", [])):
+    # damage can make an entry list far more: then only the first are read, and the event says so
+    if len(offsets) > JOURNAL_FIELDS_READ:
+        if not any(n.startswith("the entry lists %d fields" % len(offsets)) for n in o.get("notes", [])):
+            probs.append("entry lists %d items and no note says that some were not read" % len(offsets))
+        offsets = offsets[:JOURNAL_FIELDS_READ]
+    if shown != len(offsets):
         probs.append("entry has %d items, the event shows %d" % (len(offsets), shown))
     for at in offsets:
         if at in undecoded:

@@ -1,10 +1,11 @@
 //! Local wall-clock times (SetupAPI logs, the Windows Firewall log,
 //! PowerShell transcripts) converted to UTC with the time zone recorded in the
 //! same collection's SYSTEM hive (`TimeZoneInformation`, see
-//! [`crate::registry::timezone`]). The analysis host's zone is never used and
+//! [`crate::registry::timezone`]), or for a Linux system's logs with that
+//! system's own zone file (`crate::linux::zone`). The analysis host's zone is never used and
 //! no zone is guessed: without a derived zone the time stays a local time.
 //!
-//! The rule is the one `TimeZoneInformation` holds when the hive was
+//! On Windows the rule is the one `TimeZoneInformation` holds when the hive was
 //! collected. Microsoft's TIME_ZONE_INFORMATION documentation defines it:
 //! UTC = local time + bias, with Bias + StandardBias in standard time and
 //! Bias + DaylightBias in daylight saving time; DaylightDate is the local
@@ -20,7 +21,6 @@ use jiff::civil::{Date, DateTime, Time, Weekday};
 use serde::Serialize;
 
 use crate::registry::timezone::EvidenceTimeZone;
-use crate::timefmt::FILETIME_UNIX_DIFF_TICKS;
 
 const TICKS_PER_MINUTE: i64 = 600_000_000;
 
@@ -35,6 +35,9 @@ pub struct Zone {
     daylight_bias: i32,
     /// (DaylightStart, StandardStart) when the zone has daylight saving time.
     rule: Option<(Fields, Fields)>,
+    /// A Linux system's zone, with its whole history of rules
+    /// (`crate::linux::zone`); the four fields above are then not used.
+    iana: Option<jiff::tz::TimeZone>,
     /// TimeZoneKeyName (or StandardName), for the record on each event.
     pub name: String,
     /// The SYSTEM hive(s) it comes from.
@@ -120,6 +123,7 @@ impl Zone {
             standard_bias: s.standard_bias_minutes.unwrap_or(0),
             daylight_bias: s.daylight_bias_minutes.unwrap_or(0),
             rule,
+            iana: None,
             name,
             sources: tz
                 .sources
@@ -143,9 +147,55 @@ impl Zone {
             standard_bias,
             daylight_bias,
             rule,
+            iana: None,
             name: name.into(),
             sources: Vec::new(),
         }
+    }
+
+    /// A zone of the IANA database or a TZif file, as Linux keeps it.
+    pub fn from_iana(tz: jiff::tz::TimeZone, name: String, sources: Vec<String>) -> Zone {
+        Zone {
+            iana: Some(tz),
+            sources,
+            ..Zone::new(0, 0, 0, None, &name)
+        }
+    }
+
+    fn iana_to_utc(
+        &self,
+        tz: &jiff::tz::TimeZone,
+        local: DateTime,
+        local_ticks: i64,
+    ) -> Result<Converted, String> {
+        use jiff::tz::AmbiguousOffset;
+        let (offset, note) = match tz.to_ambiguous_timestamp(local).offset() {
+            AmbiguousOffset::Unambiguous { offset } => (offset, None),
+            AmbiguousOffset::Gap { after, .. } => (
+                after,
+                Some(format!(
+                    "this local time does not exist in {}: the clock skips it when it is set forward; converted with the offset after the change",
+                    self.name
+                )),
+            ),
+            AmbiguousOffset::Fold { before, after } => (
+                before,
+                Some(format!(
+                    "this local time occurs twice in {}, when the clock is set back; converted as the first occurrence, the second is {} minutes later",
+                    self.name,
+                    (before.seconds() - after.seconds()) / 60
+                )),
+            ),
+        };
+        let utc_ticks = local_ticks - i64::from(offset.seconds()) * 10_000_000;
+        let at = crate::timefmt::timestamp_from_ticks(utc_ticks)
+            .ok_or("the converted time is out of range")?;
+        Ok(Converted {
+            utc_ticks,
+            offset_minutes: offset.seconds() / 60,
+            daylight: tz.to_offset_info(at).dst().is_dst(),
+            note,
+        })
     }
 
     fn standard_offset(&self) -> i32 {
@@ -160,6 +210,9 @@ impl Zone {
     /// were UTC.
     pub fn to_utc(&self, local_ticks: i64) -> Result<Converted, String> {
         let local = civil(local_ticks).ok_or("the local time is out of range")?;
+        if let Some(tz) = &self.iana {
+            return self.iana_to_utc(tz, local, local_ticks);
+        }
         let std = self.standard_offset();
         let mut daylight = false;
         let mut note = None;
@@ -204,8 +257,7 @@ impl Zone {
 
 /// The civil date and time of ticks counted from 1601 as if UTC.
 fn civil(ticks: i64) -> Option<DateTime> {
-    let ns = (i128::from(ticks) - i128::from(FILETIME_UNIX_DIFF_TICKS)) * 100;
-    let ts = jiff::Timestamp::from_nanosecond(ns).ok()?;
+    let ts = crate::timefmt::timestamp_from_ticks(ticks)?;
     Some(ts.to_zoned(jiff::tz::TimeZone::UTC).datetime())
 }
 

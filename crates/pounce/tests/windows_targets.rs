@@ -414,7 +414,13 @@ fn link_dir(to: &Path, at: &Path) {
     #[cfg(windows)]
     {
         let args = [Path::new("/c"), Path::new("mklink"), Path::new("/J")];
-        let r = Command::new("cmd").args(args).arg(at).arg(to).output();
+        // cmd takes what follows a forward slash for an option
+        let back = |p: &Path| p.components().collect::<PathBuf>();
+        let r = Command::new("cmd")
+            .args(args)
+            .arg(back(at))
+            .arg(back(to))
+            .output();
         assert!(r.unwrap().status.success(), "{}", at.display());
     }
 }

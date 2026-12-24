@@ -83,7 +83,7 @@ DROPPED = {
     r"04_Execution/BAM/.*": "BAM and DAM as text: the SYSTEM hive is collected",
 }
 # written all the time, or kept open and written without a new time
-BUSY = re.compile(r"\.(evtx|etl|dat|hve|db|edb|sqlite|jrs|jfm|chk|log\d?|jcp|regtrans-ms|blf|btr|map|data)$|"
+BUSY = re.compile(r"\.(evtx|etl|dat|hve|db|edb|sqlite|jrs|jfm|chk|log\d?|jcp|regtrans-ms|blf|btr|map|mkd|data)$|"
                   r"-(wal|shm|journal)$|/\$(MFT|LogFile|UsnJrnl(_\$\w+)?)$|"
                   r"02_Registry/(Users/[^/]+/)?[^/]+$", re.I)
 

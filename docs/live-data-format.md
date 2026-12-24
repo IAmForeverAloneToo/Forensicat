@@ -29,7 +29,7 @@ collection like a memory image.
 pounce collects these lists by default, because an investigation needs them,
 and it does not look for secrets in them or remove any. `--sensitive exclude`
 (the default) is about secret files and does not change live data.
-`--skip live_data` leaves these lists out.
+`--skip live_data` leaves these lists out, and so does `--memory none`.
 
 **Environment variables** are where services and containers get their keys.
 On Linux `process.environment` has the values of a fixed list of variables that

@@ -147,7 +147,8 @@ fetch a public sample; everything after it can run with the network off.
    | the first builds named `forensicat`, before the scheduled task and BITS readers | `f188c7279d628139eb3dc8a74a54e850d118a7c9802c175b6fca62eb74b453fc` |
    | with the scheduled task and BITS readers, before the systemd journal reader | `0601a806f98a094b428b01b962a7345a09d3502a4ccefe1bfce92cf183ad622f` |
    | with the systemd journal reader, before the Linux logins and text logs | `2d10d6ed8ee02c8cbcee684a82bfc5c7c545422832a2b26d4ce00f1bb0e091aa` |
-   | with the Linux logins and text logs, before the Defender, remote access and Intune logs | `43e10249569cadff3a393bf8ee3e987565b226b99184d8c95d05a6d419d1b3b0` |
+   | with the Linux logins and text logs, before journal messages were decoded | `43e10249569cadff3a393bf8ee3e987565b226b99184d8c95d05a6d419d1b3b0` |
+   | with journal messages decoded, before the Defender, remote access and Intune logs | `a06285ec0d848ee9b002f9d98469b821a7bab98aad42298a75af103727a361c9` |
 6. Send back the Windows edition, version and architecture from the last command, the exit
    status and the two hashes. Matching hashes mean the PC produced byte-for-byte the output that
    Linux and the CI Windows runners produce. Delete `$HOME\forensicat-check` afterwards.

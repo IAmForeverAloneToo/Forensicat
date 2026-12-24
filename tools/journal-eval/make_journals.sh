@@ -66,6 +66,9 @@ inside() {
   fi
 
   start() {
+    # sockets of a journald that was killed: without this the wait below ends at
+    # once, and /dev/log can lead nowhere for a moment while they are made anew
+    rm -f /run/systemd/journal/stdout /run/systemd/journal/socket /run/systemd/journal/dev-log /dev/log
     "$journald" &
     pid=$!
     for _ in $(seq 100); do [ -S /run/systemd/journal/stdout ] && { [ -S /run/systemd/journal/dev-log ] || [ -S /dev/log ]; } && break; sleep 0.1; done

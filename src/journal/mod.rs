@@ -713,6 +713,19 @@ impl<S: Sink> Reader<'_, '_, '_, S> {
         if let Some(t) = source_time {
             body.insert("source_time".into(), t.into());
         }
+        // what the message says, read as in the syslog files
+        // (docs/linux-logs.md); a field given twice counts by its first value
+        let text = |n: &str| match fields.get(n) {
+            Some(Value::Array(a)) => a.first().and_then(Value::as_str),
+            v => v.and_then(Value::as_str),
+        };
+        let program = text("SYSLOG_IDENTIFIER").or_else(|| text("_COMM"));
+        let parsed = program
+            .zip(text("MESSAGE"))
+            .and_then(|(p, m)| crate::linux::message::parse(p, m));
+        if let Some(p) = parsed {
+            body.insert("parsed".into(), p.to_json());
+        }
         body.insert("fields".into(), Value::Object(fields));
         if !undecoded.is_empty() {
             body.insert("undecoded".into(), Value::Array(undecoded));

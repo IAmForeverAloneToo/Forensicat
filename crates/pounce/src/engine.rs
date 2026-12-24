@@ -19,6 +19,7 @@ use forensicat_core::writer::CollectionWriter;
 use sha2::{Digest as _, Sha256};
 
 use crate::log::{now_utc, Log};
+use crate::reserve::Reserve;
 use crate::source::Source;
 use crate::windows::attributes_text;
 use crate::windows::ntfs::NtfsSource;
@@ -52,8 +53,7 @@ pub trait LiveData {
     fn own_shadow(&mut self, _: Option<&str>) {}
 }
 
-// Linux has no live data yet
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub enum LiveOutcome {
     File(LiveFile),
     /// The system does not have what the list describes, and why.
@@ -76,7 +76,7 @@ pub struct LiveFile {
 }
 
 /// The live lists that will be asked for.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub fn live_lists(list: &[Target], sel: &Selection) -> BTreeSet<List> {
     list.iter()
         .filter(|t| !matches!(decide(t, sel), Decision::Skip(_)))
@@ -94,6 +94,8 @@ pub struct Selection {
     pub sensitive: bool,
     pub memory: crate::memory::Plan,
     pub lsass: bool,
+    /// Done sooner rather than unnoticed: `--priority`.
+    pub priority: bool,
 }
 
 pub enum Decision {
@@ -109,7 +111,10 @@ pub fn decide(t: &Target, sel: &Selection) -> Decision {
         return Decision::Skip(why);
     }
     let in_profile = t.profiles.contains(&sel.profile);
-    let opted = t.opt_in.as_ref().is_some_and(|o| sel.includes.contains(o));
+    let asked = |g: &Option<String>| g.as_ref().is_some_and(|g| sel.includes.contains(g));
+    // naming the group of a slow target asks for it, whatever leaves it out
+    let wanted = t.slow && t.group().is_some_and(|g| sel.includes.contains(g));
+    let opted = asked(&t.opt_in) || wanted;
     if !in_profile && !opted {
         return Decision::Skip(match &t.opt_in {
             Some(o) => format!("not in the {} profile; --include {o} adds it", sel.profile),
@@ -125,10 +130,14 @@ pub fn decide(t: &Target, sel: &Selection) -> Decision {
             return Decision::Skip(format!("replaced by the {u} target, which is included"));
         }
     }
-    if let Some(s) = &t.skip_option {
-        if sel.skips.contains(s) {
-            return Decision::Skip(format!("--skip {s}"));
-        }
+    if let Some(s) = t.skip_option.iter().find(|s| sel.skips.contains(*s)) {
+        return Decision::Skip(format!("--skip {s}"));
+    }
+    if t.slow && sel.priority && !wanted {
+        return Decision::Skip(match t.group() {
+            Some(g) => format!("slow, and left out in priority mode; --include {g} adds it"),
+            None => "slow, and left out in priority mode".into(),
+        });
     }
     if t.sensitive && !sel.sensitive {
         return Decision::Record;
@@ -232,6 +241,9 @@ pub struct Engine<'a> {
     taken: HashMap<String, String>,
     #[cfg(target_os = "linux")]
     pub linux: Option<(&'a crate::linux::LinuxSource, &'a crate::linux::Host)>,
+    /// Linux: the hash of each program that was run.
+    #[cfg(target_os = "linux")]
+    pub(crate) programs: HashMap<PathBuf, String>,
     pub targets: Vec<TargetResult>,
     pub phases: Vec<Phase>,
     pub(crate) stored: HashSet<String>,
@@ -244,6 +256,11 @@ pub struct Engine<'a> {
     /// Set on a live run that takes memory.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub memory: Option<crate::memory::Run>,
+    /// The run has normal priority already.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub priority: bool,
+    /// The free space to leave.
+    pub reserve: Reserve,
     /// For the manifest.
     pub warnings: Vec<String>,
     pub(crate) last_status: Instant,
@@ -252,7 +269,8 @@ pub struct Engine<'a> {
 
 /// A reader that keeps the status file moving while one large file (a
 /// multi-gigabyte `$MFT` under xz, say) is read, so a long read does not
-/// look like a stalled run.
+/// look like a stalled run. It also ends the read when the disk the
+/// collection goes to is about to fill, or the run was asked to stop.
 pub(crate) struct Progress<'r, 's> {
     pub(crate) inner: &'r mut dyn Read,
     pub(crate) n: u64,
@@ -260,12 +278,15 @@ pub(crate) struct Progress<'r, 's> {
     pub(crate) file: &'r str,
     pub(crate) status: &'s mut Option<(Status, PathBuf)>,
     pub(crate) last: &'s mut Instant,
+    pub(crate) reserve: &'s mut Reserve,
 }
 
 impl Read for Progress<'_, '_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        crate::stop::check()?;
         let k = self.inner.read(buf)?;
         self.n += k as u64;
+        self.reserve.read(k as u64).map_err(io::Error::other)?;
         if self.last.elapsed() >= Duration::from_secs(2) {
             *self.last = Instant::now();
             if let Some((st, path)) = self.status.as_mut() {
@@ -289,6 +310,7 @@ impl<'a> Engine<'a> {
         host: &'a HostCtx,
         w: CollectionWriter,
         work: PathBuf,
+        reserve: Reserve,
         log: &'a mut Log,
     ) -> Self {
         Engine {
@@ -309,6 +331,8 @@ impl<'a> Engine<'a> {
             taken: HashMap::new(),
             #[cfg(target_os = "linux")]
             linux: None,
+            #[cfg(target_os = "linux")]
+            programs: HashMap::new(),
             targets: Vec::new(),
             phases: Vec::new(),
             stored: HashSet::new(),
@@ -318,6 +342,8 @@ impl<'a> Engine<'a> {
             status: None,
             live: None,
             memory: None,
+            priority: false,
+            reserve,
             warnings: Vec::new(),
             last_status: Instant::now() - Duration::from_secs(60),
             bytes_read: 0,
@@ -440,13 +466,20 @@ impl<'a> Engine<'a> {
         method: &str,
         acc: &mut Acc,
     ) -> Result<FileStatus, Fatal> {
-        let dest = self.unique(dest, acc);
         let host_path = src.host_path(path);
+        crate::stop::check().map_err(Fatal)?;
+        if let Err(e) = self.reserve.go_on() {
+            let r = failed_record(dest, &host_path, method, src.origin(), target, &e);
+            self.record(r, acc);
+            return Ok(FileStatus::Failed);
+        }
+        let dest = self.unique(dest, acc);
         let mut fatal = None;
         let mut out = None;
         let w = &mut self.w;
         let status = &mut self.status;
         let last_status = &mut self.last_status;
+        let reserve = &mut self.reserve;
         let read_before = self.bytes_read;
         let res = src.read(
             path,
@@ -461,6 +494,7 @@ impl<'a> Engine<'a> {
                     file: &dest,
                     status: &mut *status,
                     last: &mut *last_status,
+                    reserve: &mut *reserve,
                 },
             ) {
                 Ok((stored, _)) => {
@@ -578,6 +612,7 @@ impl<'a> Engine<'a> {
             file: &dest,
             status: &mut self.status,
             last: &mut self.last_status,
+            reserve: &mut self.reserve,
         };
         let (s, _) = self.w.add(&dest, size, now, &mut r).map_err(Fatal)?;
         let rec = FileRecord {
@@ -715,7 +750,32 @@ impl<'a> Engine<'a> {
     /// Run every target of `list` that `sel` selects, in phase order, but
     /// for those already run.
     pub fn run_all(&mut self, list: &[Target], sel: &Selection) -> Result<(), Fatal> {
+        if sel.priority {
+            // what the quick profile takes first, and the credential hives
+            // last, as ever: security software may end the run there
+            let last = |t: &Target| t.phase == "credential_hives";
+            self.run_some(list, sel, &|t| {
+                !last(t) && t.profiles.iter().any(|p| p == "quick")
+            })?;
+            self.run_some(list, sel, &|t| !last(t))?;
+        }
         self.run_some(list, sel, &|_| true)
+    }
+
+    /// End a phase: what it stored is whole and on the disk before the
+    /// status file says so, and outlives a run that is killed later.
+    fn phase_done(&mut self, p: Option<(String, String)>) -> Result<(), Fatal> {
+        let Some((name, started_utc)) = p else {
+            return Ok(());
+        };
+        self.w.sync().map_err(Fatal)?;
+        self.phases.push(Phase {
+            name,
+            started_utc,
+            finished_utc: now_utc(),
+        });
+        self.progress(None, None, true);
+        Ok(())
     }
 
     /// Run those of them that `which` names.
@@ -730,13 +790,7 @@ impl<'a> Engine<'a> {
         let done: HashSet<String> = self.targets.iter().map(|t| t.id.clone()).collect();
         for t in list.iter().filter(|t| which(t) && !done.contains(&t.id)) {
             if current.as_ref().map(|c| c.0.as_str()) != Some(t.phase.as_str()) {
-                if let Some((name, started)) = current.take() {
-                    self.phases.push(Phase {
-                        name,
-                        started_utc: started,
-                        finished_utc: now_utc(),
-                    });
-                }
+                self.phase_done(current.take())?;
                 self.log.info(&format!("Phase {}", t.phase));
                 current = Some((t.phase.clone(), now_utc()));
                 self.progress(Some(&t.phase), None, true);
@@ -753,21 +807,29 @@ impl<'a> Engine<'a> {
                 Decision::Run | Decision::Record => self.run_target(t)?,
             }
         }
-        if let Some((name, started)) = current.take() {
-            self.phases.push(Phase {
-                name,
-                started_utc: started,
-                finished_utc: now_utc(),
-            });
-        }
-        self.progress(None, None, true);
-        Ok(())
+        self.phase_done(current.take())
     }
 
     pub fn run_target(&mut self, t: &Target) -> Result<(), Fatal> {
         self.progress(None, Some(&t.id), false);
+        crate::stop::check().map_err(Fatal)?;
         let mut acc = Acc::default();
+        if let Err(e) = self.reserve.check() {
+            let note = format!("not taken: {e}");
+            self.log.warn(&format!("Failed    {}: {note}", t.id));
+            self.targets.push(TargetResult {
+                id: t.id.clone(),
+                description: t.description.clone(),
+                status: TargetStatus::Failed,
+                files: 0,
+                bytes: 0,
+                notes: vec![note],
+            });
+            return Ok(());
+        }
         let skipped = match t.kind {
+            #[cfg(target_os = "linux")]
+            Kind::Command if self.linux.is_some() => self.t_linux(t, &mut acc)?,
             Kind::Command => self.t_command(t, &mut acc)?,
             Kind::NtfsMetadata => self.t_ntfs(t, &mut acc)?,
             Kind::FilesystemWalk | Kind::DeletedExe | Kind::ShadowSummary => {
@@ -812,6 +874,16 @@ impl<'a> Engine<'a> {
         } else {
             TargetStatus::Collected
         };
+        if acc.notes.is_empty() && acc.failed + acc.partial > 0 {
+            // the reason is with the file; say which one
+            let bad = self.files.iter().rev().filter(|f| f.target == t.id);
+            if let Some((f, e)) = bad.filter_map(|f| Some((f, f.error.as_ref()?))).next_back() {
+                acc.notes.push(format!("{}: {e}", f.source));
+            }
+        }
+        // several patterns can meet the same closed folder
+        let mut said = BTreeSet::new();
+        acc.notes.retain(|n| said.insert(n.clone()));
         let line = format!(
             "{:<9} {} ({} file(s), {} bytes){}",
             format!("{status:?}"),
@@ -898,6 +970,7 @@ impl<'a> Engine<'a> {
             Kind::FilesystemWalk => self.filesystem_walk(t, src, acc).map(|()| None),
             Kind::DeletedExe => self.deleted_exe(t, src, acc),
             Kind::ShadowSummary => self.shadow_summary(t, src, acc).map(|()| None),
+            Kind::Command => self.host_commands(t, acc),
             _ => unreachable!("run_target sends only these"),
         }
     }
@@ -1199,6 +1272,7 @@ impl<'a> Engine<'a> {
             let mut size = 0u64;
             let mut buf = vec![0u8; 64 << 10];
             loop {
+                crate::stop::check()?;
                 let n = match r.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => n,
@@ -1459,7 +1533,7 @@ impl<'a> Engine<'a> {
             }
         }
         if t.phase == "memory_files" {
-            if let Err(e) = self.room(m.size) {
+            if let Err(e) = self.reserve.room(m.size) {
                 acc.failed += 1;
                 acc.notes
                     .push(format!("{} not taken: {e}", self.src.host_path(&m.path)));
@@ -1470,7 +1544,7 @@ impl<'a> Engine<'a> {
             return self.sensitive_file(t, &t.public, &m.path, (m.size, &m.meta), dest, acc);
         }
         let st = self.store(self.src, &m.path, dest, &t.id, "api", acc)?;
-        if st == FileStatus::Failed && self.host.live {
+        if st == FileStatus::Failed && self.host.live && self.reserve.go_on().is_ok() {
             if let Some(key) = &t.fallback_reg_save {
                 let mut v = self.base_vars();
                 if let Some(s) = user.and_then(|u| u.sid.clone()) {
@@ -1761,6 +1835,7 @@ mod tests {
             file: "01_FileSystem/$MFT",
             status: &mut status,
             last: &mut last,
+            reserve: &mut Reserve::new(&dir, 0),
         };
         let mut buf = [0u8; 4096];
         assert_eq!(p.read(&mut buf).unwrap(), 4096);

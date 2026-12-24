@@ -6,8 +6,9 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use forensicat_core::manifest::*;
+use forensicat_core::status::{status_path, Status};
 use forensicat_core::verify::{self, verify};
-use forensicat_core::writer::{Codec, CollectionWriter};
+use forensicat_core::writer::{is_stopped, stopped, Codec, CollectionWriter};
 
 fn manifest_for(name: &str, codec: Codec, files: Vec<FileRecord>) -> Manifest {
     Manifest {
@@ -52,6 +53,7 @@ fn manifest_for(name: &str, codec: Codec, files: Vec<FileRecord>) -> Manifest {
         phases: vec![],
         snapshots: vec![],
         free_space: Default::default(),
+        clock: None,
         warnings: vec![],
     }
 }
@@ -326,4 +328,126 @@ fn gnu_tar_reads_base256_size_and_long_names() {
     let listing = String::from_utf8_lossy(&out.stdout);
     assert!(listing.contains(&size.to_string()), "{listing}");
     assert!(listing.contains(&name), "{listing}");
+}
+
+/// Data that compresses somewhat, the same every time.
+fn pattern(n: usize) -> Vec<u8> {
+    let mut x = 1u64;
+    (0..n)
+        .map(|_| {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1);
+            b"abcdefgh01234567"[(x >> 60) as usize]
+        })
+        .collect()
+}
+
+#[test]
+fn many_threads_write_the_same_format() {
+    let d = tmpdir("threads");
+    let data = pattern(24 << 20);
+    let mut got = Vec::new();
+    for n in [1, 4] {
+        let p = d.join(format!("t{n}.tar.zst"));
+        let mut w = CollectionWriter::create(&p, Codec::Zstd { level: 3 }, 1 << 30).unwrap();
+        w.set_threads(n);
+        assert_eq!(w.threads(), n);
+        w.add("a", data.len() as u64, 0, &mut &data[..]).unwrap();
+        w.sync().unwrap();
+        let seg = w.segments()[0].clone();
+        let all = std::fs::read(&p).unwrap();
+        assert_eq!(all.len() as u64, seg.length);
+        got.push(zstd::decode_all(&all[..]).unwrap());
+    }
+    assert!(got[0] == got[1] && got[0].len() > data.len());
+    // xz stays with one
+    let mut w = CollectionWriter::create(
+        &d.join("x.tar.xz"),
+        Codec::Xz {
+            preset: 0,
+            extreme: false,
+        },
+        1,
+    )
+    .unwrap();
+    w.set_threads(4);
+    assert_eq!(w.threads(), 1);
+}
+
+/// What a run that was killed after two segments leaves.
+#[test]
+fn the_finished_part_of_a_broken_run_is_checked() {
+    let d = tmpdir("unfinished");
+    let p = d.join("c.tar.zst");
+    let mut w = CollectionWriter::create(&p, Codec::Zstd { level: 3 }, 1 << 30).unwrap();
+    for n in ["a", "b"] {
+        let data = pattern(200_000);
+        w.add(n, data.len() as u64, 0, &mut &data[..]).unwrap();
+        w.sync().unwrap();
+    }
+    let mut st = Status {
+        segments: w.segments().to_vec(),
+        ..Status::default()
+    };
+    drop(w);
+    let whole = std::fs::read(&p).unwrap();
+    let codes =
+        |r: &forensicat_core::verify::Report| r.problems.iter().map(|x| x.code).collect::<Vec<_>>();
+    // with no status file there is nothing to check it against
+    let r = verify(&p, None);
+    assert_eq!(codes(&r), ["manifest.missing"]);
+    st.write(&status_path(&p).unwrap()).unwrap();
+    // the segment it was in when it was killed is no fault of the others
+    let mut torn = whole.clone();
+    torn.extend_from_slice(&whole[..100]);
+    std::fs::write(&p, &torn).unwrap();
+    let r = verify(&p, None);
+    assert_eq!(codes(&r), ["manifest.missing", "collection.unfinished"]);
+    assert_eq!((r.finished_segments_intact, r.exit_code()), (Some(2), 2));
+    // damage in a finished one is
+    torn[60] ^= 1;
+    std::fs::write(&p, &torn).unwrap();
+    let r = verify(&p, None);
+    assert!(codes(&r).contains(&"segment.hash_mismatch"), "{r:?}");
+    assert_eq!(r.finished_segments_intact, Some(1));
+    // and so is one that is cut off
+    std::fs::write(&p, &whole[..whole.len() - 1]).unwrap();
+    let r = verify(&p, None);
+    assert!(codes(&r).contains(&"segment.missing"), "{r:?}");
+    // a run that did write its manifest lost it since: another matter
+    st.manifest_sha256 = Some("00".into());
+    st.write(&status_path(&p).unwrap()).unwrap();
+    assert_eq!(codes(&verify(&p, None)), ["manifest.missing"]);
+}
+
+/// Reads `ok` bytes of zeros, then says the run was asked to stop.
+struct Stops(u64);
+impl Read for Stops {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.0 == 0 {
+            return Err(stopped("stopped by a test".into()));
+        }
+        let n = self.0.min(buf.len() as u64) as usize;
+        buf[..n].fill(0);
+        self.0 -= n as u64;
+        Ok(n)
+    }
+}
+
+#[test]
+fn a_stop_ends_a_large_file_at_once_and_keeps_what_was_finished() {
+    let d = tmpdir("stopped");
+    let p = d.join("c.tar.zst");
+    let mut w = CollectionWriter::create(&p, Codec::Zstd { level: 3 }, 1 << 30).unwrap();
+    w.add("first", 5, 0, &mut &b"12345"[..]).unwrap();
+    // a small rest is filled up, as after any read error
+    let (s, _) = w.add("small", 1 << 20, 0, &mut Stops(1000)).unwrap();
+    assert!(s.source_error.unwrap().contains("stopped by a test"));
+    assert_eq!((s.size, s.bytes_read), (1 << 20, 1000));
+    w.sync().unwrap();
+    // terabytes of zeros are not
+    let e = w.add("large", 1 << 40, 0, &mut Stops(1000)).unwrap_err();
+    assert!(is_stopped(&e), "{e}");
+    w.sync().unwrap();
+    assert_eq!(w.segments().len(), 1);
+    assert_eq!(w.segments()[0].entries, 2);
 }

@@ -6,8 +6,8 @@ and a status file. [pounce.md](pounce.md) describes the commands and options
 both share, and [collection-format.md](collection-format.md) the format. This
 page is about what differs on Linux.
 
-It takes files. Running processes, open sockets with their processes, package
-checks, `journalctl` output and memory are later roadmap pieces (C6 and C8).
+It takes files, lists of what is running, and what the host's own programs
+say. Memory is a later roadmap piece (C8).
 
 ## Running it
 
@@ -24,7 +24,8 @@ status file, and exits. `--foreground` waits for the end. `pounce status`,
 `pounce verify` and `pounce targets` work as on Windows.
 
 The output files can be read by the user who ran it only, and the run lowers
-its own CPU priority (nice 10).
+its own CPU and disk priority (nice 19 and the idle class), unless it is given
+`--priority` or runs the quick profile.
 
 **Without root** it still runs, takes what that user can read, warns in the
 log and the manifest, and names every file and target it was refused. Such a
@@ -35,13 +36,14 @@ run normally ends with exit code 3, since some targets are partial or failed.
 | 0 | Every target was collected, absent, recorded or left out, and every file is complete |
 | 3 | The collection is intact, but some files or targets are partial or failed; the manifest names each with its reason |
 | 2 | The collection does not verify |
-| 1 | The run stopped on an error |
+| 1 | The run stopped on an error, or was stopped |
 | 64 | Wrong usage |
 
 | Option | On Linux |
 |---|---|
-| `--profile quick\|standard\|full` | quick runs 27 targets, standard and full 38. Quick leaves out the walk of the whole disk, browsers and web content, and takes the main text logs in place of all of `/var/log`. |
-| `--skip <group>` | `filesystem_walk`, `web_content`, `containers` |
+| `--profile quick\|standard\|full` | quick runs 58 targets, standard and full 84. Quick leaves out the walk of the whole disk, the package checks, browsers, web content and the containers' output, and takes the main text logs in place of all of `/var/log`. |
+| `--skip <group>` | `filesystem_walk`, `web_content`, `containers`, `live_data` (the lists in [Live data](#live-data)), `commands` ([Commands](#commands), package checks included), `package_checks` |
+| `--priority`, `--low-impact` | [Pace](pounce.md#pace); priority leaves out the walk of the whole disk and the package checks, unless `--include filesystem_walk` or `--include package_checks` is given |
 | `--sensitive include\|exclude` | see [Secrets](#secrets) |
 | `--source <dir> --os linux` | Read a copied tree, or a mounted disk, as a Linux system. Without `--os` pounce works out which system the folder holds. |
 | `--no-vss`, `--volume` | Windows only |
@@ -92,6 +94,70 @@ Accounts come from the host's own `/etc/passwd`; pounce asks no directory
 service. A folder under `/home` that no local account names is collected too.
 Service accounts with a real home count, because a web shell runs as one.
 
+## Live data
+
+`09_LiveData/live/` holds twelve lists as JSON Lines: `processes`, `sockets`,
+`unix_sockets`, `packet_sockets`, `open_files`, `modules`, `kernel_modules`,
+`bpf_programs`, `containers`, `services`, `software` and `files`.
+[live-data-format.md](live-data-format.md) describes every field. They are the
+same format as on Windows, with more fields.
+
+pounce reads them from `/proc`, `/sys`, the `bpf` system call, the package
+databases and the container engines' files. It is one static program, so a
+replaced `ps` or a library in `/etc/ld.so.preload` does not change what it
+sees. Two lists need a program of the host: services come from `systemctl
+show`, and RPM packages from `rpm`. What this means for the result:
+
+- A rootkit in the kernel can lie to `/proc` as well. Memory analysis is for
+  that. Differences between these lists and the output of the host's own `ps`
+  and `ss`, which is kept beside them, are worth a look.
+- **They can hold passwords**: a command line is stored as it is. Of a
+  process's environment only variables that say how it was started have their
+  value; of all others the name is kept, unless `--sensitive include` is
+  given. See
+  [What this data can expose](live-data-format.md#what-this-data-can-expose).
+- Processes in containers are in the lists, with the `container_id`. So are
+  sockets in other network namespaces, which `ss` on the host does not show.
+- Containers of Docker, Podman and CRI-O are found when they or their engine
+  are stopped, and rootless ones too. Of containerd's own only those that have
+  a task are found.
+- Without root, other users' processes have only what `/proc` shows everyone,
+  and `bpf_programs` fails. Each list says what it could not read.
+- A read that does not come back (a process stuck in the kernel, a file on a
+  file server that is gone) is given up after 5 seconds, or 120 for hashing a
+  file, and named.
+
+The program of every process whose file has been deleted or replaced is copied
+to `09_LiveData/deleted_programs/`, programs that were only ever in memory
+(`memfd_create`) included.
+
+## Commands
+
+The host's own programs give a second view, and some things nothing else says:
+firewall rules, sessions, timers, SELinux and AppArmor, disks and volumes, and
+what Docker, Podman, `crictl` and libvirt report. Each run writes one file, in
+the folder of its subject. Where a program is missing the next one is asked:
+`ss`, then `netstat`; `ip`, then `ifconfig` and `route`.
+
+- Programs are looked for in the system's folders only, whatever `PATH` says.
+  One that an account other than root owns, or that everyone can change, is
+  not run.
+- They are started without a shell, with an environment of pounce's own and no
+  input, and stopped at a time limit with all they started. When pounce is
+  stopped or killed they end too.
+- A service is asked only when it runs, so that asking does not start it.
+- Every run is in the log, with its exit code, its duration and the SHA-256 of
+  the program. An exit code other than 0 is in the manifest's notes.
+- Listing firewall rules can make the kernel load the modules for them. That
+  is not done in the quick profile. `--skip commands` runs none of these; the
+  service and RPM lists above belong to `live_data`.
+
+**Package checks** (`dpkg --verify`, `debsums`, `rpm -Va`, `pacman -Qkk`, `apk
+audit`) name installed files that differ from their package. They read every
+installed file, so they run last, and in standard and full only. Changed
+configuration files are normal in their output. `rpm` runs without the
+packages' own check scripts.
+
 ## Targets
 
 The list is [`crates/pounce/targets/linux.yaml`](../crates/pounce/targets/linux.yaml),
@@ -107,9 +173,12 @@ and `pounce targets` prints it. Each target names what it was ported from.
 | Web roots: a listing, and scripts up to 5 MiB. Apache's and nginx's configured roots are included | `04_Execution/webcontent/`, `rootfs/` |
 | Per user: SSH, shell start-up files, credential files, GnuPG, recent files, listings of the home, Desktop and Downloads | `rootfs/`, `05_UserData/` |
 | Firefox, Chrome, Chromium, Edge, Brave, Vivaldi and Opera, native, snap and Flatpak | `rootfs/` |
-| Open sockets, routes, ARP, mounts, modules from `/proc` | `rootfs/proc/` |
+| Processes, sockets, open files, modules, BPF programs, containers, services, packages | `09_LiveData/live/`, see [Live data](#live-data) |
+| Programs of running processes whose file was deleted | `09_LiveData/deleted_programs/` |
+| Output of the host's programs | `01_FileSystem/`, `02_SystemConfig/`, `04_Execution/`, `07_Persistence/`, `08_Network/`, `09_LiveData/`, see [Commands](#commands) |
+| Open sockets, routes, ARP, mounts, modules from `/proc`; kernel settings and taint | `rootfs/proc/`, `rootfs/sys/` |
 
-Six things the old script did not take, from the collector gap analysis:
+What the old script did not take, from the collector gap analysis:
 
 1. systemd units in `/usr/lib`, `/usr/local/lib` and `/usr/share`, and
    transient and generated ones in `/run`.
@@ -120,6 +189,20 @@ Six things the old script did not take, from the collector gap analysis:
 5. VS Code server and tunnel state.
 6. The program of every process whose file has been deleted. A package upgrade
    leaves such processes too, so finding one proves nothing by itself.
+7. BPF programs, the packet sockets of sniffers, sockets in containers,
+   memory that runs code no file is behind, and whether the kernel is tainted.
+8. Podman, CRI-O and Kubernetes nodes: configuration, output and manifests of
+   the containers, a user's own Podman containers included.
+9. Settings, hooks and session logs of AI coding agents (Claude Code, Codex,
+   Gemini, Copilot, Cursor), which can run programs. Sessions are not in the
+   quick profile.
+10. VS Code, VSCodium and Cursor settings, logs and local file history;
+    IPython and Jupyter.
+11. The desktop's trash, with where each file was and when it was deleted.
+12. What AWS Systems Manager and Azure Run Command ran on the host.
+13. Names and times of packages that apt, dnf, zypper, pacman, pip, npm, uv
+    and yarn downloaded, and of core dumps.
+14. Tailscale, ZeroTier and WireGuard state.
 
 A target ends as `collected`, `recorded`, `absent`, `partial`, `failed` or
 `skipped`, with a reason for every outcome but the first two.
@@ -138,16 +221,21 @@ They are at the top of `linux.yaml`:
 - Wi-Fi, PPP, APT and Kubernetes credentials under `/etc`;
 - everything in `.ssh` but `authorized_keys*`, `known_hosts*`, `config` and
   `*.pub`;
-- cloud, Kubernetes, Docker, git, npm, curl, netrc and rclone credential
-  files, VS Code tokens, GnuPG private keys, and cloud-init's `obj.pkl`.
+- cloud, Kubernetes, Docker, git, npm, curl, netrc, rclone, GitHub, PyPI,
+  Terraform and ngrok credential files, VS Code tokens, the sign-in tokens and
+  server lists of AI coding agents, GnuPG private keys, and cloud-init's
+  `obj.pkl`;
+- what a Kubernetes node or the AWS agent signs in with, Kerberos tickets in
+  `/tmp`, and SSSD's databases.
 
 Files under `/etc`, shell start-up files, web scripts, container
 configuration and cloud-init data are also searched for private keys, and one
 that holds a key is a secret whatever its name.
 
 What this does not catch: a password in a configuration file with an ordinary
-name, in a shell history, in cloud-init user data or in a container's
-environment is collected as evidence in either mode.
+name, in a shell history, on a command line, in cloud-init user data, in what
+somebody told an AI agent or in a container's configuration (which has its
+environment) is collected as evidence in either mode.
 
 ## Compared with the old script
 
@@ -156,12 +244,21 @@ environment is collected as evidence in either mode.
 in a private repository, so this comparison cannot run in CI. It was run on
 23 December 2026 with the made-up evidence of `plant.sh` in Ubuntu 24.04,
 Debian 12 and Rocky Linux 9 containers, and on a full Ubuntu system with
-350,000 files. Every file and every listed name the script had is in pounce's
+350,000 files. After live data and commands were added it was run again on
+24 December 2026, in a Red Hat (UBI) 9 container where systemd runs and on the
+Ubuntu system (there with the script's `--quick`). Every file and every listed name the script had is in pounce's
 collection or is explained below.
 
 | Difference | Why |
 |---|---|
-| Output of commands (`ps`, `ss`, `journalctl`, `rpm -Va`, ...) and `/proc/<pid>` is missing | Roadmap piece C6 |
+| `/proc/<pid>` is in `live/processes.jsonl`, `open_files.jsonl` and `modules.jsonl`, one record each | The script has a folder of text files for each process |
+| Other variables than the listed ones have no value | The script stores every process's whole environment |
+| No `lsof` output | `live/open_files.jsonl` is that list |
+| No `last`, `lastb` and `lastlog` output | Their files are collected, and `forensicat` reads them |
+| No `journalctl` text | The journals are collected |
+| No `getent` output | It asks directory services over the network. `/etc/passwd` and `/etc/group` are collected |
+| No `sudo -l`, `service --status-all` and `dumpe2fs` output | The first writes to the log it asks about, the second runs every init script, the third reads the raw disk |
+| No `hostnamectl`, `free` and `crontab -l` output | What they show is in `/etc/hostname`, `/etc/os-release`, `uname.txt`, `dmidecode.txt`, `/proc/meminfo` and `/var/spool/cron` |
 | Secrets have no contents | The rule above. The SHA-256 is the same as that of the script's copy |
 | Files under `/etc` and `/var/log` are there once | The script has each in an archive, and many again as a copy |
 | Links are in the manifest, not in the archive | The format stores regular files only |
@@ -192,9 +289,24 @@ runs them on GitHub's x64 and arm64 Ubuntu runners:
 - A live run on the runner itself: `getcap -r` against the capability list,
   a detached run, a run without statx (as on kernels before 4.11), a run next
   to a mount that refuses root, and `forensicat` on the result.
+- `run_control.py`: pounce killed at every write of its status file, a disk
+  that fills up, the priority, the clock check, and a stop and a kill while a
+  program of the host runs, which must end with pounce
+  ([Checks](pounce.md#checks)).
+- `live_data.py` plants processes (made-up arguments and environment, a
+  deleted, a replaced and an in-memory program, a deleted library, a debugged
+  process, one in another network namespace, one with memory it can write and
+  run), sockets of every kind, a deleted open file, a BPF program, and
+  containers of Docker, Podman, rootless Podman and containerd. Each must be in its list
+  with the right values. Then it compares every list with `ps`, `ss`, `lsof`,
+  `/proc/<pid>/maps`, `/proc/modules` and `modinfo`, `systemctl`, `dpkg` or
+  `rpm`, and the engines' `inspect`, asked just before and just after: what
+  both answers have must be in pounce's. What a machine cannot show is printed
+  as `NOT TESTED`, and fails where CI requires it.
 - `crates/pounce/tests/linux.rs`: odd names, links, sparse files, refused
   files, secrets, from a made-up tree.
 
-Not tested: a host with SELinux enforcing, kernels older than the runner's,
-and file systems other than ext4, overlayfs and tmpfs. Virtual machines for these
-are roadmap piece F2.
+Not tested: containers of CRI-O and of a Kubernetes node on a real host (a
+unit test has the layout of their files), a host with SELinux enforcing,
+kernels older than the runner's, and file systems other than ext4, overlayfs
+and tmpfs. Virtual machines for these are roadmap piece F2.

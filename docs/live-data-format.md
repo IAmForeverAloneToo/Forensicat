@@ -1,8 +1,8 @@
 # The live-data format, `forensicat.live/1`
 
 Live data is what a running system reports about itself: processes, sockets,
-services and so on. The collectors write it and `forensicat` reads it. Windows
-data comes from [pounce](pounce.md) today; Linux will use the same records.
+services and so on. [pounce](pounce.md) writes it on Windows and on Linux
+([how](pounce-linux.md#live-data)), and `forensicat` reads it.
 The code is `crates/forensicat-core/src/live.rs`, which holds the writer, the
 reader and the record types.
 
@@ -17,6 +17,8 @@ collection like a memory image.
 - **Command lines** (`process.command_line`, `service.command`,
   `service.failure_command`, `software.uninstall_command`) can hold passwords,
   tokens and connection strings that were typed or configured as arguments.
+  So can `container.command`, and what a process named itself
+  (`process.name`, `process.arguments`).
 - **WMI subscriptions** hold whole scripts and command lines in
   `properties`, with whatever is written in them.
 - **Defender settings** list the exclusions, which tell an attacker where
@@ -29,7 +31,13 @@ and it does not look for secrets in them or remove any. `--sensitive exclude`
 (the default) is about secret files and does not change live data.
 `--skip live_data` leaves these lists out, and so does `--memory none`.
 
-Not collected, on purpose: the clipboard, environment variables (the
+**Environment variables** are where services and containers get their keys.
+On Linux `process.environment` has the values of a fixed list of variables that
+say how a program was started (`PATH`, `LD_PRELOAD`, `HOME`, `SSH_CONNECTION`
+and so on), and `process.environment_withheld` only the names of all others.
+With `--sensitive include` every value is kept.
+
+Not collected, on purpose: the clipboard, environment variables on Windows (the
 persistent ones are in the registry hives), a process's memory, and its
 working directory on Windows, which only its memory holds.
 
@@ -74,7 +82,10 @@ says when the list was written.
 ## Values
 
 - **Times** are UTC, `2026-12-23T17:55:00.1234567Z`, with the precision the
-  system gives.
+  system gives. On Linux the start of a process is known to a hundredth of a
+  second, counted from the start of the system: `2026-12-23T17:55:00.12Z`. It
+  is turned into a time with the clock as it is at the collection, so a clock
+  that was set since then moves all of them by the same amount, as in `ps`.
 - **A field that is left out** does not apply, or the system has no value for
   it. When there is a value that could not be read, the record's `unread` names
   the field and says why. No field is ever filled with a guess.
@@ -93,7 +104,8 @@ says when the list was written.
 ## process
 
 Windows: `NtQuerySystemInformation`, one call for the whole list, then each
-process's handle and token.
+process's handle and token. Linux: `/proc/<pid>`, one process after another, so
+one that ends in between is missing or has values in `unread`.
 
 | Field | Meaning |
 |---|---|
@@ -101,20 +113,45 @@ process's handle and token.
 | `name` | Name as the kernel has it |
 | `start_utc` | When it started |
 | `parent` | `pid` of the process that started it, and `status`: `running` (then with `name` and `start_utc`), `exited`, `id_reused` (another process has the ID now) or `unknown`. A process can name another as its parent when it is started, so this is what was recorded, not proof |
-| `image_path` | Program file. Left out for a process the kernel made without one (`System`, `Registry`, `Memory Compression`) |
-| `image_sha256` | SHA-256 of the file that is at `image_path` now. A file replaced since the start has another hash than what is running |
+| `image_path` | Program file. Left out for a process the kernel made without one (`System`, `Registry`, `Memory Compression`; kernel threads on Linux). For a process in a container it is the path in there. `/memfd:name` is a program that was never in a file |
+| `image_sha256` | Windows: SHA-256 of the file that is at `image_path` now; a file replaced since the start has another hash than what is running. Linux: of the program that is running, also when its file was deleted or replaced |
 | `command_line` | As recorded at the start. The process can change it on Linux. It can hold a zero character, as the ones of `WmiPrvSE.exe` do; tools that stop there, WMI included, do not show the rest |
-| `working_directory` | Linux only |
-| `user` | Account it runs as |
-| `session_id` | Logon session number (Windows) |
+| `working_directory` | Linux only. It ends with ` (deleted)` when the folder is gone |
+| `user` | Account it runs as; on Linux the effective one, which decides what it may do |
+| `session_id` | Logon session number. Linux: the audit session, `ses=` in the audit log, which stays the same through `sudo` and `su` |
 | `logon_id` | The logon it belongs to, `0x3e7`, as event 4624 writes it |
 | `integrity` | `untrusted`, `low`, `medium`, `medium_plus`, `high`, `system`, `protected`, or the number |
 | `elevated` | Whether its token is elevated. Windows lets nobody read the token of `System` |
 | `architecture` | `x64`, `x86`, `arm64`, `arm` |
 | `protection` | For a protected process: `wintcb`, `wintcb_light`, `windows`, `windows_light`, `antimalware_light`, `lsa_light`, `codegen_light`, `authenticode`, `ppl_app`, or the number |
-| `threads`, `handles` | Counts |
+| `threads`, `handles` | Counts. Linux: `handles` are its open file descriptors |
 | `cpu_user_ms`, `cpu_kernel_ms` | Processor time used |
-| `memory_bytes` | Working set |
+| `memory_bytes` | Working set; Linux: resident memory |
+
+On Linux also:
+
+| Field | Meaning |
+|---|---|
+| `image_deleted` | `true` when the program's file was deleted or replaced since the start. A package upgrade does that too |
+| `arguments` | The arguments one by one, only when `command_line`, which joins them with spaces, does not show where each ends |
+| `real_user` | The account that started it, when that is not `user` (set-user-ID programs) |
+| `login_user` | The account that logged in to the session it comes from, whatever it became since |
+| `group` | Effective group: `gid`, and `name` |
+| `capabilities` | Effective capabilities, one bit each (capabilities(7)) |
+| `state` | `running`, `sleeping`, `disk_sleep`, `stopped`, `traced`, `zombie`, `dead`, `idle`, or the kernel's letter |
+| `kernel_thread` | `true` for the kernel's own threads, by the kernel's flag. A program that calls itself `[kworker/0:1]` does not have it |
+| `process_group`, `terminal` | `terminal` is `pts/0`, `tty1`, `ttyAMA0`, or `major:minor` for a device without a name |
+| `traced_by` | The process that debugs it |
+| `root_directory` | When that is not `/` |
+| `container_id` | The container it is in, from its control group or its mount namespace |
+| `control_group` | Under systemd it names the unit |
+| `namespace_pid` | Its ID inside its container |
+| `namespaces` | `mnt`, `net`, `pid` and `user`: the numbers of its namespaces. Processes with the same number share one |
+| `unbacked_code` | Memory it can run code from that no file is behind: `base`, `size_bytes`, `access` (`rwx`, `r-x`) and the `name` it was given, if any. Just-in-time compilers (browsers, Node.js, Java) have it; injected and unpacked code is there too |
+| `environment`, `environment_withheld` | See [What this data can expose](#what-this-data-can-expose). A program can change what is shown here |
+
+Accounts of a process in a container are the container's, and its numbers mean
+nothing in the host's account files, so `name` is left out.
 
 ## module
 
@@ -124,33 +161,86 @@ change. A file with several names (hard links) can be here under another one
 than in the process list. Code that was injected without a file is not in this
 list. Protected processes let nobody read theirs, administrators included, and
 neither do isolated ones, which run beside Windows (Credential Guard's
-`LsaIso.exe`): each has a `problem` line that says so.
+`LsaIso.exe`): each has a `problem` line that says so. On Linux this is what
+`/proc/<pid>/maps` shows with the right to run.
 
 | Field | Meaning |
 |---|---|
 | `pid`, `process_name`, `process_start_utc` | The process |
 | `path` | The file |
 | `base` | Load address |
-| `size_bytes` | Size in memory |
+| `size_bytes` | Size in memory. Linux: the parts mapped from the file added up |
+| `deleted` | Linux: `true` when the file was deleted or replaced since it was loaded |
+
+## open_file
+
+Linux: every file descriptor of every process, which is what `lsof` lists.
+
+| Field | Meaning |
+|---|---|
+| `pid`, `process_name`, `process_start_utc` | The process |
+| `fd` | The descriptor's number |
+| `kind` | `file`, `memory` (a file made with `memfd_create`), `socket`, `pipe`, `kernel` (what the kernel calls `anon_inode`: event queues, BPF programs), or the kernel's word for a namespace (`net`, `mnt`) |
+| `path` | The path, or what the kernel shows in its place: `socket:[4711]` |
+| `access` | `read`, `write` or `read_write`. Left out for a descriptor that is open for neither (`O_PATH`) |
+| `deleted` | `true` when the file has no name any more |
+| `inode` | For a socket, pipe or namespace: its number, which the socket lists have too |
+| `size_bytes` | For a deleted or in-memory file: how much it holds |
 
 ## socket
 
 | Field | Meaning |
 |---|---|
-| `protocol` | `tcp` or `udp` |
+| `protocol` | `tcp` or `udp`; on Linux also `udplite`, `raw` and `icmp` (the socket `ping` uses) |
 | `family` | `ipv4` or `ipv6` |
 | `local_address`, `local_port` | An IPv6 address with a scope has it after `%` |
 | `remote_address`, `remote_port` | TCP, except for a listening socket |
 | `state` | TCP: `listen`, `syn_sent`, `syn_received`, `established`, `fin_wait_1`, `fin_wait_2`, `close_wait`, `closing`, `last_ack`, `time_wait`, `closed`, `delete_tcb` |
 | `pid` | Owner. Left out when the system names none, as for `time_wait` |
 | `process_name`, `process_start_utc` | The owner in the process list read just before |
-| `created_utc` | When it was opened |
+| `created_utc` | When it was opened (Windows) |
 | `owner_module` | The service or program Windows names as the owner inside the process |
+| `ip_protocol` | Linux, for `raw`: the IP protocol it receives (1 is ICMP) |
+| `other_pids` | Linux: other processes that hold the same socket. `pid` is the one that started first |
+| `user` | Linux: the account that opened it |
+| `inode` | Linux: the socket's number |
+| `network_namespace` | Linux: the network namespace it is in, as in `process.namespaces`. A container's sockets are here too, and `ss` on the host does not show those |
 
 `Get-NetTCPConnection` also shows `Bound` rows, for a socket that has a port
 and is neither listening nor connected. The interface used here leaves them
 out. The other way round, a port that Windows itself opens for IPv4 and IPv6
 (445, 5985) is two records here and in `netstat`, and one there, as `::`.
+
+On Linux a socket that listens on `::` normally takes IPv4 connections too. The
+sockets come from `/proc/<pid>/net` of one process in each network namespace,
+their owners from what every process has open. A socket without `pid` belongs
+to the kernel, was closed (`time_wait`), or its process could not be read, and
+`unread` says when it is the last.
+
+## unix_socket
+
+Linux: sockets between processes of one host.
+
+| Field | Meaning |
+|---|---|
+| `socket_type` | `stream`, `datagram` or `seqpacket` |
+| `state` | `listen`, `unconnected`, `connecting`, `connected` or `disconnecting` |
+| `path` | Its file. A name that is no file (the abstract namespace) begins with `@` |
+| `pid`, `process_name`, `process_start_utc`, `other_pids` | Who holds it |
+| `inode`, `network_namespace` | As for `socket` |
+
+## packet_socket
+
+Linux: sockets that receive whole network packets, as a sniffer's does. DHCP
+clients and Docker have them too.
+
+| Field | Meaning |
+|---|---|
+| `socket_type` | `raw` or `datagram` |
+| `protocol` | The Ethernet protocol it receives; `0x0003` is all of them |
+| `interface` | The interface it listens on. Left out when that is every one |
+| `pid`, `process_name`, `process_start_utc`, `other_pids` | Who holds it |
+| `user`, `inode`, `network_namespace` | As for `socket` |
 
 ## named_pipe
 
@@ -189,14 +279,78 @@ does not list. Windows Server 2022 and 2025 have one of their own, `Fs_Rec`. A s
 this. So does one that was added to the registry since the start, or deleted
 and still in use.
 
-## kernel_module
+On Linux these are systemd's services, as `systemctl show` gives them, on a
+host where systemd runs. `name` is the unit's (`ssh.service`), `service_type`
+systemd's word (`simple`, `forking`, `oneshot`, `notify`, `dbus`), `start_type`
+the unit file's state (`enabled`, `disabled`, `static`, `masked` and so on),
+and `state` one of `running`, `stopped`, `start_pending`, `stop_pending`,
+`failed`, `exited` (it ended and still counts as started) or `not_found`
+(another unit names it and it has no file). `command` joins several start
+commands with ` ; `. `account` is left out for root. Two more fields:
 
 | Field | Meaning |
 |---|---|
-| `name`, `path` | |
+| `unit_file` | The unit's file |
+| `drop_ins` | Files that change it, a way to add a command to a service without touching its file |
+
+## kernel_module
+
+Windows: drivers. Linux: modules, from `/proc/modules` and `/sys/module`.
+
+| Field | Meaning |
+|---|---|
+| `name`, `path` | On Linux `path` is the file for that name under `/lib/modules/<release>`. The kernel does not say what file a module came from |
 | `image_sha256` | SHA-256 of the file at `path` now. The `dump_*.sys` drivers have no file |
 | `base`, `size_bytes` | Where it is loaded, and its size in memory |
 | `load_order` | From 0 |
+| `state` | Linux: `live`, `loading` or `unloading` |
+| `used_by` | Linux: modules that use it |
+| `taint` | Linux: the kernel's letters for what is unusual about it: `O` built outside the kernel's sources, `E` not signed, `P` proprietary, `F` forced |
+| `source_version` | Linux: the checksum of its source that the build put in it |
+| `listed` | Linux: `false` when `/sys/module` has it and `/proc/modules` does not, which is what a module that hides itself carelessly looks like |
+
+## bpf_program
+
+Linux: BPF programs loaded in the kernel, from the `bpf` system call, which
+needs root. systemd and container engines load some of their own.
+
+| Field | Meaning |
+|---|---|
+| `id` | The kernel's number for it |
+| `program_type` | `kprobe`, `tracepoint`, `xdp`, `socket_filter` and so on, or the number |
+| `tag` | A hash of its instructions |
+| `name` | At most 15 characters, chosen by whoever loaded it |
+| `loaded_utc` | When it was loaded |
+| `user` | The account that loaded it |
+| `size_bytes` | Size of its instructions |
+| `maps` | The BPF maps it uses, by ID |
+| `pids` | Processes that hold it. Empty for one that is only attached or pinned |
+
+## container
+
+Linux: containers of Docker, Podman and CRI-O, running or not, and those of
+containerd that have a task (it keeps the others in a database only). They
+come from the engines' own files, so an engine that is stopped or broken does
+not matter, and a user's own (rootless) containers are found without running
+anything as that user.
+
+| Field | Meaning |
+|---|---|
+| `engine` | `docker`, `podman`, `cri-o`, `containerd`, or `unknown` for one that is only known because a process is in it |
+| `id`, `name`, `image`, `image_id` | |
+| `user` | For a rootless container: whose it is |
+| `state` | `running`, `paused`, `restarting`, `created`, `exited`, `dead`, or `not_running`. Podman writes how a container ended only into its database, which is in the collection |
+| `pid` | Its first process, on the host |
+| `exit_code` | Docker |
+| `created_utc`, `started_utc`, `finished_utc` | The last two are Docker's |
+| `command` | What it runs |
+| `privileged` | It may do on the host all that root may |
+| `capabilities_added` | Capabilities beyond those the engine gives every container |
+| `host_namespaces` | What it shares with the host: `net`, `pid`, `ipc`, `uts`, `user` |
+| `mounts` | Folders of the host it sees, `source:destination:rw` or `:ro` |
+| `ports`, `network_mode`, `restart_policy` | Docker |
+| `pod` | Kubernetes pod, `namespace/name` |
+| `config_path` | The file this came from. It also holds the container's environment |
 
 ## wmi_subscription
 
@@ -232,13 +386,16 @@ One record for each object of `MSFT_MpComputerStatus`, `MSFT_MpPreference`,
 | `install_location`, `uninstall_command` | |
 | `scope` | `machine` or `user` |
 | `user` | For `user`. Only users who are signed in have their hive loaded; the hives of the others are in the collection |
-| `architecture` | `x64` or `x86`, from the registry view |
+| `architecture` | `x64` or `x86`, from the registry view. Linux: the package's own word (`amd64`, `x86_64`, `noarch`) |
 | `hidden` | `true` when it is marked to stay out of Windows' list of programs |
-| `source` | `registry_uninstall`, or the package manager on Linux |
+| `source` | `registry_uninstall`; Linux: `dpkg`, `rpm`, `apk` or `pacman` |
 | `key` | Registry key or package ID |
 | `key_modified_utc` | Last write of the key |
+| `state` | dpkg's state, when that is not `install ok installed`: a removed package whose settings are left |
 
-Store apps are not in these keys.
+Store apps are not in these keys. On Linux `install_date` is UTC. dpkg records
+none, so it is the time of the package's file list, which an upgrade renews;
+apk has none.
 
 ## hotfix
 
@@ -263,7 +420,9 @@ updates from an MSI package.
 ## file
 
 Every program file that `process`, `module`, `service` and `kernel_module`
-name, once. Files on other machines are not opened, because that would send
+name, once. On Linux a file in a container is another one than the file with
+the same path on the host, and a deleted file another than the one that now has
+its name; each is read through a process that uses it. Files on other machines are not opened, because that would send
 the collector's sign-in to them. Files over 2 GiB and cloud files that are not
 on the disk are not hashed. `unread` says which of these it was.
 
@@ -276,3 +435,8 @@ on the disk are not hashed. `unread` says which of these it was.
 | `sha1` | For matching Amcache, which holds only SHA-1 |
 | `company`, `description`, `product`, `file_version`, `original_name` | The version resource in the file itself, in the language it names. Its author can write anything there. PowerShell and Explorer show the language file's (`explorer.exe.mui`) for many Windows programs, with another version and name |
 | `version_number` | The version resource's binary file version, `10.0.12345.678` |
+| `changed_utc` | Linux: when its content, owner, mode or name last changed |
+| `owner`, `group`, `mode` | Linux: `mode` in octal, `0755` |
+| `inode`, `device` | Linux: `device` is `major:minor` |
+| `deleted` | Linux: `true` when it has no name any more |
+| `mount_namespace` | Linux: for a file that is not in the host's own file tree, the mount namespace its path is in, as in `process.namespaces` |

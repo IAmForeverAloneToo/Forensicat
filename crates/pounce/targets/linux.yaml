@@ -1,0 +1,486 @@
+# What pounce collects from a Linux host. docs/pounce.md documents every key.
+#
+# Paths are relative to /, or to each user's home folder with `scope: user`.
+# Case matters unless a target says `ignore_case`. A file is stored under
+# rootfs/ at its own path, once, by the first target that matches it, so later
+# targets can overlap earlier ones. Generated listings go in numbered folders.
+#
+# Commands (ps, ss, journalctl, package checks ...) are not here yet: this
+# list is the files.
+
+# Files whose contents are secret, whichever target finds them. By default
+# their path, owner, size, times and SHA-256 are recorded without the contents;
+# --sensitive include takes them. The first rule that matches a path decides.
+secrets:
+  # password hashes; config.accounts stores their dates and types without them
+  - path: "etc/{shadow,gshadow}*"
+  - path: etc/security/opasswd
+  # host keys, TLS keys, Kerberos and VPN keys, Wi-Fi and dial-up passwords
+  - path: "etc/ssh/ssh_host_*_key"
+  - path: "etc/ssl/private/**"
+  - path: "etc/pki/**/private/**"
+  - path: "etc/letsencrypt/{live,archive}/**/privkey*"
+  - path: "etc/letsencrypt/accounts/**"
+  - path: "etc/**/*.keytab"
+  - path: "etc/wireguard/**"
+  - path: "etc/ipsec.secrets"
+  - path: "etc/{ipsec.d,swanctl}/private/**"
+  - path: "etc/ppp/*-secrets"
+  - path: "etc/NetworkManager/system-connections/**"
+  - path: "etc/wpa_supplicant/**/*.conf"
+  - path: "etc/sysconfig/network-scripts/keys-*"
+  - path: "etc/cryptsetup-keys.d/**"
+  - path: "etc/{credstore,credstore.encrypted}/**"
+  - path: "etc/apt/auth.conf"
+  - path: "etc/apt/auth.conf.d/**"
+  - path: etc/mysql/debian.cnf
+  - path: "etc/kubernetes/*.conf"
+  - path: "etc/rancher/**/*.yaml"
+  - path: "etc/rancher/node/password"
+  - path: "**/private-keys-v1.d/**"
+  # cloud-init's pickled copy of everything it was given, credentials included
+  - path: "var/lib/cloud/**/obj.pkl"
+  # per user, as on Windows
+  - path: "**/.ssh/**"
+    public: ["authorized_keys*", "known_hosts*", config, "*.pub"]
+  - path: "~/{.aws,.azure}/**"
+  - path: "~/.config/gcloud/**"
+    public: ["*.log"]
+  - path: "~/.kube/**"
+  - path: "~/.docker/config.json"
+  - path: "~/{.netrc,.npmrc,.curlrc,.gitconfig,.git-credentials}"
+  - path: "~/.config/git/credentials"
+  - path: "~/.config/rclone/rclone.conf"
+  - path: "~/.gnupg/secring.gpg"
+  - path: "~/.gnupg/openpgp-revocs.d/**"
+  # VS Code tunnel and server access tokens
+  - path: "~/{.vscode,.vscode-cli}/**/token.json"
+  - path: "~/{.vscode-server,.vscode-server-insiders}/**/*token*"
+
+targets:
+  # ------------------------------------------------ what a reboot takes away
+  - id: network.proc_net
+    description: Open sockets from the kernel's tables
+    upstream: &linux DFIR Collect-LinuxArtifacts.sh 1.13.0 @4682c45
+    phase: network
+    scope: system
+    kind: file
+    profiles: [quick, standard, full]
+    path: "proc/net/{tcp,tcp6,udp,udp6,raw,raw6,unix}"
+    dest: "rootfs/{path}"
+  - id: network.proc_net_neighbours
+    description: ARP cache and routes from the kernel's tables
+    upstream: UAC 04c24b9 artifacts/live_response/network (the files behind arp and route)
+    phase: network
+    scope: system
+    kind: file
+    profiles: [quick, standard, full]
+    path: "proc/net/{arp,route,ipv6_route,dev}"
+    dest: "rootfs/{path}"
+  - id: live.deleted_programs
+    description: Programs of running processes whose file has been deleted
+    upstream: UAC 04c24b9 artifacts/live_response/process/deleted.yaml; gap analysis 2026-12-14
+    phase: live
+    scope: system
+    kind: deleted_exe
+    profiles: [quick, standard, full]
+    max_file_bytes: 512MiB
+    dest: 09_LiveData/deleted_programs
+  - id: live.proc_files
+    description: Mounts, partitions, modules, memory, kernel version and command line
+    upstream: *linux
+    phase: live
+    scope: system
+    kind: file
+    profiles: [quick, standard, full]
+    path: "proc/{mounts,partitions,modules,meminfo,version,cmdline,uptime,stat}"
+    dest: "rootfs/{path}"
+
+  # ------------------------------------------------------------ file systems
+  # before anything is copied, so that its access times are the host's
+  - id: filesystem.walk
+    description: Body file of every local file system, with SUID, world-writable, unowned, capability and recent-program listings
+    upstream: *linux
+    phase: filesystem
+    scope: system
+    kind: filesystem_walk
+    skip_option: filesystem_walk
+    dest: 01_FileSystem
+  - id: filesystem.temp_listings
+    description: Listings of /tmp, /var/tmp and /dev/shm
+    upstream: *linux
+    phase: filesystem
+    scope: system
+    kind: listing
+    profiles: [quick, standard, full]
+    path: "{item}"
+    items: [tmp, var/tmp, dev/shm]
+    dest: "04_Execution/temp_listing.csv"
+  - id: filesystem.app_listings
+    description: Listings of /opt and /srv, four levels deep
+    upstream: *linux
+    phase: filesystem
+    scope: system
+    kind: listing
+    path: "{opt,srv}"
+    depth: 3
+    dest: "04_Execution/app_listing.csv"
+  - id: filesystem.home_listings
+    description: Each home folder, three levels deep
+    upstream: *linux
+    phase: filesystem
+    scope: user
+    kind: listing
+    profiles: [quick, standard, full]
+    path: "."
+    depth: 2
+    dest: "05_UserData/{user}/home_listing.csv"
+  - id: filesystem.desktop_downloads_listings
+    description: Everything under each user's Desktop and Downloads
+    upstream: *linux
+    phase: filesystem
+    scope: user
+    kind: listing
+    path: "{item}"
+    items: [Desktop, Downloads]
+    dest: "05_UserData/{user}/{item}_listing.csv"
+
+  # -------------------------------------------------------------------- logs
+  - id: logs.login_records
+    description: wtmp, btmp, lastlog and utmp, and their SQLite successors
+    upstream: *linux
+    phase: logs
+    scope: system
+    kind: file
+    profiles: [quick, standard, full]
+    sidecars: sqlite
+    path: "{item}"
+    items: ["var/log/{wtmp,btmp}*", var/log/lastlog, run/utmp, var/run/utmp, var/lib/lastlog/lastlog2.db, var/lib/wtmpdb/wtmp.db]
+    dest: "rootfs/{path}"
+  - id: logs.quick_text_logs
+    description: Authentication, system, cron, package and audit logs (quick profile only)
+    upstream: *linux
+    phase: logs
+    scope: system
+    kind: file
+    profiles: [quick]
+    path: "{item}"
+    items: ["var/log/{auth.log,secure,syslog,messages,cron,user.log,daemon.log,kern.log,sudo.log}*", "var/log/audit/audit.log*", "var/log/apt/{history,term}.log*", "var/log/{dpkg.log,dnf.log,dnf.rpm.log,yum.log,zypper.log,pacman.log}*", "var/log/zypp/history*"]
+    dest: "rootfs/{path}"
+  - id: logs.var_log
+    description: The whole of /var/log, the audit log and persistent journal included
+    upstream: *linux
+    phase: logs
+    scope: system
+    kind: dir
+    path: var/log
+    dest: "rootfs/{path}"
+  - id: logs.volatile_journal
+    description: The systemd journal kept in memory when there is no persistent one
+    upstream: *linux
+    phase: logs
+    scope: system
+    kind: dir
+    profiles: [quick, standard, full]
+    path: run/log/journal
+    dest: "rootfs/{path}"
+
+  # ----------------------------------------------------------- configuration
+  - id: config.accounts
+    description: Which accounts have a password, its type and dates, without the hashes
+    upstream: pounce
+    phase: config
+    scope: system
+    kind: shadow_summary
+    profiles: [quick, standard, full]
+    dest: 02_SystemConfig/accounts.csv
+  - id: config.identity
+    description: Files that say what the host is, stored even where they are links
+    upstream: *linux
+    phase: config
+    scope: system
+    kind: file
+    profiles: [quick, standard, full]
+    path: "{item}"
+    items: ["etc/{localtime,timezone,os-release,hostname,hosts,resolv.conf,machine-id,fstab,passwd,group}", "etc/{redhat-release,centos-release,debian_version,alpine-release,SuSE-release,lsb-release,system-release}", usr/lib/os-release]
+    dest: "rootfs/{path}"
+  - id: config.etc
+    description: The whole of /etc
+    upstream: *linux
+    phase: config
+    scope: system
+    kind: dir
+    profiles: [quick, standard, full]
+    scan_keys: true
+    path: etc
+    dest: "rootfs/{path}"
+
+  # --------------------------------------------------------------- execution
+  - id: execution.shell_histories
+    description: Shell, interpreter, database client and editor histories
+    upstream: *linux
+    phase: execution
+    scope: user
+    kind: file
+    profiles: [quick, standard, full]
+    path: "{.bash_history,.zsh_history,.sh_history,.history,.ksh_history,.ash_history,.python_history,.mysql_history,.psql_history,.rediscli_history,.sqlite_history,.node_repl_history,.irb_history,.lesshst,.viminfo,.wget-hsts}"
+    dest: "rootfs/{path}"
+  - id: execution.fish_history
+    upstream: *linux
+    phase: execution
+    scope: user
+    kind: dir
+    profiles: [quick, standard, full]
+    path: .local/share/fish
+    dest: "rootfs/{path}"
+  - id: execution.job_spools
+    description: Queued at jobs and users' crontabs
+    upstream: *linux
+    phase: execution
+    scope: system
+    kind: dir
+    profiles: [quick, standard, full]
+    path: "var/spool/{at,cron}"
+    dest: "rootfs/{path}"
+
+  # --------------------------------------------------------------- user data
+  - id: userdata.ssh
+    description: SSH folder; private keys are secrets
+    upstream: *linux
+    phase: userdata
+    scope: user
+    kind: dir
+    profiles: [quick, standard, full]
+    sensitive: true
+    public: ["authorized_keys*", "known_hosts*", config, "*.pub"]
+    path: .ssh
+    dest: "rootfs/{path}"
+  - id: userdata.shell_startup
+    description: Shell and tool start-up files
+    upstream: *linux
+    phase: userdata
+    scope: user
+    kind: file
+    profiles: [quick, standard, full]
+    scan_keys: true
+    path: "{.bashrc,.bash_profile,.bash_login,.bash_logout,.profile,.zshrc,.zprofile,.zshenv,.vimrc,.selected_editor,.sudo_as_admin_successful}"
+    dest: "rootfs/{path}"
+  - id: userdata.credential_files
+    description: Credential files of git, curl, npm, Docker, rclone and netrc users
+    upstream: DFIR Collect-LinuxArtifacts.sh 1.13.0 @4682c45; .git-credentials and rclone as on Windows
+    phase: userdata
+    scope: user
+    kind: file
+    profiles: [quick, standard, full]
+    sensitive: true
+    path: "{item}"
+    items: ["{.netrc,.npmrc,.curlrc,.gitconfig,.git-credentials}", .docker/config.json, .config/git/credentials, .config/rclone/rclone.conf]
+    dest: "rootfs/{path}"
+  - id: userdata.cloud_cli_dirs
+    description: Cloud and Kubernetes command line folders
+    upstream: *linux
+    phase: userdata
+    scope: user
+    kind: dir
+    profiles: [quick, standard, full]
+    sensitive: true
+    public: ["*.log"]
+    exclude: [cache, http-cache]
+    path: "{item}"
+    items: [.aws, .azure, .kube, .config/gcloud]
+    dest: "rootfs/{path}"
+  - id: userdata.gnupg
+    description: GnuPG folder; private keys are secrets
+    upstream: *linux
+    phase: userdata
+    scope: user
+    kind: dir
+    path: .gnupg
+    dest: "rootfs/{path}"
+  - id: userdata.recent_files
+    description: Files opened from GTK applications
+    upstream: *linux
+    phase: userdata
+    scope: user
+    kind: file
+    profiles: [quick, standard, full]
+    path: .local/share/recently-used.xbel
+    dest: "rootfs/{path}"
+  - id: userdata.vscode_server
+    description: VS Code Remote server logs, settings and extension list
+    upstream: UAC 04c24b9 artifacts/files/applications/vscode.yaml; gap analysis 2026-12-14
+    phase: userdata
+    scope: user
+    kind: file
+    profiles: [quick, standard, full]
+    max_file_bytes: 100MiB
+    path: "{.vscode-server,.vscode-server-insiders}/{item}"
+    items: ["*.log", "*.json", "data/logs/**/*.log", "data/logs/**/*.json", "data/{Machine,User}/*.json", extensions/extensions.json, "cli/*.json", "cli/**/*.log", "bin/*/product.json", "*token*"]
+    dest: "rootfs/{path}"
+  - id: userdata.vscode_tunnels
+    description: VS Code command line state, which names a registered remote tunnel
+    upstream: UAC 04c24b9 artifacts/files/applications/vscode.yaml; gap analysis 2026-12-14
+    phase: userdata
+    scope: user
+    kind: file
+    profiles: [quick, standard, full]
+    max_file_bytes: 100MiB
+    path: "{item}"
+    items: ["{.vscode-cli,.vscode}/*.json", ".vscode/cli/*.json", ".vscode/cli/*.log", ".vscode-cli/*.log", "{.vscode,.vscode-insiders}/extensions/extensions.json"]
+    dest: "rootfs/{path}"
+
+  # ---------------------------------------------------------------- browsers
+  - id: browser.firefox
+    description: Firefox profiles, native, snap and Flatpak
+    upstream: *linux
+    phase: browser
+    scope: user
+    kind: file
+    sidecars: sqlite
+    path: "{root}/*.*/{item}"
+    roots:
+      native: .mozilla/firefox
+      xdg: .config/mozilla/firefox
+      snap: snap/firefox/common/.mozilla/firefox
+      flatpak: ".var/app/*/.mozilla/firefox"
+      flatpak_xdg: ".var/app/*/config/mozilla/firefox"
+    items: [places.sqlite, cookies.sqlite, formhistory.sqlite, logins.json, key4.db, downloads.sqlite, permissions.sqlite, favicons.sqlite, sessionstore.jsonlz4, "sessionstore-backups/*.*lz4*", prefs.js, extensions.json, addons.json]
+    dest: "rootfs/{path}"
+  - id: browser.chromium_local_state
+    description: Local State of each Chromium browser
+    upstream: *linux
+    phase: browser
+    scope: user
+    kind: file
+    path: "{root}/Local State"
+    roots: &chromium
+      chrome: .config/google-chrome
+      chromium: .config/chromium
+      edge: .config/microsoft-edge
+      brave: .config/BraveSoftware/Brave-Browser
+      vivaldi: .config/vivaldi
+      opera: .config/opera
+      chromium_snap: snap/chromium/common/chromium
+      chrome_flatpak: ".var/app/*/config/google-chrome"
+      chromium_flatpak: ".var/app/*/config/chromium"
+      edge_flatpak: ".var/app/*/config/microsoft-edge"
+      brave_flatpak: ".var/app/*/config/BraveSoftware/Brave-Browser"
+      vivaldi_flatpak: ".var/app/*/config/vivaldi"
+      opera_flatpak: ".var/app/*/config/opera"
+    dest: "rootfs/{path}"
+  - id: browser.chromium_profiles
+    description: Chrome, Chromium, Edge, Brave, Vivaldi and Opera profiles, native, snap and Flatpak
+    upstream: *linux
+    phase: browser
+    scope: user
+    kind: file
+    sidecars: sqlite
+    path: "{root}/{Default,Profile *}/{item}"
+    roots: *chromium
+    items: [History, Cookies, Login Data, Web Data, Bookmarks, Preferences, Visited Links, Top Sites, Favicons, Last Session, Current Session, "Sessions/*", Network/Cookies, Network/Network Persistent State, Network/TransportSecurity]
+    dest: "rootfs/{path}"
+
+  # ------------------------------------------------------------- persistence
+  - id: persistence.systemd_runtime
+    description: systemd units that exist only while the system runs, transient and generated ones included
+    upstream: DFIR Collect-LinuxArtifacts.sh 1.13.0 @4682c45 (run/systemd/system); UAC 04c24b9 artifacts/files/system/systemd.yaml; gap analysis 2026-12-14
+    phase: persistence
+    scope: system
+    kind: dir
+    profiles: [quick, standard, full]
+    path: "{item}"
+    items: ["run/systemd/{system,transient,user,generator,generator.early,generator.late,system.control}", "run/user/*/systemd/{transient,user,generator,generator.early,generator.late}"]
+    dest: "rootfs/{path}"
+  - id: persistence.systemd_installed
+    description: systemd units, generators and hooks outside /etc
+    upstream: UAC 04c24b9 artifacts/files/system/systemd.yaml; gap analysis 2026-12-14
+    phase: persistence
+    scope: system
+    kind: dir
+    profiles: [quick, standard, full]
+    path: "{root}/{system,user,system-generators,user-generators,system-environment-generators,user-environment-generators,system-shutdown,system-sleep}"
+    roots:
+      usr_lib: usr/lib/systemd
+      lib: lib/systemd
+      usr_local_lib: usr/local/lib/systemd
+      usr_share: usr/share/systemd
+      usr_local_share: usr/local/share/systemd
+    dest: "rootfs/{path}"
+  - id: persistence.user_units
+    description: Users' own systemd units and desktop autostart entries
+    upstream: *linux
+    phase: persistence
+    scope: user
+    kind: dir
+    profiles: [quick, standard, full]
+    path: "{item}"
+    items: [".config/systemd/{user,user.control}", .local/share/systemd/user, .config/autostart]
+    dest: "rootfs/{path}"
+
+  # --------------------------------------------------------------------- web
+  - id: web.root_listing
+    description: Everything under each web root (the usual ones, and those Apache and nginx are configured with)
+    upstream: *linux
+    phase: web
+    scope: web_root
+    kind: listing
+    skip_option: web_content
+    path: "."
+    dest: 04_Execution/webcontent/webroot_listing.csv
+  - id: web.scripts
+    description: Scripts under each web root, up to 5 MiB each
+    upstream: *linux
+    phase: web
+    scope: web_root
+    kind: file
+    skip_option: web_content
+    ignore_case: true
+    scan_keys: true
+    max_file_bytes: 5MiB
+    path: "**/{*.php,*.php?,*.phtml,*.phar,*.asp,*.aspx,*.ashx,*.asmx,*.jsp,*.jspx,*.cgi,*.pl,*.py,*.rb,*.sh,*.war,*.jar,.htaccess}"
+    dest: "rootfs/{path}"
+
+  # ----------------------------------------------------- cloud and containers
+  - id: containers.docker_config
+    description: Each Docker container's configuration
+    upstream: gap analysis 2026-12-14 (Docker documentation, data folder)
+    phase: containers
+    scope: docker_root
+    kind: file
+    profiles: [quick, standard, full]
+    skip_option: containers
+    scan_keys: true
+    path: "containers/*/{config.v2.json,hostconfig.json,hostname,hosts,resolv.conf}"
+    dest: "rootfs/{path}"
+  - id: containers.docker_logs
+    description: Each Docker container's output, up to 2 GiB a file
+    upstream: gap analysis 2026-12-14 (Docker documentation, json-file and local logging drivers)
+    phase: containers
+    scope: docker_root
+    kind: file
+    skip_option: containers
+    max_file_bytes: 2GiB
+    path: "containers/*/{item}"
+    items: ["*-json.log*", "local-logs/container.log*"]
+    dest: "rootfs/{path}"
+  - id: containers.docker_rootless
+    description: Configuration and output of containers a user runs without root
+    upstream: gap analysis 2026-12-14 (Docker documentation, rootless mode)
+    phase: containers
+    scope: user
+    kind: file
+    skip_option: containers
+    scan_keys: true
+    max_file_bytes: 2GiB
+    path: ".local/share/docker/containers/*/{config.v2.json,hostconfig.json,*-json.log*}"
+    dest: "rootfs/{path}"
+  - id: containers.cloud_init
+    description: cloud-init's data, the scripts it was given and what it ran
+    upstream: UAC 04c24b9 artifacts/files/system/cloud_init.yaml; gap analysis 2026-12-14
+    phase: containers
+    scope: system
+    kind: dir
+    profiles: [quick, standard, full]
+    scan_keys: true
+    path: var/lib/cloud
+    dest: "rootfs/{path}"

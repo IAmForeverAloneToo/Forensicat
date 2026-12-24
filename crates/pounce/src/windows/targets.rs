@@ -202,6 +202,7 @@ impl Engine<'_> {
                     modified_utc: meta.modified_utc,
                     accessed_utc: meta.accessed_utc,
                     mft_record: meta.mft_record,
+                    ..FileRecord::default()
                 },
                 (Err(e), None) if e.kind() == io::ErrorKind::NotFound => {
                     self.stored.remove(&dest_u.to_lowercase());

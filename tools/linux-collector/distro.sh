@@ -1,0 +1,52 @@
+#!/bin/sh
+# distro.sh <image> <pounce> <results folder>: plant evidence in a container
+# of the image, work out what is there with the container's own tools, collect
+# it with pounce as root and as an ordinary user, and check both.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+image="$1"; pounce=$(realpath "$2"); res=$(realpath "$3")/$(printf %s "$image" | tr '/:' '__')
+[ ! -e "$res" ] || { echo "$res exists already" >&2; exit 1; }
+mkdir -p "$res"; chmod 755 "$res"
+c=$(docker run -d -v "$here:/t:ro" -v "$pounce:/pounce:ro" -v "$res:/out" "$image" sleep 600)
+trap 'docker rm -f "$c" >/dev/null' EXIT
+docker exec "$c" sh -c '
+set -eu
+command -v find >/dev/null || (dnf -y -q install findutils || yum -y -q install findutils) >/dev/null 2>&1
+sh /t/plant.sh
+sh /t/reference.sh /out/reference
+# a program whose file goes away while it runs. The name lets BusyBox, where
+# every program is one file that looks at its own name, still work
+sh=$(readlink -f "$(command -v sh)")
+cp "$sh" /tmp/busybox-gone
+if [ "$sh" = /bin/busybox ]; then /tmp/busybox-gone sh -c "sleep 300; :" & else /tmp/busybox-gone -c "sleep 300; :" & fi
+sleep 1
+rm /tmp/busybox-gone
+mkdir -p /out/root /out/user
+chmod 777 /out/user'
+code=0
+docker exec "$c" /pounce --foreground --out /out/root --profile full > "$res/root.txt" 2>&1 || code=$?
+echo "$code" > "$res/root.rc"
+# ann has no rights over most of it
+code=0
+docker exec -u 4001:4001 "$c" /pounce --foreground --out /out/user > "$res/user.txt" 2>&1 || code=$?
+echo "$code" > "$res/user.rc"
+docker exec "$c" sh -c "chown -R $(id -u):$(id -g) /out && chmod -R u+rwX,go+rX /out"
+echo "== $image as root"
+python3 "$here/check.py" "$res/root" --reference "$res/reference" --planted \
+    --allow-change /etc/mtab
+test "$(cat "$res/root.rc")" = 0
+python3 - "$res" <<'PY'
+import glob, json, sys
+root = json.load(open(glob.glob(sys.argv[1] + "/root/*.manifest.json")[0]))
+gone = [f for f in root["files"] if f["target"] == "live.deleted_programs"]
+print("deleted programs:", [(f["source"], f["link_target"]) for f in gone])
+assert any(f["link_target"] == "/tmp/busybox-gone (deleted)" for f in gone), "deleted program missed"
+user = json.load(open(glob.glob(sys.argv[1] + "/user/*.manifest.json")[0]))
+assert any("not run as root" in w for w in user["warnings"])
+own = {f["source"] for f in user["files"] if f["status"] == "complete"}
+assert "/home/ann/.bash_history" in own and "/etc/passwd" in own
+assert "/root/.bash_history" not in own
+PY
+echo "== $image as an ordinary user"
+python3 "$here/check.py" "$res/user" --partial-ok
+test "$(cat "$res/user.rc")" = 3

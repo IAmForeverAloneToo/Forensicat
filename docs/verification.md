@@ -534,9 +534,10 @@ and a short last job compares their outputs:
 | `package`, `release-smoke` | `windows-build`; `linux-checks` | the release zip, and a run of the program in it on clean machines |
 | `ez-reference` | `windows-build` | Eric Zimmerman's tools |
 
-The collector, ETL, disk image, systemd journal, scheduled task and BITS, Linux log and application log
-checks have workflows of their own (`collector.yml`, `etl.yml`, `disk-image.yml`, `journal.yml`, `tasks-bits.yml`,
-`linux-logs.yml`, `app-logs.yml`).
+The collector, live data, ETL, disk image, systemd journal, scheduled task and BITS, Linux log and
+application log checks have workflows of their own (`collector.yml`, `linux-collector.yml`,
+`live-data.yml`, `etl.yml`, `disk-image.yml`, `journal.yml`, `tasks-bits.yml`, `linux-logs.yml`,
+`app-logs.yml`).
 
 To add a check, write it as a shell function in the script of its artifact and start it with
 `par "name" function` next to the others. `scripts/ci/par.sh` runs as many at once as the runner has

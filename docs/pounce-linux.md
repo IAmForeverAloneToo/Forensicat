@@ -11,7 +11,8 @@ say. Memory is a later roadmap piece (C8).
 
 ## Running it
 
-pounce is one static program for x86_64 and one for arm64. It needs no
+pounce is one static program for x86_64 and one for arm64 (`aarch64`), each in
+its own [release package](release.md). It needs no
 library, no shell and no other program on the host, and it writes only to its
 output folder.
 
@@ -375,6 +376,9 @@ every read is recorded. Then:
   `forensicat` reads that entry and gives a warning. The test accepts it, for
   the machine's own `system.journal` and up to five entries, and the warning
   that a process ended while the list was made.
+- The test starts when the services of the boot are done. Rocky Linux's kdump
+  once built its image in `/var/tmp` during the run, and pounce said, rightly,
+  that it could not list folders that were gone again.
 
 `python3 tools/linux-vm/vm.py run <images> <pounce> <forensicat> <results>`
 does all of it, without root. On GitHub's runner, which has `/dev/kvm`, a

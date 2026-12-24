@@ -18,6 +18,13 @@ on:
       - '!docs/**'
       - '!README.md'
       - '!eval/**'
+      - '!tools/disk-image/**'
+      - '!tools/etl-eval/**'
+      - '!tools/journal-eval/**'
+      - '!tools/linux-eval/**'
+      - '!tools/live-eval/**'
+      - '!tools/task-bits-eval/**'
+      - '!scripts/ci/scope*.py'
       - '!.github/workflows/**'
       - .github/workflows/linux-collector.yml
   push:

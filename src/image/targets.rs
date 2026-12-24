@@ -120,6 +120,9 @@ pub fn select(path: &[String], stream: Option<&str>) -> Option<&'static str> {
     {
         return Some("bits");
     }
+    if let Some(r) = application_log(&l, name, sqlite_base) {
+        return Some(r);
+    }
     // Outlook data files are usually under AppData\Local\Microsoft\Outlook
     // or Documents\Outlook Files, but a PST can be saved anywhere, so the
     // extension decides wherever the file is. In a
@@ -160,6 +163,42 @@ fn is_hive_or_log(name: &str, parent: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// The logs `crate::applogs` reads, in the folders their programs keep them.
+fn application_log(l: &[&str], name: &str, sqlite_base: &str) -> Option<&'static str> {
+    let within = |folder: &str| l[..l.len() - 1].contains(&folder);
+    if within("windows defender")
+        && (name.starts_with("mplog-") || name.starts_with("mpdetection-"))
+        && name.ends_with(".log")
+        || name == "mpcmdrun.log"
+    {
+        return Some("defender_log");
+    }
+    if within("anydesk")
+        && (name.ends_with(".trace")
+            || matches!(name, "connection_trace.txt" | "file_transfer_trace.txt"))
+    {
+        return Some("anydesk");
+    }
+    if within("teamviewer")
+        && (name.starts_with("connections") && name.ends_with(".txt")
+            || name.starts_with("teamviewer") && name.contains("_logfile"))
+    {
+        return Some("teamviewer");
+    }
+    if within("screenconnect") && (sqlite_base == "session.db" || name == "user.xml")
+        || name == "user.config" && l.iter().any(|c| c.starts_with("screenconnect client"))
+    {
+        return Some("screenconnect");
+    }
+    if within("psreadline") && name.ends_with("_history.txt") {
+        return Some("powershell_history");
+    }
+    if within("intunemanagementextension") && name.contains(".log") {
+        return Some("intune_log");
+    }
+    None
 }
 
 /// Chromium's History, Cookies, Web Data and Extension Activity under a
@@ -334,5 +373,45 @@ mod tests {
         assert_eq!(s("Windows/Logs/CBS/CBS.log"), None);
         assert_eq!(s("Users/a/Documents/trace.etl.txt"), None);
         assert_eq!(s("Windows/System32/notepad.exe"), None);
+    }
+
+    #[test]
+    fn selects_application_logs() {
+        const DEFENDER: &str = "ProgramData/Microsoft/Windows Defender/Support";
+        const ROAMING: &str = "Users/a/AppData/Roaming";
+        for (p, want) in [
+            (format!("{DEFENDER}/MPLog-20200801-144809.log"), "defender_log"),
+            (format!("{DEFENDER}/MPDetection-20210213-115635.log"), "defender_log"),
+            ("Windows/Temp/MpCmdRun.log".into(), "defender_log"),
+            ("ProgramData/AnyDesk/ad_svc.trace".into(), "anydesk"),
+            (format!("{ROAMING}/AnyDesk/ad_1a2b/ad.trace"), "anydesk"),
+            ("ProgramData/AnyDesk/connection_trace.txt".into(), "anydesk"),
+            (format!("{ROAMING}/AnyDesk/file_transfer_trace.txt"), "anydesk"),
+            ("Program Files/TeamViewer/Connections_incoming.txt".into(), "teamviewer"),
+            ("Program Files/TeamViewer/TeamViewer15_Logfile_OLD.log".into(), "teamviewer"),
+            (format!("{ROAMING}/TeamViewer/Connections.txt"), "teamviewer"),
+            ("Program Files (x86)/ScreenConnect/App_Data/Session.db-wal".into(), "screenconnect"),
+            ("Program Files (x86)/ScreenConnect/App_Data/User.xml".into(), "screenconnect"),
+            ("ProgramData/ScreenConnect Client (0123456789abcdef)/user.config".into(), "screenconnect"),
+            (
+                format!("{ROAMING}/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"),
+                "powershell_history",
+            ),
+            (
+                "ProgramData/Microsoft/IntuneManagementExtension/Logs/IntuneManagementExtension.log".into(),
+                "intune_log",
+            ),
+        ] {
+            assert_eq!(s(&p), Some(want), "{p}");
+        }
+        for p in [
+            "ProgramData/AnyDesk/service.conf",
+            "Users/a/Desktop/connection_trace.txt",
+            "Program Files/Other/user.config",
+            "Program Files/TeamViewer/TeamViewer.exe",
+            "ProgramData/Microsoft/Windows Defender/Support/MPOperationalEvents.txt",
+        ] {
+            assert_eq!(s(p), None, "{p}");
+        }
     }
 }

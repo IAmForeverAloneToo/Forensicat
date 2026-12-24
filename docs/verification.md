@@ -525,9 +525,10 @@ and a short last job compares their outputs:
 | `package`, `release-smoke` | `windows-build`; `linux-checks` | the release zip, and a run of the program in it on clean machines |
 | `ez-reference` | `windows-build` | Eric Zimmerman's tools |
 
-The collector, live data, memory, ETL, disk image, systemd journal, scheduled task and BITS, and Linux
-log checks have workflows of their own (`collector.yml`, `linux-collector.yml`, `live-data.yml`,
-`memory.yml`, `etl.yml`, `disk-image.yml`, `journal.yml`, `tasks-bits.yml`, `linux-logs.yml`).
+The collector, live data, memory capture, ETL, disk image, systemd journal, scheduled task and BITS,
+and Linux log checks have workflows of their own (`collector.yml`, `linux-collector.yml`,
+`live-data.yml`, `memory.yml`, `etl.yml`, `disk-image.yml`, `journal.yml`, `tasks-bits.yml`,
+`linux-logs.yml`).
 
 To add a check, write it as a shell function in the script of its artifact and start it with
 `par "name" function` next to the others. `scripts/ci/par.sh` runs as many at once as the runner has
@@ -540,7 +541,8 @@ commit on a pull request stops the runs of the older one; a run on `main` is nev
 A pull request runs only the workflows whose `paths` list matches a file it changes. The lists name
 what a workflow does **not** read, so anything new or unknown runs everything: only the collector's
 own code, documents, the throwaway crates in `eval/`, one workflow's own file and one workflow's own
-tools are skipped by the others. A skipped check is never shown as a pass: the `scope` workflow
+tools are skipped by the others. `scope.py` fails when a workflow that runs on
+`main` names what it reads instead, or lets a newer merge replace its waiting run. A skipped check is never shown as a pass: the `scope` workflow
 (`scripts/ci/scope.py`) lists every check with "runs" or "skipped, not run" in its summary, and adds
 each skipped one to the pull request's checks as "Skipped". On `main` every check runs for every
 merge, and all of `ci.yml` runs again before a release.

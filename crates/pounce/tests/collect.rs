@@ -420,6 +420,97 @@ fn an_unreadable_secret_is_recorded_with_its_error() {
     fs::remove_dir_all(&out).unwrap();
 }
 
+/// Page, swap, hibernation and crash files: by name or in the full profile
+/// only. Memory itself comes from a running Windows only, and asking for it
+/// anywhere else is refused.
+#[test]
+fn memory_files_are_taken_when_asked_for() {
+    let src = tmp("mem-src");
+    windows_tree(&src);
+    let files: [(&str, &str, &str); 8] = [
+        ("pagefile.sys", "C/pagefile.sys", "pagefile"),
+        ("swapfile.sys", "C/swapfile.sys", "swapfile"),
+        ("hiberfil.sys", "C/hiberfil.sys", "hiberfil"),
+        ("Windows/MEMORY.DMP", "crash/MEMORY.DMP", "crash_dumps"),
+        (
+            "Windows/Minidump/122426-1.dmp",
+            "crash/Minidump/122426-1.dmp",
+            "crash_dumps",
+        ),
+        (
+            "Windows/LiveKernelReports/WATCHDOG/W-1.dmp",
+            "crash/LiveKernelReports/W-1.dmp",
+            "crash_dumps",
+        ),
+        (
+            "Windows/LiveKernelReports/USB-1.dmp",
+            "crash/LiveKernelReports/USB-1.dmp",
+            "crash_dumps",
+        ),
+        (
+            "Users/bob/AppData/Local/CrashDumps/app.exe.12.dmp",
+            "crash/bob/app.exe.12.dmp",
+            "crash_dumps",
+        ),
+    ];
+    for (from, _, _) in &files {
+        put(&src, from, from.as_bytes());
+    }
+    let run = |n: &str, args: &[&str]| {
+        let out = tmp(n);
+        let r = Command::new(BIN)
+            .arg("--source")
+            .arg(&src)
+            .arg("--out")
+            .arg(&out)
+            .arg("--foreground")
+            .args(args)
+            .output()
+            .unwrap();
+        (out, r)
+    };
+    for (n, args, wanted) in [
+        ("mem-standard", &[][..], &[][..]),
+        ("mem-one", &["--include", "pagefile"][..], &["pagefile"][..]),
+        (
+            "mem-full",
+            &["--profile", "full"][..],
+            &["pagefile", "swapfile", "hiberfil", "crash_dumps"][..],
+        ),
+    ] {
+        let (out, r) = run(n, args);
+        assert_eq!(
+            r.status.code(),
+            Some(0),
+            "{n}: {}",
+            String::from_utf8_lossy(&r.stdout)
+        );
+        let (_, m, _) = manifest_of(&out);
+        let f = files_by_path(&m);
+        for (from, to, group) in &files {
+            let got = f.get(&format!("12_Memory/files/{to}"));
+            assert_eq!(got.is_some(), wanted.contains(group), "{n}: {from}");
+            if let Some(g) = got {
+                assert_eq!(g.sha256.as_deref(), Some(sha(from.as_bytes()).as_str()));
+            }
+        }
+        fs::remove_dir_all(&out).unwrap();
+    }
+    for args in [
+        &["--memory", "full"][..],
+        &["--memory", "targeted"],
+        &["--lsass"],
+        &["--memory-tool", "x.exe", "--memory-tool-args", "{out}"],
+    ] {
+        let (out, r) = run("mem-refused", args);
+        let err = String::from_utf8_lossy(&r.stderr);
+        assert_eq!(r.status.code(), Some(64), "{args:?}: {err}");
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 0, "{args:?}");
+        fs::remove_dir_all(&out).unwrap();
+    }
+    fs::remove_dir_all(&src).unwrap();
+}
+
 #[test]
 fn directory_source_standard_profile() {
     let src = tmp("dir-src");

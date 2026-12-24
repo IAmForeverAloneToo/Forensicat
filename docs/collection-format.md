@@ -22,7 +22,7 @@ pounce, kept in the status file and at the end of the log) are what to keep.
 ## Inside the collection
 
 The archive holds the collected files under the same folders the DFIR
-collector script 1.34.0 used (`01_FileSystem` to `10_WindowsOld`, no
+collector script 1.34.0 used (`01_FileSystem` to `11_OtherVolumes`, no
 top-level folder), or for a Linux host under `rootfs/` at their own paths with
 pounce's listings in numbered folders
 ([pounce-linux.md](pounce-linux.md#where-files-go)), then `collection.log` and `manifest.json`.

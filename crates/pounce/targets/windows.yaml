@@ -2,18 +2,40 @@
 #
 # Ported from the collection steps of the DFIR repository's
 # Invoke-DFIRCollector.ps1 1.34.0 (main 4682c45): the same artifacts, the same
-# collection paths (01_FileSystem ... 10_WindowsOld) and the same run order,
-# credential hives last. What was not ported, and why, is listed in
+# collection paths (01_FileSystem ... 11_OtherVolumes) and the same run order,
+# credential hives last. Targets run in the order of their phases, wherever
+# they stand in this file. What was not ported, and why, is listed in
 # docs/pounce.md under "Port status". Keys are documented there too.
 #
 # Placeholders: {windir} the Windows directory relative to the volume root
 # (Windows), {volume} the system volume (C:), {volume_letter} (C), {user} the
 # profile's collection name, {sid} its SID, {root}/{root_name} from roots,
 # {item} from items, {name} the matched file's name, {1}.. what each wildcard
-# component matched, {userfolder:Desktop} a user's Desktop wherever OneDrive
+# component matched, {rel} the match's path below the scope's folder,
+# {userfolder:Desktop} a user's Desktop wherever OneDrive
 # Known Folder Move put it, {userfolder_label} "" or "/<parent>_<folder>"
 # when more than one such folder exists, {crash_dump} and {minidump_dir} where
 # Windows is set to write its crash dumps.
+
+# Files that hold secrets whichever target finds them: recorded, and taken only
+# with --sensitive include. The first rule that matches decides.
+secrets:
+  # AI coding agents: sign-in tokens, and lists of servers with their keys
+  - path: "~/.claude/.credentials.json"
+  - path: "~/.claude.json*"
+  - path: "~/{.codex,.gemini,.copilot,.cursor}/{auth,oauth_creds,mcp,mcp-config,mcp-oauth-tokens}*.json"
+  - path: "~/.copilot/config.json"
+  - path: "~/{.codex,.gemini,.cursor}/.env"
+  - path: "~/.config/opencode/{*.json,*.jsonc}"
+  - path: "~/.local/share/opencode/{auth,mcp-auth}.json"
+  - path: "~/**/claude_desktop_config.json"
+  - path: "~/AppData/Roaming/*/User/globalStorage/*/settings/*mcp_settings.json"
+  # VS Code tunnel access tokens
+  - path: "~/{.vscode,.vscode-insiders,.vscode-oss,.vscode-cli}/**/token*.json"
+  # saved passwords
+  - path: "~/AppData/Roaming/FileZilla/*.xml"
+  - path: "~/AppData/Roaming/WinSCP.ini"
+  - path: "~/AppData/Roaming/RustDesk/config/*.toml"
 
 targets:
 
@@ -1518,6 +1540,7 @@ targets:
     dest: 04_Execution/IntuneManagementExtension_Logs
   - id: execution.anydesk_programdata
     upstream: KapeFiles 38c09d3 Targets/Apps/AnyDesk.tkape
+    scan_keys: true
     phase: execution
     scope: system
     kind: file
@@ -1525,6 +1548,7 @@ targets:
     dest: "04_Execution/RemoteAccess/AnyDesk/ProgramData/{name}"
   - id: execution.anydesk_systemprofile
     upstream: KapeFiles 38c09d3 Targets/Apps/AnyDesk.tkape
+    scan_keys: true
     phase: execution
     scope: system
     kind: dir
@@ -1532,6 +1556,7 @@ targets:
     dest: 04_Execution/RemoteAccess/AnyDesk/systemprofile
   - id: execution.anydesk_user
     upstream: KapeFiles 38c09d3 Targets/Apps/AnyDesk.tkape
+    scan_keys: true
     phase: execution
     scope: user
     kind: file
@@ -1602,5 +1627,577 @@ targets:
     profiles: [quick, standard, full]
     sensitive: true
     path: "{item}"
-    items: [.kube/config, .docker/config.json, .gitconfig, .git-credentials, AppData/Roaming/rclone/rclone.conf]
+    items: [.kube/config, .docker/config.json, .gitconfig, .git-credentials, "AppData/{Roaming,Local}/rclone/rclone.conf", .config/rclone/rclone.conf, .rclone.conf]
     dest: "05_UserData/{user}/DeveloperCredentials/{item}"
+
+  # ------------------------------------------------------------ added for roadmap piece C7
+  # Paths from the KapeFiles targets named in each upstream, or the page named
+  # there.
+  - id: userdata.notepad
+    description: Notepad's open tabs, with the text of those never saved, and its settings
+    upstream: KapeFiles 38c09d3 Targets/Windows/Notepad.tkape
+    phase: userdata
+    scope: user
+    kind: file
+    profiles: [quick, standard, full]
+    path: "AppData/Local/Packages/Microsoft.WindowsNotepad_8wekyb3d8bbwe/{item}"
+    items: ["LocalState/TabState/*", "LocalState/WindowState/*", "Settings/settings.dat*"]
+    dest: "05_UserData/{user}/Notepad/{name}"
+  - id: userdata.teams_classic
+    description: "Classic Teams: message databases, settings and logs"
+    upstream: KapeFiles 38c09d3 Targets/Apps/MicrosoftTeams.tkape
+    phase: userdata
+    scope: user
+    kind: file
+    path: "AppData/Roaming/Microsoft/Teams/{item}"
+    items: ["IndexedDB/**/*", "Local Storage/**/*", desktop-config.json, "logs*.txt"]
+    dest: "05_UserData/{user}/Teams/classic/{rel}"
+  - id: userdata.teams
+    description: "Teams: message databases and logs"
+    upstream: KapeFiles 38c09d3 Targets/Apps/MicrosoftTeams.tkape (Logs); Microsoft Learn, Clear the Teams client cache (MSTeams, EBWebView)
+    phase: userdata
+    scope: user
+    kind: file
+    path: "AppData/Local/Packages/{MSTeams,MicrosoftTeams}_8wekyb3d8bbwe/LocalCache/Microsoft/MSTeams/{item}"
+    items: ["Logs/**/*", "EBWebView/*/IndexedDB/**/*", "EBWebView/*/Local Storage/**/*"]
+    dest: "05_UserData/{user}/Teams/{rel}"
+  - id: userdata.onedrive
+    description: OneDrive's sync databases, settings and logs, not the synced files
+    upstream: KapeFiles 38c09d3 Targets/Apps/OneDrive_Metadata.tkape
+    phase: userdata
+    scope: user
+    kind: dir
+    cap_bytes: 1GiB
+    path: "AppData/Local/Microsoft/OneDrive/{settings,logs,ListSync}"
+    dest: "05_UserData/{user}/CloudSync/OneDrive/{1}"
+  - id: userdata.google_drive
+    description: Google Drive's sync databases and logs, not the cached files
+    upstream: KapeFiles 38c09d3 Targets/Apps/GoogleDrive_Metadata.tkape
+    phase: userdata
+    scope: user
+    kind: dir
+    cap_bytes: 1GiB
+    exclude: ["**/content_cache", "**/thumbnails_cache"]
+    path: "AppData/Local/Google/{DriveFS,Drive}"
+    dest: "05_UserData/{user}/CloudSync/Google/{1}"
+  - id: userdata.dropbox
+    description: Dropbox's account and sync databases
+    upstream: KapeFiles 38c09d3 Targets/Apps/Dropbox_Metadata.tkape
+    phase: userdata
+    scope: user
+    kind: file
+    max_file_bytes: 1GiB
+    path: "AppData/Local/Dropbox/{item}"
+    items: ["{info.json,host.db,host.dbx}", machine_storage/tray-thumbnails.db, "instance*/**/*"]
+    dest: "05_UserData/{user}/CloudSync/Dropbox/{rel}"
+  - id: userdata.box
+    description: Box's sync databases and logs, not the cached files
+    upstream: KapeFiles 38c09d3 Targets/Apps/BoxDrive_Metadata.tkape
+    phase: userdata
+    scope: user
+    kind: dir
+    cap_bytes: 1GiB
+    exclude: [cache]
+    path: "AppData/Local/{item}"
+    items: [Box/Box, Box Sync]
+    dest: "05_UserData/{user}/CloudSync/Box/{rel}"
+  - id: userdata.megasync
+    description: MEGAsync's databases and logs
+    upstream: KapeFiles 38c09d3 Targets/Apps/Megasync.tkape
+    phase: userdata
+    scope: user
+    kind: dir
+    cap_bytes: 1GiB
+    path: AppData/Local/Mega Limited/MEGAsync
+    dest: "05_UserData/{user}/CloudSync/MEGAsync"
+  - id: userdata.ai_agent_files
+    description: "AI coding agents: settings, rules, hooks, commands and server lists; sign-in files and keys are recorded only"
+    upstream: KapeFiles 38c09d3 Targets/Apps/{ClaudeCode,OpenAICodex,GeminiCLI,GitHubCopilot,Cursor,OpenCode,Cline,RooCode}.tkape
+    phase: userdata
+    scope: user
+    kind: file
+    profiles: [quick, standard, full]
+    scan_keys: true
+    max_file_bytes: 20MiB
+    path: "{item}"
+    items:
+      - ".claude.json*"
+      - ".claude/{*.json,*.md}"
+      - ".claude/plugins/*.json"
+      - ".claude/{hooks,commands,agents,skills,rules,workflows}/**/*"
+      - ".codex/{*.json,*.toml,*.md,.env}"
+      - ".codex/{rules,prompts,skills,agents,memories}/**/*"
+      - ".gemini/{*.json,*.md,.env}"
+      - ".gemini/{commands,policies,skills,agents,extensions}/**/*"
+      - ".copilot/{*.json,*.md}"
+      - ".copilot/{agents,skills,hooks,instructions}/**/*"
+      - ".cursor/{*.json,.env}"
+      - ".cursor/{rules,hooks,commands,agents}/**/*"
+      - ".cursor/extensions/extensions.json"
+      - ".config/opencode/{*.json,*.jsonc,*.md}"
+      - ".config/opencode/{agents,commands,plugins,skills,tools}/**/*"
+      - ".local/share/opencode/{auth,mcp-auth}.json"
+      - "Documents/Cline/{MCP,Rules,Workflows,Hooks}/**/*"
+      - ".cline/data/globalState.json"
+      - "AppData/Roaming/*/User/globalStorage/{saoudrizwan.claude-dev,rooveterinaryinc.roo-cline}/settings/**/*"
+      - "AppData/Roaming/Claude/claude_desktop_config.json"
+      - "AppData/Local/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/claude_desktop_config.json"
+    dest: "05_UserData/{user}/AIAgents/{rel}"
+  - id: userdata.ai_agent_sessions
+    description: What AI coding agents were asked and what they ran
+    upstream: KapeFiles 38c09d3 Targets/Apps/{ClaudeCode,OpenAICodex,GeminiCLI,GitHubCopilot,Cursor,OpenCode,Cline,RooCode}.tkape
+    phase: userdata
+    scope: user
+    kind: file
+    scan_keys: true
+    sidecars: sqlite
+    max_file_bytes: 200MiB
+    path: "{item}"
+    items:
+      - ".claude/*.jsonl"
+      - ".claude/{projects,todos,tasks,plans,sessions,shell-snapshots,debug,paste-cache,session-env}/**/*"
+      - ".codex/{*.jsonl,*.sqlite}"
+      - ".codex/sqlite/*.db"
+      - ".codex/{sessions,archived_sessions,shell_snapshots,log}/**/*"
+      - ".gemini/{tmp,history}/**/*"
+      - ".copilot/{session-store.db,command-history-state*}"
+      - ".copilot/{logs,session-state,command-history-state}/**/*"
+      - ".cursor/projects/*/{agent-transcripts,terminals,mcps}/**/*"
+      - ".cursor/ai-tracking/ai-code-tracking.db"
+      - ".local/share/opencode/opencode*.db"
+      - ".local/share/opencode/{log,storage,project}/**/*"
+      - ".local/state/opencode/**/*"
+      - ".cline/data/{workspaces,sessions,logs}/**/*"
+      - "AppData/Roaming/*/User/globalStorage/{saoudrizwan.claude-dev,rooveterinaryinc.roo-cline}/{tasks,state}/**/*"
+      - "AppData/Roaming/*/User/globalStorage/{anthropic.claude-code,github.copilot-chat,openai.chatgpt}/**/*"
+      - "AppData/Roaming/Claude/{claude-code-sessions,local-agent-mode-sessions}/**/*"
+      - "AppData/Local/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/{claude-code-sessions,local-agent-mode-sessions}/**/*"
+      - "AppData/Local/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0/LocalCache/Roaming/ChatGPT/{IndexedDB,Local Storage}/**/*"
+    dest: "05_UserData/{user}/AIAgents/{rel}"
+  - id: userdata.vscode
+    description: "VS Code, VSCodium and Cursor: settings, logs, local file history, unsaved files and chats"
+    upstream: KapeFiles 38c09d3 Targets/Apps/{VisualStudioCode,GitHubCopilot,Cursor}.tkape
+    phase: userdata
+    scope: user
+    kind: file
+    sidecars: sqlite
+    scan_keys: true
+    max_file_bytes: 100MiB
+    roots:
+      code: AppData/Roaming/Code
+      insiders: AppData/Roaming/Code - Insiders
+      codium: AppData/Roaming/VSCodium
+      cursor: AppData/Roaming/Cursor
+    path: "{root}/{item}"
+    items:
+      - "User/*.json"
+      - "User/History/**/*"
+      - "User/globalStorage/{state.vscdb,storage.json}"
+      - "User/globalStorage/{emptyWindowChatSessions,transferredChatSessions}/**/*"
+      - "User/workspaceStorage/*/{workspace.json,state.vscdb}"
+      - "User/workspaceStorage/*/{chatSessions,chatEditingSessions}/**/*"
+      - "logs/**/*"
+      - "Backups/**/*"
+    dest: "05_UserData/{user}/Editors/{rel}"
+  - id: userdata.vscode_tunnels
+    description: "VS Code extensions, and the logs and state of its tunnels, which give remote access"
+    upstream: microsoft/vscode cli/src/state.rs, cli/src/auth.rs (.vscode/cli, tunnel-service.log, token.json)
+    phase: userdata
+    scope: user
+    kind: file
+    profiles: [quick, standard, full]
+    max_file_bytes: 100MiB
+    path: "{item}"
+    items: ["{.vscode,.vscode-insiders,.vscode-oss}/extensions/extensions.json", "{.vscode,.vscode-insiders,.vscode-oss}/cli/*", ".vscode-cli/*"]
+    dest: "05_UserData/{user}/Editors/{rel}"
+  - id: userdata.quick_assist
+    description: Quick Assist and Remote Help logs
+    upstream: KapeFiles 38c09d3 Targets/Windows/QuickAssist.tkape
+    phase: userdata
+    scope: user
+    kind: dir
+    cap_bytes: 512MiB
+    path: "AppData/Local/Temp/{QuickAssist,RemoteHelp}"
+    dest: "04_Execution/RemoteAccess/{1}/{user}"
+  - id: userdata.phone_link
+    description: "Phone Link: messages, calls and contacts of the linked phone"
+    upstream: KapeFiles 38c09d3 Targets/Apps/WindowsYourPhone.tkape
+    phase: userdata
+    scope: user
+    kind: dir
+    cap_bytes: 1GiB
+    path: AppData/Local/Packages/Microsoft.YourPhone_8wekyb3d8bbwe/LocalCache/Indexed
+    dest: "05_UserData/{user}/PhoneLink"
+  - id: userdata.sandbox_and_wsl_config
+    description: Windows Sandbox files, which start programs in a throwaway Windows, and WSL's settings
+    upstream: Microsoft Learn, Windows Sandbox configuration (.wsb) and Advanced settings configuration in WSL (.wslconfig)
+    phase: userdata
+    scope: user
+    kind: file
+    max_file_bytes: 1MiB
+    path: "{item}"
+    items: ["{userfolder:Desktop}/*.wsb", "{userfolder:Documents}/*.wsb", "Downloads/*.wsb", .wslconfig]
+    dest: "05_UserData/{user}/SandboxAndWSL/{rel}"
+  - id: userdata.wsl_disks_new
+    description: WSL disks kept outside a Store package (size and times, no copy)
+    upstream: pounce; the registry's Lxss BasePath (execution.wsl_registry) names every distribution's folder
+    phase: userdata
+    scope: user
+    kind: listing
+    list_matches: true
+    path: "AppData/Local/wsl/*/*.vhdx"
+    dest: "05_UserData/{user}/WSL_disks_listing.csv"
+  - id: userdata.outlook_mail
+    description: Outlook data files and opened attachments
+    upstream: KapeFiles 38c09d3 Targets/Apps/OutlookPSTOST.tkape
+    phase: userdata
+    scope: user
+    kind: file
+    opt_in: outlook_mail
+    path: "{item}"
+    items: ["AppData/Local/Microsoft/Outlook/{*.pst,*.ost,*.nst}", "{userfolder:Documents}/Outlook Files/{*.pst,*.ost}", "AppData/Local/Microsoft/Windows/INetCache/Content.Outlook/**/*"]
+    dest: "05_UserData/{user}/Outlook/{rel}"
+  - id: userdata.outlook_mail_listing
+    description: Names, sizes and times of Outlook data files and opened attachments
+    upstream: KapeFiles 38c09d3 Targets/Apps/OutlookPSTOST.tkape
+    phase: userdata
+    scope: user
+    kind: listing
+    list_matches: true
+    unless_included: outlook_mail
+    path: "{item}"
+    items: ["AppData/Local/Microsoft/Outlook/{*.pst,*.ost,*.nst}", "{userfolder:Documents}/Outlook Files/{*.pst,*.ost}", "AppData/Local/Microsoft/Windows/INetCache/Content.Outlook/**/*"]
+    dest: "05_UserData/{user}/Outlook_listing.csv"
+  - id: userdata.screenshots
+    description: Screenshots and clips Windows keeps
+    upstream: KapeFiles 38c09d3 Targets/Windows/{SnipAndSketch,SnippingTool}.tkape
+    phase: userdata
+    scope: user
+    kind: file
+    opt_in: screenshots
+    path: "{item}"
+    items: ["AppData/Local/Packages/{Microsoft.ScreenSketch_8wekyb3d8bbwe,MicrosoftWindows.Client.CBS_cw5n1h2txyewy}/TempState/**/{*.png,*.json}", "{userfolder:Pictures}/Screenshots/*.png"]
+    dest: "05_UserData/{user}/Screenshots/{rel}"
+  - id: userdata.screenshots_listing
+    description: Names and times of screenshots and clips Windows keeps
+    upstream: KapeFiles 38c09d3 Targets/Windows/{SnipAndSketch,SnippingTool}.tkape
+    phase: userdata
+    scope: user
+    kind: listing
+    list_matches: true
+    unless_included: screenshots
+    path: "{item}"
+    items: ["AppData/Local/Packages/{Microsoft.ScreenSketch_8wekyb3d8bbwe,MicrosoftWindows.Client.CBS_cw5n1h2txyewy}/TempState/**/{*.png,*.json}", "{userfolder:Pictures}/Screenshots/*.png"]
+    dest: "05_UserData/{user}/Screenshots_listing.csv"
+  - id: userdata.file_transfer_clients
+    description: "FileZilla's transfers and servers, and WinSCP's settings; what holds passwords is recorded only"
+    upstream: KapeFiles 38c09d3 Targets/Apps/{FileZillaClient,WinSCP}.tkape
+    phase: userdata
+    scope: user
+    kind: file
+    sidecars: sqlite
+    path: "AppData/Roaming/{item}"
+    items: ["FileZilla/{*.xml,*.sqlite3}", WinSCP.ini]
+    dest: "05_UserData/{user}/FileTransfer/{rel}"
+  - id: userdata.rclone_system
+    description: rclone settings of the system and service accounts
+    upstream: KapeFiles 38c09d3 Targets/Apps/RcloneConf.tkape
+    phase: userdata
+    scope: system
+    kind: file
+    profiles: [quick, standard, full]
+    sensitive: true
+    path: "{windir}/{item}"
+    items:
+      - "{System32,SysWOW64}/config/systemprofile/.rclone.conf"
+      - "{System32,SysWOW64}/config/systemprofile/.config/rclone/rclone.conf"
+      - "{System32,SysWOW64}/config/systemprofile/AppData/{Local,Roaming}/rclone/rclone.conf"
+      - "ServiceProfiles/{LocalService,NetworkService}/.rclone.conf"
+      - "ServiceProfiles/{LocalService,NetworkService}/.config/rclone/rclone.conf"
+      - "ServiceProfiles/{LocalService,NetworkService}/AppData/{Local,Roaming}/rclone/rclone.conf"
+      - "{System32,SysWOW64}/rclone.conf"
+      - "rclone.conf"
+    dest: "05_UserData/_system/{rel}"
+
+  - id: execution.remote_tools_system
+    description: "Logs of remote access tools: Splashtop, SimpleHelp, Atera, MeshAgent, LogMeIn, Supremo, UltraViewer, Zoho Assist, DWAgent, Action1, VNC, Kaseya, RustDesk"
+    upstream: KapeFiles 38c09d3 Targets/Apps/{Splashtop,SimpleHelp,AteraAgent,MeshAgent,LogMeIn,SupremoRemoteDesktop,Ultraviewer,ZohoAssist,DWAgent,Action1,VNCLogs,Kaseya,RustDesk}.tkape
+    phase: execution
+    scope: system
+    kind: file
+    sidecars: sqlite
+    max_file_bytes: 200MiB
+    path: "{item}"
+    items:
+      - "Program Files*/Splashtop/Splashtop Remote/{Server,Splashtop Gateway}/log/**/*"
+      - "Program Files*/Splashtop/Splashtop Remote/Server/db/SRAgent.sqlite3"
+      - "ProgramData/Splashtop/Temp/log/**/*"
+      - "ProgramData/Splashtop/Splashtop Remote Client for ST*/*/log/**/*"
+      - "ProgramData/{JWrapper-Remote Access,SimpleHelp}/logs/**/*"
+      - "Program Files*/ATERA Networks/AteraAgent/{*.ini,*.txt}"
+      - "Program Files*/Mesh Agent/{*.msh,*.log}"
+      - "ProgramData/LogMeIn/Logs/**/*"
+      - "ProgramData/SupremoRemoteDesktop/{Log,Inbox}/**/*"
+      - "{windir}/SysWOW64/config/systemprofile/AppData/Roaming/UltraViewer/**/*"
+      - "Program Files*/UltraViewer/{UltraViewerService_log.txt,ConnectionLog.Log}"
+      - "ProgramData/ZohoMeeting/log/**/*"
+      - "Program Files*/ZohoMeeting/UnAttended/ZohoMeeting/logs/**/*"
+      - "ProgramData/DWAgent*/*.log*"
+      - "{windir}/Action1/logs/*.log"
+      - "{windir}/Action1/scripts/**/*"
+      - "ProgramData/RealVNC-Service/vncserver.log*"
+      - "ProgramData/TightVNC/Server/Logs/**/*"
+      - "ProgramData/Kaseya/Log/**/*"
+      - "Program Files*/Kaseya/*/agentmon.log*"
+      - "{windir}/Temp/KASetup.log"
+      - "{windir}/ServiceProfiles/LocalService/AppData/Roaming/RustDesk/log/**/*"
+    dest: "04_Execution/RemoteAccess/Other/{rel}"
+  - id: execution.remote_tools_user
+    description: "Logs that remote access tools keep per user: RustDesk, SimpleHelp, LogMeIn, UltraViewer, Zoho Assist, VNC, Kaseya, Tailscale"
+    upstream: KapeFiles 38c09d3 Targets/Apps/{RustDesk,SimpleHelp,LogMeIn,Ultraviewer,ZohoAssist,VNCLogs,Kaseya,Tailscale}.tkape
+    phase: execution
+    scope: user
+    kind: file
+    max_file_bytes: 200MiB
+    path: "AppData/{item}"
+    items:
+      - "Roaming/RustDesk/**/*"
+      - "Roaming/JWrapper-SimpleHelp Technician/logs/**/*"
+      - "Local/Temp/LogMeInLogs/**/*"
+      - "Roaming/UltraViewer/**/*"
+      - "Local/ZohoMeeting/log/**/*"
+      - "Local/RealVNC/{vncserver,vncviewer}.log*"
+      - "Local/Kaseya/Log/**/*"
+      - "Local/Temp/{KASetup,Tailscale*}.log"
+    dest: "04_Execution/RemoteAccess/Other/{user}/{rel}"
+  - id: execution.tailscale
+    description: "Tailscale's logs; its state files, which hold the machine's keys, are recorded only"
+    upstream: KapeFiles 38c09d3 Targets/Apps/Tailscale.tkape
+    phase: execution
+    scope: system
+    kind: dir
+    cap_bytes: 512MiB
+    sensitive: true
+    public: ["*.txt", "*.log"]
+    path: ProgramData/Tailscale
+    dest: 04_Execution/RemoteAccess/Tailscale
+  - id: execution.ccm_logs
+    description: Configuration Manager client logs
+    upstream: KapeFiles 38c09d3 Targets/Windows/SCCMClientLogs.tkape
+    phase: execution
+    scope: system
+    kind: dir
+    cap_bytes: 1GiB
+    path: "{windir}/CCM/Logs"
+    dest: 04_Execution/CCM_Logs
+  - id: execution.defender_quarantine
+    description: Files Defender put in quarantine, as it encodes them
+    upstream: KapeFiles 38c09d3 Targets/Antivirus/WindowsDefender.tkape
+    phase: execution
+    scope: system
+    kind: dir
+    opt_in: defender_quarantine
+    path: ProgramData/Microsoft/Windows Defender/Quarantine
+    dest: 09_LiveData/Defender/Quarantine
+  - id: execution.defender_quarantine_listing
+    description: Names, sizes and times of what Defender has in quarantine
+    upstream: KapeFiles 38c09d3 Targets/Antivirus/WindowsDefender.tkape
+    phase: execution
+    scope: system
+    kind: listing
+    unless_included: defender_quarantine
+    path: ProgramData/Microsoft/Windows Defender/Quarantine
+    dest: 09_LiveData/Defender/Quarantine_listing.csv
+
+  - id: persistence.shim_databases
+    description: Shim databases that were installed on this host
+    upstream: KapeFiles 38c09d3 Targets/Windows/SDB.tkape; MITRE ATT&CK T1546.011
+    phase: persistence
+    scope: system
+    kind: dir
+    profiles: [quick, standard, full]
+    path: "{windir}/apppatch/Custom"
+    dest: 07_Persistence/ShimDatabases
+  - id: persistence.group_policy
+    description: Local group policy with its scripts, and the domain policies applied last
+    upstream: KapeFiles 38c09d3 Targets/Windows/GroupPolicy.tkape
+    phase: persistence
+    scope: system
+    kind: dir
+    profiles: [quick, standard, full]
+    path: "{item}"
+    items: ["{windir}/System32/GroupPolicy", "{windir}/System32/GroupPolicyUsers", ProgramData/Microsoft/Group Policy/History]
+    dest: "07_Persistence/GroupPolicy/{rel}"
+  - id: persistence.group_policy_user
+    description: Domain policies applied last to the user
+    upstream: KapeFiles 38c09d3 Targets/Windows/GroupPolicy.tkape
+    phase: persistence
+    scope: user
+    kind: dir
+    profiles: [quick, standard, full]
+    path: AppData/Local/Microsoft/Group Policy/History
+    dest: "07_Persistence/GroupPolicy/Users/{user}"
+
+  - id: web.iis_logs
+    description: IIS web and FTP logs, the newest 2 GiB
+    upstream: KapeFiles 38c09d3 Targets/Logs/IISLogFiles.tkape
+    phase: web
+    scope: system
+    kind: dir
+    cap_bytes: 2GiB
+    path: "{item}"
+    items: [inetpub/logs/LogFiles, "{windir}/System32/LogFiles/W3SVC*"]
+    dest: "13_ServerLogs/IIS/{rel}"
+  - id: web.http_errors
+    description: Requests that HTTP.sys turned away before IIS saw them
+    upstream: KapeFiles 38c09d3 Targets/Logs/IISLogFiles.tkape
+    phase: web
+    scope: system
+    kind: dir
+    cap_bytes: 512MiB
+    path: "{windir}/System32/LogFiles/HTTPERR"
+    dest: 13_ServerLogs/HTTPERR
+  - id: web.iis_config
+    description: IIS sites, application pools and modules, and where each site logs
+    upstream: KapeFiles 38c09d3 Targets/Windows/IISConfiguration.tkape
+    phase: web
+    scope: system
+    kind: file
+    path: "{windir}/System32/inetsrv/config/{applicationHost,administration,redirection}.config"
+    dest: "13_ServerLogs/IIS_config/{name}"
+  - id: web.content_listing
+    description: Names, sizes and times of the files under the default web folders and Exchange's
+    upstream: KapeFiles 38c09d3 Targets/Windows/{IISConfiguration,ExchangeCve-2021-26855}.tkape
+    phase: web
+    scope: system
+    kind: listing
+    path: "{item}"
+    items: [inetpub/wwwroot, "Program Files/Microsoft/Exchange Server/*/FrontEnd/HttpProxy"]
+    dest: 13_ServerLogs/web_content_listing.csv
+  - id: web.exchange_attack_logs
+    description: The Exchange logs that show the ProxyLogon kind of attack, the newest 2 GiB of each
+    upstream: KapeFiles 38c09d3 Targets/Windows/ExchangeClientAccess.tkape; Microsoft Security blog 2021-03-02, HAFNIUM targeting Exchange Servers
+    phase: web
+    scope: system
+    kind: dir
+    cap_bytes: 2GiB
+    unless_included: exchange_logs
+    path: "Program Files/Microsoft/Exchange Server/*/Logging/{HttpProxy,ECP,OABGeneratorLog}"
+    dest: "13_ServerLogs/Exchange/{1}/Logging/{2}"
+  - id: web.exchange_logs
+    description: All of Exchange's logs, message tracking included
+    upstream: KapeFiles 38c09d3 Targets/Windows/{ExchangeClientAccess,ExchangeTransport}.tkape
+    phase: web
+    scope: system
+    kind: dir
+    opt_in: exchange_logs
+    path: "Program Files/Microsoft/Exchange Server/*/{item}"
+    items: [Logging, TransportRoles/Logs]
+    dest: "13_ServerLogs/Exchange/{1}/{item}"
+  - id: web.mssql_errorlog
+    description: SQL Server error logs, with failed sign-ins and enabled features such as xp_cmdshell
+    upstream: KapeFiles 38c09d3 Targets/Logs/MSSQLErrorLog.tkape
+    phase: web
+    scope: system
+    kind: file
+    max_file_bytes: 1GiB
+    path: "Program Files/Microsoft SQL Server/*/MSSQL/LOG/{ERRORLOG,ERRORLOG.*}"
+    dest: "13_ServerLogs/MSSQL/{1}/{name}"
+
+  # ------------------------------------------------------------ 11 OtherVolumes
+  # Run on each fixed drive but the system one, all of these on one drive
+  # before the next; {volume} and {volume_letter} are that drive's.
+  - id: other_volumes.volume_info
+    description: The drive's label, file system, size and free space
+    upstream: &script DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45
+    phase: other_volumes
+    scope: other_volume
+    kind: volume_info
+    skip_option: other_volumes
+    dest: "11_OtherVolumes/{volume_letter}/_volume_info.csv"
+  - id: other_volumes.fsutil_volumeinfo
+    upstream: *script
+    phase: other_volumes
+    scope: other_volume
+    kind: command
+    skip_option: other_volumes
+    exe: fsutil.exe
+    runs: [["fsinfo", "volumeinfo", "{volume}"]]
+    dest: "11_OtherVolumes/{volume_letter}/fsutil_volumeinfo.txt"
+  - id: other_volumes.fsutil_ntfsinfo
+    upstream: *script
+    phase: other_volumes
+    scope: other_volume
+    kind: command
+    skip_option: other_volumes
+    filesystems: [NTFS]
+    exe: fsutil.exe
+    runs: [["fsinfo", "ntfsinfo", "{volume}"]]
+    dest: "11_OtherVolumes/{volume_letter}/fsutil_ntfsinfo.txt"
+  - id: other_volumes.fsutil_refs
+    description: A ReFS drive's version and layout, and whether it is a trusted Dev Drive
+    upstream: Microsoft Learn, fsutil fsinfo and Set up a Dev Drive (fsutil devdrv query)
+    phase: other_volumes
+    scope: other_volume
+    kind: command
+    skip_option: other_volumes
+    filesystems: [ReFS]
+    exe: fsutil.exe
+    runs:
+      - {title: "fsutil fsinfo refsinfo", args: ["fsinfo", "refsinfo", "{volume}"]}
+      - {title: "fsutil devdrv query", args: ["devdrv", "query", "{volume}"]}
+    dest: "11_OtherVolumes/{volume_letter}/fsutil_refs.txt"
+  - id: other_volumes.ntfs_metadata
+    description: $MFT, $Boot, $LogFile, $UsnJrnl:$J and $UsnJrnl:$Max of the drive
+    upstream: *script
+    phase: other_volumes
+    scope: other_volume
+    kind: ntfs_metadata
+    skip_option: other_volumes
+    filesystems: [NTFS]
+    dest: "11_OtherVolumes/{volume_letter}"
+  - id: other_volumes.usn_refs
+    description: A ReFS drive's change journal as CSV, which no reader here takes from the disk
+    upstream: Microsoft Learn, fsutil usn (readjournal)
+    phase: other_volumes
+    scope: other_volume
+    kind: command
+    skip_option: other_volumes
+    filesystems: [ReFS]
+    exe: fsutil.exe
+    runs: [["usn", "readjournal", "{volume}", "csv"]]
+    timeout_secs: 1800
+    dest: "11_OtherVolumes/{volume_letter}/UsnJrnl_fsutil.csv"
+  - id: other_volumes.recycle_bin
+    upstream: *script
+    phase: other_volumes
+    scope: other_volume
+    kind: recycle_bin
+    skip_option: other_volumes
+    path: $Recycle.Bin
+    cap_bytes: 2048MiB
+    dest: "11_OtherVolumes/{volume_letter}/_RecycleBin"
+    listing_dest: "11_OtherVolumes/{volume_letter}/_RecycleBin_listing.csv"
+  - id: other_volumes.listing
+    description: What the drive holds, four folders deep
+    upstream: *script
+    phase: other_volumes
+    scope: other_volume
+    kind: listing
+    skip_option: other_volumes
+    path: "."
+    # only the system itself may list it
+    exclude: [System Volume Information]
+    depth: 4
+    dest: "11_OtherVolumes/{volume_letter}/listing_{volume_letter}.csv"
+  - id: other_volumes.iis_logs
+    description: IIS logs moved off the system drive, the newest 2 GiB
+    upstream: KapeFiles 38c09d3 Targets/Logs/IISLogFiles.tkape
+    phase: other_volumes
+    scope: other_volume
+    kind: dir
+    skip_option: other_volumes
+    cap_bytes: 2GiB
+    path: "{item}"
+    items: [inetpub/logs/LogFiles, "{inetpub,logs,LogFiles,IIS,IISLogs}/{W3SVC*,FTPSVC*}"]
+    dest: "11_OtherVolumes/{volume_letter}/IIS/{rel}"

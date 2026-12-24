@@ -119,7 +119,8 @@
       "file": "al2023-kvm-.*-kernel-6\\.1-x86_64\\.xfs\\.gpt\\.qcow2"
     },
     "secure_boot": {
-      "keys": "amazon-linux-sb --yes enroll"
+      "keys": "amazon-linux-sb --yes enroll",
+      "lockdown": "none"
     }
   },
   "leap156": {

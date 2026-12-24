@@ -188,8 +188,8 @@ The free space must cover the whole memory and what `--min-free-space` keeps.
 The image is read at normal priority, because memory changes for as long as
 the reading takes. For the same reason it is not a snapshot. Swap is not taken.
 
-**Secure Boot does not stop it.** The kernel is then locked down in the mode
-`integrity`, which closes `/dev/mem` and refuses unsigned modules, and leaves
+**Secure Boot does not stop it.** Most distributions' kernels are then locked
+down in the mode `integrity` (Amazon Linux 2023's is not), which closes `/dev/mem` and refuses unsigned modules, and leaves
 `/proc/kcore` open to root. What does stop it:
 
 - the lockdown mode `confidentiality`, which none of the systems
@@ -467,14 +467,17 @@ every read is recorded. Then:
   and a random seed, and notes the physical address of each before and after
   the image is taken. Every page that stayed where it was must be at that
   address in the image, whole; the ranges must be those of `/proc/iomem`, and
-  the kernel's version text must be in it. Three processes, one for each rule,
+  the kernel's version text must be in it. A page that the kernel moved
+  meanwhile proves nothing; the output has their number, and a quarter must
+  have stayed. Three processes, one for each rule,
   must be dumped, with those pages at their address in the core file.
 - Two captures must be blocked and say so, with exit code 3 and no image: one
   by a service without `CAP_SYS_RAWIO`, and one with the kernel's lockdown set
   to `confidentiality`, where the kernel offers it.
 - Then the system boots a second time from the untouched image, **with Secure
   Boot**, and everything about memory is done again. The firmware must say that
-  Secure Boot is on, and the kernel that it is locked down (`integrity`).
+  Secure Boot is on, and the kernel that it is locked down (`integrity`; the one
+  of Amazon Linux 2023 does not do that).
   Amazon Linux 2023 trusts only Amazon's keys, so its own `amazon-linux-sb
   enroll` puts them in the firmware first. The images of CentOS 7 and Amazon
   Linux 2 have no EFI system partition and cannot start this way: there it is

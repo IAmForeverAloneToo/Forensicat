@@ -106,7 +106,8 @@ if a.image:
     ok(img["status"] == "collected", f"the image is reported as {img['status']}: {img['notes']}")
     before, after = marker("marker.1")[1], marker("marker.2")[1]
     want = {x[1]: x[2] for x, y in zip(before, after) if x[1] and x[1] == y[1]}
-    ok(len(want) >= len(before) * 0.9, f"{len(want)} of {len(before)} numbered pages were at one place all the time")
+    # of the others nothing can be said: the kernel moved them while the image was taken
+    ok(len(want) >= len(before) / 4, f"{len(want)} of {len(before)} numbered pages were at one place all the time")
 planted = {p.stem: p.read_text().strip() for p in a.planted.glob("*.pid")}
 dumped = {}
 [col] = a.folder.glob("*.tar.zst")

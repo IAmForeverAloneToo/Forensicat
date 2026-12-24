@@ -6,7 +6,7 @@ usage: compare.py <folder with *.jsonl> <planted.json, or - for none> <before.js
 PowerShell's lists were taken before and after pounce's. What both have, pounce
 must have with the same values. What only pounce has must be in one of the two
 or be explained. Every difference is printed; one with no explanation fails."""
-import collections, contextlib, ipaddress, json, ntpath, os, re, sys, traceback
+import collections, contextlib, ctypes, hashlib, ipaddress, json, ntpath, os, re, sys, traceback
 import pefile
 
 FORMAT = "forensicat.live/1"
@@ -125,6 +125,18 @@ def image_size(path):
             return pe.OPTIONAL_HEADER.SizeOfImage
     except (OSError, pefile.PEFormatError):
         return None
+
+
+def replaced_after(path, moment):
+    """Windows replaced or wrote this file after `moment` (Unix time). Installers
+    set the other times of a file, but not NTFS's own time of its last change."""
+    import msvcrt
+    with open(path, "rb") as f:
+        info = (ctypes.c_int64 * 5)()  # FILE_BASIC_INFO: created, accessed, written, changed, attributes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        if not kernel.GetFileInformationByHandleEx(ctypes.c_void_p(msvcrt.get_osfhandle(f.fileno())), 0, info, ctypes.sizeof(info)):
+            raise ctypes.WinError(ctypes.get_last_error())
+    return info[3] / 1e7 - 11644473600 > moment
 
 
 VERSION = {"company": "CompanyName", "description": "FileDescription", "product": "ProductName",
@@ -553,9 +565,18 @@ with section("files"):
     print("  files compared: %d; named by no list of pounce's: %d" % (n, gone))
     # PowerShell answers for a system file with its language file's version, so
     # pefile, which reads the file itself, is the reference for these
-    v, none = 0, 0
+    v, none, updated = 0, 0, []
     for f in files:
         if f.get("sha256") and os.path.exists(f["path"]):
+            with open(f["path"], "rb") as h:
+                now = hashlib.sha256(h.read()).hexdigest()
+            if now != f["sha256"]:
+                # Defender, for one, updates itself while this runs
+                if replaced_after(f["path"], os.path.getmtime(before_file)):
+                    updated.append(f["path"])
+                else:
+                    fails.append("%s sha256: %r, the file itself %r" % (f["path"], f["sha256"], now))
+                continue
             his = resource(f["path"])
             v += 1
             none += not his
@@ -565,6 +586,7 @@ with section("files"):
                 if not same(f.get(k), (his.get(k) or "").strip()):
                     fails.append("%s %s: %r, pefile %r" % (f["path"], k, f.get(k), his.get(k)))
     print("  version resources compared with pefile: %d, of which %d files have none" % (v, none))
+    print("  not compared, because Windows replaced the file after pounce started: %d %s" % (len(updated), updated))
     report("files", fails)
     if v - none < 100:
         fail("only %d version resources compared" % (v - none))

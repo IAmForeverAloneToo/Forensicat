@@ -21,12 +21,17 @@ sha1 = "0.10"
 # NTFS reader for $MFT, $Boot, $LogFile and $UsnJrnl (read from the snapshot
 # device) and for --source <NTFS image>. The same exact version forensicat uses.
 sootmark-disk = "=0.5.0"
+# pounce.toml (MIT OR Apache-2.0). Exact version, reading only.
+toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # System calls std has no call for: statx (birth times), O_NOATIME, SEEK_DATA,
-# xattrs, statvfs, setsid. On Linux it makes the calls itself, with no libc.
+# xattrs, statvfs, setsid, the clocks. On Linux it makes the calls itself, with no libc.
 # Already in the lock file through notatin. Exact version.
-rustix = { version = "=1.1.6", features = ["fs", "process", "system"] }
+rustix = { version = "=1.1.6", features = ["event", "fs", "param", "process", "system", "time"] }
+# The bpf system call, ioprio_set, adjtimex and signal handlers, which rustix
+# does not have. std links the same crate.
+libc = "=0.2.191"
 
 [target.'cfg(windows)'.dependencies]
 # Same exact version as forensicat, so the workspace builds one copy.
@@ -43,6 +48,7 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ProcessSnapshotting",
+    "Win32_System_Console",
     "Win32_System_Environment",
     "Win32_System_IO",
     "Win32_System_Kernel",
@@ -53,6 +59,7 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_System_Services",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_Time",
 ] }
 # WMI client, for Win32_ShadowCopy.Create and the snapshot's removal (MIT OR
 # Apache-2.0). Exact version.

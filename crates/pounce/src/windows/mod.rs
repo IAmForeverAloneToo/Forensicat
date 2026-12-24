@@ -4,6 +4,8 @@
 //! only `api` and the live steps differ off Windows, where they refuse.
 
 pub mod api;
+#[cfg(windows)]
+pub mod host;
 pub mod live;
 pub mod memory;
 pub mod ntfs;
@@ -17,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use forensicat_core::manifest::Snapshot;
-use forensicat_core::status::Status;
+use forensicat_core::status::{Made, MadeKind, MadeState, Status};
 use forensicat_core::targets as core_targets;
 
 use crate::engine::{write_status, HostCtx, User};
@@ -61,11 +63,26 @@ pub fn strip_verbatim(p: PathBuf) -> PathBuf {
     p
 }
 
+/// A snapshot as Windows lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct ShadowInfo {
+    pub id: String,
+    /// The volume's own name (`\\?\Volume{...}\`).
+    pub volume: String,
+    pub created_utc: Option<String>,
+    pub client_accessible: Option<bool>,
+}
+
 #[cfg(windows)]
-pub fn prepare_live(log: &mut Log) {
+pub fn prepare_live(priority: bool, log: &mut Log) {
     match api::enable_privilege("SeBackupPrivilege") {
         Ok(()) => log.info("SeBackupPrivilege enabled"),
         Err(e) => log.warn(&format!("SeBackupPrivilege not enabled: {e}")),
+    }
+    if priority {
+        log.info("normal CPU, disk and memory priority");
+        return;
     }
     match api::background_mode() {
         Ok(()) => log.info("collecting thread in background mode (THREAD_MODE_BACKGROUND_BEGIN)"),
@@ -73,7 +90,7 @@ pub fn prepare_live(log: &mut Log) {
     }
 }
 #[cfg(not(windows))]
-pub fn prepare_live(_: &mut Log) {}
+pub fn prepare_live(_: bool, _: &mut Log) {}
 
 #[cfg(windows)]
 fn create_snapshot(volume: &str, log: &mut Log) -> Result<(String, String, String), String> {
@@ -93,7 +110,38 @@ fn create_snapshot(_: &str, _: &mut Log) -> Result<(String, String, String), Str
     Err("snapshots are Windows only".into())
 }
 
-pub fn remove_snapshot(id: &mut Option<String>, snaps: &mut [Snapshot], log: &mut Log) {
+/// The snapshots there are, for telling this run's from them.
+fn shadow_ids(log: &mut Log) -> Vec<String> {
+    #[cfg(windows)]
+    match api::shadows() {
+        Ok(v) => return v.into_iter().map(|s| s.id).collect(),
+        Err(e) => log.warn(&format!("{e}; the snapshots already there are not noted")),
+    }
+    let _ = log;
+    Vec::new()
+}
+
+/// Note in the status what has become of the snapshot.
+fn note_snapshot(st: &mut Status, state: MadeState, id: Option<&str>) {
+    if let Some(m) = st
+        .made
+        .iter_mut()
+        .rev()
+        .find(|m| m.kind == MadeKind::Snapshot)
+    {
+        m.state = state;
+        if let Some(i) = id {
+            m.id = Some(i.into());
+        }
+    }
+}
+
+pub fn remove_snapshot(
+    id: &mut Option<String>,
+    snaps: &mut [Snapshot],
+    st: &mut Status,
+    log: &mut Log,
+) {
     let Some(i) = id.take() else { return };
     #[cfg(windows)]
     let r = api::delete_shadow(&i);
@@ -105,12 +153,13 @@ pub fn remove_snapshot(id: &mut Option<String>, snaps: &mut [Snapshot], log: &mu
     match r {
         Ok(()) => {
             log.info(&format!("snapshot {i} removed"));
+            note_snapshot(st, MadeState::Removed, None);
             if let Some(s) = s {
                 s.state = "removed".into();
             }
         }
         Err(e) => {
-            log.error(&format!("snapshot {i} NOT removed: {e}; remove it with: vssadmin delete shadows /shadow={i}"));
+            log.error(&format!("snapshot {i} NOT removed: {e}; remove it with: pounce cleanup, or vssadmin delete shadows /shadow={i}"));
             if let Some(s) = s {
                 s.state = "still present".into();
                 s.notes.push(e);
@@ -182,11 +231,24 @@ pub fn open_live(
         snapshots.push(no_snapshot(volume, "--no-vss".into()));
         live()
     } else {
+        let before = shadow_ids(log);
+        // before it exists, so that a run killed right after is not silent
+        st.made.push(Made {
+            kind: MadeKind::Snapshot,
+            state: MadeState::Making,
+            since_utc: now_utc(),
+            id: None,
+            volume: Some(volume.into()),
+            service: None,
+            file: None,
+            before,
+        });
         set_phase(st, status_path, "snapshot");
         match create_snapshot(volume, log) {
             Ok((id, device, created)) => {
+                note_snapshot(st, MadeState::Present, Some(&id));
                 st.notes.push(format!(
-                    "snapshot {id} ({device}) created for this run; if the run is killed, remove it with: vssadmin delete shadows /shadow={id}"
+                    "snapshot {id} ({device}) created for this run; if the run is killed, remove it with: pounce cleanup"
                 ));
                 let _ = write_status(st, status_path);
                 shadow_id = Some(id.clone());
@@ -201,6 +263,11 @@ pub fn open_live(
                 (PathBuf::from(format!("{device}\\")), "snapshot", device)
             }
             Err(e) => {
+                // when Windows made one after all, the message says so, and
+                // cleanup looks for it
+                if !e.contains("NOT removed again") {
+                    note_snapshot(st, MadeState::Removed, None);
+                }
                 log.error(&format!("snapshot of {volume} failed: {e}"));
                 log.warn("continuing on the live volume: files in use will fail to copy");
                 snapshots.push(no_snapshot(volume, e));
@@ -222,7 +289,15 @@ pub fn open_live(
     let t_raw = Instant::now();
     let mut ntfs = None;
     let mut raw_error = None;
-    match open_raw(&device, volume, origin) {
+    // a volume can be damaged in ways its reader does not expect, and the
+    // snapshot has to go whatever happens
+    let opened =
+        std::panic::catch_unwind(|| open_raw(&device, volume, origin)).unwrap_or_else(|_| {
+            Err(io::Error::other(
+                "the NTFS reader failed (see standard error)",
+            ))
+        });
+    match opened {
         Ok(n) => {
             log.info(&format!(
                 "raw NTFS reads from {device}: {} (opened in {:.1} s)",

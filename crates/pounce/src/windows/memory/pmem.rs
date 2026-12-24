@@ -212,6 +212,16 @@ impl Driver {
     }
 }
 
+/// Take away what a killed run left: `pounce cleanup`.
+pub fn remove_left(service: &str, file: &Path) -> Result<(), String> {
+    Driver {
+        service: service.into(),
+        file: file.into(),
+        loaded: false,
+    }
+    .unload()
+}
+
 impl Drop for Driver {
     fn drop(&mut self) {
         if self.loaded {

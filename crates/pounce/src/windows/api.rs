@@ -459,6 +459,42 @@ mod imp {
         Some(s)
     }
 
+    /// How the Windows Time service is set to keep the clock right
+    /// (learn.microsoft.com/en-us/windows-server/networking/windows-time-service/windows-time-service-tools-and-settings).
+    pub fn time_service() -> Vec<String> {
+        const W32: &str = r"SYSTEM\CurrentControlSet\Services\W32Time";
+        const POLICY: &str = r"SOFTWARE\Policies\Microsoft\W32Time\Parameters";
+        let mut out = Vec::new();
+        out.push(match dword_value(HKEY_LOCAL_MACHINE, W32, "Start") {
+            None => "there is no Windows Time service".into(),
+            Some(n) => format!(
+                "Windows Time service start type: {}",
+                match n {
+                    2 => "automatic".into(),
+                    3 => "manual".into(),
+                    4 => "disabled".into(),
+                    n => n.to_string(),
+                }
+            ),
+        });
+        let own = format!(r"{W32}\Parameters");
+        for (from, key) in [("setting", own.as_str()), ("policy", POLICY)] {
+            for name in ["Type", "NtpServer"] {
+                if let Some(v) = string_value(HKEY_LOCAL_MACHINE, key, name) {
+                    let means = match v.as_str() {
+                        "NoSync" => " (from nowhere)",
+                        "NTP" => " (from the servers in NtpServer)",
+                        "NT5DS" => " (from the domain)",
+                        "AllSync" => " (from the domain and the servers in NtpServer)",
+                        _ => "",
+                    };
+                    out.push(format!("{from} {name}: {v}{means}"));
+                }
+            }
+        }
+        out
+    }
+
     // ------------------------------------------------------------ snapshot
 
     use serde::{Deserialize, Serialize};
@@ -493,8 +529,36 @@ mod imp {
     const CREATE_DOC: &str =
         "https://learn.microsoft.com/en-us/previous-versions/windows/desktop/vsswmi/create-method-in-class-win32-shadowcopy";
 
+    #[allow(non_snake_case)]
+    #[derive(Deserialize)]
+    struct ShadowRow {
+        ID: String,
+        VolumeName: Option<String>,
+        InstallDate: Option<String>,
+        ClientAccessible: Option<bool>,
+    }
+
+    /// Every snapshot on the host.
+    pub fn shadows() -> Result<Vec<crate::windows::ShadowInfo>, String> {
+        let con = wmi::WMIConnection::new().map_err(|e| format!("WMI connection: {e}"))?;
+        let rows: Vec<ShadowRow> = con
+            .raw_query("SELECT ID, VolumeName, InstallDate, ClientAccessible FROM Win32_ShadowCopy")
+            .map_err(|e| format!("list of snapshots: {e}"))?;
+        Ok(rows
+            .into_iter()
+            .map(|r| crate::windows::ShadowInfo {
+                id: r.ID,
+                volume: r.VolumeName.unwrap_or_default(),
+                created_utc: r
+                    .InstallDate
+                    .and_then(|d| crate::windows::live::paths::cim_datetime_utc(&d)),
+                client_accessible: r.ClientAccessible,
+            })
+            .collect())
+    }
+
     /// Win32_ShadowCopy.Create(volume, "ClientAccessible"), as the script
-    /// does, then its device path.
+    /// does, then its device path. The snapshot goes again when that fails.
     pub fn create_shadow(volume: &str) -> Result<Shadow, String> {
         let con = wmi::WMIConnection::new().map_err(|e| format!("WMI connection: {e}"))?;
         let out: CreateOut = con
@@ -515,18 +579,24 @@ mod imp {
         let id = out
             .ShadowID
             .ok_or("Win32_ShadowCopy.Create returned no ShadowID")?;
-        let found: Vec<Win32_ShadowCopy> = con
-            .raw_query(format!(
-                "SELECT ID, DeviceObject, VolumeName FROM Win32_ShadowCopy WHERE ID = '{id}'"
-            ))
-            .map_err(|e| format!("query for snapshot {id}: {e}"))?;
-        let s = found
-            .into_iter()
-            .next()
-            .ok_or_else(|| format!("snapshot {id} was created but the query does not find it"))?;
-        Ok(Shadow {
-            id,
-            device: s.DeviceObject,
+        let found: Result<Vec<Win32_ShadowCopy>, _> = con.raw_query(format!(
+            "SELECT ID, DeviceObject, VolumeName FROM Win32_ShadowCopy WHERE ID = '{id}'"
+        ));
+        let why = match found {
+            Ok(v) => match v.into_iter().next() {
+                Some(s) => {
+                    return Ok(Shadow {
+                        id,
+                        device: s.DeviceObject,
+                    })
+                }
+                None => format!("snapshot {id} was created but the query does not find it"),
+            },
+            Err(e) => format!("query for snapshot {id}: {e}"),
+        };
+        Err(match delete_shadow(&id) {
+            Ok(()) => format!("{why}; it was removed again"),
+            Err(e) => format!("{why}; and it was NOT removed again: {e}"),
         })
     }
 

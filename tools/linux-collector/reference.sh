@@ -6,6 +6,7 @@
 #   links  "<path>"             symbolic links under them
 #   names  "<path>"             every name on the local file systems
 #   real   "<path>" "<path>"    where a planted file is stored that is under a linked folder
+#   packages   "<name>=<version>" of each installed package, a line each
 set -eu
 out="$1"
 mkdir -p "$out"
@@ -28,6 +29,13 @@ for d in /etc /var/log /run/log/journal /var/spool/cron /var/spool/at \
     done < "$out/.list"
 done
 rm -f "$out/.list"
+if command -v dpkg-query > /dev/null; then
+    dpkg-query -W -f '${Package}=${Version}\n' > "$out/packages"
+elif command -v rpm > /dev/null; then
+    rpm -qa --qf '%{NAME}=%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\n' > "$out/packages"
+elif command -v apk > /dev/null; then
+    apk list -I 2>/dev/null | sed -n 's/^\(.*\)-\([^-]*-r[0-9]*\) .*/\1=\2/p' > "$out/packages"
+fi
 find / \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /var/run \
     -o -path /var/lock -o -path "$out" \) -prune -o -print0 2>/dev/null > "$out/names" || :
 for f in /var/lib/cloud/instance/user-data.txt; do

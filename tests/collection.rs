@@ -150,6 +150,7 @@ fn build_from(
         phases: vec![],
         snapshots: vec![],
         free_space: Default::default(),
+        clock: None,
         warnings: vec![],
     };
     let bytes = w

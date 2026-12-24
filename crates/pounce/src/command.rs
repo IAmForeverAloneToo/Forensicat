@@ -19,9 +19,12 @@ pub enum Outcome {
 }
 
 /// Run `exe` with `args`, standard output and standard error both appended
-/// to `out` (as `2>&1` would), standard input empty, no window.
+/// to `out` (as `2>&1` would), standard input empty, no window. It ends with
+/// the run when that is asked to stop.
 pub fn run(exe: &Path, args: &[String], out: &File, timeout: Duration) -> io::Result<Outcome> {
-    run_while(exe, args, out, timeout, &mut || true)
+    run_while(exe, args, out, timeout, &mut || {
+        crate::stop::asked().is_none()
+    })
 }
 
 /// As [`run`], for as long as `go_on` says so. It is asked twenty times a

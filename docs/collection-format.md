@@ -79,7 +79,9 @@ hibernation and crash files.
 ## Compression
 
 zstd level 3 by default (`--compression zstd`), xz preset 9 extreme with
-`--compression xz`, both single-threaded. zstd was chosen as the default
+`--compression xz`. xz uses one thread; zstd uses one, or up to eight with
+`--priority` (`compression.threads` in the manifest), which gives the same
+format. zstd was chosen as the default
 on 14 December 2026, with xz as the opt-in for the smallest file. The zstd
 C library comes from the `zstd` crate (BSD-3-Clause, built from source); xz
 from `liblzma` (built from its bundled source, statically).
@@ -93,9 +95,15 @@ from `liblzma` (built from its bundled source, statically).
   binary as read at start, its path), `case`, `operator`;
 - `host` (the computer name as reported and as used in file names, the OS,
   `source`: `live`, `directory` or `ntfs_image`, the system volume);
-- `started_utc`, `finished_utc`, every `setting` in effect and whether it
-  came from a flag or a default (`memory` and `memory_tool` can also be
-  `detected`: a tool was beside pounce);
+- `started_utc`, `finished_utc`, every `setting` in effect and where it came
+  from: `flag`, `pounce.toml`, `profile`, `detected` (found beside pounce) or
+  `default`;
+- `clock` (a live run): `host_utc` at the start, `utc_offset_minutes` (local
+  time minus UTC), `time_zone`, `boot_utc`, `sources` (how the host keeps its
+  clock right) and, with `--time-server`, `check`: the `server`, its `address`,
+  `asked_utc`, `offset_ms` (the server's time minus the host's: add it to a time
+  the host recorded to get the server's), `round_trip_ms` (the offset can be
+  wrong by half of it), `stratum`, or the `error`;
 - `compression`, `file_name`, `segments` (index, byte offset, compressed
   length, SHA-256 of the compressed bytes, entries, tar bytes) and
   `final_segment_offset`;
@@ -153,7 +161,7 @@ but the collector recorded partial or failed files or targets (listed under
 `recorded_problems`); **2** not intact; **64** usage.
 
 Problem codes (any of them means not intact): `collection.unreadable`,
-`collection.not_a_collection`, `manifest.missing`, `manifest.unreadable`,
+`collection.not_a_collection`, `collection.unfinished`, `manifest.missing`, `manifest.unreadable`,
 `manifest.unsupported_format`, `manifest.file_name_mismatch`,
 `manifest.codec_mismatch`, `manifest.hash_mismatch`, `manifest.inconsistent`,
 `manifest.duplicate_path`, `manifest.copy_mismatch`, `segment.order`,
@@ -163,6 +171,11 @@ Problem codes (any of them means not intact): `collection.unreadable`,
 `final.unexpected_entries`, `final.no_end_marker`, `final.trailing_data`,
 `visit.failed`. Recorded (not a fault of the file): `file.partial`,
 `file.failed`, `target.incomplete`.
+
+When the manifest is missing and the status file beside the collection says the
+run never got to write one, verify checks the segments the status file lists
+instead and reports `collection.unfinished` with how many are intact and up to
+which byte (`finished_segments_intact`). The exit status is still 2.
 
 The damage tests in `crates/forensicat-core/tests/roundtrip.rs` flip a byte,
 truncate inside a data segment and inside the final segment, edit a hash in
@@ -198,10 +211,18 @@ the recorded partial and failed files, a flipped byte and a missing manifest.
 `<name>.status.json` (`forensicat.status/1`, the `Status` type) is written
 atomically (a temporary file, then a rename) when the run starts, every two
 seconds or so while it works, and at the end. It holds the state
-(`starting`, `running`, `complete`, `complete_with_problems`, `failed`), the
-collector's process ID, the current phase and target, the file being read
+(`starting`, `running`, `complete`, `complete_with_problems`, `failed`,
+`interrupted`), the collector's process ID and when that process started
+(`pid_start`: the system's own count, only good for comparing), the current phase and target, the file being read
 during a long read, counts, the segments
 closed so far (so the part written before an interruption can still be
-checked), the snapshot ID while one exists, and at the end the manifest's
+checked), and at the end the manifest's
 SHA-256, the verify result and the exit code. `pounce status` reports a run
 whose state is still `running` but whose process is gone as interrupted.
+
+`made` lists what the run makes on the host and has to remove: a `snapshot`
+(`volume`, `id`, and in `before` the IDs of those that were there already) or a
+memory `driver` (`service`, `file`), each with `since_utc` and its `state`:
+`making` (asked for, not known to be there), `present` or `removed`. It is
+written before the thing is made and after every change, and `pounce cleanup`
+goes by it.

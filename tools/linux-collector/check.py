@@ -41,19 +41,19 @@ if p.returncode:
 for name, sha in zip(out[::2], out[1::2]):
     shas[name.decode()] = sha.decode()
 # a file with the content of an earlier one is a link to it, which tar hands to no command
-same = {}
+first_copy = {}
 z = subprocess.Popen(["zstd", "-dcq", col], stdout=subprocess.PIPE)
 with tarfile.open(fileobj=z.stdout, mode="r|", encoding="utf-8") as t:
     for e in t:
         if e.islnk():
-            same[e.name] = e.linkname
+            first_copy[e.name] = e.linkname
             shas[e.name] = shas[e.linkname]
-if same != {f["path"]: f["same_as"] for f in m["files"] if f.get("same_as")}:
+if first_copy != {f["path"]: f["same_as"] for f in m["files"] if f.get("same_as")}:
     bad.append("the links in the archive are not the manifest's")
 
 
 def member(name):
-    name = same.get(name, name)
+    name = first_copy.get(name, name)
     return subprocess.run(["tar", "--zstd", "-xOf", col, name], capture_output=True, check=True).stdout
 
 
@@ -254,7 +254,7 @@ if a.reference and (a.reference / "processes").exists() and "processes" in lists
             bad.append(f"process {pid} {line!r}: {got.get(int(pid))!r}")
 
 print(f"{m['host']['os']}: {len(stored)} files, {len(secret)} secrets recorded, {len(links)} links, "
-      f"{len(same)} with the content of another, targets {dict(states)}")
+      f"{len(first_copy)} with the content of another, targets {dict(states)}")
 for b in bad[:60]:
     print("DIFFERENT", b)
 print("OK" if not bad else f"{len(bad)} difference(s)")

@@ -49,8 +49,13 @@ if ($Full) {
     # a 32-bit process names files in system32 that are in SysWOW64
     $gone = @($paths | Where-Object { -not (Test-Path -LiteralPath $_) })
     if ($gone) { "not where PowerShell says: $gone" | Out-Host }
-    $r.files = @($paths | Where-Object { $_ -notin $gone } | ForEach-Object { $i = Get-Item -LiteralPath $_ -Force; [ordered]@{ path = $_; size = $i.Length
-        modified = Utc $i.LastWriteTimeUtc; sha256 = (Get-FileHash -LiteralPath $_).Hash.ToLower() } })
+    # an updater can take its program away between two lines of this script
+    $r.files = @(foreach ($p in $paths | Where-Object { $_ -notin $gone }) {
+        try {
+            $i = Get-Item -LiteralPath $p -Force -ErrorAction Stop
+            [ordered]@{ path = $p; size = $i.Length; modified = Utc $i.LastWriteTimeUtc
+                sha256 = (Get-FileHash -LiteralPath $p -ErrorAction Stop).Hash.ToLower() }
+        } catch { if (Test-Path -LiteralPath $p) { throw }; "gone since: $p" | Out-Host } })
 }
 $r | ConvertTo-Json -Depth 6 -Compress | Set-Content -Encoding utf8 $Out
 $r.Keys | ForEach-Object { '{0,-10} {1}' -f $_, @($r[$_]).Count }

@@ -172,11 +172,13 @@ does not work. pounce takes the first of them that gives a page from the
 middle of the memory, and names the ones that did not.
 
 - `physical_memory.lime` is in the LiME format, which
-  [Volatility 3](https://github.com/volatilityfoundation/volatility3) reads:
-  one record for each range that `/proc/iomem` calls `System RAM`.
+  [Volatility 3](https://github.com/volatilityfoundation/volatility3) has a
+  reader for: one record for each range that `/proc/iomem` calls `System RAM`.
 - `physical_memory.json` says which source it came from, when, the ranges, and
   what could not be read. That is zeros in the image. AVML ends at the first
-  block it cannot read; pounce goes on after it, page by page.
+  block it cannot read; pounce goes on after it, page by page. A few pages
+  missing are normal on a host started by UEFI: the kernel can list its memory
+  in parts that meet inside a page, and `/proc/kcore` leaves such pages out.
 - `kernel/` has the kernel's own types and symbols, which a memory tool needs
   to find its way in the image: `btf_vmlinux`, `kallsyms` and `System.map`,
   as far as the host has them. On Debian `System.map` is a file that only
@@ -490,6 +492,7 @@ pull requests that change the Linux part of pounce or these tests, and by
 hand with `repeat` to boot each system several times.
 
 Not tested: arm64 kernels (GitHub's arm64 runners cannot start virtual
-machines), so also no memory image on arm64, network file systems, SLES and RHEL themselves, and
+machines), so also no memory image on arm64, an analysis of the image with Volatility 3
+(the tests read the image themselves), network file systems, SLES and RHEL themselves, and
 containers of CRI-O and of a Kubernetes node on a real host (a unit test has
 the layout of their files).

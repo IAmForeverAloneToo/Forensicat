@@ -15,6 +15,9 @@ use crate::os::{background_mode, foreground_mode};
 pub type Tried<T> = Result<Result<T, String>, Fatal>;
 
 pub fn mib(n: u64) -> String {
+    if n < 1 << 20 {
+        return format!("{} KiB", n.div_ceil(1 << 10));
+    }
     format!("{} MiB", n.div_ceil(1 << 20))
 }
 

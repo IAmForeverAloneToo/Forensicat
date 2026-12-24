@@ -7,7 +7,7 @@
 Every `forensicat timeline` run writes six filtered views of the timeline it has just written:
 `pivots/execution.jsonl`, `pivots/logon.jsonl`, `pivots/persistence.jsonl`, `pivots/lateral_movement.jsonl`, `pivots/powershell.jsonl`, `pivots/network.jsonl`.
 Each row points at one timeline line that a pivot rule matched. Rule set version
-**2026-12-23.2** (84 rules, schema `forensicat.pivot-rules/1`).
+**2026-12-23.3** (91 rules, schema `forensicat.pivot-rules/1`).
 
 A pivot row is a lead for an analyst to read, not a detection: most rules select a kind of
 event (a network logon, a service install), and almost all such events are routine. The rules
@@ -121,8 +121,10 @@ Programs that ran: process creation events, scheduled task actions, Prefetch fil
 | `execution.pca_app_launch`<br>Program launch recorded by the Program Compatibility Assistant (PcaAppLaunchDic.txt) | PCA event; `/pca/kind` equals `app_launch` | `/pca/path`, `/pca/time_text` | [fortuna-pca](#ref-fortuna-pca), [velociraptor-pca](#ref-velociraptor-pca) | 1 case, 2 look-alikes<br>Plaso and DFIR Artifact Museum PcaAppLaunchDic.txt samples: every one of their 59 entries, no other |
 | `execution.linux_audit_program`<br>Program run on Linux (audit EXECVE) | Linux audit event; `/linux_audit/kind` equals `program_executed` | `/linux_audit/command`, `/linux_audit/exe`, `/linux_audit/cwd`, `/linux_audit/user`, `/linux_audit/login_user`, `/linux_audit/effective_user`, `/linux_audit/pid`, `/linux_audit/ppid`, `/linux_audit/terminal`, `/linux_audit/tty`, `/linux_audit/success`, `/linux_audit/keys`, `/linux_audit/node` | [linux-audit-messages](#ref-linux-audit-messages) | 1 case, 1 look-alike<br>no labelled public sample |
 | `execution.linux_audit_sudo`<br>Command run with sudo (audit USER_CMD) | Linux audit event; `/linux_audit/kind` equals `sudo_command` | `/linux_audit/command`, `/linux_audit/cwd`, `/linux_audit/exe`, `/linux_audit/user`, `/linux_audit/login_user`, `/linux_audit/result`, `/linux_audit/terminal`, `/linux_audit/node` | [linux-audit-messages](#ref-linux-audit-messages) | 1 case, 1 look-alike<br>no labelled public sample |
-| `execution.linux_sudo_command`<br>Command run or refused with sudo (syslog) | syslog line; `/linux_syslog/parsed/action` equals `sudo_command` or `sudo_denied` | `/linux_syslog/parsed/action`, `/linux_syslog/parsed/user`, `/linux_syslog/parsed/target_user`, `/linux_syslog/parsed/command`, `/linux_syslog/parsed/cwd`, `/linux_syslog/parsed/terminal`, `/linux_syslog/parsed/reason`, `/linux_syslog/host` | [sudoers-log](#ref-sudoers-log) | 1 case, 1 look-alike<br>no labelled public sample |
+| `execution.linux_sudo_command`<br>Command run or refused with sudo or pkexec (syslog) | syslog line; `/linux_syslog/parsed/action` equals `sudo_command` or `sudo_denied` or `pkexec_command` or `pkexec_denied` | `/linux_syslog/parsed/action`, `/linux_syslog/parsed/user`, `/linux_syslog/parsed/target_user`, `/linux_syslog/parsed/command`, `/linux_syslog/parsed/cwd`, `/linux_syslog/parsed/terminal`, `/linux_syslog/parsed/reason`, `/linux_syslog/host` | [sudoers-log](#ref-sudoers-log), [polkit-pkexec](#ref-polkit-pkexec) | 2 cases, 1 look-alike<br>no labelled public sample |
+| `execution.linux_journal_sudo_command`<br>Command run or refused with sudo or pkexec (systemd journal) | systemd journal entry; `/systemd_journal/parsed/action` equals `sudo_command` or `sudo_denied` or `pkexec_command` or `pkexec_denied` | `/systemd_journal/parsed/action`, `/systemd_journal/parsed/user`, `/systemd_journal/parsed/target_user`, `/systemd_journal/parsed/command`, `/systemd_journal/parsed/cwd`, `/systemd_journal/parsed/terminal`, `/systemd_journal/parsed/reason`, `/systemd_journal/fields/_HOSTNAME`, `/systemd_journal/fields/SYSLOG_IDENTIFIER`, `/systemd_journal/fields/_COMM`, `/systemd_journal/fields/_EXE`, `/systemd_journal/fields/_UID` | [sudoers-log](#ref-sudoers-log), [polkit-pkexec](#ref-polkit-pkexec), [systemd-journal-fields](#ref-systemd-journal-fields) | 2 cases, 1 look-alike<br>no labelled public sample |
 | `execution.linux_cron_command`<br>Command started by cron (syslog) | syslog line; `/linux_syslog/parsed/action` equals `cron_command` | `/linux_syslog/parsed/user`, `/linux_syslog/parsed/command`, `/linux_syslog/host` | [cronie-command](#ref-cronie-command) | 1 case, 1 look-alike<br>no labelled public sample |
+| `execution.linux_journal_cron_command`<br>Command started by cron (systemd journal) | systemd journal entry; `/systemd_journal/parsed/action` equals `cron_command` | `/systemd_journal/parsed/user`, `/systemd_journal/parsed/command`, `/systemd_journal/fields/_HOSTNAME`, `/systemd_journal/fields/SYSLOG_IDENTIFIER`, `/systemd_journal/fields/_COMM`, `/systemd_journal/fields/_EXE`, `/systemd_journal/fields/_UID` | [cronie-command](#ref-cronie-command), [systemd-journal-fields](#ref-systemd-journal-fields) | 1 case, 1 look-alike<br>no labelled public sample |
 | `execution.shell_history`<br>Command in a shell's history | shell history command; `/shell_history/kind` equals `command` | `/shell_history/user`, `/shell_history/shell`, `/shell_history/command`, `/shell_history/number` | [bash-history](#ref-bash-history) | 1 case, 1 look-alike<br>no labelled public sample |
 
 Notes:
@@ -138,7 +140,9 @@ Notes:
 - `execution.linux_audit_program`: Only when an audit rule logged execve. login_user is the account that logged in (auid), user the one the program ran as.
 - `execution.linux_audit_sudo`: The same command is usually in the auth log too (execution.linux_sudo_command).
 - `execution.linux_sudo_command`: A long command goes on in lines of its own (sudo_command_continued), which are in the timeline and not here.
+- `execution.linux_journal_sudo_command`: A long command goes on in entries of its own (sudo_command_continued), which are in the timeline and not here. Any user can write an entry under any SYSLOG_IDENTIFIER; _UID and _EXE are what journald saw itself.
 - `execution.linux_cron_command`: Cron logs that it started the command, not how it ended.
+- `execution.linux_journal_cron_command`: Cron logs that it started the command, not how it ended. Any user can write an entry under any SYSLOG_IDENTIFIER; _UID and _EXE are what journald saw itself.
 - `execution.shell_history`: A command typed, not proof that it ran. bash writes times only when HISTTIMEFORMAT is set; a command without one has no time here. History is easy to edit, switch off or lose.
 
 ### Logon and authentication (`pivots/logon.jsonl`)
@@ -159,6 +163,7 @@ Logons, failed logons, logoffs, explicit-credential use, privileged logons, Kerb
 | `logon.linux_login_record`<br>Login, logout or failed login (wtmp, btmp, utmp, lastlog) | Linux login record; `/linux_login_records/kind` equals `login` or `logout` or `failed_login` or `last_login` | `/linux_login_records/kind`, `/linux_login_records/file`, `/linux_login_records/user`, `/linux_login_records/terminal`, `/linux_login_records/host`, `/linux_login_records/address`, `/linux_login_records/pid`, `/linux_login_records/session_end` | [man-utmp](#ref-man-utmp), [utillinux-last](#ref-utillinux-last) | 4 cases, 1 look-alike<br>no labelled public sample |
 | `logon.linux_login_database`<br>Login or logout (lastlog2, wtmpdb) | lastlog2 or wtmpdb row; `/linux_login_database/kind` equals `login` or `logout` or `last_login` | `/linux_login_database/kind`, `/linux_login_database/file`, `/linux_login_database/user`, `/linux_login_database/terminal`, `/linux_login_database/host`, `/linux_login_database/service` | [utillinux-lastlog2](#ref-utillinux-lastlog2), [wtmpdb-readme](#ref-wtmpdb-readme) | 1 case, 1 look-alike<br>no labelled public sample |
 | `logon.linux_auth_log`<br>Login, session, su or failed authentication (syslog) | syslog line; `/linux_syslog/parsed/action` equals `ssh_login_accepted` or `ssh_login_failed` or `ssh_invalid_user` or `ssh_max_auth_attempts` or `authentication_failure` or `session_opened` or `session_closed` or `su_success` or `su_failed` or `login_accepted` or `login_failed` or `login_session_new` or `login_session_logged_out` or `login_session_removed` | `/linux_syslog/parsed/action`, `/linux_syslog/parsed/user`, `/linux_syslog/parsed/by_user`, `/linux_syslog/parsed/target_user`, `/linux_syslog/parsed/source_ip`, `/linux_syslog/parsed/source_port`, `/linux_syslog/parsed/source_host`, `/linux_syslog/parsed/method`, `/linux_syslog/parsed/key_fingerprint`, `/linux_syslog/parsed/service`, `/linux_syslog/parsed/terminal`, `/linux_syslog/host` | [openssh-auth](#ref-openssh-auth), [linux-pam-unix-session](#ref-linux-pam-unix-session) | 2 cases, 1 look-alike<br>no labelled public sample |
+| `logon.linux_journal_auth`<br>Login, session, su or failed authentication (systemd journal) | systemd journal entry; `/systemd_journal/parsed/action` equals `ssh_login_accepted` or `ssh_login_failed` or `ssh_invalid_user` or `ssh_max_auth_attempts` or `authentication_failure` or `session_opened` or `session_closed` or `su_success` or `su_failed` or `login_accepted` or `login_failed` or `login_session_new` or `login_session_logged_out` or `login_session_removed` | `/systemd_journal/parsed/action`, `/systemd_journal/parsed/user`, `/systemd_journal/parsed/by_user`, `/systemd_journal/parsed/target_user`, `/systemd_journal/parsed/source_ip`, `/systemd_journal/parsed/source_port`, `/systemd_journal/parsed/source_host`, `/systemd_journal/parsed/method`, `/systemd_journal/parsed/key_fingerprint`, `/systemd_journal/parsed/service`, `/systemd_journal/parsed/terminal`, `/systemd_journal/fields/_HOSTNAME`, `/systemd_journal/fields/SYSLOG_IDENTIFIER`, `/systemd_journal/fields/_COMM`, `/systemd_journal/fields/_EXE`, `/systemd_journal/fields/_UID` | [openssh-auth](#ref-openssh-auth), [linux-pam-unix-session](#ref-linux-pam-unix-session), [systemd-journal-fields](#ref-systemd-journal-fields) | 2 cases, 1 look-alike<br>no labelled public sample |
 | `logon.linux_audit`<br>Login, authentication or session (audit) | Linux audit event; `/linux_audit/kind` equals `login` or `logout` or `authentication` or `session_started` or `session_ended` or `login_session` | `/linux_audit/kind`, `/linux_audit/account`, `/linux_audit/operation`, `/linux_audit/result`, `/linux_audit/address`, `/linux_audit/host`, `/linux_audit/terminal`, `/linux_audit/exe`, `/linux_audit/user`, `/linux_audit/login_user`, `/linux_audit/session`, `/linux_audit/node` | [linux-audit-messages](#ref-linux-audit-messages) | 1 case, 1 look-alike<br>no labelled public sample |
 
 Notes:
@@ -168,6 +173,7 @@ Notes:
 - `logon.linux_login_record`: utmp and lastlog repeat logins that wtmp has. A logout names only the terminal; session_end on the login is how last pairs them.
 - `logon.linux_login_database`: The databases that replace lastlog and wtmp on newer distributions.
 - `logon.linux_auth_log`: Cron and sudo open sessions too; service says which program did. One SSH login gives several of these.
+- `logon.linux_journal_auth`: Cron and sudo open sessions too; service says which program did. One SSH login gives several of these. Any user can write an entry under any SYSLOG_IDENTIFIER; _UID and _EXE are what journald saw itself.
 - `logon.linux_audit`: result is what the program reported: a failed login is one of these events with result failed.
 
 ### Persistence (`pivots/persistence.jsonl`)
@@ -196,8 +202,10 @@ Services, scheduled tasks (events, task XML and .job files), accounts and group 
 | `persistence.startup_folder_usn`<br>File change in a Startup folder (USN journal) | USN record; `/usn/path/full_path` contains `\Start Menu\Programs\Startup\` | `/usn/path/full_path`, `/usn/reasons` | [attack-t1547-001](#ref-attack-t1547-001) | 1 case, 1 look-alike<br>SZECHUAN USN journal (DFIR Artifact Museum): its 7 Startup folder records, no other |
 | `persistence.startup_folder_lnk`<br>Shortcut (LNK) collected from a Startup folder | LNK event; `/source/relative_path` contains `/Start Menu/Programs/Startup/`; `/lnk/kind` equals `target_times` | `/source/relative_path`, `/lnk/local_path`, `/lnk/network_path`, `/lnk/arguments`, `/lnk/macb` | [attack-t1547-001](#ref-attack-t1547-001) | 2 cases, 2 look-alikes<br>no labelled public sample |
 | `persistence.linux_account_change`<br>Account, group or password changed (syslog) | syslog line; `/linux_syslog/parsed/action` equals `user_added` or `user_deleted` or `user_changed` or `user_locked` or `user_unlocked` or `group_added` or `group_deleted` or `group_member_added` or `group_member_removed` or `password_changed` | `/linux_syslog/parsed/action`, `/linux_syslog/parsed/user`, `/linux_syslog/parsed/uid`, `/linux_syslog/parsed/group`, `/linux_syslog/parsed/gid`, `/linux_syslog/parsed/shell`, `/linux_syslog/parsed/home`, `/linux_syslog/program`, `/linux_syslog/host` | [shadow-useradd](#ref-shadow-useradd), [shadow-usermod](#ref-shadow-usermod) | 1 case, 1 look-alike<br>no labelled public sample |
+| `persistence.linux_journal_account_change`<br>Account, group or password changed (systemd journal) | systemd journal entry; `/systemd_journal/parsed/action` equals `user_added` or `user_deleted` or `user_changed` or `user_locked` or `user_unlocked` or `group_added` or `group_deleted` or `group_member_added` or `group_member_removed` or `password_changed` | `/systemd_journal/parsed/action`, `/systemd_journal/parsed/user`, `/systemd_journal/parsed/uid`, `/systemd_journal/parsed/group`, `/systemd_journal/parsed/gid`, `/systemd_journal/parsed/shell`, `/systemd_journal/parsed/home`, `/systemd_journal/fields/_HOSTNAME`, `/systemd_journal/fields/SYSLOG_IDENTIFIER`, `/systemd_journal/fields/_COMM`, `/systemd_journal/fields/_EXE`, `/systemd_journal/fields/_UID` | [shadow-useradd](#ref-shadow-useradd), [shadow-usermod](#ref-shadow-usermod), [systemd-journal-fields](#ref-systemd-journal-fields) | 1 case, 1 look-alike<br>no labelled public sample |
 | `persistence.linux_account_change_audit`<br>Account, group or password changed (audit) | Linux audit event; `/linux_audit/kind` equals `account_change` | `/linux_audit/account`, `/linux_audit/operation`, `/linux_audit/result`, `/linux_audit/exe`, `/linux_audit/user`, `/linux_audit/login_user`, `/linux_audit/terminal`, `/linux_audit/node` | [linux-audit-messages](#ref-linux-audit-messages) | 1 case, 1 look-alike<br>no labelled public sample |
 | `persistence.linux_crontab_change`<br>A crontab replaced or edited (syslog) | syslog line; `/linux_syslog/parsed/action` equals `crontab_replaced` or `crontab_edited` or `crontab_deleted` | `/linux_syslog/parsed/action`, `/linux_syslog/parsed/user`, `/linux_syslog/parsed/crontab_of`, `/linux_syslog/host` | [cronie-command](#ref-cronie-command) | 1 case, 2 look-alikes<br>no labelled public sample |
+| `persistence.linux_journal_crontab_change`<br>A crontab replaced or edited (systemd journal) | systemd journal entry; `/systemd_journal/parsed/action` equals `crontab_replaced` or `crontab_edited` or `crontab_deleted` | `/systemd_journal/parsed/action`, `/systemd_journal/parsed/user`, `/systemd_journal/parsed/crontab_of`, `/systemd_journal/fields/_HOSTNAME`, `/systemd_journal/fields/SYSLOG_IDENTIFIER`, `/systemd_journal/fields/_COMM`, `/systemd_journal/fields/_EXE`, `/systemd_journal/fields/_UID` | [cronie-command](#ref-cronie-command), [systemd-journal-fields](#ref-systemd-journal-fields) | 1 case, 2 look-alikes<br>no labelled public sample |
 
 Notes:
 
@@ -212,8 +220,10 @@ Notes:
 - `persistence.startup_folder_usn`: Only records whose path was resolved from a collected $MFT.
 - `persistence.startup_folder_lnk`: Matches on where the shortcut was collected from (its path in the input), so it needs a collection that keeps the folder layout. The time is one of the target's times as the shortcut recorded them; macb says which.
 - `persistence.linux_account_change`: Installing packages adds system accounts the same way.
+- `persistence.linux_journal_account_change`: Installing packages adds system accounts the same way. Any user can write an entry under any SYSLOG_IDENTIFIER; _UID and _EXE are what journald saw itself.
 - `persistence.linux_account_change_audit`: Installing packages adds system accounts the same way.
 - `persistence.linux_crontab_change`: The log says whose crontab changed, not what is in it. Files put into /etc/cron.d leave no such line.
+- `persistence.linux_journal_crontab_change`: The entry says whose crontab changed, not what is in it. Any user can write an entry under any SYSLOG_IDENTIFIER; _UID and _EXE are what journald saw itself.
 
 ### Lateral movement (`pivots/lateral_movement.jsonl`)
 
@@ -237,6 +247,7 @@ Traces of remote logons, RDP, admin-share and PsExec use, remote services and ta
 | `lateral_movement.winrs_process_sysmon`<br>Process started by WinRsHost.exe (Sysmon 1) | provider `Microsoft-Windows-Sysmon`; log `Microsoft-Windows-Sysmon/Operational`; event ID 1; `ParentImage` path ends with `\winrshost.exe` | `Image`, `CommandLine`, `ParentImage`, `ParentCommandLine`, `User` | [ms-sysmon](#ref-ms-sysmon), [jpcert-winrs](#ref-jpcert-winrs) | 1 case, 1 look-alike<br>EVTX-ATTACK-SAMPLES: LM_winrm_exec_sysmon_1_winrshost.evtx (1) |
 | `lateral_movement.winrm_log`<br>WinRM / PowerShell remoting activity (WinRM Operational log) | provider `Microsoft-Windows-WinRM`; log `Microsoft-Windows-WinRM/Operational`; any event ID | `username`, `authenticationMechanism`, `#1`, `#2` | [mandiant-ps-logging](#ref-mandiant-ps-logging), [jpcert-winrm](#ref-jpcert-winrm), [jpcert-winrs](#ref-jpcert-winrs) | 2 cases, 2 look-alikes<br>EVTX-ATTACK-SAMPLES: RemotePowerShell_MS_Windows-Remote_Management_EventID_169.evtx (6); LM_winrm_target_wrmlogs_91_wsmanShellStarted_poorLog.evtx (1) |
 | `lateral_movement.linux_ssh_login`<br>SSH login accepted from an address (syslog) | syslog line; `/linux_syslog/parsed/action` equals `ssh_login_accepted` | `/linux_syslog/parsed/user`, `/linux_syslog/parsed/source_ip`, `/linux_syslog/parsed/source_port`, `/linux_syslog/parsed/source_host`, `/linux_syslog/parsed/method`, `/linux_syslog/parsed/key_type`, `/linux_syslog/parsed/key_fingerprint`, `/linux_syslog/host` | [openssh-auth](#ref-openssh-auth) | 1 case, 2 look-alikes<br>no labelled public sample |
+| `lateral_movement.linux_journal_ssh_login`<br>SSH login accepted from an address (systemd journal) | systemd journal entry; `/systemd_journal/parsed/action` equals `ssh_login_accepted` | `/systemd_journal/parsed/user`, `/systemd_journal/parsed/source_ip`, `/systemd_journal/parsed/source_port`, `/systemd_journal/parsed/source_host`, `/systemd_journal/parsed/method`, `/systemd_journal/parsed/key_type`, `/systemd_journal/parsed/key_fingerprint`, `/systemd_journal/fields/_HOSTNAME`, `/systemd_journal/fields/SYSLOG_IDENTIFIER`, `/systemd_journal/fields/_COMM`, `/systemd_journal/fields/_EXE`, `/systemd_journal/fields/_UID` | [openssh-auth](#ref-openssh-auth), [systemd-journal-fields](#ref-systemd-journal-fields) | 1 case, 2 look-alikes<br>no labelled public sample |
 
 Notes:
 
@@ -253,6 +264,7 @@ Notes:
 - `lateral_movement.winrs_process_security`: ParentProcessName exists from Windows 10 / Server 2016; older 4688 records cannot match.
 - `lateral_movement.winrm_log`: Every event of the log: the references describe the log, not specific event IDs. It holds both inbound and outbound connections.
 - `lateral_movement.linux_ssh_login`: The address can be anywhere: whether it is another machine of the same network is for the analyst.
+- `lateral_movement.linux_journal_ssh_login`: The address can be anywhere: whether it is another machine of the same network is for the analyst. Any user can write an entry under any SYSLOG_IDENTIFIER; _UID and _EXE are what journald saw itself.
 
 ### PowerShell (`pivots/powershell.jsonl`)
 
@@ -295,6 +307,7 @@ Network connections and DNS queries recorded by the Windows Filtering Platform, 
 | `network.srum_network_usage`<br>Per-application network use recorded by SRUM (network usage table) | SRUM record; `/srum/kind` equals `network_usage`; `/srum/event` equals `recorded` | `/srum/app`, `/srum/user_sid`, `/srum/user_name`, `/srum/columns/BytesSent`, `/srum/columns/BytesRecvd`, `/srum/interface_type`, `/srum/columns/InterfaceLuid`, `/srum/columns/L2ProfileId` | [plaso-srum](#ref-plaso-srum), [magnet-srum](#ref-magnet-srum), [isc-srum-dump](#ref-isc-srum-dump) | 1 case, 2 look-alikes<br>Plaso and DFIR Artifact Museum SRUDB.dat samples (Windows 10, 11, Server 2022): every one of their 3,198 network usage records, no other |
 | `network.srum_network_connectivity`<br>Network connection recorded by SRUM (network connectivity table) | SRUM record; `/srum/kind` equals `network_connectivity`; `/srum/event` equals `ConnectStartTime` | `/srum/columns/ConnectStartTime_utc`, `/srum/columns/ConnectedTime`, `/srum/interface_type`, `/srum/columns/InterfaceLuid`, `/srum/columns/L2ProfileId`, `/srum/columns/L2ProfileFlags` | [plaso-srum](#ref-plaso-srum), [magnet-srum](#ref-magnet-srum) | 1 case, 2 look-alikes<br>Plaso and DFIR Artifact Museum SRUDB.dat samples: every one of their 390 connection starts, no other |
 | `network.linux_firewall_packet`<br>Packet logged by the Linux firewall (kernel log) | syslog line; `/linux_syslog/parsed/action` equals `firewall_packet` | `/linux_syslog/parsed/source_ip`, `/linux_syslog/parsed/source_port`, `/linux_syslog/parsed/dest_ip`, `/linux_syslog/parsed/dest_port`, `/linux_syslog/parsed/protocol`, `/linux_syslog/parsed/interface_in`, `/linux_syslog/parsed/interface_out`, `/linux_syslog/parsed/rule`, `/linux_syslog/host` | [iptables-log](#ref-iptables-log) | 1 case, 1 look-alike<br>no labelled public sample |
+| `network.linux_journal_firewall_packet`<br>Packet logged by the Linux firewall (systemd journal) | systemd journal entry; `/systemd_journal/parsed/action` equals `firewall_packet` | `/systemd_journal/parsed/source_ip`, `/systemd_journal/parsed/source_port`, `/systemd_journal/parsed/dest_ip`, `/systemd_journal/parsed/dest_port`, `/systemd_journal/parsed/protocol`, `/systemd_journal/parsed/interface_in`, `/systemd_journal/parsed/interface_out`, `/systemd_journal/parsed/rule`, `/systemd_journal/fields/_HOSTNAME`, `/systemd_journal/fields/SYSLOG_IDENTIFIER`, `/systemd_journal/fields/_TRANSPORT`, `/systemd_journal/fields/_EXE`, `/systemd_journal/fields/_UID` | [iptables-log](#ref-iptables-log), [systemd-journal-fields](#ref-systemd-journal-fields) | 1 case, 1 look-alike<br>no labelled public sample |
 
 Notes:
 
@@ -308,6 +321,7 @@ Notes:
 - `network.srum_network_usage`: One row per SRUM record: the bytes one application sent and received on one interface over the interval SRUM summarised. The time is when SRUM wrote the record (it writes hourly and at shutdown), not when the traffic happened, and a row names no remote address. app is null when the id map holds no name for the AppId.
 - `network.srum_network_connectivity`: One row per network connectivity record, at its ConnectStartTime (Plaso: the last time the connection was established). ConnectedTime is the connection's duration as SRUM recorded it, in units no cited source states. Forensicat does not resolve L2ProfileId to a wireless network name.
 - `network.linux_firewall_packet`: Only packets a LOG rule matched. The rule's own prefix, when it sets one, is the only sign of whether it was dropped (ufw writes [UFW BLOCK]).
+- `network.linux_journal_firewall_packet`: Only packets a LOG rule matched. Any user can write an entry under the name kernel; _TRANSPORT is what journald saw itself, and is kernel for a real one.
 
 ## Verification
 
@@ -315,7 +329,7 @@ Every check below runs on Linux and, in CI, natively on Windows x64 (except the 
 failure, which uses a Unix shell file-size limit).
 
 - **Synthetic cases** (`tests/fixtures/pivots/cases.jsonl`, generated by `make_cases.py`
-  beside it): 248 timeline events, each naming exactly the rules it must match (often none).
+  beside it): 263 timeline events, each naming exactly the rules it must match (often none).
   Every rule has at least one true match and at least one look-alike: the same event ID from
   another provider or log (several taken from real records in the pinned benign samples), a
   neighbouring event ID, a near-miss path or value. `tests/pivots.rs` evaluates every case
@@ -350,7 +364,7 @@ failure, which uses a Unix shell file-size limit).
   and of the Linux and Windows runs.
 
 Rules with no labelled public sample, which rest on the synthetic cases and the cited
-documentation (some of them still produce rows in the sample runs, recomputed by the checker): `execution.scheduled_task_action`, `execution.prefetch_file_usn`, `execution.bam_registry`, `execution.userassist_registry`, `logon.special_privileges`, `logon.session_reconnect_disconnect`, `persistence.service_installed_security`, `persistence.scheduled_task_registered`, `persistence.wmi_subscription_wmi_activity`, `persistence.autostart_registry_value`, `persistence.service_registry`, `persistence.startup_folder_lnk`, `lateral_movement.rdp_session`, `lateral_movement.psexec_pipe`, `lateral_movement.scheduled_task_registered`, `lateral_movement.winrs_process_security`, `powershell.module_logging`, `powershell.process_created_security`, `network.wfp_connection_blocked`, `execution.linux_audit_program`, `execution.linux_audit_sudo`, `execution.linux_sudo_command`, `execution.linux_cron_command`, `execution.shell_history`, `logon.linux_login_record`, `logon.linux_login_database`, `logon.linux_auth_log`, `logon.linux_audit`, `persistence.linux_account_change`, `persistence.linux_account_change_audit`, `persistence.linux_crontab_change`, `lateral_movement.linux_ssh_login`, `network.linux_firewall_packet`.
+documentation (some of them still produce rows in the sample runs, recomputed by the checker): `execution.scheduled_task_action`, `execution.prefetch_file_usn`, `execution.bam_registry`, `execution.userassist_registry`, `logon.special_privileges`, `logon.session_reconnect_disconnect`, `persistence.service_installed_security`, `persistence.scheduled_task_registered`, `persistence.wmi_subscription_wmi_activity`, `persistence.autostart_registry_value`, `persistence.service_registry`, `persistence.startup_folder_lnk`, `lateral_movement.rdp_session`, `lateral_movement.psexec_pipe`, `lateral_movement.scheduled_task_registered`, `lateral_movement.winrs_process_security`, `powershell.module_logging`, `powershell.process_created_security`, `network.wfp_connection_blocked`, `execution.linux_audit_program`, `execution.linux_audit_sudo`, `execution.linux_sudo_command`, `execution.linux_journal_sudo_command`, `execution.linux_cron_command`, `execution.linux_journal_cron_command`, `execution.shell_history`, `logon.linux_login_record`, `logon.linux_login_database`, `logon.linux_auth_log`, `logon.linux_journal_auth`, `logon.linux_audit`, `persistence.linux_account_change`, `persistence.linux_journal_account_change`, `persistence.linux_account_change_audit`, `persistence.linux_crontab_change`, `persistence.linux_journal_crontab_change`, `lateral_movement.linux_ssh_login`, `lateral_movement.linux_journal_ssh_login`, `network.linux_firewall_packet`, `network.linux_journal_firewall_packet`.
 
 ## Known gaps
 
@@ -668,21 +682,29 @@ Cited by: `logon.linux_login_database`
 Used for: That wtmp.db replaces wtmp and holds logins, logouts and boots.  
 Cited by: `logon.linux_login_database`
 
+<a id="ref-systemd-journal-fields"></a>**systemd-journal-fields**: [systemd.journal-fields(7)](https://www.freedesktop.org/software/systemd/man/latest/systemd.journal-fields.html)  
+Used for: Fields whose name starts with an underscore are added by journald and cannot be altered by the client; SYSLOG_IDENTIFIER is what the client says.  
+Cited by: `execution.linux_journal_sudo_command`, `execution.linux_journal_cron_command`, `logon.linux_journal_auth`, `persistence.linux_journal_account_change`, `persistence.linux_journal_crontab_change`, `lateral_movement.linux_journal_ssh_login`, `network.linux_journal_firewall_packet`
+
 <a id="ref-openssh-auth"></a>**openssh-auth**: [OpenSSH source: auth.c (V_10_0_P1)](https://github.com/openssh/openssh-portable/blob/V_10_0_P1/auth.c)  
 Used for: The 'Accepted' and 'Failed' messages of sshd with method, account, address and port.  
-Cited by: `logon.linux_auth_log`, `lateral_movement.linux_ssh_login`
+Cited by: `logon.linux_auth_log`, `logon.linux_journal_auth`, `lateral_movement.linux_ssh_login`, `lateral_movement.linux_journal_ssh_login`
 
 <a id="ref-linux-pam-unix-session"></a>**linux-pam-unix-session**: [Linux-PAM source: pam_unix_sess.c (v1.7.0)](https://github.com/linux-pam/linux-pam/blob/v1.7.0/modules/pam_unix/pam_unix_sess.c)  
 Used for: The 'session opened for user' and 'session closed' messages.  
-Cited by: `logon.linux_auth_log`
+Cited by: `logon.linux_auth_log`, `logon.linux_journal_auth`
+
+<a id="ref-polkit-pkexec"></a>**polkit-pkexec**: [polkit source: src/programs/pkexec.c](https://github.com/polkit-org/polkit/blob/d19a62d5f94add1beb325fe29e5fba4fb5e9f126/src/programs/pkexec.c)  
+Used for: The line pkexec logs for a command it runs or refuses.  
+Cited by: `execution.linux_sudo_command`, `execution.linux_journal_sudo_command`
 
 <a id="ref-sudoers-log"></a>**sudoers-log**: [sudo: sudoers(5), log format (1.9.16p2)](https://github.com/sudo-project/sudo/blob/SUDO_1_9_16p2/docs/sudoers.man.in)  
 Used for: The fields of sudo's log lines and the lines for refused commands.  
-Cited by: `execution.linux_sudo_command`
+Cited by: `execution.linux_sudo_command`, `execution.linux_journal_sudo_command`
 
 <a id="ref-cronie-command"></a>**cronie-command**: [cronie source: do_command.c (1.7.2)](https://github.com/cronie-crond/cronie/blob/cronie-1.7.2/src/do_command.c)  
 Used for: That crond logs each command it starts as CMD with the account.  
-Cited by: `execution.linux_cron_command`, `persistence.linux_crontab_change`
+Cited by: `execution.linux_cron_command`, `execution.linux_journal_cron_command`, `persistence.linux_crontab_change`, `persistence.linux_journal_crontab_change`
 
 <a id="ref-linux-audit-messages"></a>**linux-audit-messages**: [Linux Audit documentation: message dictionary](https://github.com/linux-audit/audit-documentation/blob/main/specs/messages/message-dictionary.csv)  
 Used for: What each audit record type means.  
@@ -694,15 +716,15 @@ Cited by: `execution.shell_history`
 
 <a id="ref-shadow-useradd"></a>**shadow-useradd**: [shadow source: useradd.c (4.17.4)](https://github.com/shadow-maint/shadow/blob/4.17.4/src/useradd.c)  
 Used for: useradd's 'new user' and 'new group' messages.  
-Cited by: `persistence.linux_account_change`
+Cited by: `persistence.linux_account_change`, `persistence.linux_journal_account_change`
 
 <a id="ref-shadow-usermod"></a>**shadow-usermod**: [shadow source: usermod.c (4.17.4)](https://github.com/shadow-maint/shadow/blob/4.17.4/src/usermod.c)  
 Used for: usermod's messages for changed accounts and group members.  
-Cited by: `persistence.linux_account_change`
+Cited by: `persistence.linux_account_change`, `persistence.linux_journal_account_change`
 
 <a id="ref-iptables-log"></a>**iptables-log**: [iptables-extensions(8), LOG target](https://man7.org/linux/man-pages/man8/iptables-extensions.8.html)  
 Used for: That the kernel logs the packets a LOG rule matches.  
-Cited by: `network.linux_firewall_packet`
+Cited by: `network.linux_firewall_packet`, `network.linux_journal_firewall_packet`
 
 ## Changing the rules
 

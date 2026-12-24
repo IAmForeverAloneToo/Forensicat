@@ -8,25 +8,21 @@ name: memory
 on:
   pull_request:
     paths:
-      - "crates/pounce/src/memory.rs"
-      - "crates/pounce/src/windows/memory/**"
-      - "crates/pounce/src/command.rs"
-      - "crates/pounce/src/windows/ntfs.rs"
-      - "crates/pounce/src/cleanup.rs"
-      - "tools/memory-eval/**"
-      - "tools/windows-collector/**"
-      - ".github/workflows/memory.yml"
+      # as in etl.yml: only what this check does not read is taken away
+      - '**'
+      - '!src/**'
+      - '!tests/**'
+      - '!scripts/**'
+      - '!tools/**'
+      - tools/memory-eval/**
+      - tools/windows-collector/**
+      - '!docs/**'
+      - '!README.md'
+      - '!eval/**'
+      - '!.github/workflows/**'
+      - .github/workflows/memory.yml
   push:
     branches: [main]
-    paths:
-      - "crates/pounce/src/memory.rs"
-      - "crates/pounce/src/windows/memory/**"
-      - "crates/pounce/src/command.rs"
-      - "crates/pounce/src/windows/ntfs.rs"
-      - "crates/pounce/src/cleanup.rs"
-      - "tools/memory-eval/**"
-      - "tools/windows-collector/**"
-      - ".github/workflows/memory.yml"
   workflow_dispatch:
 
 permissions:
@@ -34,7 +30,7 @@ permissions:
 
 # A newer commit on a pull request replaces the run of the older one (as in ci.yml).
 concurrency:
-  group: memory-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: memory-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

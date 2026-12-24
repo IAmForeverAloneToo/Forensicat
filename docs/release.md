@@ -11,7 +11,8 @@ The zip holds one folder, `forensicat-<version>-windows-x64\`:
 |---|---|
 | `forensicat.exe` | the program; the only executable in the zip |
 | `README.md`, `docs\*.md` | usage, output formats, verification and limits (this file is `docs\release.md`) |
-| `THIRD-PARTY-LICENSES.txt` | license expression and license, notice and copyright files of every Rust crate linked into `forensicat.exe`, and the notice of the C code one of them compiles in (SQLite, public domain) |
+| `LICENSE` | Forensicat's own license, AGPL-3.0-only (see `docs\licensing.md`) |
+| `THIRD-PARTY-LICENSES.txt` | license expression and license, notice and copyright files of every Rust crate linked into `forensicat.exe`, the notice of the C code one of them compiles in (SQLite, public domain), and the notices of tables taken from other projects |
 | `BUILD-INFO.txt` | commit, workflow run, runner image, `rustc -vV`, and the SHA-256 of `forensicat.exe` |
 | `SHA256SUMS.txt` | SHA-256 of every other file in the folder |
 
@@ -75,8 +76,6 @@ and no Rust toolchain is used. On each:
 - **Code signing.** `forensicat.exe` is not signed. Windows SmartScreen may warn when it is started from
   Explorer after a download; running it from a PowerShell or Command Prompt window is the
   expected use.
-- **Forensicat's own license.** The repository has no license file yet; `THIRD-PARTY-LICENSES.txt` covers
-  only the third-party code in `forensicat.exe`.
 
 ## Checked on a Windows 10 PC
 

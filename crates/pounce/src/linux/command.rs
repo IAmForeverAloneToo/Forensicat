@@ -3,13 +3,15 @@
 //! environment of pounce's own, no input and a time limit.
 
 use std::fs::File;
-use std::io::{self, Read, Seek};
+use std::io::{self, PipeReader, Read, Seek, Write};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use rustix::event::{poll, PollFd, PollFlags, Timespec};
+use rustix::fs::OFlags;
 use rustix::process::{kill_process_group, Pid, Signal};
 
 /// Where programs are looked for, in this order.
@@ -85,17 +87,82 @@ pub fn run(
     timeout: Duration,
     most: u64,
 ) -> io::Result<Outcome> {
-    start(exe, args, out, Stdio::from(out.try_clone()?), timeout, most)
+    start(exe, args, out, None, timeout, most)
 }
 
+/// What a program writes, on its way to a file. It gets a pipe and not the file
+/// itself: SELinux lets the programs it confines, such as chronyc, write to no
+/// file in a folder it does not know. It swaps such an output for /dev/null, and
+/// the program says nothing and exits with 0.
+struct Output<'a> {
+    from: Option<PipeReader>,
+    to: &'a File,
+}
+
+impl Output<'_> {
+    fn new(to: &File) -> io::Result<(Output<'_>, io::PipeWriter)> {
+        let (from, w) = io::pipe()?;
+        rustix::fs::fcntl_setfl(&from, OFlags::NONBLOCK)?;
+        Ok((
+            Output {
+                from: Some(from),
+                to,
+            },
+            w,
+        ))
+    }
+
+    /// Passes on what is there now, and at most 1 MiB.
+    fn pass_on(&mut self) -> io::Result<()> {
+        let mut b = [0; 64 << 10];
+        for _ in 0..16 {
+            let Some(from) = &mut self.from else { break };
+            match from.read(&mut b) {
+                Ok(0) => self.from = None,
+                Ok(n) => self.to.write_all(&b[..n])?,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+}
+
+fn pass_on(all: &mut [Output]) -> io::Result<()> {
+    all.iter_mut().try_for_each(Output::pass_on)
+}
+
+/// Until something was written, but no longer than `most`.
+fn wait(all: &[Output], most: Duration) {
+    let mut open: Vec<_> = all
+        .iter()
+        .filter_map(|o| Some(PollFd::new(o.from.as_ref()?, PollFlags::IN)))
+        .collect();
+    let most = Timespec::try_from(most).ok();
+    // interrupted by a signal: the caller looks and comes back
+    let _ = poll(&mut open, most.as_ref());
+}
+
+/// `err` is where standard error goes, if not to `out` as well.
 fn start(
     exe: &Path,
     args: &[String],
     out: &File,
-    err: Stdio,
+    err: Option<&File>,
     timeout: Duration,
     most: u64,
 ) -> io::Result<Outcome> {
+    let (o, w) = Output::new(out)?;
+    let mut pipes = vec![o];
+    let w_err = match err {
+        Some(f) => {
+            let (o, w) = Output::new(f)?;
+            pipes.push(o);
+            w
+        }
+        None => w.try_clone()?,
+    };
     let mut c = Command::new(exe);
     // SAFETY: prctl is a plain system call, which a new process may make
     unsafe {
@@ -106,8 +173,7 @@ fn start(
             },
         );
     }
-    let mut c = c
-        .args(args)
+    c.args(args)
         .env_clear()
         .env("PATH", FOLDERS.join(":"))
         .env("HOME", if super::is_root() { "/root" } else { "/" })
@@ -118,15 +184,26 @@ fn start(
         .env("SYSTEMD_COLORS", "0")
         .current_dir("/")
         .stdin(Stdio::null())
-        .stdout(Stdio::from(out.try_clone()?))
-        .stderr(err)
+        .stdout(w)
+        .stderr(w_err)
         // so that what it starts can be stopped with it
-        .process_group(0)
-        .spawn()?;
+        .process_group(0);
+    let child = c.spawn();
+    // pounce's own ends for writing: with them open the pipes would never end
+    drop(c);
+    let mut c = child?;
     let t0 = Instant::now();
     let mut nap = Duration::from_millis(2);
+    let mut failed = None;
     let stopped = loop {
-        if let Some(st) = c.try_wait()? {
+        // in this order, so that what it wrote last is not missed. Something it
+        // left running may hold the pipe open: that is not waited for
+        let ended = c.try_wait()?;
+        if let Err(e) = pass_on(&mut pipes) {
+            failed = Some(e);
+            break Outcome::Stopped;
+        }
+        if let Some(st) = ended {
             return Ok(match st.code() {
                 Some(n) => Outcome::Exited(n),
                 None => Outcome::Signal(st.signal().unwrap_or(0)),
@@ -141,7 +218,7 @@ fn start(
         if crate::stop::asked().is_some() {
             break Outcome::Stopped;
         }
-        std::thread::sleep(nap);
+        wait(&pipes, nap);
         nap = (nap * 2).min(Duration::from_millis(50));
     };
     if let Some(p) = Pid::from_raw(c.id() as i32) {
@@ -153,7 +230,11 @@ fn start(
     while t1.elapsed() < Duration::from_secs(5) && c.try_wait()?.is_none() {
         std::thread::sleep(Duration::from_millis(20));
     }
-    Ok(stopped)
+    match failed {
+        // its output could not be written: the disk is full, for one
+        Some(e) => Err(e),
+        None => pass_on(&mut pipes).map(|()| stopped),
+    }
 }
 
 /// Run a program for its standard output, held in memory. The error is what
@@ -167,8 +248,7 @@ pub fn output(exe: &Path, args: &[&str], timeout: Duration) -> Result<Vec<u8>, S
     let mut out = memory("pounce-out").map_err(e)?;
     let mut err = memory("pounce-err").map_err(e)?;
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-    let to_err = Stdio::from(err.try_clone().map_err(e)?);
-    let r = start(exe, &args, &out, to_err, timeout, 256 << 20).map_err(e)?;
+    let r = start(exe, &args, &out, Some(&err), timeout, 256 << 20).map_err(e)?;
     let text = |f: &mut File| {
         let mut b = Vec::new();
         f.rewind().and_then(|()| f.read_to_end(&mut b)).map_err(e)?;
@@ -248,6 +328,55 @@ mod tests {
             sh("while :; do echo aaaaaaaaaaaaaaaaaaaaaaa; done", 10_000).0,
             Outcome::TooMuch(1000)
         );
+    }
+
+    #[test]
+    fn output_goes_through_a_pipe() {
+        // SELinux keeps the programs it confines from writing to our files
+        let (r, s) = sh("readlink /proc/self/fd/1 /proc/self/fd/2", 10_000);
+        assert_eq!(r, Outcome::Exited(0));
+        assert!(
+            s.lines().count() == 2 && s.lines().all(|l| l.starts_with("pipe:")),
+            "{s}"
+        );
+        // more than a pipe holds, whole and in order
+        let o = output(
+            Path::new("/bin/sh"),
+            &["-c", "seq 1 200000"],
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        let want: String = (1..=200_000).map(|n| format!("{n}\n")).collect();
+        assert!(
+            o == want.as_bytes(),
+            "{} bytes, not {}",
+            o.len(),
+            want.len()
+        );
+        // something left running holds the pipe open
+        let t0 = Instant::now();
+        let (r, s) = sh("sleep 20 & echo said", 15_000);
+        assert_eq!((r, &*s), (Outcome::Exited(0), "said\n"));
+        assert!(t0.elapsed() < Duration::from_secs(10));
+        // both ends closed, and it goes on
+        assert_eq!(
+            sh("exec >&- 2>&-; sleep 0.3; exit 7", 10_000).0,
+            Outcome::Exited(7)
+        );
+        // nowhere to put it: the program is stopped and the error told
+        if let Ok(full) = File::options().write(true).open("/dev/full") {
+            let args = ["-c".to_string(), "echo x; sleep 60".to_string()];
+            let t0 = Instant::now();
+            assert!(run(
+                Path::new("/bin/sh"),
+                &args,
+                &full,
+                Duration::from_secs(50),
+                1000
+            )
+            .is_err());
+            assert!(t0.elapsed() < Duration::from_secs(10));
+        }
     }
 
     #[test]

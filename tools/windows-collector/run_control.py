@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""run_control.py <pounce.exe> <results folder> [--memory]: kill and stop
+"""run_control.py <pounce.exe> <results folder> [part ...]: kill and stop
 pounce on a real Windows on purpose, and check what it says and leaves
 (docs/pounce.md, Interrupted runs). As an administrator, on a machine that is
 thrown away afterwards. The Linux twin is tools/linux-collector/run_control.py.
@@ -9,7 +9,10 @@ thrown away afterwards. The Linux twin is tools/linux-collector/run_control.py.
   stop      Ctrl-Break: the run removes its snapshot itself
   clock     a time server of our own; the boot time and offset as Windows has them
   tools     --cleanup, up to what Windows is told to delete at its next start
-  memory    (--memory, with WinPmem beside pounce) killed with the driver loaded
+  memory    killed with the driver loaded; WinPmem must be beside pounce, so it
+            runs only when it is named
+
+Without a part named, all but memory.
 """
 import datetime
 import json
@@ -237,7 +240,7 @@ def memory():
     print(f"memory killed with {d['service']} loaded; service and file gone")
 
 
-for part in (memory,) if "--memory" in sys.argv else (clock, tools, stop, kill):
+for part in [globals()[x] for x in sys.argv[3:]] or (clock, tools, stop, kill):
     t = time.time()
     part()
     print(f"== {part.__name__} passed in {time.time() - t:.1f} s", flush=True)

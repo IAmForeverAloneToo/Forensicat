@@ -102,7 +102,7 @@ jobs:
 
       - name: Killed with the driver loaded, then cleanup
         if: "!cancelled()"
-        run: python -I tools/windows-collector/run_control.py 'D:\fcat\bin\pounce.exe' 'D:\fcat' --memory
+        run: python -I tools/windows-collector/run_control.py 'D:\fcat\bin\pounce.exe' 'D:\fcat' memory
 
       - name: The driver is gone
         if: "!cancelled()"

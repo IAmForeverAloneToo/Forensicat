@@ -589,6 +589,54 @@ BITS_XFER_GUID = bytes.fromhex("36da56776f515a43acac44a248fff34d")
 _whole_file = {}
 
 
+LIVE_TIMES = {"process_started": "start_utc", "socket_opened": "created_utc", "service_key_modified": "key_modified_utc",
+              "software_key_modified": "key_modified_utc", "shadow_copy_created": "created_utc",
+              "file_created": "created_utc", "file_modified": "modified_utc"}
+LIVE_CIM = {"threat_detected": "InitialDetectionTime", "threat_status_changed": "LastThreatStatusChangeTime",
+            "threat_remediated": "RemediationTime"}
+_live_lines = {}
+
+
+def check_live_event(h, o, f):
+    """A live-data event against its line in the list (docs/live-data.md)."""
+    rel, b, t = f["relative_path"], o["live_data"], o["time"]
+    if rel not in _live_lines:
+        _live_lines.clear()
+        h.seek(0)
+        _live_lines[rel] = h.read().split(b"\n")
+    lines = _live_lines[rel]
+    head, rec = json.loads(lines[0]), json.loads(lines[o["locator"]["line"] - 1])
+    probs = ["the header has another %s" % k for k in ("list", "platform", "host", "taken_utc") if head[k] != b[k]]
+    if b["kind"] == "system_started":
+        text = rec["boot_utc"]
+    else:
+        if rec.pop("record") != b["list"] or rec != b["record"]:
+            probs.append("the record is not line %d of the list" % o["locator"]["line"])
+        own = [k for k in LIVE_TIMES if k.split("_")[0] == {"software": "software", "shadow_copy": "shadow"}.get(b["list"], b["list"])
+               and LIVE_TIMES[k] in rec]
+        if b["kind"] in LIVE_CIM:
+            text = rec["properties"][LIVE_CIM[b["kind"]]]
+            m = re.fullmatch(r"(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)\.(\d{6})([+-]\d{3})", text)
+            want = m and _civil_filetime(*(int(x) for x in m.groups()[:6]), int(m[7]) * 10) - int(m[8]) * 600_000_000
+            if t["filetime"] != (want or None):
+                probs.append("the time is not the record's %s" % text)
+            return probs
+        if b["kind"] == "seen":
+            if own:
+                probs.append("the record has a time of its own")
+            text = head["taken_utc"]
+        else:
+            text = rec[LIVE_TIMES[b["kind"]]]
+    if t["status"] == "valid":
+        # cut to 100 ns; a finer time is kept in raw
+        want = re.sub(r"(?:\.(\d+))?Z$", lambda m: "." + ((m[1] or "") + "0000000")[:7] + "Z", text)
+        if t["value"] != want or t.get("raw", text) != text:
+            probs.append("the time is not the record's %s" % text)
+    elif t.get("raw") != text:
+        probs.append("a time without a value that does not keep what was written")
+    return probs
+
+
 def _whole(h, rel):
     """The file's bytes; the last one read is kept."""
     if rel not in _whole_file:
@@ -1325,6 +1373,9 @@ def journal_shows(v, data):
             and v["sha256"] == hashlib.sha256(data).hexdigest())
 
 
+JOURNAL_FIELDS_READ = 16384   # docs/journal.md
+
+
 def check_journal_event(h, o, counts):
     """A systemd journal entry against its bytes (systemd's
     JOURNAL_FILE_FORMAT). Every field of every entry is compared with
@@ -1352,11 +1403,11 @@ def check_journal_event(h, o, counts):
     values = {k: list(v) if isinstance(v, list) else [v] for k, v in b["fields"].items()}
     undecoded = {u["data_offset"] for u in b.get("undecoded", [])}
     shown = sum(map(len, values.values())) + len(b.get("undecoded", []))
-    cut = next((m for m in (re.match(r"the entry lists (\d+) fields, .* the first (\d+) were read$", n) for n in o.get("notes", [])) if m), None)
-    if cut:  # a damaged size; the event says how far it was read
-        if int(cut[1]) != len(offsets):
-            probs.append("entry has %d items, the event says %s" % (len(offsets), cut[1]))
-        offsets = offsets[: int(cut[2])]
+    # damage can make an entry list far more: then only the first are read, and the event says so
+    if len(offsets) > JOURNAL_FIELDS_READ:
+        if not any(n.startswith("the entry lists %d fields" % len(offsets)) for n in o.get("notes", [])):
+            probs.append("entry lists %d items and no note says that some were not read" % len(offsets))
+        offsets = offsets[:JOURNAL_FIELDS_READ]
     if shown != len(offsets):
         probs.append("entry has %d items, the event shows %d" % (len(offsets), shown))
     for at in offsets:
@@ -1645,6 +1696,7 @@ def main(out, inp):
     journal_counts = collections.Counter()
     webcache_counts = collections.Counter()
     task_bits_counts = collections.Counter()
+    live_counts = collections.Counter()
     browser_counts = collections.Counter()
     import tempfile
     browser_tmp = tempfile.mkdtemp(prefix="forensicat-verify-sqlite-")
@@ -1714,6 +1766,9 @@ def main(out, inp):
             elif s.get("artifact") == "outlook_pst":
                 problems.extend("event line %d: %s" % (n, p) for p in check_pst_event(h, o, f))
                 pst_counts[o["outlook_pst"]["kind"]] += 1
+            elif s.get("artifact") == "live_data":
+                problems.extend("event line %d: %s" % (n, p) for p in check_live_event(h, o, f))
+                live_counts["%s %s" % (o["live_data"]["list"], o["live_data"]["kind"])] += 1
             elif s.get("artifact") == "systemd_journal":
                 problems.extend("event line %d: %s" % (n, p) for p in check_journal_event(h, o, journal_counts))
             else:
@@ -1735,7 +1790,7 @@ def main(out, inp):
                     if ft != o["written_time"].get("filetime") and o["written_time"]["status"] == "valid":
                         problems.append("event line %d: header FILETIME %d, event says %s" % (n, ft, o["written_time"].get("filetime")))
             for tk in ("time", "written_time"):
-                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits") + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS:
+                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits", "live_data") + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS:
                     continue
                 t = o[tk]
                 if t["status"] == "valid":
@@ -1748,7 +1803,7 @@ def main(out, inp):
                     problems.append("event line %d: bad time status" % n)
             key = (0, o["time"]["filetime"]) if o["time"]["status"] == "valid" else (1, 0)
             # the new artifacts break ties by the event's index in its file
-            tie = loc["item"] if s.get("artifact") in SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS + ("srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits") else loc["file_offset"]
+            tie = loc["item"] if s.get("artifact") in SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS + ("srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits", "live_data") else loc["file_offset"]
             key = key + (s["relative_path"].encode("utf-8"), tie)
             if prev is not None and key < prev:
                 problems.append("event line %d: out of order" % n)
@@ -1818,6 +1873,7 @@ def main(out, inp):
         "outlook_pst_events_read_back": dict(sorted(pst_counts.items())),
         "journal_read_back": dict(sorted(journal_counts.items())),
         "webcache_events_read_back": dict(sorted(webcache_counts.items())),
+        "live_data_events_read_back": dict(sorted(live_counts.items())),
         "task_and_bits_events_read_back": dict(sorted(task_bits_counts.items())),
         "problems": problems[:50],
         "problem_count": len(problems),

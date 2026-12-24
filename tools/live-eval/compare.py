@@ -306,7 +306,7 @@ with section("services"):
         if f not in ("state", "pid"):
             return None
         first, last = (x.get(low(r["name"])) for x in pids)
-        if first == last and first in always:
+        if first and first == last and first in always:  # 0 is no process here
             return None  # it never stopped
         if r.get("pid"):
             if r["pid"] not in always:

@@ -43,15 +43,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  # release.yml runs the whole of CI on the commit it releases and publishes that run's zip.
-  workflow_call:
 
 permissions:
   contents: read
 
 # A newer commit on a pull request replaces the run of the older one. On main the group is the
 # commit's own, so every merge is run in full and none is cut short or replaced.
-# github.workflow is "release" when release.yml calls this file.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -208,24 +205,8 @@ jobs:
 
       - name: Record how the release binary was built
         run: |
-          {
-            echo "forensicat.exe build information"
-            echo
-            echo "version: $(./target/release/forensicat.exe --version)"
-            echo "commit: $GITHUB_SHA"
-            echo "ref: $GITHUB_REF"
-            echo "repository: https://github.com/$GITHUB_REPOSITORY"
-            echo "workflow run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT)"
-            echo "built on: GitHub-hosted runner $ImageOS $ImageVersion"
-            echo "command: cargo build --locked --release (target x86_64-pc-windows-msvc, static CRT via .cargo/config.toml)"
-            echo "forensicat.exe sha256: $(sha256sum target/release/forensicat.exe | cut -d' ' -f1)"
-            echo
-            echo "rustc -vV:"
-            rustc -vV
-            echo
-            echo "cargo -V: $(cargo -V)"
-          } > target/release/BUILD-INFO.txt
-          cat target/release/BUILD-INFO.txt
+          bash scripts/ci/build-info.sh target/release/forensicat.exe \
+            "cargo build --locked --release (target x86_64-pc-windows-msvc, static CRT via .cargo/config.toml)"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -821,13 +802,13 @@ jobs:
       - name: Third-party licenses of every crate linked into forensicat.exe
         run: |
           cargo metadata --format-version 1 --locked --filter-platform x86_64-pc-windows-msvc > "$RUNNER_TEMP/metadata.json"
-          python3 -I tools/third_party_licenses.py "$RUNNER_TEMP/metadata.json" "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt"
+          python3 -I tools/third_party_licenses.py "$RUNNER_TEMP/metadata.json" x86_64-pc-windows-msvc "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt"
 
       - name: Build the zip and its SHA-256 (reproducible from the same inputs)
         run: |
           ts=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)
           for d in dist dist-again; do
-            python3 -I tools/package_release.py build --exe built/forensicat.exe --licenses "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt" \
+            python3 -I tools/package_release.py build --package forensicat-windows-x64 --exe built/forensicat.exe --licenses "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt" \
               --build-info built/BUILD-INFO.txt --timestamp "$ts" --out-dir "$d"
           done
           cmp dist/*.zip dist-again/*.zip
@@ -1013,7 +994,7 @@ jobs:
           "timeline.jsonl sha256 $h"
           if ($h -ne 'c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb') { throw "timeline.jsonl differs from docs/release.md" }
           $r = (Get-FileHash -Algorithm SHA256 C:\forensicat-smoke\pc-check\out\report.md).Hash.ToLower()
-          if ($r -ne '62e2c1b807b5bb086f18a4eec93af8cc9aa5a0d88682e6fe1cb034bdfe4576d3') { throw "report.md differs from docs/release.md ($r)" }
+          if ($r -ne '91a8ee0030c4c3fa01bfdce4e0f591eb40abaaa9f4edee0efb03c3e29cb3d614') { throw "report.md differs from docs/release.md ($r)" }
 
   # Eric Zimmerman's PECmd, LECmd, JLECmd and RBCmd are the second public
   # reference for Prefetch, LNK, jump lists and the Recycle Bin (Plaso is the

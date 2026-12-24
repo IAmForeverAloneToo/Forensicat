@@ -119,8 +119,8 @@ check fails on any change in these counts, in either direction.
 - **Long paths and non-Unicode names on Windows.** Discovery records non-Unicode names with
   replacement characters (`path_not_unicode` in the manifest); this was not exercised on Windows.
 - **Windows 11 on x64.** No GitHub-hosted runner offers Windows 10 or 11 x64 for this repository.
-  The release zip is smoke-tested on Windows Server 2025 and 2022 (x64) and on Windows 11 ARM64,
-  where `forensicat.exe` runs under x64 emulation ([release.md](release.md#how-the-release-is-checked)).
+  The release packages are smoke-tested on Windows Server 2025 and 2022 (x64) and on Windows 11 ARM64,
+  where `forensicat.exe` and `pounce.exe` run under x64 emulation ([release.md](release.md#how-the-release-is-checked)).
   The 0.1.0 zip was also run by hand on a Windows 10 Pro 22H2 x64 PC, with matching output
   hashes ([release.md](release.md#checked-on-a-windows-10-pc)); Windows 11 on x64 hardware has not
   been run.
@@ -538,7 +538,7 @@ and a short last job compares their outputs:
 | `windows-tests` | `trees` | every unit, CLI and sample test natively on Windows, the disk-full test |
 | `windows-checks` | `trees`, `build`, `windows-build` | `scripts/ci/windows-checks.sh`: the MSVC build on every sample tree, the same independent checks, and the cross-built program giving the same output |
 | `compare` | `linux-checks`, `windows-checks`, `sigma-reference` | `scripts/ci/compare-outputs.sh`: Windows output equals Linux output, byte for byte, for every sample tree |
-| `package`, `release-smoke` | `windows-build`; `linux-checks` | the release zip, and a run of the program in it on clean machines |
+| `package`, `release-smoke` | `windows-build`; `linux-checks` | the parser's release zip, and a run of the program in it on clean machines |
 | `ez-reference` | `windows-build` | Eric Zimmerman's tools |
 
 The collector, live data, memory capture, ETL, disk image, systemd journal, scheduled task and BITS,
@@ -566,7 +566,8 @@ tools are skipped by the others. A skipped check is never shown as a pass: the `
 (`scripts/ci/scope.py`) lists every check with "runs" or "skipped, not run" in its summary, and adds
 each skipped one to the pull request's checks as "Skipped". It fails when a workflow that runs on
 `main` names what it reads instead, or lets a newer merge replace its waiting run. On `main` every
-check runs for every merge, and all of `ci.yml` runs again before a release.
+check runs for every merge. A release (`release.yml`) waits until all of them have passed on its commit,
+and publishes the programs they built and tested ([release.md](release.md#where-they-come-from)).
 
 From its first job to its last, `ci.yml` takes 20 to 26 minutes when machines are free (25.5, 22.8,
 19.8 and 22.9 in four full runs on 2026-12-23, the waiting time of each job left out); it took 1 hour

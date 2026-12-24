@@ -12,7 +12,9 @@ Portable, offline command-line tools for incident responders, in two programs:
 
 Forensicat was called Windows Log Parser (WLP), and the parser `wlp`, up to and including the
 v0.1.0 pre-release. Output written by `wlp` has the same content under the old names
-(`wlp_schema`, `wlp.timeline.event/1`, `wlp-src-…`); a file's source ID keeps its 16 digits.
+(`wlp_schema`, `wlp.timeline.event/1`, `wlp-src-…`); a file's source ID keeps its 16 digits. The
+[notes of v0.2.0](https://github.com/IAmForeverAloneToo/Forensicat/releases/tag/v0.2.0) list every name
+that changed.
 
 This release decodes Windows event logs (`.evtx`), collected `$MFT` files
 ([docs/mft.md](docs/mft.md)), NTFS USN change journals (`$Extend\$UsnJrnl:$J`, collected as a
@@ -81,10 +83,18 @@ written to the image ([docs/disk-images.md](docs/disk-images.md)).
 
 ## Download
 
-Each CI run builds the portable release, `forensicat-<version>-windows-x64.zip` (one `forensicat.exe`, the docs,
-third-party licenses and SHA-256 sums), as the workflow artifact `forensicat-windows-x64-release`, and
-smoke-tests it on Windows. What is in it, how it is built and checked, what is not verified, and
-how to check it on your own PC: [docs/release.md](docs/release.md).
+The [releases page](https://github.com/IAmForeverAloneToo/Forensicat/releases) has each program as one
+file to unpack and run, with its SHA-256 beside it:
+
+| Package | Program | Runs on |
+|---|---|---|
+| `forensicat-<version>-windows-x64.zip` | `forensicat.exe`, the parser | Windows x64, and Windows 11 on ARM64 |
+| `pounce-<version>-windows-x64.zip` | `pounce.exe`, the collector | the same |
+| `pounce-<version>-linux-x86_64.tar.gz`, `pounce-<version>-linux-aarch64.tar.gz` | `pounce`, the collector | Linux, no library needed |
+
+There is no Linux package of the parser: `forensicat.exe` reads Linux collections on Windows. What the
+packages hold, how they are built and checked, what is not verified, and how to check one on your own
+PC: [docs/release.md](docs/release.md).
 
 ## Usage
 
@@ -340,7 +350,7 @@ FORENSICAT_SMALL_VOLUME=/mnt/forensicat-small FORENSICAT_PIVOT_SAMPLES=.samples-
 ```
 
 `.github/workflows/ci.yml` runs these on Linux and natively on Windows, plus the comparisons in
-[docs/verification.md](docs/verification.md), and builds and smoke-tests the release zip.
+[docs/verification.md](docs/verification.md), and builds and smoke-tests the parser's release zip.
 
 ## Documents
 
@@ -367,7 +377,7 @@ FORENSICAT_SMALL_VOLUME=/mnt/forensicat-small FORENSICAT_PIVOT_SAMPLES=.samples-
 - [docs/disk-images.md](docs/disk-images.md): disk images and Volume Shadow Copies: formats, names and evidence instances, which files are read, limits, and the verification against the Sleuth Kit, libvshadow, Plaso and Windows.
 - [docs/samples.md](docs/samples.md): sample provenance, hashes and redistribution terms.
 - [docs/verification.md](docs/verification.md): what was checked, how, the results, and what is not verified.
-- [docs/release.md](docs/release.md): the portable Windows x64 release zip: contents, build, checks, and a check to run on your own PC.
+- [docs/release.md](docs/release.md): the release packages of both programs: contents, build, checks, and a check to run on your own PC.
 - [docs/licensing.md](docs/licensing.md): the license, the parts that keep their own, and why they fit together.
 
 ## License

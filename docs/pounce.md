@@ -2,8 +2,8 @@
 
 `pounce` is the collector half of Forensicat. It copies a Windows or Linux
 host's artifacts into one compressed, hashed collection that `forensicat` reads directly.
-This is phase 1: the Windows target lists, a manifest with a SHA-256 for every
-file, a chain-of-custody log, a detached run with a status file, and verify.
+It is one program with nothing to install; the releases have it for Windows x64
+and for Linux on x86_64 and aarch64 ([release.md](release.md)).
 The collection format is in [collection-format.md](collection-format.md).
 This page is written for Windows; [pounce-linux.md](pounce-linux.md) says what
 differs on Linux.

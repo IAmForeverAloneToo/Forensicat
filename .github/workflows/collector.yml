@@ -152,12 +152,18 @@ jobs:
           cargo build --locked --release -p pounce -p forensicat
           sha256sum target/release/pounce.exe target/release/forensicat.exe
           python -I tools/check_pe_imports.py --no-network --allow iphlpapi.dll --allow ws2_32.dll target/release/pounce.exe
+          bash scripts/ci/build-info.sh target/release/pounce.exe \
+            "cargo build --locked --release -p pounce -p forensicat (target x86_64-pc-windows-msvc, static CRT via .cargo/config.toml)"
+          mkdir "$RUNNER_TEMP/built" && cp target/release/pounce.exe "$RUNNER_TEMP/built/"
 
       - name: Collector unit tests (native Windows)
         run: |
           bash scripts/ci/age.sh "$RUNNER_TEMP/age"
           export PATH="$RUNNER_TEMP/age:$PATH" FCAT_REQUIRE_AGE=1
           cargo test --locked --release -p forensicat-core -p pounce
+          # cargo test links pounce.exe again, with the features the tests need. Everything below runs
+          # the one built above, which is the one a release ships.
+          cp "$RUNNER_TEMP/built/pounce.exe" target/release/pounce.exe
 
       - name: Snapshot self-test (raw NTFS reads of a live shadow copy against file API reads)
         run: |
@@ -282,6 +288,18 @@ jobs:
       - name: Killed in every phase, stopped with Ctrl-Break, the clock, and --cleanup
         if: "!cancelled()"
         run: python -I tools/windows-collector/run_control.py target/release/pounce.exe "$(cygpath -w "$RUNNER_TEMP")"
+
+      - name: The program tested above is the one BUILD-INFO.txt describes
+        run: |
+          grep -xF "pounce.exe sha256: $(sha256sum target/release/pounce.exe | cut -d' ' -f1)" target/release/BUILD-INFO.txt
+
+      # What release.yml packages: only when everything above has passed.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pounce-windows-x64-release
+          path: |
+            target/release/pounce.exe
+            target/release/BUILD-INFO.txt
 
       - uses: actions/upload-artifact@v4
         if: always()

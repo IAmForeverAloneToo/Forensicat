@@ -214,16 +214,26 @@ def ref_packet():
 
 
 def ref_lsof():
-    files, mapped, pid, cur = {}, collections.defaultdict(set), None, {}
+    files, pid, cur = {}, None, {}
     for l in out("lsof", "-nPw", "-F", "pftan0i", ok=(0, 1)).splitlines():
         cur = {x[0]: x[1:] for x in l.split("\0") if x}
         if "p" in cur:
             pid = int(cur["p"])
         elif cur.get("f", "").isdigit():
             files[pid, int(cur["f"])] = cur
-        elif cur.get("f") in ("txt", "mem", "DEL"):
-            mapped[pid].add(cur.get("n", ""))
-    return files, mapped
+    return files
+
+
+def ref_maps():
+    """What each process has mapped to run: its program and libraries."""
+    rows = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            maps = [l.split(None, 5) for l in open(f"/proc/{pid}/maps")]
+        except OSError:
+            continue
+        rows[int(pid)] = {l[5].strip().removesuffix(" (deleted)") for l in maps if "x" in l[1] and len(l) > 5 and l[5].startswith("/")}
+    return rows
 
 
 def ref_modules():
@@ -272,7 +282,7 @@ def ref_containers(podman_user):
 
 
 def references(podman_user):
-    return dict(ps=ref_ps(), ss=ref_ss(), unix=ref_unix(), packet=ref_packet(), lsof=ref_lsof(), modules=ref_modules(),
+    return dict(ps=ref_ps(), ss=ref_ss(), unix=ref_unix(), packet=ref_packet(), lsof=ref_lsof(), maps=ref_maps(), modules=ref_modules(),
                 services=ref_services(), software=ref_software(), containers=ref_containers(podman_user))
 
 
@@ -509,7 +519,7 @@ def compare(live, before, after, planted, h, a):
         fail(f"planted packet socket missing: {rows}")
 
     rows, _ = read(live, "open_files")
-    (f0, m0), (f1, m1) = before["lsof"], after["lsof"]
+    f0, f1 = before["lsof"], after["lsof"]
     here, fails, n = {(r["pid"], r["fd"]): r for r in rows}, [], 0
     kinds = {"REG": ("file", "memory"), "DIR": ("file",), "CHR": ("file",), "FIFO": ("pipe", "file"), "IPv4": ("socket",), "IPv6": ("socket",), "unix": ("socket",), "sock": ("socket",), "a_inode": ("kernel",)}
     again = 0
@@ -547,17 +557,15 @@ def compare(live, before, after, planted, h, a):
 
     rows, _ = read(live, "modules")
     has = {(r["pid"], r["path"]) for r in rows}
-    fails, n = [], 0
-    for pid in b.keys() & c.keys() & m0.keys() - {os.getpid()}:  # this script loads more as it goes
-        try:
-            maps = [l.split(None, 5) for l in open(f"/proc/{pid}/maps")]
-        except OSError:
-            continue
-        want = {l[5].strip().removesuffix(" (deleted)") for l in maps if "x" in l[1] and len(l) > 5 and l[5].startswith("/")}
-        n += len(want)
-        fails += [f"{pid} {x} missing" for x in want if (pid, x) not in has]
-        fails += [f"{pid} {x} is not mapped" for p, x in has if p == pid and x not in want]
-    report("modules", f"{len(rows)}, {n} compared with the maps", fails)
+    # a program that runs meanwhile loads libraries: only what was there both times must be in the list
+    x, y = before["maps"], after["maps"]
+    fails, n, late = [], 0, 0
+    for pid in b.keys() & c.keys() & x.keys() & y.keys():
+        n += len(x[pid] & y[pid])
+        late += len(x[pid] ^ y[pid])
+        fails += [f"{pid} {f} missing" for f in x[pid] & y[pid] if (pid, f) not in has]
+        fails += [f"{pid} {f} is not mapped" for p, f in has if p == pid and f not in x[pid] | y[pid]]
+    report("modules", f"{len(rows)}, {n} compared with the maps" + (f", {late} loaded or unloaded meanwhile" if late else ""), fails)
     if not any(r["pid"] == planted["preload"].pid and r["path"] == PLANT + "/evil.so" and r.get("deleted") for r in rows):
         fail("planted preloaded library missing")
 

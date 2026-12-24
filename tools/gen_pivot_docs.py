@@ -128,7 +128,10 @@ def match_text(r):
                   "screenconnect_config": "ScreenConnect User.xml or user.config event",
                   "screenconnect_database": "ScreenConnect session database event",
                   "powershell_history": "PowerShell history command",
-                  "live_data": "live-data record"}[
+                  "live_data": "live-data record", "user_access_logging": "User Access Logging event",
+                  "windows_error_report": "Windows Error Reporting report",
+                  "windows_event_transcript": "EventTranscript.db row",
+                  "windows_app_permissions": "CapabilityAccessManager.db row"}[
             r["artifact"]
         ])
     for c in r.get("where", []):

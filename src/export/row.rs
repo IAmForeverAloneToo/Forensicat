@@ -324,6 +324,9 @@ pub fn from_event(v: &Value) -> Result<Row, String> {
         crate::browser::WINDOWS_TIMELINE => windows_timeline(v, &mut row),
         crate::browser::PUSH_NOTIFICATIONS => push_notification(v, &mut row),
         crate::webcache::ARTIFACT => webcache(v, &mut row),
+        a @ crate::artifacts::notepad::ARTIFACT => crate::artifacts::notepad::row(&v[a], &mut row),
+        a @ crate::artifacts::wer::ARTIFACT => crate::artifacts::wer::row(&v[a], &mut row),
+        a @ crate::ual::ARTIFACT => crate::ual::row(&v[a], &mut row),
         a @ (crate::linux::LOGIN_RECORDS | crate::linux::LOGIN_DATABASE) => {
             crate::linux::rows::logins(&v[a], &mut row)
         }
@@ -341,6 +344,9 @@ pub fn from_event(v: &Value) -> Result<Row, String> {
         a @ crate::applogs::CMTRACE => crate::applogs::rows::cmtrace(&v[a], &mut row),
         crate::artifacts::SCHEDULED_TASK => scheduled_task(v, &mut row),
         crate::bits::ARTIFACT => bits(v, &mut row),
+        a @ (crate::browser::winapps::EVENT_TRANSCRIPT
+        | crate::browser::winapps::APP_PERMISSIONS
+        | crate::browser::winapps::RECALL) => crate::browser::winapps::row(a, &v[a], &mut row),
         a if crate::browser::ARTIFACTS.contains(&a) => webhist(v, a, &mut row),
         _ => generic(v, &mut row),
     }
@@ -556,6 +562,8 @@ fn registry_artifact_description(field: &str) -> &str {
         f if f == appcompat::FIELD_MTIME => "File Last Modification Time",
         f if f == appcompat::FIELD_UPDATE => "Update Time",
         f if f == simple::FIELD_BAM || f == simple::FIELD_USERASSIST => "Last Time Executed",
+        f if f == simple::FIELD_CONSENT_START => DESC_START,
+        f if f == simple::FIELD_CONSENT_STOP => DESC_END,
         f if f == amcache::FIELD_LINK => "Link Time",
         f if f == amcache::FIELD_FILE_MTIME || f == shellitem::FIELD_MTIME => DESC_MODIFICATION,
         f if f == amcache::FIELD_FILE_CTIME || f == shellitem::FIELD_CTIME => DESC_CREATION,
@@ -601,6 +609,17 @@ fn registry_artifact(v: &Value, event_type: &str, row: &mut Row) {
             "REG",
             "Background Activity Moderator Registry Key",
             format!("{}: {}", text("sid"), text("path")),
+        ),
+        "app_permission_use" => (
+            "REG",
+            "App Permission Registry Key",
+            format!(
+                "{} used {}",
+                text_of(&p["path"])
+                    .or_else(|| text_of(&p["package_family_name"]))
+                    .unwrap_or_default(),
+                text("capability")
+            ),
         ),
         "userassist_entry" => (
             "REG",

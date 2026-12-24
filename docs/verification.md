@@ -445,6 +445,16 @@ The checks and their results are in [app-logs.md](app-logs.md#verification). Run
 in a counted category. Run by hand: Intrinsec's mplog_parser. Run in CI only: the tests on Windows. Not
 verified, above all ScreenConnect against real files: [app-logs.md](app-logs.md#not-verified).
 
+## Server access logs, EventTranscript, app permissions, Recall, Notepad and error reports
+
+The checks and their results are in [server-access-logs.md](server-access-logs.md#verification) and
+[windows-app-activity.md](windows-app-activity.md#verification). Run locally on Linux: `tests/windb.rs`,
+the sample test (`tests/windb_samples.rs`), the independent output check (`tools/verify_output.py`, all
+9,436 events of the 89 pinned files), the export and pivot checks, and `tools/windb-eval/run.sh`: Plaso,
+dissect.target and the published Recall queries, with every difference in a counted category. Run in CI
+only: the tests on Windows. Not verified, above all Recall against a real database:
+[windows-app-activity.md](windows-app-activity.md#not-verified-and-not-read).
+
 ## Windows Timeline, push notifications and WebCache
 
 The checks and their results on the 28 pinned files are in
@@ -542,9 +552,9 @@ and a short last job compares their outputs:
 | `ez-reference` | `windows-build` | Eric Zimmerman's tools |
 
 The collector, live data, memory capture, ETL, disk image, systemd journal, scheduled task and BITS,
-Linux log and application log checks have workflows of their own (`collector.yml`, `linux-collector.yml`,
+Linux log, application log and Windows database checks have workflows of their own (`collector.yml`, `linux-collector.yml`,
 `live-data.yml`, `memory.yml`, `etl.yml`, `disk-image.yml`, `journal.yml`, `tasks-bits.yml`,
-`linux-logs.yml`, `app-logs.yml`).
+`linux-logs.yml`, `app-logs.yml`, `windb.yml`).
 
 `linux-vm.yml` boots ten Linux systems and tests `pounce` in each
 ([pounce-linux.md](pounce-linux.md#virtual-machines)). It is the one workflow that names what it

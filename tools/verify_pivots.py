@@ -128,7 +128,7 @@ def verdict(rule, ev):
 
 
 def label(f):
-    return f.split("/")[-1] if f.startswith("/") else f
+    return f.removesuffix("/value").split("/")[-1] if f.startswith("/") else f
 
 
 def expected_row(rules, pivot, matched, n, sha, ev):

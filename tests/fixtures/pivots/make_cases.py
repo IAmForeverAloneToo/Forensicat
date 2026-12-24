@@ -871,6 +871,36 @@ case("PowerShell history command", applog("powershell_history", "command", "User
 case("bash history command that starts PowerShell", linux("shell_history", "command", "home/ana/.bash_history", user="ana", shell="bash", number=1,
      command="pwsh"), ["execution.shell_history"], ["powershell.command_history"], "typed in bash, not in PowerShell")
 
+CAM = "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam\\NonPackaged\\C:#Tools#x.exe"
+CAM_USE = {"capability": "webcam", "app_type": "desktop program", "path": "C:\\Tools\\x.exe"}
+case("camera use started (registry)", value_event("app_permission_use", CAM, CAM_USE, "LastUsedTimeStart", "Users/bob/NTUSER.DAT"),
+     ["execution.app_permission_registry"], ["execution.app_permission_database"])
+case("camera use stopped (registry)", value_event("app_permission_use", CAM, CAM_USE, "LastUsedTimeStop", "Users/bob/NTUSER.DAT"), [],
+     ["execution.app_permission_registry"], "the same use as the start's row")
+CAMDB = "ProgramData/Microsoft/Windows/CapabilityAccessManager/CapabilityAccessManager.db"
+case("microphone use started (database)", applog("windows_app_permissions", "permission_use_started", CAMDB, capability="microphone",
+     path="C:\\Tools\\x.exe"), ["execution.app_permission_database"])
+case("permission asked for (database)", applog("windows_app_permissions", "permission_prompt_shown", CAMDB, capability="microphone"), [],
+     ["execution.app_permission_database"], "the person was asked; nothing says the program got it")
+TRANSCRIPT = "ProgramData/Microsoft/Diagnosis/EventTranscript/EventTranscript.db"
+case("summary of a program's use", applog("windows_event_transcript", "diagnostic_event", TRANSCRIPT,
+     event_name="Win32kTraceLogging.AppInteractivitySummary", application={"file_name": "x.exe", "sha1": None, "program_id": "0"}),
+     ["execution.app_interactivity"])
+case("inventory of an installed program", applog("windows_event_transcript", "diagnostic_event", TRANSCRIPT,
+     event_name="Microsoft.Windows.Inventory.Core.InventoryApplicationAdd"), [], ["execution.app_interactivity"], "installed, not run")
+WER = "ProgramData/Microsoft/Windows/WER/ReportArchive/AppCrash_x.exe_1/Report.wer"
+case("crash report", applog("windows_error_report", "error_report", WER, event_type="APPCRASH", app_path="C:\\Tools\\x.exe"),
+     ["execution.error_report"])
+case("crash report sent", applog("windows_error_report", "error_report_sent", WER, event_type="APPCRASH", app_path="C:\\Tools\\x.exe"), [],
+     ["execution.error_report"], "when the report went out, not when the program ran")
+case("report without a program's path", applog("windows_error_report", "error_report", WER, event_type="WindowsUpdateFailure3",
+     app_name="Windows Update"), [], ["execution.error_report"], "it names no program file")
+UAL = "Windows/System32/LogFiles/Sum/Current.mdb"
+case("server role used by a user", applog("user_access_logging", "client", UAL, event="client_last_access", user="CONTOSO\\ana",
+     address="192.0.2.7", role="File Server"), ["logon.user_access"])
+case("server role last seen", applog("user_access_logging", "role", UAL, event="role_last_seen", role="File Server"), [],
+     ["logon.user_access"], "it names no user or address")
+
 if __name__ == "__main__":
     # bytes, so the output is UTF-8 with \n line ends on every platform
     import sys

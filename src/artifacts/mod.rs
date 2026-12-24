@@ -21,6 +21,7 @@
 
 pub mod defender;
 pub mod firewall;
+pub mod notepad;
 pub mod pca;
 pub mod prefetch;
 pub mod recycle;
@@ -29,6 +30,7 @@ pub mod shell_links;
 pub mod task;
 pub mod text;
 pub mod transcript;
+pub mod wer;
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -53,7 +55,7 @@ pub const POWERSHELL_TRANSCRIPT: &str = "powershell_transcript";
 pub const DEFENDER_DETECTION: &str = "defender_detection";
 pub const SCHEDULED_TASK: &str = "scheduled_task";
 /// Every artifact type this module writes.
-pub const ARTIFACTS: [&str; 10] = [
+pub const ARTIFACTS: [&str; 12] = [
     PREFETCH,
     LNK,
     JUMP_LIST,
@@ -64,6 +66,8 @@ pub const ARTIFACTS: [&str; 10] = [
     POWERSHELL_TRANSCRIPT,
     DEFENDER_DETECTION,
     SCHEDULED_TASK,
+    notepad::ARTIFACT,
+    wer::ARTIFACT,
 ];
 /// The artifacts whose times may be local (converted with the input's
 /// time zone, or kept local).
@@ -74,7 +78,7 @@ pub const LOCAL_TIME_ARTIFACTS: [&str; 4] = [
     SCHEDULED_TASK,
 ];
 
-pub const DECODERS: [(&str, &str, &str); 7] = [
+pub const DECODERS: [(&str, &str, &str); 8] = [
     (
         "sootmark-prefetch 0.1.1",
         "registry+https://github.com/rust-lang/crates.io-index#sootmark-prefetch@0.1.1",
@@ -110,6 +114,11 @@ pub const DECODERS: [(&str, &str, &str); 7] = [
         "this repository",
         crate::bits::ARTIFACT,
     ),
+    (
+        "Forensicat Notepad tab and Windows Error Reporting readers (src/artifacts/notepad.rs, wer.rs)",
+        "this repository",
+        "windows_notepad, windows_error_report",
+    ),
 ];
 
 /// These artifacts are small (a Prefetch file is at most a few MiB, a jump
@@ -142,6 +151,8 @@ pub enum Kind {
     TaskJob,
     /// `qmgr0.dat` or `qmgr1.dat` (`crate::bits`).
     BitsQueue,
+    Notepad(notepad::NotepadFile),
+    ErrorReport,
 }
 
 impl Kind {
@@ -158,6 +169,8 @@ impl Kind {
             Kind::DefenderDetection => DEFENDER_DETECTION,
             Kind::TaskXml | Kind::TaskJob => SCHEDULED_TASK,
             Kind::BitsQueue => crate::bits::ARTIFACT,
+            Kind::Notepad(_) => notepad::ARTIFACT,
+            Kind::ErrorReport => wer::ARTIFACT,
         }
     }
 }
@@ -204,6 +217,10 @@ fn u64_at(b: &[u8], at: usize) -> Option<u64> {
 ///   the name; a .job file by its fixed section (known product version, file
 ///   version 1), or a `.job` name and file version 1.
 /// - BITS queues before Windows 10: the queue's GUID within the first bytes.
+/// - Notepad's tabs and windows: a `.bin` name, `NP` and one of the known file
+///   types after it.
+/// - Windows Error Reporting: UTF-16 text whose first two lines are `Version=`
+///   and `EventType=`, whatever the name.
 pub fn detect(rel: &str, size: u64, head: &[u8], tail: &[u8]) -> Detection {
     let name = base_name_lower(rel);
     if head.len() >= 20 && head[..20] == LNK_HEADER {
@@ -298,6 +315,31 @@ pub fn detect(rel: &str, size: u64, head: &[u8], tail: &[u8]) -> Detection {
     if crate::bits::is_legacy_name(rel) {
         return Detection::Unsupported(
             "named like a BITS queue file (qmgr0.dat, qmgr1.dat) but the queue's GUID is not at its start; not decoded",
+        );
+    }
+    if wer::head_fits(head) {
+        return Detection::Found(Kind::ErrorReport);
+    }
+    if name.ends_with(".wer") {
+        return Detection::Unsupported(
+            "named like a Windows Error Reporting report (*.wer) but its first lines are not Version= and EventType=; not decoded",
+        );
+    }
+    if name.ends_with(".bin") {
+        if let Some(which) = notepad::by_head(head, size) {
+            return Detection::Found(Kind::Notepad(which));
+        }
+        if notepad::in_folder(rel) {
+            return Detection::Unsupported(if size == 0 {
+                "one of Notepad's tab or window files but empty; nothing to decode"
+            } else {
+                "in a folder of Notepad's tabs or windows but not one of the known file types; not decoded"
+            });
+        }
+    }
+    if name == "ukg.db" {
+        return Detection::Unsupported(
+            "named like Windows Recall's database (ukg.db) but not a readable SQLite database: Recall encrypts it since its release, with a key that is not in the file; not decoded",
         );
     }
     if name.ends_with(".job") {
@@ -537,6 +579,10 @@ pub struct Stats {
     /// (`crate::bits`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bits: Option<serde_json::Value>,
+    /// User Access Logging databases: the ESE header, the role names used and
+    /// each table (`crate::ual`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ual: Option<Box<serde_json::Value>>,
     /// ETL files: the log file header, the buffers read and each provider
     /// with what was decoded (`crate::etl`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -722,6 +768,8 @@ pub fn process<S: Sink>(
         Kind::TaskXml => task::decode_xml(&data, zone, &mut em)?,
         Kind::TaskJob => task::decode_job(&data, zone, &mut em)?,
         Kind::BitsQueue => crate::bits::decode_legacy(&data, &mut em)?,
+        Kind::Notepad(which) => notepad::decode(which, &data, &mut em)?,
+        Kind::ErrorReport => wer::decode(&data, &mut em)?,
     }
     Ok(em.stats)
 }

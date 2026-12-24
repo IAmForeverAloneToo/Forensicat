@@ -1205,7 +1205,7 @@ fn run_inner(
     problems.extend(live_problems.iter().cloned());
 
     // ---- one row per program that ran, read back ----
-    let programs = crate::programs::build(out, &tl_w, opts.sort_memory_bytes)
+    let programs = crate::programs::build(out, &tl_w, opts.sort_memory_bytes, opts.workers.max(1))
         .map_err(|e| format!("programs: {e}"))?;
     let program_problems = crate::programs::reconcile(out, &programs);
     problems.extend(program_problems.iter().cloned());

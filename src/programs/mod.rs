@@ -39,6 +39,8 @@ const RUNS_SHOWN: usize = 10;
 const SHOWN: usize = 20;
 /// The table's sort needs no more than this, however much the run may use.
 const SORT_MEMORY: usize = 64 << 20;
+/// Bytes of timeline lines that each worker reads at a time.
+const BATCH: usize = 256 << 10;
 
 const CSV_HEADER: &str = "kind,program,name,first_sign_utc,last_sign_utc,runs,first_run_utc,last_run_utc,prefetch_run_count,userassist_run_count,signs,copies,sources,computers,users,sha1,sha256";
 
@@ -185,6 +187,7 @@ fn wanted(artifact: &[u8], line: &[u8]) -> bool {
         b"registry_hive" => [
             &b"\"event_type\":\"userassist_entry\""[..],
             b"\"event_type\":\"bam_entry\"",
+            b"\"event_type\":\"app_permission_use\"",
             b"\"event_type\":\"amcache_file\"",
             b"\"event_type\":\"appcompatcache_entry\"",
         ]
@@ -193,12 +196,18 @@ fn wanted(artifact: &[u8], line: &[u8]) -> bool {
         b"etl" => has(b"\"event_name\":\"Process/"),
         b"srum" => has(b"\"event\":\"recorded\""),
         b"live_data" => has(b"\"list\":\"process\""),
+        b"windows_event_transcript" => {
+            has(b"\"event_name\":\"Win32kTraceLogging.AppInteractivitySummary\"")
+        }
         b"prefetch"
         | b"pca"
         | b"scheduled_task"
         | b"defender_log"
         | b"powershell_transcript"
         | b"windows_timeline"
+        | b"windows_app_permissions"
+        | b"windows_error_report"
+        | b"windows_recall"
         | b"linux_audit"
         | b"linux_syslog"
         | b"systemd_journal" => true,
@@ -223,31 +232,40 @@ fn artifact_of(line: &[u8]) -> &[u8] {
 #[derive(Default)]
 struct Copies {
     time: Option<i64>,
+    /// The file of the first record with these values.
     seen: HashMap<[u8; 16], String>,
 }
 
+/// What a record has in common with its copies.
+struct Same {
+    values: [u8; 16],
+    /// Only in another file is an equal record a copy.
+    across_files: bool,
+}
+
 impl Copies {
-    fn is_copy(&mut self, time: Option<i64>, s: &signs::Sign, source_id: &str) -> bool {
+    fn is_copy(&mut self, time: Option<i64>, s: &Same, source_id: &str) -> bool {
         if self.time != time {
             self.time = time;
             self.seen.clear();
         }
-        match self.seen.get(&signs::identity_hash(s)) {
+        match self.seen.get(&s.values) {
             Some(first) => !s.across_files || first != source_id,
             None => {
-                self.seen
-                    .insert(signs::identity_hash(s), source_id.to_string());
+                self.seen.insert(s.values, source_id.to_string());
                 false
             }
         }
     }
 }
 
-fn items(line_no: u64, line: &[u8], artifact: &[u8], copies: &mut Copies) -> Result<Signs, String> {
+fn items(line_no: u64, line: &[u8]) -> Result<Signs, String> {
+    let artifact = artifact_of(line);
     let v: Value = serde_json::from_slice(line)
         .map_err(|e| format!("timeline.jsonl line {line_no}: not JSON: {e}"))?;
     let found = signs::find(artifact, &v);
     let mut out = Signs {
+        time: v["time"]["filetime"].as_i64(),
         items: Vec::new(),
         prefetch_path: None,
         not_used: found.not_used,
@@ -284,16 +302,17 @@ fn items(line_no: u64, line: &[u8], artifact: &[u8], copies: &mut Copies) -> Res
         locator: v["locator"].clone(),
     };
     out.prefetch_path = found.prefetch_path.map(|p| (source_id.to_string(), p));
-    let time = v["time"]["filetime"].as_i64();
     for (i, mut s) in found.signs.into_iter().enumerate() {
-        let copy = copies.is_copy(time, &s, source_id);
+        let same = Same {
+            values: signs::identity_hash(&s),
+            across_files: s.across_files,
+        };
         let Some((kind, key)) = s.id.take() else {
             continue;
         };
-        out.items.push(Item {
+        let i = Item {
             cut_name: s.cut_name,
             start: s.start,
-            copy,
             ticks: s.ticks,
             written: s.written,
             pid: s.pid,
@@ -304,20 +323,26 @@ fn items(line_no: u64, line: &[u8], artifact: &[u8], copies: &mut Copies) -> Res
             hashes: s.hashes,
             run_count: s.run_count,
             ..item(i, kind, key, s.source)
-        });
+        };
+        out.items.push((i, Some(same)));
     }
     if let Some(l) = found.listed {
-        out.items.push(Item {
+        let i = Item {
             listed: true,
             value: l.value,
             ..item(0, Kind::Path, l.key, l.source)
-        });
+        };
+        out.items.push((i, None));
     }
     Ok(out)
 }
 
+/// What one line of the timeline gives.
 struct Signs {
-    items: Vec<Item>,
+    /// The event's time, which its copies have too.
+    time: Option<i64>,
+    /// Signs, with what tells their copies, and listed files.
+    items: Vec<(Item, Option<Same>)>,
     /// A Prefetch file's source ID, and its program's key and path.
     prefetch_path: Option<(String, (String, String))>,
     not_used: Vec<&'static str>,
@@ -781,8 +806,55 @@ impl Totals {
     }
 }
 
+/// Lines of the timeline that wait to be read by the workers.
+#[derive(Default)]
+struct Batch {
+    data: Vec<u8>,
+    /// Line number, and where the line ends in `data`.
+    lines: Vec<(u64, usize)>,
+}
+
+impl Batch {
+    fn push(&mut self, n: u64, line: &[u8]) {
+        self.data.extend_from_slice(line);
+        self.lines.push((n, self.data.len()));
+    }
+
+    /// The signs of every line, in the order of the lines.
+    fn signs(&mut self, workers: usize) -> Result<Vec<Signs>, String> {
+        let mut from = 0;
+        let lines: Vec<(u64, &[u8])> = self
+            .lines
+            .iter()
+            .map(|&(n, to)| (n, &self.data[std::mem::replace(&mut from, to)..to]))
+            .collect();
+        let read = |part: &[(u64, &[u8])]| -> Result<Vec<Signs>, String> {
+            part.iter().map(|&(n, line)| items(n, line)).collect()
+        };
+        let mut all = Vec::with_capacity(lines.len());
+        std::thread::scope(|s| {
+            let running: Vec<_> = lines
+                .chunks(lines.len().div_ceil(workers.max(1)).max(1))
+                .map(|part| s.spawn(|| read(part)))
+                .collect();
+            for r in running {
+                all.extend(r.join().map_err(|_| "a worker stopped".to_string())??);
+            }
+            Ok::<_, String>(())
+        })?;
+        self.data.clear();
+        self.lines.clear();
+        Ok(all)
+    }
+}
+
 /// Makes the table from the timeline on disk.
-pub fn build(out: &Path, timeline: &Written, sort_memory: usize) -> Result<Programs, String> {
+pub fn build(
+    out: &Path,
+    timeline: &Written,
+    sort_memory: usize,
+    workers: usize,
+) -> Result<Programs, String> {
     let dir = out.join(DIR);
     fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let io = |what: &'static str| move |e: std::io::Error| format!("{what}: {e}");
@@ -794,12 +866,7 @@ pub fn build(out: &Path, timeline: &Written, sort_memory: usize) -> Result<Progr
     let mut emitted: BTreeMap<String, SourceCount> = BTreeMap::new();
     let mut not_used: BTreeMap<&'static str, u64> = BTreeMap::new();
     let mut work = OutFile::create(&dir, "signs.work").map_err(io("programs/signs.work"))?;
-    let read = output::read_lines(&out.join("timeline.jsonl"), |n, line| {
-        let artifact = artifact_of(line);
-        if !wanted(artifact, line) {
-            return Ok(());
-        }
-        let found = items(n, line, artifact, &mut copies)?;
+    let mut keep = |found: Signs| -> Result<(), String> {
         for s in found.not_used {
             *not_used.entry(s).or_default() += 1;
         }
@@ -807,7 +874,8 @@ pub fn build(out: &Path, timeline: &Written, sort_memory: usize) -> Result<Progr
             paths.all.insert(path.0.clone());
             prefetch.insert(file, path);
         }
-        for i in found.items {
+        for (mut i, same) in found.items {
+            i.copy = same.is_some_and(|s| copies.is_copy(found.time, &s, &i.source_id));
             if i.kind == Kind::Path && !paths.all.contains(&i.key) {
                 paths.all.insert(i.key.clone());
             }
@@ -823,6 +891,20 @@ pub fn build(out: &Path, timeline: &Written, sort_memory: usize) -> Result<Progr
             work.line(&b).map_err(io("programs/signs.work"))?;
         }
         Ok(())
+    };
+    let mut batch = Batch::default();
+    let read = output::read_lines(&out.join("timeline.jsonl"), |n, line| {
+        if wanted(artifact_of(line), line) {
+            batch.push(n, line);
+            if batch.data.len() >= BATCH * workers {
+                return batch.signs(workers)?.into_iter().try_for_each(&mut keep);
+            }
+        }
+        Ok(())
+    })
+    .and_then(|w| {
+        batch.signs(workers)?.into_iter().try_for_each(&mut keep)?;
+        Ok(w)
     })
     .map_err(|e| format!("reading timeline.jsonl: {e}"))?;
     if read.sha256 != timeline.sha256 || read.lines != timeline.lines {

@@ -42,6 +42,12 @@ A sign is a record that only exists because the program was running. There are t
 | `defender_behavior` | MPLog behavior telemetry | start, at `process_creation_time`; seen, at the event's time, without one | `image_path` | `pid` |
 | `powershell_transcript` | `transcript_start` | seen | first word of `host_application` | `process_id` |
 | `windows_timeline` | `activity_started` of type 5 (opened) and 6 (in focus) | seen | `application` | |
+| `app_permission_registry` | a ConsentStore key's `app_permission_use` events with a time | seen | `path`, or `package_family_name` | |
+| `app_permission_database` | `CapabilityAccessManager.db`, `permission_use_started` and `permission_use_stopped`, also of a refused use | seen | `path`, or `package_family_name` | |
+| `app_interactivity` | EventTranscript, `Win32kTraceLogging.AppInteractivitySummary` | start, at the start time in `AppSessionId`; seen, at the event's time, without one | `file_name` (a name) or `package` of `application` | in `AppSessionId` |
+| `error_report` | `Report.wer`, `error_report` | start, at the start time in `app_session_guid`; seen, at the event's time, without one | `app_path`; when that is no path, `file_name` (a name) or `package` of `target` | in `app_session_guid` |
+| `recall_window` | Recall `window_event` with a program of its own | seen | `app_path` | |
+| `recall_dwell_time` | Recall `app_dwell_time` | seen | `app_id` | |
 | `etl_process_start` | kernel trace `Process/Start` | start | see below | `ProcessId` |
 | `etl_process_seen` | `Process/DCStart`, `Process/DCEnd`, `Process/End` | seen | see below | `ProcessId` |
 | `live_process` | a running process with a start time (`process_started`) | start | `image_path`, or `name` | `pid` |
@@ -63,6 +69,12 @@ A sign is a record that only exists because the program was running. There are t
   space or tab. A `sudo` or `cron` command counts only when that is a full path of plain characters (letters,
   digits and `/._+-@:,%=~`). A refused command never counts, and neither does a failed one in the audit log.
 - **Task actions** count when they are a path or end in `.exe`. A COM handler is not a program file.
+- **Application session IDs** have the form `00001ec8-0001-000a-87fc-cd0d4493d701`: the process ID, the session, the boot
+  number, and the bytes of the process's start time, a FILETIME, in the order they are stored. A start time that is
+  zero or later than the record's own time is not used. Several records of one process then give one run.
+- **Hashes** of an EventTranscript or permission record are the program's. An error report's is that of its `target`, and
+  is used when the target's name is that of the path, or when there is no path. The SHA-1 `11` and 38 zeros,
+  which the public EventTranscript sample has for three different files, is left out.
 - A Security, Sysmon or Task Scheduler field counts only when it holds a path (a task action also as a name).
 
 ### What does not count
@@ -74,6 +86,8 @@ A sign is a record that only exists because the program was running. There are t
 - **Shortcuts** (names that end in `.lnk`), which UserAssist and Timeline have many of: they say what was clicked, not what started. The program
   itself has an entry of its own.
 - **Autostarts, services, scheduled task definitions, jump lists and shortcuts**: settings or documents.
+- **Permission records** that a program was last observed or a prompt was shown, and Recall's window events that only
+  other events tie to a program.
 - `PcaGeneralDb` files, whose columns are not documented, and Application Hang (1002), for which there is no
   public sample to check a reader with.
 - Syslog lines, which give the name a program chose for itself.
@@ -110,13 +124,13 @@ every source:
 |---|---|---|
 | `path` | there is a path | the text above |
 | `package` | a Store app's package name or application ID (`family!app`), and no file | the package family |
-| `app_id` | another application ID of UserAssist or Timeline, such as `Microsoft.Office.OUTLOOK.EXE.15` | the ID in lower case |
+| `app_id` | another application ID of UserAssist, Timeline or Recall, such as `Microsoft.Office.OUTLOOK.EXE.15` | the ID in lower case |
 | `name` | only a file name, or a process without a file such as `System` | the name in lower case |
 
 SRUM's App Timeline writes `!!name!link time!size!` for a program outside a package: that is a name.
 Text without a backslash is a package when, up to any `!`, it is a full package name (five parts joined by
 `_`) or a family (a name, `_` and 13 letters or digits); a name when it ends in `.exe`, `.com`, `.scr`, `.bat`,
-`.cmd` or `.pif`; and otherwise an application ID in UserAssist, BAM and Timeline and a name elsewhere. `*PID...`, which Timeline writes
+`.cmd` or `.pif`; and otherwise an application ID in UserAssist, BAM, Timeline and Recall and a name elsewhere. `*PID...`, which Timeline writes
 when it knows only a process ID, names nothing.
 
 **A record with only a name or a package goes to the row of a path when exactly one path in the input has that
@@ -140,6 +154,12 @@ the same values here (a missing value is the same as an empty one):
 | `bam` | account, path |
 | `srum_...` | table, row ID, application, account |
 | `windows_timeline` | activity ID |
+| `app_permission_registry` | the hive's own file name, key, value name |
+| `app_permission_database` | `kind`, account, permission, program |
+| `app_interactivity` | account, session ID, program |
+| `error_report` | report ID, `app_path` |
+| `recall_window` | the event's number and name, program |
+| `recall_dwell_time` | application ID |
 | `live_process...` | host, process ID, name |
 | `audit_...` | serial number, process ID, program |
 | `journal_...` | boot ID, monotonic time, entry hash |
@@ -218,9 +238,12 @@ both find nothing do not pass. The parser also reads both files back and compare
 - Application Error 1000: [Microsoft](https://learn.microsoft.com/en-us/troubleshoot/windows-server/performance/troubleshoot-application-service-crashing-behavior) shows the message with the process ID, start time and path; the order of the values is that of the public samples.
 - SRUM as a record of what ran: [Magnet Forensics](https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/) and [SANS ISC](https://isc.sans.edu/diary/21927).
 - BAM's two times: [Maxim Suhanov](https://dfir.ru/2020/04/08/bam-internals/).
+- Application session IDs: [YAYA's page on Report.wer](https://yaya.lsv.jp/report_wer/) (Japanese) decodes the process ID and
+  the start time. The public samples agree: in all 152 summaries of the EventTranscript sample the boot number is the event's own
+  `bootId`, and the start lies within 4 seconds of the program's first activity as the summary counts it.
 - MPLog: [CrowdStrike](https://www.crowdstrike.com/en-us/blog/how-to-use-microsoft-protection-logging-for-forensic-investigations/).
 - Every other field is described, with its sources, on the page of its artifact:
   [shell-artifacts.md](shell-artifacts.md), [registry-artifacts.md](registry-artifacts.md),
   [text-logs.md](text-logs.md), [srum.md](srum.md), [app-logs.md](app-logs.md),
-  [windows-sqlite.md](windows-sqlite.md), [etl.md](etl.md), [linux-logs.md](linux-logs.md),
+  [windows-sqlite.md](windows-sqlite.md), [windows-app-activity.md](windows-app-activity.md), [etl.md](etl.md), [linux-logs.md](linux-logs.md),
   [journal.md](journal.md), [live-data.md](live-data.md).

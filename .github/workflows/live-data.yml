@@ -18,6 +18,7 @@ on:
       - '!tools/**'
       - tools/live-eval/**
       - tools/verify_live.py
+      - tools/verify_programs.py
       - '!docs/**'
       - docs/live-data-format.md
       - '!README.md'
@@ -132,6 +133,7 @@ jobs:
           python -I tools/live-eval/check_joins.py "$RUNNER_TEMP/timeline" "$RUNNER_TEMP/joins/joins.json" \
             --need srum --least event_log=50,srum=20,amcache=20
           python -I tools/verify_live.py "$RUNNER_TEMP/timeline" --require 50
+          python -I tools/verify_programs.py "$RUNNER_TEMP/timeline"
 
       - name: Take the planted things away
         if: always()

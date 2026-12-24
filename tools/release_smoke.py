@@ -102,6 +102,7 @@ def parse(a):
     print(f"{lines} events:", ", ".join(f"{k} {n}" for k, n in sorted(kinds.items(), key=lambda x: -x[1])))
     need("the timeline has as many events as its manifest says", lines == m["outputs"]["timeline.jsonl"]["lines"])
     need("it has live processes", kinds.get("live_data", 0) > 0)
+    need("the programs that ran are listed", m["outputs"]["programs/programs.jsonl"]["lines"] > 0)
     need("and records from files", len(kinds) > 1)
 
 

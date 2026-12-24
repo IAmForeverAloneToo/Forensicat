@@ -8,7 +8,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ALL = {"ci", "etl", "disk-image", "collector", "tasks-bits", "journal", "linux-logs", "live-data", "memory",
-       "linux-collector", "app-logs"}
+       "linux-collector", "app-logs", "windb"}
 COLLECTOR = {"collector", "live-data", "memory", "linux-collector"}
 # the collector on Windows only: nothing of the parser, its samples or scripts
 WINDOWS = {"live-data", "memory"}
@@ -46,6 +46,7 @@ CASES = [
     ([".github/workflows/ci.yml"], ALL - {"ci"}),
     # the tools only one workflow uses
     (["tools/applog-eval/run.sh"], ALL - {"app-logs"}),
+    (["tools/windb-eval/run.sh"], ALL - {"windb"}),
     (["tools/etl-eval/compare_dissect.py"], ALL - {"etl"}),
     (["tools/live-eval/compare.py"], ALL - {"live-data"}),
     (["tools/memory-eval/check.py"], ALL - {"memory"}),

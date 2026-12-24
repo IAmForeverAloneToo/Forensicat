@@ -63,13 +63,14 @@ pub fn render(r: &ReportInput) -> String {
             }
             "scheduled_task" => "Scheduled task (task XML and .job files)",
             "bits" => "BITS job",
+            "windows_notepad, windows_error_report" => "Notepad tab and Windows error report",
             other => other,
         };
         let _ = writeln!(o, "- {what} decoder: {decoder} (`{source}`)");
     }
     let _ = writeln!(
         o,
-        "- Browser database reader (Chromium History, Cookies, Web Data autofill, Extension Activity; Firefox places, cookies, downloads): {} (`{}`)",
+        "- SQLite database reader (browsers, Windows Timeline, push notifications, EventTranscript, app permissions, Recall, ScreenConnect): {} (`{}`)",
         crate::browser::DECODER,
         crate::browser::DECODER_SOURCE
     );
@@ -82,6 +83,12 @@ pub fn render(r: &ReportInput) -> String {
     let _ = writeln!(
         o,
         "- BITS database container reader (qmgr.db, ESE): {} (`{}`)",
+        crate::srum::DECODER,
+        crate::srum::DECODER_SOURCE
+    );
+    let _ = writeln!(
+        o,
+        "- User Access Logging reader (Current.mdb, {{GUID}}.mdb, SystemIdentity.mdb, ESE): {} (`{}`)",
         crate::srum::DECODER,
         crate::srum::DECODER_SOURCE
     );
@@ -324,7 +331,7 @@ pub fn render(r: &ReportInput) -> String {
     }
 
     let _ = writeln!(o, "## Scope and limits of this release\n");
-    let _ = writeln!(o, "- Windows XML Event Logs (EVTX), collected `$MFT` files, USN change journals (`$J`, recognised by name), registry hives with their transaction logs (one `key_last_write` event per key, plus events from the values of well-known keys: ShimCache, Amcache, BAM/DAM, UserAssist, shellbags, autostarts, services and USB devices), Prefetch files, shortcuts (LNK), jump lists, Recycle Bin `$I` and `INFO2` files, Program Compatibility Assistant databases, SetupAPI logs, the Windows Firewall log, PowerShell transcripts, Defender DetectionHistory files, browser, SRUM, WebCache, Windows Timeline and push notification databases, ETL trace logs, Outlook PST and OST files, scheduled task files, BITS job databases, systemd journals, Linux login records, syslog files, audit logs, shell histories and package manager logs, and the live data a collector wrote (running processes, sockets, services and so on) are decoded. Every other file is listed as `unsupported`; nothing in it is in the timeline. `$MFTMirr` is listed as `unsupported` so its records are not duplicated.");
+    let _ = writeln!(o, "- Windows XML Event Logs (EVTX), collected `$MFT` files, USN change journals (`$J`, recognised by name), registry hives with their transaction logs (one `key_last_write` event per key, plus events from the values of well-known keys: ShimCache, Amcache, BAM/DAM, UserAssist, shellbags, autostarts, services, USB devices and app permission use), Prefetch files, shortcuts (LNK), jump lists, Recycle Bin `$I` and `INFO2` files, Program Compatibility Assistant databases, SetupAPI logs, the Windows Firewall log, PowerShell transcripts, Defender DetectionHistory files, browser, SRUM, WebCache, Windows Timeline, push notification, EventTranscript, app permission, unencrypted Recall and User Access Logging databases, Notepad tab files, Windows error reports, ETL trace logs, Outlook PST and OST files, scheduled task files, BITS job databases, systemd journals, Linux login records, syslog files, audit logs, shell histories and package manager logs, and the live data a collector wrote (running processes, sockets, services and so on) are decoded. Every other file is listed as `unsupported`; nothing in it is in the timeline. `$MFTMirr` is listed as `unsupported` so its records are not duplicated.");
     let _ = writeln!(o, "- Times are UTC. The evidence's time zone (see above) is applied only to times that SetupAPI logs, the Windows Firewall log, PowerShell transcripts and scheduled task files write in local time; each keeps the time as written, its UTC offset and zone. Without a derived zone such a time stays local (`status` `local`) and is not in the UTC exports. Linux logs in local time use their own system's zone in the same way. The analysis host's time zone is never used.");
     let _ = writeln!(o, "- Registry: transaction logs are replayed in memory only (inputs are never modified). Old-format logs (Windows XP to 8.0) are not replayed. Deleted keys and values are not recovered. Security descriptors and class names are not output.");
     let _ = writeln!(o, "- `time` is the event's `System/TimeCreated/@SystemTime`; `written_time` is the record header's FILETIME. Events whose `time` is missing or invalid are placed after all timed events and keep `status` `missing` or `invalid`.");

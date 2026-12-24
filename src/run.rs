@@ -384,10 +384,13 @@ fn tool_meta() -> Value {
             "firewall_log": {"decoder": crate::artifacts::DECODERS[3].0, "source": crate::artifacts::DECODERS[3].1},
             "powershell_transcript": {"decoder": crate::artifacts::DECODERS[3].0, "source": crate::artifacts::DECODERS[3].1},
             "defender_detection": {"decoder": crate::artifacts::DECODERS[4].0, "source": crate::artifacts::DECODERS[4].1},
+            "windows_notepad": {"decoder": crate::artifacts::DECODERS[7].0, "source": crate::artifacts::DECODERS[7].1},
+            "windows_error_report": {"decoder": crate::artifacts::DECODERS[7].0, "source": crate::artifacts::DECODERS[7].1},
             "zip": {"decoder": crate::zip_input::DECODER, "source": crate::zip_input::DECODER_SOURCE},
             "srum": {"decoder": crate::srum::DECODER, "source": crate::srum::DECODER_SOURCE},
             "webcache": {"decoder": crate::srum::DECODER, "source": crate::srum::DECODER_SOURCE},
             "bits_database": {"decoder": crate::srum::DECODER, "source": crate::srum::DECODER_SOURCE},
+            "user_access_logging": {"decoder": crate::srum::DECODER, "source": crate::srum::DECODER_SOURCE},
             "etl": {"decoder": crate::etl::DECODER, "source": crate::etl::DECODER_SOURCE},
             "application_logs": {"decoder": crate::applogs::DECODER, "source": crate::applogs::DECODER_SOURCE, "artifacts": crate::applogs::ARTIFACTS},
             "linux": {"decoder": crate::linux::DECODER, "source": crate::linux::DECODER_SOURCE, "artifacts": crate::linux::ARTIFACTS},
@@ -675,6 +678,17 @@ fn run_inner(
     // BITS databases and queue files (one group, as for SRUM) and the ESE
     // logs beside them
     for (db, members) in crate::bits::pair(&found) {
+        let v = paired.entry(db).or_default();
+        for k in members {
+            if !v.contains(&k) {
+                v.push(k);
+            }
+        }
+        v.sort_by(|&a, &b| found[a].rel.cmp(&found[b].rel));
+    }
+    // User Access Logging databases (one group, as for SRUM: each takes its
+    // role names from the SystemIdentity.mdb beside it) and their ESE logs
+    for (db, members) in crate::ual::pair(&found) {
         let v = paired.entry(db).or_default();
         for k in members {
             if !v.contains(&k) {
@@ -1298,11 +1312,12 @@ fn run_inner(
             crate::artifacts::PREFETCH, crate::artifacts::LNK, crate::artifacts::JUMP_LIST, crate::artifacts::RECYCLE_BIN,
             crate::artifacts::PCA, crate::artifacts::SETUPAPI, crate::artifacts::FIREWALL_LOG,
             crate::artifacts::POWERSHELL_TRANSCRIPT, crate::artifacts::DEFENDER_DETECTION,
-            crate::srum::ARTIFACT, crate::webcache::ARTIFACT, crate::etl::ARTIFACT,
+            crate::srum::ARTIFACT, crate::webcache::ARTIFACT, crate::ual::ARTIFACT, crate::etl::ARTIFACT,
             crate::linux::LOGIN_RECORDS, crate::linux::LOGIN_DATABASE, crate::linux::SYSLOG,
             crate::linux::AUDIT, crate::linux::SHELL_HISTORY, crate::linux::PACKAGE_LOG,
             crate::journal::ARTIFACT,
             crate::artifacts::SCHEDULED_TASK, crate::bits::ARTIFACT,
+            crate::artifacts::notepad::ARTIFACT, crate::artifacts::wer::ARTIFACT,
             crate::applogs::DEFENDER_LOG, crate::applogs::ANYDESK, crate::applogs::TEAMVIEWER,
             crate::applogs::SCREENCONNECT, crate::applogs::SCREENCONNECT_DATABASE,
             crate::applogs::POWERSHELL_HISTORY, crate::applogs::CMTRACE, crate::live::ARTIFACT,
@@ -1557,6 +1572,13 @@ fn process_group(
     {
         return process_ese_group(&BITS_FAMILY, i, d, logs, ev, cx, sink, mat);
     }
+    if (UAL_FAMILY.is_database)(&d.rel)
+        && logs.iter().all(|(_, l)| {
+            (UAL_FAMILY.is_database)(&l.rel) || (UAL_FAMILY.sidecar)(&l.rel).is_some()
+        })
+    {
+        return process_ese_group(&UAL_FAMILY, i, d, logs, ev, cx, sink, mat);
+    }
     if crate::webcache::is_database_name(&d.rel)
         && logs
             .iter()
@@ -1780,8 +1802,9 @@ fn process_one(
         || crate::srum::is_database_name(&d.rel)
         || crate::webcache::is_database_name(&d.rel)
         || crate::bits::is_database_name(&d.rel)
+        || crate::ual::is_database_name(&d.rel)
     {
-        let mut r = process_srum(d, &[], ev, cx, sink)?;
+        let mut r = process_srum(d, &[], None, ev, cx, sink)?;
         r.input_changed |= r.entry.sha256.as_deref() != Some(&sha_before);
         return Ok(r);
     }
@@ -1874,6 +1897,8 @@ fn process_one(
         Err("named like an ESE transaction log, checkpoint or flush map of a WebCache database (V01*.log, V01.chk, V01res*.jrs, WebCacheV01.jfm) with no WebCacheV01.dat beside it; ESE logs are not read")
     } else if crate::bits::sidecar_kind(&d.rel).is_some() {
         Err("named like an ESE transaction log, checkpoint or flush map of the BITS database or another ESE database (edb*.log, edb.chk, edbres*.jrs, qmgr.jfm) with no qmgr.db beside it; ESE logs are not read")
+    } else if crate::ual::sidecar_kind(&d.rel).is_some() {
+        Err("named like an ESE transaction log, checkpoint or flush map of the User Access Logging databases (Svc*.log, Svc.chk, Svcres*.jrs, Current.jfm) with no such database beside it; ESE logs are not read")
     } else if let Some(why) = crate::browser::sidecar_suffix(&d.rel).and_then(|_| {
         crate::registry::format::read_head(&d.abs, 32)
             .ok()
@@ -1887,7 +1912,7 @@ fn process_one(
                 Ok(k.artifact())
             }
             Ok(crate::artifacts::Detection::Unsupported(why)) => Err(why),
-            _ => Err("not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript, Defender DetectionHistory, scheduled task, BITS queue or systemd journal signature, no live-data header, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline and push notification databases (SQLite, recognised by their tables), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), scheduled tasks (task XML and .job files), BITS databases (ESE, recognised by their Jobs and Files tables) and older BITS queue files, Outlook PST and OST files (recognised by the !BDN header), ETL trace logs, systemd journals (recognised by the LPKSHHRH signature), and Linux login records (wtmp, btmp, utmp, lastlog, lastlog2.db, wtmpdb), syslog files, audit logs, shell histories and package manager logs, and live data (recognised by the forensicat.live/ header)"),
+            _ => Err("not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript, Defender DetectionHistory, scheduled task, BITS queue, Notepad or systemd journal signature, no live-data header, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline, push notification, EventTranscript, app permission and unencrypted Recall databases (SQLite, recognised by their tables), Notepad tab files, Windows error reports (Report.wer), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), scheduled tasks (task XML and .job files), User Access Logging databases (ESE, recognised by their CLIENTS and ROLE_ACCESS tables), BITS databases (ESE, recognised by their Jobs and Files tables) and older BITS queue files, Outlook PST and OST files (recognised by the !BDN header), ETL trace logs, systemd journals (recognised by the LPKSHHRH signature), and Linux login records (wtmp, btmp, utmp, lastlog, lastlog2.db, wtmpdb), syslog files, audit logs, shell histories and package manager logs, and live data (recognised by the forensicat.live/ header)"),
         }
     };
     let artifact = match artifact {
@@ -2304,9 +2329,9 @@ fn reconcile(
                 off = loc["item"].as_u64();
                 off.is_some()
             }
-            // SRUM and WebCache: the table, the row's position in it and
+            // SRUM, WebCache and User Access Logging: the table, the row's position in it and
             // its leaf page
-            crate::srum::ARTIFACT | crate::webcache::ARTIFACT => {
+            crate::srum::ARTIFACT | crate::webcache::ARTIFACT | crate::ual::ARTIFACT => {
                 off = loc["item"].as_u64();
                 off.is_some()
                     && loc["table"].as_str().is_some()
@@ -2649,7 +2674,7 @@ fn process_sqlite(
                     db_sid.clone(),
                     Disposition::Unsupported,
                     format!(
-                        "SQLite database whose tables match none of the databases Forensicat reads (Chromium History, Cookies, Web Data autofill, Extension Activity; Firefox places, cookies, downloads; Windows Timeline ActivitiesCache.db; Windows push notifications wpndatabase.db; Linux lastlog2.db and wtmpdb's wtmp.db); tables: {}{}",
+                        "SQLite database whose tables match none of the databases Forensicat reads (Chromium History, Cookies, Web Data autofill, Extension Activity; Firefox places, cookies, downloads; Windows Timeline ActivitiesCache.db; Windows push notifications wpndatabase.db; EventTranscript.db; CapabilityAccessManager.db; Recall ukg.db; Linux lastlog2.db and wtmpdb's wtmp.db); tables: {}{}",
                         if names.is_empty() { "none".to_string() } else { names.join(", ") },
                         if more > 0 { format!(" and {more} more") } else { String::new() }
                     ),
@@ -3367,11 +3392,62 @@ fn process_live(d: &Discovered, ev: &str, sink: &mut WorkerSink) -> io::Result<J
     })
 }
 
-/// One SRUM database (see `crate::srum`); `sidecars` are the ESE files
-/// collected beside it.
+/// An ESE database Forensicat reads, as its file name says, and the words for
+/// one that cannot be read.
+struct NamedEse {
+    unreadable: &'static str,
+    label: &'static str,
+    possessive: &'static str,
+    not_found: &'static str,
+}
+
+impl NamedEse {
+    fn of(rel: &str) -> Option<&'static NamedEse> {
+        const WEBCACHE: NamedEse = NamedEse {
+            unreadable: "webcache.unreadable",
+            label: "a WebCache database (WebCacheV01.dat)",
+            possessive: "the WebCache database's",
+            not_found: "no Containers table was found",
+        };
+        const BITS: NamedEse = NamedEse {
+            unreadable: "bits.unreadable",
+            label: "the BITS database (qmgr.db)",
+            possessive: "the BITS database's",
+            not_found: "its Jobs and Files tables were not both found",
+        };
+        const UAL: NamedEse = NamedEse {
+            unreadable: "ual.unreadable",
+            label: "a User Access Logging database (Current.mdb, SystemIdentity.mdb, {GUID}.mdb)",
+            possessive: "the User Access Logging database's",
+            not_found: "its CLIENTS and ROLE_ACCESS, or SYSTEM_IDENTITY and ROLE_IDS, tables were not both found",
+        };
+        const SRUM: NamedEse = NamedEse {
+            unreadable: "srum.unreadable",
+            label: "the SRUM database (SRUDB.dat)",
+            possessive: "the SRUM database's",
+            not_found: "no SruDbIdMapTable was found",
+        };
+        if crate::webcache::is_database_name(rel) {
+            Some(&WEBCACHE)
+        } else if crate::bits::is_database_name(rel) {
+            Some(&BITS)
+        } else if crate::ual::is_database_name(rel) {
+            Some(&UAL)
+        } else if crate::srum::is_database_name(rel) {
+            Some(&SRUM)
+        } else {
+            None
+        }
+    }
+}
+
+/// One ESE database (see `crate::srum`, `crate::webcache`, `crate::bits`,
+/// `crate::ual`); `sidecars` are the ESE files collected beside it, `roles` the
+/// role names of a server's identity database there.
 fn process_srum(
     d: &Discovered,
     sidecars: &[String],
+    roles: Option<&crate::ual::Roles>,
     ev: &str,
     cx: &JobCx,
     sink: &mut WorkerSink,
@@ -3388,6 +3464,8 @@ fn process_srum(
             crate::webcache::ARTIFACT
         } else if crate::bits::is_database_name(&d.rel) {
             crate::bits::ARTIFACT
+        } else if crate::ual::is_database_name(&d.rel) {
+            crate::ual::ARTIFACT
         } else {
             crate::srum::ARTIFACT
         },
@@ -3430,7 +3508,7 @@ fn process_srum(
     }
     let choice = crate::srum::choose_software(&d.rel, &cx.software);
     let res = catch_unwind(AssertUnwindSafe(|| {
-        crate::srum::process(&d.abs, &src, sidecars, choice, &mut *sink)
+        crate::srum::process(&d.abs, &src, sidecars, choice, roles, &mut *sink)
     }));
     let (stats, outcome) = match res {
         Ok(r) => r?,
@@ -3468,102 +3546,49 @@ fn process_srum(
         input_changed: discover::sha256_file(&d.abs).ok() != sha,
         collector: None,
     };
+    let named = NamedEse::of(&d.rel);
     match outcome {
-        Outcome::Unreadable(e) => return fail(sink, "read.failed", format!("cannot read file: {e}")),
+        Outcome::Unreadable(e) => {
+            return fail(sink, "read.failed", format!("cannot read file: {e}"))
+        }
         Outcome::TooLarge(why) => return fail(sink, "read.too_large", why),
-        Outcome::NotEse(why)
-            if crate::srum::file_has_database_header(&d.abs)
-                && !crate::srum::is_database_name(&d.rel)
-                && !crate::webcache::is_database_name(&d.rel)
-                && !crate::bits::is_database_name(&d.rel) =>
-        {
-            return Ok(unsupported(format!(
-                "starts with the ESE database header but cannot be opened ({why}), so whether it is a SRUM database is unknown; Forensicat reads no other ESE database"
-            )))
-        }
-        Outcome::NotEse(why)
-            if crate::srum::file_has_database_header(&d.abs)
-                && crate::webcache::is_database_name(&d.rel) =>
-        {
-            return fail(
-                sink,
-                "webcache.unreadable",
-                format!("starts with the ESE database header but cannot be opened: {why}"),
-            )
-        }
-        Outcome::NotEse(why)
-            if crate::srum::file_has_database_header(&d.abs)
-                && crate::bits::is_database_name(&d.rel) =>
-        {
-            return fail(
-                sink,
-                "bits.unreadable",
-                format!("starts with the ESE database header but cannot be opened: {why}"),
-            )
-        }
         Outcome::NotEse(why) if crate::srum::file_has_database_header(&d.abs) => {
-            return fail(
-                sink,
-                "srum.unreadable",
-                format!("starts with the ESE database header but cannot be opened: {why}"),
-            )
-        }
-        Outcome::NotEse(why) if crate::webcache::is_database_name(&d.rel) => {
-            return Ok(unsupported(format!(
-                "named like a WebCache database (WebCacheV01.dat) but not an ESE database ({why}); not decoded"
-            )))
-        }
-        Outcome::NotEse(why) if crate::bits::is_database_name(&d.rel) => {
-            return Ok(unsupported(format!(
-                "named like the BITS database (qmgr.db) but not an ESE database ({why}); not decoded"
-            )))
+            return match named {
+                Some(n) => fail(
+                    sink,
+                    n.unreadable,
+                    format!("starts with the ESE database header but cannot be opened: {why}"),
+                ),
+                None => Ok(unsupported(format!(
+                    "starts with the ESE database header but cannot be opened ({why}), so whether it is a database Forensicat reads is unknown"
+                ))),
+            };
         }
         Outcome::NotEse(why) => {
+            let label = named.map_or("the SRUM database (SRUDB.dat)", |n| n.label);
             return Ok(unsupported(format!(
-                "named like the SRUM database (SRUDB.dat) but not an ESE database ({why}); not decoded"
-            )))
+                "named like {label} but not an ESE database ({why}); not decoded"
+            )));
         }
-        // A SRUDB.dat whose catalog is damaged may hide its id map table:
-        // that is a failure to read the database, not a different database.
-        Outcome::NotSrum(_, problems)
-            if !problems.is_empty() && crate::srum::is_database_name(&d.rel) =>
-        {
+        // A SRUDB.dat (or another named database) whose catalog is damaged
+        // may hide its tables: that is a failure to read the database, not a
+        // different database.
+        Outcome::NotSrum(_, problems) if !problems.is_empty() && named.is_some() => {
+            let n = named.unwrap();
             let more = problems.len().saturating_sub(5);
             return fail(
                 sink,
-                "srum.unreadable",
+                n.unreadable,
                 format!(
-                    "the SRUM database's catalog could not be read whole and no SruDbIdMapTable was found: {}{}",
+                    "{} catalog could not be read whole and {}: {}{}",
+                    n.possessive,
+                    n.not_found,
                     problems[..problems.len().min(5)].join("; "),
-                    if more > 0 { format!(" and {more} more problem(s)") } else { String::new() }
-                ),
-            );
-        }
-        Outcome::NotSrum(_, problems)
-            if !problems.is_empty() && crate::webcache::is_database_name(&d.rel) =>
-        {
-            let more = problems.len().saturating_sub(5);
-            return fail(
-                sink,
-                "webcache.unreadable",
-                format!(
-                    "the WebCache database's catalog could not be read whole and no Containers table was found: {}{}",
-                    problems[..problems.len().min(5)].join("; "),
-                    if more > 0 { format!(" and {more} more problem(s)") } else { String::new() }
-                ),
-            );
-        }
-        Outcome::NotSrum(_, problems)
-            if !problems.is_empty() && crate::bits::is_database_name(&d.rel) =>
-        {
-            let more = problems.len().saturating_sub(5);
-            return fail(
-                sink,
-                "bits.unreadable",
-                format!(
-                    "the BITS database's catalog could not be read whole and its Jobs and Files tables were not both found: {}{}",
-                    problems[..problems.len().min(5)].join("; "),
-                    if more > 0 { format!(" and {more} more problem(s)") } else { String::new() }
+                    if more > 0 {
+                        format!(" and {more} more problem(s)")
+                    } else {
+                        String::new()
+                    }
                 ),
             );
         }
@@ -3579,16 +3604,17 @@ fn process_srum(
                 )
             };
             return Ok(unsupported(format!(
-                "ESE database with neither a SruDbIdMapTable table (SRUM), nor a Containers table (WebCache), nor Jobs and Files tables (BITS); Forensicat reads no other ESE database. Tables: {}{}",
+                "ESE database with neither a SruDbIdMapTable table (SRUM), nor a Containers table (WebCache), nor Jobs and Files tables (BITS), nor CLIENTS and ROLE_ACCESS or SYSTEM_IDENTITY and ROLE_IDS tables (User Access Logging); Forensicat reads no other ESE database. Tables: {}{}",
                 if tables.is_empty() { "none".to_string() } else { tables[..tables.len().min(12)].join(", ") },
                 if more > 0 { format!(" and {more} more") } else { String::new() }
             ) + &damage));
         }
-        Outcome::Srum | Outcome::WebCache | Outcome::Bits => {}
+        Outcome::Srum | Outcome::WebCache | Outcome::Bits | Outcome::Ual => {}
     }
     let artifact = match outcome {
         Outcome::WebCache => crate::webcache::ARTIFACT,
         Outcome::Bits => crate::bits::ARTIFACT,
+        Outcome::Ual => crate::ual::ARTIFACT,
         _ => crate::srum::ARTIFACT,
     };
     let (events, errors, warnings) = (sink.n_events, sink.n_errors, sink.n_warnings);
@@ -3600,6 +3626,8 @@ fn process_srum(
                 "decoded; the tables hold no rows".to_string()
             } else if artifact == crate::bits::ARTIFACT {
                 "decoded; it holds no jobs, live or deleted".to_string()
+            } else if artifact == crate::ual::ARTIFACT {
+                "decoded; it records no access, client or identity".to_string()
             } else {
                 "decoded; the provider tables hold no rows".to_string()
             },
@@ -4046,6 +4074,13 @@ const BITS_FAMILY: EseFamily = EseFamily {
     sidecar: crate::bits::sidecar_kind,
 };
 
+const UAL_FAMILY: EseFamily = EseFamily {
+    artifact: crate::ual::ARTIFACT,
+    label: "a User Access Logging database",
+    is_database: crate::ual::is_database_name,
+    sidecar: crate::ual::sidecar_kind,
+};
+
 /// The databases of one family in the input and the ESE files beside them
 /// (`crate::srum::pair`, `crate::bits::pair`): each database read once per content (a
 /// byte-identical copy is excluded, naming the file read), each ESE log,
@@ -4120,10 +4155,19 @@ fn process_ese_group(
             .filter(|(_, s)| copies.iter().any(|c| same_dir(&s.rel, c)))
             .map(|(_, s)| s.rel.clone())
             .collect();
+        let roles = if family.artifact == crate::ual::ARTIFACT {
+            let all: Vec<(&str, &Path)> = dbs
+                .iter()
+                .map(|(_, d)| (d.rel.as_str(), d.abs.as_path()))
+                .collect();
+            crate::ual::roles_beside(&db.rel, &all)
+        } else {
+            None
+        };
         let r = if crate::bits::is_legacy_name(&db.rel) {
             process_one(db, ev, cx, sink, mat)?
         } else {
-            process_srum(db, &near, ev, cx, sink)?
+            process_srum(db, &near, roles.as_ref(), ev, cx, sink)?
         };
         if r.entry.artifact == Some(family.artifact) {
             if let Some(h) = &r.entry.sha256 {
@@ -4206,7 +4250,7 @@ fn process_webcache_group(
     sink: &mut WorkerSink,
 ) -> io::Result<Vec<(usize, JobResult)>> {
     let near: Vec<String> = members.iter().map(|(_, s)| s.rel.clone()).collect();
-    let mut out = vec![(i, process_srum(d, &near, ev, cx, sink)?)];
+    let mut out = vec![(i, process_srum(d, &near, None, ev, cx, sink)?)];
     for &(k, s) in members {
         sink.reset();
         let what = crate::webcache::sidecar_kind(&s.rel).map_or("ESE file", |x| x.0);

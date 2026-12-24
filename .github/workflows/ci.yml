@@ -37,6 +37,7 @@ on:
       - tools/live-eval/make_case.py
       - '!tools/memory-eval/**'
       - '!tools/task-bits-eval/**'
+      - '!tools/windb-eval/**'
       - '!scripts/ci/scope*.py'
       - '!.github/workflows/**'
       - .github/workflows/ci.yml
@@ -268,6 +269,7 @@ jobs:
           bash scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
           bash scripts/fetch-samples.sh .samples-linux tests/fixtures/linux-samples.lock
           bash scripts/fetch-samples.sh .samples-applog tests/fixtures/applog-samples.lock
+          bash scripts/fetch-samples.sh .samples-windb tests/fixtures/windb-samples.lock
           bash scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock
           bash scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
           bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
@@ -532,6 +534,7 @@ jobs:
           bash scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
           bash scripts/fetch-samples.sh .samples-linux tests/fixtures/linux-samples.lock
           bash scripts/fetch-samples.sh .samples-applog tests/fixtures/applog-samples.lock
+          bash scripts/fetch-samples.sh .samples-windb tests/fixtures/windb-samples.lock
           bash scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock
           bash scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
           bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock

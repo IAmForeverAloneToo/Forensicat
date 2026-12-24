@@ -185,20 +185,26 @@ def follow(top, address, say=True):
         return found
 
 
+def read(top, address, size, say=False):
+    """`size` bytes at `address`, each page looked up for itself: two pages in
+    a row are often far apart in physical memory."""
+    out = b""
+    with image.open("rb") as f:
+        while len(out) < size:
+            f.seek(follow(top, address + len(out), say))
+            out += f.read(min(size - len(out), 4096 - (address + len(out)) % 4096))
+    return out
+
+
 def explain(process):
     """Without Volatility: does the image lead to the marker, and if not,
     where does the way end?"""
     try:
         # _KPROCESS.DirectoryTableBase is at 0x28 in every 64-bit Windows
-        at = follow(cr3, process + 0x28, say=False)
-        with image.open("rb") as f:
-            f.seek(at)
-            top = struct.unpack("<Q", f.read(8))[0]
-            print(f"      process at {process:#x}, its page tables at {top:#x}, marker at {want['marker_at']:#x}")
-            at = follow(top, want["marker_at"])
-            f.seek(at)
-            there = f.read(len(want["marker"])) == want["marker"].encode()
-        print(f"      the tables lead to {at:#x}, where the marker {'is' if there else 'is NOT'}")
+        top = struct.unpack("<Q", read(cr3, process + 0x28, 8))[0]
+        print(f"      process at {process:#x}, its page tables at {top:#x}, marker at {want['marker_at']:#x}")
+        there = read(top, want["marker_at"], len(want["marker"]), say=True) == want["marker"].encode()
+        print(f"      where the tables lead, the marker {'is' if there else 'is NOT'}")
         return there
     except Lost as e:
         print(f"      the way to the marker ends: {e}")

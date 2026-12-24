@@ -52,7 +52,45 @@ pub struct Manifest {
     pub phases: Vec<Phase>,
     pub snapshots: Vec<Snapshot>,
     pub free_space: FreeSpace,
+    /// The host's clock (live runs only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<Clock>,
     pub warnings: Vec<String>,
+}
+
+/// The host's clock when the run started. No time in a collection is ever
+/// shifted by what this says.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct Clock {
+    pub host_utc: String,
+    /// The host's local time minus UTC, in minutes.
+    pub utc_offset_minutes: Option<i64>,
+    /// The time zone's name, as the system gives it.
+    pub time_zone: Option<String>,
+    pub boot_utc: Option<String>,
+    /// How the system says it keeps its clock right, one line each.
+    pub sources: Vec<String>,
+    /// `--time-server` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<ClockCheck>,
+}
+
+/// One SNTP question to a time server.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ClockCheck {
+    pub server: String,
+    pub address: Option<String>,
+    /// The host's clock when it asked.
+    pub asked_utc: Option<String>,
+    /// The server's time minus the host's, in milliseconds: add it to a time
+    /// the host recorded to get the server's. Positive when the host's clock
+    /// is behind.
+    pub offset_ms: Option<i64>,
+    /// How long the answer took. The offset can be wrong by half of it.
+    pub round_trip_ms: Option<i64>,
+    pub stratum: Option<u8>,
+    /// Why there is no offset.
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -81,7 +119,8 @@ pub struct Host {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Setting {
     pub value: serde_json::Value,
-    /// `flag`, `profile` or `default`.
+    /// `flag`, `pounce.toml`, `detected` (found beside pounce), `profile` or
+    /// `default`.
     pub source: String,
 }
 

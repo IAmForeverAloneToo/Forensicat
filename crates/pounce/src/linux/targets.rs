@@ -1,11 +1,15 @@
 //! The target kinds only a Linux host has.
 
-use std::collections::HashMap;
-use std::io;
+use std::collections::{BTreeSet, HashMap};
+use std::fs::File;
+use std::io::{self, Write as _};
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use forensicat_core::manifest::{FileRecord, FileStatus};
 use forensicat_core::targets::Target;
 
+use super::command::{self, NotFound, Outcome};
 use super::{names, walk, LinuxSource};
 use crate::engine::{csv, failed_record, Acc, Engine, Fatal};
 
@@ -78,13 +82,22 @@ impl Engine<'_> {
     ) -> Result<(), Fatal> {
         let work = self.work.clone();
         let id = t.id.clone();
-        let res = walk::walk(src, &work, &mut |_| self.progress(None, Some(&id), false));
+        let res = walk::walk(src, &work, &mut || {
+            self.progress(None, Some(&id), false);
+            crate::stop::check()?;
+            // its lists go to the same disk as the collection
+            self.reserve.check().map_err(std::io::Error::other)
+        });
         let w = match res {
             Ok(w) => w,
             Err(e) => {
+                // half lists are of no use, and take room
+                for e in std::fs::read_dir(&work).into_iter().flatten().flatten() {
+                    let _ = std::fs::remove_file(e.path());
+                }
+                crate::stop::check().map_err(Fatal)?;
                 acc.failed += 1;
-                acc.notes
-                    .push(format!("could not write to the work folder: {e}"));
+                acc.notes.push(format!("the walk was given up: {e}"));
                 return Ok(());
             }
         };
@@ -122,6 +135,139 @@ impl Engine<'_> {
             ));
         }
         Ok(())
+    }
+
+    /// What the host's own programs say. Each run gives one file: the output
+    /// of the first of its command lines whose program is there and succeeds.
+    pub(crate) fn host_commands(
+        &mut self,
+        t: &Target,
+        acc: &mut Acc,
+    ) -> Result<Option<String>, Fatal> {
+        if !self.host.live {
+            return Ok(Some(
+                "commands run on the live host only (this run reads --source)".into(),
+            ));
+        }
+        let timeout = Duration::from_secs(t.timeout_secs);
+        let most = t.max_file_bytes.unwrap_or(1 << 30);
+        let running = if t.runs.iter().any(|r| !r.needs.is_empty()) {
+            super::live::running()
+        } else {
+            BTreeSet::new()
+        };
+        let mut missing: Vec<&str> = Vec::new();
+        for r in &t.runs {
+            // the kernel keeps 15 characters of a process's name
+            let runs = |n: &String| running.contains(n.get(..15).unwrap_or(n));
+            if !r.needs.is_empty() && !r.needs.iter().any(runs) {
+                acc.notes.push(format!(
+                    "{}: not asked, {} does not run",
+                    r.any[0].join(" "),
+                    r.needs.join(" or ")
+                ));
+                continue;
+            }
+            let file = r.file.as_deref().unwrap_or_default();
+            let spool = self.spool_path();
+            let mut out = match File::options().create(true).append(true).open(&spool) {
+                Ok(f) => f,
+                Err(e) => {
+                    acc.failed += 1;
+                    acc.notes
+                        .push(format!("cannot write {}: {e}", spool.display()));
+                    continue;
+                }
+            };
+            let mut lines: Vec<String> = Vec::new();
+            let mut partial = None;
+            for argv in &r.any {
+                let exe = match command::find(&argv[0]) {
+                    Ok(p) => p,
+                    Err(NotFound::Missing) => {
+                        if !missing.contains(&argv[0].as_str()) {
+                            missing.push(&argv[0]);
+                        }
+                        continue;
+                    }
+                    Err(NotFound::Refused(why)) => {
+                        acc.notes.push(why);
+                        continue;
+                    }
+                };
+                let line = std::iter::once(exe.display().to_string())
+                    .chain(argv[1..].iter().map(|a| command::shown(a)))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !lines.is_empty() {
+                    let _ = writeln!(out, "\n=== {line} ===");
+                }
+                let t0 = Instant::now();
+                let res = command::run(&exe, &argv[1..], &out, timeout, most);
+                crate::stop::check().map_err(Fatal)?;
+                let took = t0.elapsed().as_secs_f64();
+                let said = match &res {
+                    Ok(Outcome::Exited(c)) => format!("exit code {c}"),
+                    Ok(Outcome::Signal(n)) => format!("ended by signal {n}"),
+                    Ok(Outcome::TimedOut(s)) => format!("stopped after the {s}-second timeout"),
+                    Ok(Outcome::TooMuch(n)) => format!("stopped at {n} bytes of output"),
+                    Ok(Outcome::Stopped) => "stopped with the run".into(),
+                    Err(e) => format!("failed: {e}"),
+                };
+                let sha = self.program_sha256(&exe);
+                self.log
+                    .info(&format!("ran {line}: {said}, {took:.1} s, program {sha}"));
+                let good = matches!(res, Ok(Outcome::Exited(0)));
+                if !good {
+                    acc.notes.push(format!("{line}: {said}"));
+                }
+                match res {
+                    Ok(Outcome::TimedOut(_) | Outcome::TooMuch(_)) => {
+                        partial = Some(format!("{line}: {said}"));
+                        lines.push(line);
+                        break;
+                    }
+                    Ok(_) => lines.push(line),
+                    Err(_) => {}
+                }
+                if good {
+                    break;
+                }
+            }
+            drop(out);
+            if !lines.is_empty() {
+                acc.matched += 1;
+                let dest = format!("{}/{file}", t.dest);
+                let st =
+                    self.store_local(&spool, &dest, &lines.join(" ; "), &t.id, "command", acc)?;
+                if let (Some(p), Some(f)) = (partial, self.files.last_mut()) {
+                    // the output is kept, but marked: the program did not finish
+                    if st != FileStatus::Failed {
+                        f.status = FileStatus::Partial;
+                        f.error = Some(p);
+                        acc.partial += 1;
+                    }
+                }
+            }
+            let _ = std::fs::remove_file(&spool);
+            self.progress(None, Some(&t.id), false);
+        }
+        if !missing.is_empty() {
+            acc.notes
+                .push(format!("not on this host: {}", missing.join(", ")));
+        }
+        Ok(None)
+    }
+
+    /// Of a program that was run, so that a replaced one can be told later.
+    fn program_sha256(&mut self, exe: &Path) -> String {
+        if let Some(h) = self.programs.get(exe) {
+            return h.clone();
+        }
+        let h = forensicat_core::writer::sha256_file(exe)
+            .map_or_else(|e| format!("not hashed: {e}"), |h| format!("sha256 {h}"));
+        self.programs.insert(exe.to_path_buf(), h.clone());
+        h
     }
 
     /// The program of each process whose file is gone from the disk. A

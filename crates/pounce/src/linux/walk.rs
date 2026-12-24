@@ -52,7 +52,7 @@ const BINARY_DIRS: [&str; 6] = [
 const RECENT_DAYS: i64 = 90;
 
 /// `/proc/mounts` writes space, tab, newline, `\` and `#` as `\040` and so on.
-fn unescape_mount(s: &str) -> Vec<u8> {
+pub fn unescape_mount(s: &str) -> Vec<u8> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -78,7 +78,7 @@ fn unescape_mount(s: &str) -> Vec<u8> {
 /// Mount points of remote file systems, with their type. Of several mounts at
 /// one place the last is the one seen there: systemd mounts `/efi` or `/boot`
 /// over its own `autofs` when it is first used, and that is a local disk.
-fn remote_mounts(mounts: &str) -> Vec<(PathBuf, String)> {
+pub fn remote_mounts(mounts: &str) -> Vec<(PathBuf, String)> {
     let mut last: BTreeMap<PathBuf, &str> = BTreeMap::new();
     for l in mounts.lines() {
         let mut f = l.split(' ').skip(1);
@@ -310,9 +310,13 @@ impl Walked {
     }
 }
 
-/// Walk the source from its root, writing into `work`. `tick` is called with
-/// the number of entries seen so far.
-pub fn walk(src: &LinuxSource, work: &Path, tick: &mut dyn FnMut(u64)) -> io::Result<Walked> {
+/// Walk the source from its root, writing into `work`. `tick` is called
+/// every few thousand entries, and an error from it ends the walk.
+pub fn walk(
+    src: &LinuxSource,
+    work: &Path,
+    tick: &mut dyn FnMut() -> io::Result<()>,
+) -> io::Result<Walked> {
     let mut res = Walked::default();
     let root = src.os_path("");
     let mut pruned: HashSet<PathBuf> = HashSet::new();
@@ -383,7 +387,7 @@ pub fn walk(src: &LinuxSource, work: &Path, tick: &mut dyn FnMut(u64)) -> io::Re
         };
         res.entries += 1;
         if res.entries % 4096 == 0 {
-            tick(res.entries);
+            tick()?;
         }
         // the path on the host: below a --source folder, from its root
         let full = p.as_os_str().as_bytes();

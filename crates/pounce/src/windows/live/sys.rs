@@ -289,6 +289,19 @@ unsafe fn token_number(tok: &Handle, class: TOKEN_INFORMATION_CLASS) -> Result<u
     Ok(v)
 }
 
+/// The SID of the account pounce runs as.
+pub fn user_sid() -> Option<String> {
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    unsafe {
+        let mut h: HANDLE = null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut h) == 0 {
+            return None;
+        }
+        let b = token_info(&Handle(h), TokenUser).ok()?;
+        sid_string(b.at::<TOKEN_USER>(0)?.User.Sid)
+    }
+}
+
 /// The account, logon, integrity level and elevation of a process.
 pub fn token_facts(process: HANDLE, accounts: &mut Accounts) -> Result<TokenFacts, u32> {
     unsafe {

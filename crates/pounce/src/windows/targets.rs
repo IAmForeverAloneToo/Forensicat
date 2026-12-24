@@ -177,12 +177,19 @@ impl Engine<'_> {
         target: &str,
         acc: &mut Acc,
     ) -> Result<bool, Fatal> {
+        crate::stop::check().map_err(Fatal)?;
+        if let Err(e) = self.reserve.go_on() {
+            let r = failed_record(dest, host, "raw_ntfs", origin, target, &e);
+            self.record(r, acc);
+            return Ok(true);
+        }
         let dest_u = self.unique(dest, acc);
         let mut fatal = None;
         let mut out = None;
         let w = &mut self.w;
         let status = &mut self.status;
         let last_status = &mut self.last_status;
+        let reserve = &mut self.reserve;
         let read_before = self.bytes_read;
         let res = read(&mut |r: &mut dyn Read, size: u64, meta: &Meta| match w.add(
             &dest_u,
@@ -195,6 +202,7 @@ impl Engine<'_> {
                 file: &dest_u,
                 status: &mut *status,
                 last: &mut *last_status,
+                reserve: &mut *reserve,
             },
         ) {
             Ok((s, _)) => {

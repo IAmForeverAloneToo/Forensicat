@@ -15,6 +15,7 @@ on:
       - '!scripts/**'
       - '!tools/**'
       - tools/memory-eval/**
+      - tools/windows-collector/**
       - '!docs/**'
       - '!README.md'
       - '!eval/**'
@@ -95,6 +96,10 @@ jobs:
           df -h /d
           test $rc -eq 0 -o $rc -eq 3
 
+      - name: Killed with the driver loaded, then cleanup
+        if: "!cancelled()"
+        run: python -I tools/windows-collector/run_control.py 'D:\fcat\bin\pounce.exe' 'D:\fcat' memory
+
       - name: The driver is gone
         if: "!cancelled()"
         shell: pwsh
@@ -138,3 +143,18 @@ jobs:
       - name: Unit tests of the memory code
         if: "!cancelled()"
         run: cargo test --locked --release -p forensicat-core -p pounce memory
+
+      # last, because it takes nearly all the memory. Until something does,
+      # Windows leaves its page file unused, and all zeros
+      - name: A page file in use, against the disk
+        if: "!cancelled()"
+        run: |
+          python -m pip install -q --require-hashes -r tools/memory-eval/requirements.txt
+          python -I tools/memory-eval/pagefile.py fill 'D:\fcat\filled' &
+          for i in {1..60}; do test -e /d/fcat/filled && break; kill -0 $!; sleep 5; done
+          test -e /d/fcat/filled
+          /d/fcat/bin/pounce.exe --foreground --profile quick --skip live_data --memory none --include pagefile --out 'D:\fcat\three'
+          mkdir /d/fcat/x3
+          zstd -dc /d/fcat/three/pounce_*.tar.zst | (cd /d/fcat/x3 && tar -xf - --wildcards '12_Memory/*')
+          python -I tools/memory-eval/pagefile.py compare 'D:\fcat\x3'
+          kill $!

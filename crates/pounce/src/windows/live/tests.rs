@@ -143,6 +143,14 @@ fn a_query_that_hangs_is_given_up() {
 }
 
 /// Every list, written and read back.
+const LINUX_ONLY: [List; 5] = [
+    List::OpenFile,
+    List::UnixSocket,
+    List::PacketSocket,
+    List::BpfProgram,
+    List::Container,
+];
+
 #[test]
 fn every_list_is_readable() {
     let dir = std::env::temp_dir().join(format!("pounce-live-{}.log", std::process::id()));
@@ -161,6 +169,9 @@ fn every_list_is_readable() {
                 }
                 assert_eq!(n, f.records, "{l:?}");
                 assert_eq!(r.end().map(|e| e.records), Some(n));
+            }
+            Ok(LiveOutcome::Absent(why)) if LINUX_ONLY.contains(&l) => {
+                assert_eq!(why, "a list of Linux hosts")
             }
             Ok(LiveOutcome::Absent(why)) => assert_eq!(l, List::Defender, "{why}"),
             // these two need an administrator

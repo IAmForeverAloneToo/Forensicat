@@ -20,6 +20,7 @@ cp "$(readlink -f "$(command -v sh)")" /tmp/gone
 gone=$!
 until [ "$(readlink /proc/$gone/exe)" = /tmp/gone ]; do sleep 0.1; done
 rm /tmp/gone
+python3 "$here/joins.py" plant "$res/joins.json"
 sh "$here/reference.sh" "$res/reference"
 
 echo "== as root"
@@ -27,6 +28,7 @@ code=0
 "$pounce" --foreground --out "$res/root" --profile full > "$res/root.txt" 2>&1 || code=$?
 tail -4 "$res/root.txt"
 kill $gone
+python3 "$here/joins.py" stop "$res/joins.json"
 # a running system moves: ask it again. Logs, and what the cloud provider's agent
 # keeps, can come and go in between
 sh "$here/reference.sh" "$res/after"
@@ -119,3 +121,6 @@ errors = [(l["code"], l["source"]["relative_path"]) for l in lines if l["severit
 assert errors == [("journal.not_a_journal", "rootfs/run/log/journal/0123/system.journal")], errors
 PY
 test $code = 3
+echo "== the running processes and their log lines"
+python3 "$here/../verify_live.py" "$res/timeline" --require 50
+python3 "$here/joins.py" check "$res/joins.json" "$res/timeline"

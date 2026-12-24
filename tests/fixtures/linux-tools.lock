@@ -1,0 +1,16 @@
+# Debian 13 packages with lastlog2 and wtmpdb and the libraries they run with, used only by
+# tools/linux-eval as references. Downloaded from Debian's snapshot archive, which keeps every
+# version by content; never installed, shipped or linked by Forensicat.
+# file	sha256	url
+lastlog2_2.41.5-0+deb13u1_amd64.deb	f4a4866b86efee5c8e9a80e42dda14640a9cd435b607a8bb365c461df4490760	https://snapshot.debian.org/file/ad7f58858b09c5f06d5fd7ebe4e5ccffe2c691ac
+libaudit1_4.0.2-2+deb13u1_amd64.deb	3d1dd3f031a56f01b747e2acc0e14575212580e6fa63d800c44cb0a31f1edfd7	https://snapshot.debian.org/file/c4fdb5f4a5f69bfcf0ced29dbe3c51110840d5ff
+libc6_2.41-12+deb13u5_amd64.deb	b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf	https://snapshot.debian.org/file/2814165ecd61dee3d64ca4dedfbe47fc9da5e3d1
+libcap-ng0_0.8.5-4+b1_amd64.deb	20a9e4b0619a3eb2566338223bed135dde5a601eaa2f8fdd5f20b94506addcac	https://snapshot.debian.org/file/fb0d8bea0ba6659624410e3671e934ab564e283e
+libcap2_2.75-10+deb13u1+b3_amd64.deb	89fc4d34fc7a28ad6f0fcd0c561ab253b9dedf6f77f5a000b47c276c8295bf67	https://snapshot.debian.org/file/cab450ee6b2feeda0ae7073a03abbc719fc7d615
+libgcc-s1_14.2.0-19_amd64.deb	3c71917b490d1a17aed43196a2787a256ecf060526cdb20216a74bedc061b150	https://snapshot.debian.org/file/bdc0b54ff7f971ecd56ae54aea604d2ab0e47aaf
+liblastlog2-2_2.41.5-0+deb13u1_amd64.deb	abb76aecbf51479e6e193873dfddaa1b88667dc0b1db82a11286a67550ba1557	https://snapshot.debian.org/file/24029f79301c2265469d2bfdbd4f092fa8ec3f67
+libsmartcols1_2.41.5-0+deb13u1_amd64.deb	d96bac9c8805685f2734885098a214b82950da6ebb182c27a6b7a124a0323392	https://snapshot.debian.org/file/802cc20e0523192797f5f72de5df414f4a39e30c
+libsqlite3-0_3.46.1-7+deb13u2_amd64.deb	0a459adaffd901109f7811ab65f58e7a957b4907d05539cf3d1184efdcde0468	https://snapshot.debian.org/file/5dcd8c2e2a17ccf50d216e49d5c66d24b370858c
+libsystemd0_257.13-1~deb13u1_amd64.deb	ab0d4127b5e46e6f8c015a1db15a62ba9ae274cdefa150083adf90ada0600ea1	https://snapshot.debian.org/file/638ec3b8b73704259155db4463837046ac280c09
+libwtmpdb0_0.73.0-3+deb13u1_amd64.deb	8d6bc1c961d734da58b2d4c35b0a3cd6ad2fe81655bd982c655a97c2255b1c9b	https://snapshot.debian.org/file/8a54277f1e4e6f3f102cba5565f3e05d244ea8c6
+wtmpdb_0.73.0-3+deb13u1_amd64.deb	af96a94ecb02f7595efcf5720588e42ff5bbd3fcd89e8b2f2f5d04f8f77ccdae	https://snapshot.debian.org/file/fcb8074ece6c0d48a95070a605b9d8b80461db43

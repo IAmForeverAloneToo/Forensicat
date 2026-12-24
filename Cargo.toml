@@ -26,7 +26,10 @@ evtx = { git = "https://github.com/omerbenamram/evtx", rev = "b8f839c0e655d7b823
 # Registry hive and transaction-log (.LOG1/.LOG2) decoder, pinned to an exact upstream commit:
 # the crates.io 1.0.1 release does not build (see docs/dependency-proof-mft-registry.md).
 notatin = { git = "https://github.com/strozfriedberg/notatin", rev = "ae3a70611bc37b2ca04637671ceb14ccab9d5a87" }
-jiff = "0.2"
+# tzdb-bundle-always: a Linux system that records only the name of its zone is
+# converted with the IANA database compiled in, never the analysis machine's
+# (docs/linux-logs.md).
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 # $MFT decoder (see docs/dependency-proof-mft-registry.md and docs/mft.md); also
 # resolves USN parent references to paths.
 mft = { version = "=0.11.0", default-features = false }
@@ -77,14 +80,17 @@ zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate
 # YAML reader for Sigma rules (see docs/sigma.md). Exact version; default
 # features off, which drops encoding_rs (Forensicat reads rule files as UTF-8 itself).
 yaml-rust2 = { version = "=0.13.2", default-features = false }
+# Rotated Linux logs (.gz, .xz, .zst) read without writing them out
+# (src/linux/source.rs), and compressed systemd journal fields (see
+# docs/journal.md; LZ4, a few dozen lines, is read by src/journal/payload.rs
+# itself). All three are already in the tree: flate2 through zip, the other
+# two in forensicat-core, at the versions it names.
+flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
+liblzma = { version = "=0.4.9", default-features = false, features = ["static"] }
+zstd = { version = "=0.14.5", default-features = false }
 # Regular expressions for Sigma's `re` modifier and wildcard patterns (already
 # in the dependency tree through other crates).
 regex = "1"
-# Decompression of systemd journal fields (see docs/journal.md). Both are
-# already in the tree with these features through forensicat-core; LZ4, which
-# is a few dozen lines, is read by src/journal/payload.rs itself.
-zstd = { version = "=0.14.5", default-features = false }
-liblzma = { version = "=0.4.9", default-features = false, features = ["static"] }
 # The Forensicat collection format (pounce's output): manifest, verify, and
 # reading a collection back. crates/forensicat-core, docs/collection-format.md.
 forensicat-core = { path = "crates/forensicat-core" }

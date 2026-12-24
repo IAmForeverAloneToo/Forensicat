@@ -11,17 +11,17 @@ mod cim;
 #[cfg(windows)]
 mod files;
 #[cfg(any(windows, test))]
-mod paths;
+pub(super) mod paths;
 #[cfg(windows)]
-mod process;
+pub(super) mod process;
 #[cfg(windows)]
-mod service;
+pub(super) mod service;
 #[cfg(windows)]
 mod socket;
 #[cfg(windows)]
 mod software;
 #[cfg(windows)]
-mod sys;
+pub(super) mod sys;
 #[cfg(all(windows, test))]
 mod tests;
 
@@ -45,6 +45,7 @@ mod imp {
     use crate::engine::{LiveData, LiveOutcome};
     use crate::live::Origin;
     use crate::log::{now_utc, Log};
+    use crate::memory::{public, Proc};
     use crate::windows::api::{enable_privilege, is_elevated};
 
     /// The live lists of this run: the volatile ones, already read, and what
@@ -55,16 +56,44 @@ mod imp {
         accounts: Accounts,
         files: Files,
         /// The shadow copy this run made.
-        pub own_shadow: Option<String>,
+        own_shadow: Option<String>,
         processes: Option<Result<Taken<Process>, String>>,
         modules: Option<Result<Taken<Module>, String>>,
         sockets: Option<Result<Taken<Socket>, String>>,
         pipes: Option<Result<Taken<NamedPipe>, String>>,
+        /// The processes, for the rules that pick which to dump.
+        pub procs: Vec<Proc>,
+    }
+
+    /// The processes with what the memory rules look at.
+    fn procs(list: &[process::Entry], details: &[Process], sockets: &[Socket]) -> Vec<Proc> {
+        list.iter()
+            .map(|e| {
+                let mut outside: Vec<String> = sockets
+                    .iter()
+                    .filter(|s| s.pid == Some(e.pid))
+                    .filter_map(|s| s.remote_address.clone())
+                    .filter(|a| public(a))
+                    .collect();
+                outside.sort();
+                outside.dedup();
+                let d = details.iter().find(|d| d.pid == e.pid);
+                Proc {
+                    pid: e.pid,
+                    created: e.created,
+                    start_utc: d.and_then(|d| d.start_utc.clone()),
+                    name: e.name.clone(),
+                    path: d.and_then(|d| d.image_path.clone()),
+                    outside,
+                }
+            })
+            .collect()
     }
 
     impl Live {
-        /// Read the volatile lists among `wanted`, in the order they change.
-        pub fn capture(wanted: &BTreeSet<List>, log: &mut Log) -> Live {
+        /// Read the volatile lists among `wanted`, in the order they change,
+        /// and for `memory` what its rules look at.
+        pub fn capture(wanted: &BTreeSet<List>, memory: bool, log: &mut Log) -> Live {
             // for the processes of other accounts
             if let Err(e) = enable_privilege("SeDebugPrivilege") {
                 log.warn(&format!(
@@ -80,11 +109,11 @@ mod imp {
                 Err(e) => Err(e.clone()),
             };
             // sockets are worth having even without the process list
-            let sockets = want(List::Socket)
+            let sockets = (memory || want(List::Socket))
                 .then(|| Ok(socket::sockets(list.as_deref().unwrap_or_default())));
             let mut accounts = Accounts::default();
             let devices = device_map();
-            let processes = want(List::Process).then(|| {
+            let processes = (memory || want(List::Process)).then(|| {
                 of(&list).map(|v| {
                     let mut t = process::details(&v, &devices, &mut accounts);
                     t.taken_utc = list_utc.clone();
@@ -94,6 +123,16 @@ mod imp {
             let modules =
                 want(List::Module).then(|| of(&list).map(|v| process::modules(&v, &devices)));
             let pipes = want(List::NamedPipe).then(service::pipes);
+            let procs = match (&list, &processes, &sockets) {
+                (Ok(l), Some(Ok(p)), Some(Ok(s))) if memory => procs(l, &p.rows, &s.rows),
+                (Err(e), ..) if memory => {
+                    log.error(&format!(
+                        "no process can be dumped without the process list: {e}"
+                    ));
+                    Vec::new()
+                }
+                _ => Vec::new(),
+            };
             let me = token_facts(unsafe { GetCurrentProcess() }, &mut accounts).ok();
             log.info(&format!(
                 "live data: processes, sockets, modules and pipes read in {:.1} s",
@@ -118,6 +157,7 @@ mod imp {
                 modules,
                 sockets,
                 pipes,
+                procs,
             }
         }
 
@@ -129,6 +169,10 @@ mod imp {
     const NOT_READ: &str = "not read before the snapshot";
 
     impl LiveData for Live {
+        fn own_shadow(&mut self, id: Option<&str>) {
+            self.own_shadow = id.map(str::to_string);
+        }
+
         fn list(&mut self, list: List) -> Result<LiveOutcome, String> {
             match list {
                 List::Process => {

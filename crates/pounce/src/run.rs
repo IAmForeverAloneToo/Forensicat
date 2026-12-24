@@ -16,10 +16,11 @@ use forensicat_core::writer::{
 };
 use serde_json::json;
 
-use crate::engine::{sensitive_selected, write_status, Engine, Selection};
+use crate::engine::{before_snapshot, sensitive_selected, write_status, Engine, Fatal, Selection};
 use crate::log::{now_utc, Log};
+use crate::memory::Level;
 use crate::os;
-use crate::source::Source;
+use crate::source::{NoFiles, Source};
 use crate::windows::{self, Opened};
 use crate::{exe_dir, load_targets, os_of, parse_opts, selection, usage_err, Opts, Os, VERSION};
 
@@ -88,6 +89,18 @@ pub fn cmd_collect(args: &[String]) -> i32 {
         Err(e) => return usage_err(&e),
     };
     let live = o.source.is_none();
+    if !live || os_of(&o) == Os::Linux {
+        if let Some(n) = o.memory.first() {
+            return usage_err(&format!(
+                "{n} is for collecting a running Windows host: memory is taken from nothing else"
+            ));
+        }
+    }
+    if let Some(t) = &sel.memory.tool {
+        if !t.path().is_file() {
+            return usage_err(&format!("memory tool {}: not found", t.path().display()));
+        }
+    }
     if live {
         if !cfg!(any(windows, target_os = "linux")) {
             return usage_err("collecting this host works on Windows and Linux only; use --source to read a copied tree or an NTFS image");
@@ -439,10 +452,25 @@ fn collect(
         log.warn(w);
         warnings.push(w.into());
     }
+    if live && !linux {
+        log.info(&format!(
+            "memory level {} ({})",
+            sel.memory.level.name(),
+            sel.memory.source
+        ));
+        for n in &sel.memory.notes {
+            log.info(n);
+        }
+    }
     // what changes by the second comes first, before the snapshot
+    let with_memory = live && !linux && (sel.memory.level >= Level::Targeted || sel.lsass);
     #[cfg(windows)]
-    let mut live_data = live.then(|| {
-        windows::live::Live::capture(&crate::engine::live_lists(&list.targets, sel), &mut log)
+    let live_data = live.then(|| {
+        windows::live::Live::capture(
+            &crate::engine::live_lists(&list.targets, sel),
+            with_memory,
+            &mut log,
+        )
     });
     #[cfg(target_os = "linux")]
     let mut live_data = (live && linux).then(|| {
@@ -458,6 +486,44 @@ fn collect(
             p,
             &format!("cannot create {}: {e}", p.work.display()),
         );
+    }
+
+    // ---------------------------------------------------------- the engine
+    let codec = codec_of(o);
+    let seg_target = o.segment_target.unwrap_or(DEFAULT_SEGMENT_TARGET);
+    let writer = match CollectionWriter::create(&p.collection, codec, seg_target) {
+        Ok(w) => w,
+        Err(e) => {
+            return fail_early(
+                &mut st,
+                p,
+                &format!("cannot create {}: {e}", p.collection.display()),
+            );
+        }
+    };
+    let before = windows::host_before(&volume);
+    let mut engine = Engine::new(&NoFiles, &before, writer, p.work.clone(), &mut log);
+    engine.secrets = list.clone();
+    #[cfg(windows)]
+    if let Some(mut l) = live_data {
+        if with_memory {
+            engine.memory = Some(crate::memory::Run {
+                plan: sel.memory.clone(),
+                procs: std::mem::take(&mut l.procs),
+                dumped: Default::default(),
+            });
+        }
+        engine.live = Some(Box::new(l));
+    }
+    if with_memory {
+        engine.status = Some((st, p.status.clone()));
+        let r = engine.run_some(&list.targets, sel, &before_snapshot);
+        st = engine.status.take().map(|(s, _)| s).expect("status kept");
+        if let Err(Fatal(e)) = r {
+            let msg = format!("writing the collection failed: {e}");
+            engine.log.error(&msg);
+            return fail_early(&mut st, p, &msg);
+        }
     }
 
     // ---------------------------------------------------------- the source
@@ -484,10 +550,15 @@ fn collect(
             snapshots: Vec::new(),
             shadow_id: None,
         },
-        None => windows::open_live(o.no_vss, &volume, &mut st, &p.status, &mut log),
-        Some(s) => match windows::open_given(s, &volume, &mut log) {
+        None => windows::open_live(o.no_vss, &volume, &mut st, &p.status, engine.log),
+        Some(s) => match windows::open_given(s, &volume, engine.log) {
             Ok(x) => x,
-            Err(e) => return fail_early(&mut st, p, &format!("--source {}: {e}", s.display())),
+            Err(e) => {
+                // nothing is in it yet
+                drop(engine);
+                let _ = std::fs::remove_file(&p.collection);
+                return fail_early(&mut st, p, &format!("--source {}: {e}", s.display()));
+            }
         },
     };
     let Opened {
@@ -514,15 +585,15 @@ fn collect(
     #[cfg(target_os = "linux")]
     let (host, linux_host) = match &linux_src {
         Some(l) => {
-            let (ctx, h, notes) = crate::linux::host_ctx(l, &mut log);
+            let (ctx, h, notes) = crate::linux::host_ctx(l, engine.log);
             warnings.extend(notes);
             (ctx, Some(h))
         }
-        None => (windows::host_ctx(src, live, &volume, &mut log), None),
+        None => (windows::host_ctx(src, live, &volume, engine.log), None),
     };
     #[cfg(not(target_os = "linux"))]
-    let host = windows::host_ctx(src, live, &volume, &mut log);
-    log.info(&format!(
+    let host = windows::host_ctx(src, live, &volume, engine.log);
+    engine.log.info(&format!(
         "{} user profile(s): {}",
         host.users.len(),
         host.users
@@ -533,21 +604,7 @@ fn collect(
     ));
 
     // ---------------------------------------------------------- collect
-    let codec = codec_of(o);
-    let seg_target = o.segment_target.unwrap_or(DEFAULT_SEGMENT_TARGET);
-    let writer = match CollectionWriter::create(&p.collection, codec, seg_target) {
-        Ok(w) => w,
-        Err(e) => {
-            windows::remove_snapshot(&mut shadow_id, &mut snapshots, &mut log);
-            return fail_early(
-                &mut st,
-                p,
-                &format!("cannot create {}: {e}", p.collection.display()),
-            );
-        }
-    };
-    let mut engine = Engine::new(src, &host, writer, p.work.clone(), &mut log);
-    engine.secrets = list.clone();
+    engine.look_at(src, &host);
     #[cfg(target_os = "linux")]
     {
         engine.linux = linux_src.as_ref().zip(linux_host.as_ref());
@@ -560,10 +617,8 @@ fn collect(
     engine.raw_note = raw_note;
     engine.raw_error = raw_error;
     engine.status = Some((st, p.status.clone()));
-    #[cfg(windows)]
-    if let Some(mut l) = live_data.take() {
-        l.own_shadow = shadow_id.clone();
-        engine.live = Some(Box::new(l));
+    if let Some(l) = &mut engine.live {
+        l.own_shadow(shadow_id.as_deref());
     }
     let result = engine.run_all(&list.targets, sel);
     let Engine {
@@ -574,8 +629,10 @@ fn collect(
         targets: tres,
         phases,
         status,
+        warnings: more,
         ..
     } = engine;
+    warnings.extend(more);
     let mut st = status.map(|(s, _)| s).expect("status kept");
     windows::remove_snapshot(&mut shadow_id, &mut snapshots, &mut log);
     if let Err(fatal) = result {
@@ -626,6 +683,29 @@ fn collect(
         json!(o.includes),
         !o.includes.is_empty(),
     );
+    if live && !linux {
+        settings.insert(
+            "memory".into(),
+            Setting {
+                value: json!(sel.memory.level.name()),
+                source: sel.memory.source.into(),
+            },
+        );
+        let tool = sel.memory.tool.as_ref();
+        settings.insert(
+            "memory_tool".into(),
+            Setting {
+                value: json!(tool.map(|t| t.path().to_string_lossy().into_owned())),
+                source: match (tool.is_some(), o.memory.tool.is_some()) {
+                    (_, true) => "flag",
+                    (true, false) => "detected",
+                    (false, false) => "default",
+                }
+                .into(),
+            },
+        );
+        set(&mut settings, "lsass", json!(sel.lsass), sel.lsass);
+    }
     set(&mut settings, "skip", json!(o.skips), !o.skips.is_empty());
     set(
         &mut settings,

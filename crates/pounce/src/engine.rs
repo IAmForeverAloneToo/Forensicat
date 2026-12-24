@@ -48,6 +48,8 @@ pub struct HostCtx {
 /// The live lists, read from the running system by the platform's own code.
 pub trait LiveData {
     fn list(&mut self, list: List) -> Result<LiveOutcome, String>;
+    /// Tell it the snapshot this run made.
+    fn own_shadow(&mut self, _: Option<&str>) {}
 }
 
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
@@ -89,6 +91,8 @@ pub struct Selection {
     pub skips: BTreeSet<String>,
     /// `--sensitive include` (true) or `exclude` (false, the default).
     pub sensitive: bool,
+    pub memory: crate::memory::Plan,
+    pub lsass: bool,
 }
 
 pub enum Decision {
@@ -100,6 +104,9 @@ pub enum Decision {
 }
 
 pub fn decide(t: &Target, sel: &Selection) -> Decision {
+    if let Some(why) = crate::memory::left_out(t, sel.memory.level, sel.lsass) {
+        return Decision::Skip(why);
+    }
     let in_profile = t.profiles.contains(&sel.profile);
     let opted = t.opt_in.as_ref().is_some_and(|o| sel.includes.contains(o));
     if !in_profile && !opted {
@@ -124,6 +131,19 @@ pub fn decide(t: &Target, sel: &Selection) -> Decision {
         return Decision::Record;
     }
     Decision::Run
+}
+
+/// Whether a target is taken before the snapshot when the run takes memory:
+/// the lists that change by the second, then the memory itself. An image
+/// written while a snapshot exists would grow the snapshot by as much.
+pub fn before_snapshot(t: &Target) -> bool {
+    t.phase == "memory"
+        || t.live.is_some_and(|l| {
+            matches!(
+                l,
+                List::Process | List::Module | List::Socket | List::NamedPipe
+            )
+        })
 }
 
 /// Targets marked sensitive that the selection takes or records.
@@ -221,6 +241,11 @@ pub struct Engine<'a> {
     pub status: Option<(Status, PathBuf)>,
     /// Set on a live run.
     pub live: Option<Box<dyn LiveData>>,
+    /// Set on a live run that takes memory.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub memory: Option<crate::memory::Run>,
+    /// For the manifest.
+    pub warnings: Vec<String>,
     pub(crate) last_status: Instant,
     pub bytes_read: u64,
 }
@@ -294,9 +319,19 @@ impl<'a> Engine<'a> {
             log,
             status: None,
             live: None,
+            memory: None,
+            warnings: Vec::new(),
             last_status: Instant::now() - Duration::from_secs(60),
             bytes_read: 0,
         }
+    }
+
+    /// Go on with another view of the host: the snapshot, once there is one.
+    pub fn look_at(&mut self, src: &'a dyn Source, host: &'a HostCtx) {
+        self.src = src;
+        self.cache = Cached::new(src_lister(src));
+        self.host = host;
+        self.homes = host.users.iter().map(|u| u.rel.clone()).collect();
     }
 
     pub(crate) fn progress(&mut self, phase: Option<&str>, target: Option<&str>, force: bool) {
@@ -512,19 +547,41 @@ impl<'a> Engine<'a> {
         method: &str,
         acc: &mut Acc,
     ) -> Result<FileStatus, Fatal> {
-        let dest = self.unique(dest, acc);
         let mut f = match File::open(local) {
             Ok(f) => f,
             Err(e) => {
-                self.stored.remove(&dest.to_lowercase());
-                let r = failed_record(&dest, source, method, "live", target, &e.to_string());
+                let r = failed_record(dest, source, method, "live", target, &e.to_string());
                 self.record(r, acc);
                 return Ok(FileStatus::Failed);
             }
         };
         let size = f.metadata().map(|m| m.len()).unwrap_or(0);
+        self.store_reader(&mut f, size, dest, source, target, method, acc)
+    }
+
+    /// Store the `size` bytes that `r` gives.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn store_reader(
+        &mut self,
+        r: &mut dyn Read,
+        size: u64,
+        dest: &str,
+        source: &str,
+        target: &str,
+        method: &str,
+        acc: &mut Acc,
+    ) -> Result<FileStatus, Fatal> {
+        let dest = self.unique(dest, acc);
         let now = jiff::Timestamp::now().as_second().max(0) as u64;
-        let (s, _) = self.w.add(&dest, size, now, &mut f).map_err(Fatal)?;
+        let mut r = Progress {
+            inner: r,
+            n: 0,
+            base: self.bytes_read,
+            file: &dest,
+            status: &mut self.status,
+            last: &mut self.last_status,
+        };
+        let (s, _) = self.w.add(&dest, size, now, &mut r).map_err(Fatal)?;
         let rec = FileRecord {
             path: dest,
             source: source.into(),
@@ -564,7 +621,7 @@ impl<'a> Engine<'a> {
         self.store_made(bytes, dest, source, origin, target, acc)
     }
 
-    fn store_made(
+    pub(crate) fn store_made(
         &mut self,
         bytes: &[u8],
         dest: &str,
@@ -657,11 +714,23 @@ impl<'a> Engine<'a> {
 
     // ------------------------------------------------------------ targets
 
-    /// Run every target of `list` that `sel` selects, in phase order.
+    /// Run every target of `list` that `sel` selects, in phase order, but
+    /// for those already run.
     pub fn run_all(&mut self, list: &[Target], sel: &Selection) -> Result<(), Fatal> {
+        self.run_some(list, sel, &|_| true)
+    }
+
+    /// Run those of them that `which` names.
+    pub fn run_some(
+        &mut self,
+        list: &[Target],
+        sel: &Selection,
+        which: &dyn Fn(&Target) -> bool,
+    ) -> Result<(), Fatal> {
         let mut current: Option<(String, String)> = None;
         self.withhold = !sel.sensitive;
-        for t in list {
+        let done: HashSet<String> = self.targets.iter().map(|t| t.id.clone()).collect();
+        for t in list.iter().filter(|t| which(t) && !done.contains(&t.id)) {
             if current.as_ref().map(|c| c.0.as_str()) != Some(t.phase.as_str()) {
                 if let Some((name, started)) = current.take() {
                     self.phases.push(Phase {
@@ -709,6 +778,9 @@ impl<'a> Engine<'a> {
                 self.t_linux(t, &mut acc)?
             }
             Kind::Live => self.t_live(t, &mut acc)?,
+            Kind::MemoryImage => self.t_memory_image(t, &mut acc)?,
+            Kind::ProcessDump => self.t_process_dump(t, &mut acc)?,
+            Kind::MemoryFile => self.t_memory_file(t, &mut acc)?,
             _ => {
                 self.t_paths(t, &mut acc)?;
                 None
@@ -872,6 +944,8 @@ impl<'a> Engine<'a> {
             "volume_letter",
             self.host.volume.trim_end_matches(':').to_string(),
         );
+        v.insert("crash_dump", self.host.windows.crash_dump.clone());
+        v.insert("minidump_dir", self.host.windows.minidump_dir.clone());
         v
     }
 
@@ -1105,7 +1179,10 @@ impl<'a> Engine<'a> {
                         | Kind::FilesystemWalk
                         | Kind::DeletedExe
                         | Kind::ShadowSummary
-                        | Kind::Live => unreachable!("not matched by path"),
+                        | Kind::Live
+                        | Kind::MemoryImage
+                        | Kind::ProcessDump
+                        | Kind::MemoryFile => unreachable!("not matched by path"),
                     }
                 }
             }
@@ -1393,6 +1470,14 @@ impl<'a> Engine<'a> {
                     self.src.host_path(&m.path),
                     m.size
                 ));
+                return Ok(());
+            }
+        }
+        if t.phase == "memory_files" {
+            if let Err(e) = self.room(m.size) {
+                acc.failed += 1;
+                acc.notes
+                    .push(format!("{} not taken: {e}", self.src.host_path(&m.path)));
                 return Ok(());
             }
         }

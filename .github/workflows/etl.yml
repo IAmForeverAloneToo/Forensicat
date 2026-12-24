@@ -16,6 +16,7 @@ on:
       - '!eval/**'
       - '!tools/disk-image/**'
       - '!tools/journal-eval/**'
+      - '!tools/collection/**'
       - '!tools/linux-collector/**'
       - '!tools/linux-eval/**'
       - '!tools/live-eval/**'

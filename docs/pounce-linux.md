@@ -116,7 +116,9 @@ show`, and RPM packages from `rpm`. What this means for the result:
   [What this data can expose](live-data-format.md#what-this-data-can-expose).
 - Processes in containers are in the lists, with the `container_id`. So are
   sockets in other network namespaces, which `ss` on the host does not show.
-- Containers are found when their engine is stopped, and rootless ones too.
+- Containers of Docker, Podman and CRI-O are found when they or their engine
+  are stopped, and rootless ones too. Of containerd's own only those that have
+  a task are found.
 - Without root, other users' processes have only what `/proc` shows everyone,
   and `bpf_programs` fails. Each list says what it could not read.
 - A read that does not come back (a process stuck in the kernel, a file on a
@@ -288,7 +290,7 @@ runs them on GitHub's x64 and arm64 Ubuntu runners:
   deleted, a replaced and an in-memory program, a deleted library, a debugged
   process, one in another network namespace, one with memory it can write and
   run), sockets of every kind, a deleted open file, a BPF program, and
-  containers of Docker, Podman and rootless Podman. Each must be in its list
+  containers of Docker, Podman, rootless Podman and containerd. Each must be in its list
   with the right values. Then it compares every list with `ps`, `ss`, `lsof`,
   `/proc/<pid>/maps`, `/proc/modules` and `modinfo`, `systemctl`, `dpkg` or
   `rpm`, and the engines' `inspect`, asked just before and just after: what
@@ -297,6 +299,7 @@ runs them on GitHub's x64 and arm64 Ubuntu runners:
 - `crates/pounce/tests/linux.rs`: odd names, links, sparse files, refused
   files, secrets, from a made-up tree.
 
-Not tested: a host with SELinux enforcing, kernels older than the runner's,
+Not tested: containers of CRI-O and of a Kubernetes node on a real host (a
+unit test has their files' layout), a host with SELinux enforcing, kernels older than the runner's,
 and file systems other than ext4, overlayfs and tmpfs. Virtual machines for these
 are roadmap piece F2.

@@ -7,14 +7,16 @@
 mod common;
 use common::hive::*;
 use common::*;
+use forensicat_core::crypt::Recipients;
 use forensicat_core::manifest::*;
 use forensicat_core::verify;
-use forensicat_core::writer::{Codec, CollectionWriter};
+use forensicat_core::writer::{Codec, CollectionWriter, Output};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const NAME: &str = "pounce_WS042_20261214T010101Z";
 const LOG: &[u8] = b"2026-12-14T01:01:01Z INFO pounce starting\n";
@@ -70,19 +72,39 @@ fn build_from(
     codec: Codec,
     recorded_problems: bool,
 ) -> (PathBuf, Vec<u8>) {
+    build_as(files, dir, codec, None, None, recorded_problems)
+}
+
+/// `build_from`, in parts of `part_size` and encrypted to `to`. The path is
+/// the first part's.
+fn build_as(
+    files: Vec<(String, Vec<u8>)>,
+    dir: &Path,
+    codec: Codec,
+    part_size: Option<u64>,
+    to: Option<&str>,
+    recorded_problems: bool,
+) -> (PathBuf, Vec<u8>) {
     let path = dir.join(format!("{NAME}{}", codec.extension()));
     // a small segment target, so the files span several segments
-    let mut w = CollectionWriter::create(&path, codec, 2048).unwrap();
+    let out = Output {
+        part_size,
+        recipients: to.map(|k| Recipients::parse(&[k]).unwrap()),
+    };
+    let mut w = CollectionWriter::create_as(&path, codec, 2048, out).unwrap();
     let mut recs = Vec::new();
     for (rel, b) in files {
-        let (s, _) = w
-            .add(&rel, b.len() as u64, 1_765_000_000, &mut &b[..])
-            .unwrap();
+        let n = b.len() as u64;
+        let (s, _) = match w.add_or_again(&rel, n, 1_765_000_000, &mut &b[..]).unwrap() {
+            Some(s) => s,
+            None => w.add(&rel, n, 1_765_000_000, &mut &b[..]).unwrap(),
+        };
         let mut r = record(&rel, FileStatus::Complete);
         r.size = Some(s.size);
         r.bytes_read = Some(s.bytes_read);
         r.sha256 = Some(s.sha256);
         r.segment = Some(s.segment);
+        r.same_as = s.same_as;
         recs.push(r);
     }
     if recorded_problems {
@@ -142,7 +164,10 @@ fn build_from(
         },
         file_name: path.file_name().unwrap().to_string_lossy().into_owned(),
         parts: vec![],
-        encryption: None,
+        encryption: to.map(|k| Encryption {
+            format: forensicat_core::crypt::FORMAT.into(),
+            recipients: vec![k.into()],
+        }),
         segments: vec![],
         final_segment_offset: 0,
         files: recs,
@@ -155,7 +180,7 @@ fn build_from(
         clock: None,
         warnings: vec![],
     };
-    let bytes = w
+    let done = w
         .finish(LOG, |s| {
             let mut m = m.clone();
             m.segments = s.segments.to_vec();
@@ -163,10 +188,16 @@ fn build_from(
             m.final_segment_offset = s.final_segment_offset;
             m.to_bytes()
         })
-        .unwrap()
-        .manifest;
-    fs::write(verify::manifest_path(&path).unwrap(), &bytes).unwrap();
-    (path, bytes)
+        .unwrap();
+    let bytes = done.manifest;
+    let first = dir.join(&done.parts[0].file_name);
+    let layout = forensicat_core::layout::Layout::of(&first).unwrap();
+    let beside = match to {
+        Some(k) => Recipients::parse(&[k]).unwrap().encrypt(&bytes).unwrap(),
+        None => bytes.clone(),
+    };
+    fs::write(layout.manifest(to.is_some()), beside).unwrap();
+    (first, bytes)
 }
 
 fn codes_of(out: &Path) -> Vec<String> {
@@ -369,4 +400,160 @@ fn a_damaged_collection_is_not_read() {
     let o = run(&coll2, &out2, &[]);
     assert_eq!(code(&o), 3, "{}", String::from_utf8_lossy(&o.stderr));
     assert!(codes_of(&out2).iter().any(|c| c == "collection.not_intact"));
+}
+
+/// Bytes no compressor makes smaller.
+fn noise(n: usize) -> Vec<u8> {
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    let mut v = Vec::with_capacity(n + 8);
+    while v.len() < n {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        v.extend_from_slice(&x.to_le_bytes());
+    }
+    v.truncate(n);
+    v
+}
+
+/// A key pair: the public key, and the private one in a file.
+fn key_pair(dir: &Path, name: &str) -> (String, PathBuf) {
+    use age::secrecy::ExposeSecret;
+    let id = age::pq::Identity::generate();
+    let file = dir.join(name);
+    fs::write(&file, id.to_string().expose_secret()).unwrap();
+    (id.to_public().to_string(), file)
+}
+
+/// Files stored once, parts and encryption change nothing about what is read:
+/// each form gives what the folder it unpacks to gives.
+#[test]
+fn parts_encryption_and_identical_files_change_no_output() {
+    let base = tmp("collection-output");
+    let (public, private) = key_pair(&base, "right.key");
+    let (_, wrong) = key_pair(&base, "wrong.key");
+    let mut all = files();
+    let again = |i: usize| all[i].1.clone();
+    let more = [
+        ("06_Browser/noise.bin".to_string(), noise(2_600_000)),
+        ("07_More/$MFT".into(), again(0)),
+        ("07_More/SOFTWARE".into(), again(1)),
+        ("07_More/broken.evtx".into(), again(2)),
+        ("07_More/noise.bin".into(), noise(2_600_000)),
+    ];
+    all.extend(more);
+    let codec = Codec::Zstd { level: 3 };
+    for (what, part, to) in [
+        ("whole", None, None),
+        ("parts", Some(1 << 20), None),
+        ("locked", None, Some(&public[..])),
+        ("both", Some(1 << 20), Some(&public[..])),
+    ] {
+        let cdir = base.join(what);
+        fs::create_dir_all(&cdir).unwrap();
+        let (first, manifest_bytes) = build_as(all.clone(), &cdir, codec, part, to, false);
+        let m: Manifest = serde_json::from_slice(&manifest_bytes).unwrap();
+        let linked = m.files.iter().filter(|f| f.same_as.is_some()).count();
+        assert_eq!(linked, 4, "{what}");
+        let dir = cdir.join("unpacked").join(NAME);
+        for (rel, b) in &all {
+            let p = dir.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, b).unwrap();
+        }
+        fs::write(dir.join(LOG_ENTRY), LOG).unwrap();
+        fs::write(dir.join(MANIFEST_ENTRY), &manifest_bytes).unwrap();
+        let o = run(&dir, &cdir.join("out-dir"), &[]);
+        assert_eq!(code(&o), 3, "{}", String::from_utf8_lossy(&o.stderr));
+        let want = comparable(&cdir.join("out-dir"));
+
+        // named by its first part, or as if it were one file
+        let whole = cdir.join(format!("{NAME}.tar.zst"));
+        let names = if part.is_some() && to.is_none() {
+            vec![first.clone(), whole]
+        } else {
+            vec![first.clone()]
+        };
+        let k = private.to_str().unwrap();
+        let args = if to.is_some() {
+            vec!["--identity", k]
+        } else {
+            vec![]
+        };
+        for (i, name) in names.iter().enumerate() {
+            let out = cdir.join(format!("out-{i}"));
+            let o = run(name, &out, &args);
+            assert_eq!(code(&o), 3, "{}", String::from_utf8_lossy(&o.stderr));
+            let got = comparable(&out);
+            assert_eq!(
+                got.keys().collect::<Vec<_>>(),
+                want.keys().collect::<Vec<_>>()
+            );
+            for (k, v) in &want {
+                assert!(got[k] == *v, "{what}: {k} differs from the directory's");
+            }
+            let input = manifest(&out)["input"].clone();
+            assert_eq!(input["verify"]["intact"], true);
+            assert_eq!(input["collection"]["links_to_identical_files"], 4);
+            assert_eq!(
+                input["manifest_sha256"],
+                forensicat_core::writer::sha256_bytes(&manifest_bytes)
+            );
+            let n = input["parts"].as_array().map_or(1, Vec::len);
+            assert_eq!(n, m.parts.len().max(1), "{what}");
+            assert_eq!(n >= 3, part.is_some(), "{what}");
+            let report = fs::read_to_string(out.join("report.md")).unwrap();
+            assert_eq!(report.contains(&format!("in {n} parts")), part.is_some());
+        }
+
+        if to.is_some() {
+            // without the key nothing starts, and no output folder is made
+            let out = cdir.join("out-no-key");
+            let o = run(&first, &out, &[]);
+            assert_eq!(code(&o), 64);
+            let said = String::from_utf8_lossy(&o.stderr).into_owned();
+            assert!(said.contains("--identity"), "{said}");
+            assert!(!out.exists());
+            // another key opens nothing, and nothing is read
+            let out = cdir.join("out-wrong-key");
+            let o = run(&first, &out, &["--identity", wrong.to_str().unwrap()]);
+            assert_eq!(code(&o), 3);
+            assert!(codes_of(&out).contains(&"collection.not_intact".to_string()));
+            assert!(lines(&out.join("timeline.jsonl")).is_empty());
+        }
+
+        // verify: the same exit codes as pounce's
+        let check = |key: Option<&Path>| {
+            let mut c = Command::new(env!("CARGO_BIN_EXE_forensicat"));
+            c.arg("verify").arg(&first);
+            if let Some(k) = key {
+                c.arg("--identity").arg(k);
+            }
+            let o = c.output().unwrap();
+            let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+            (code(&o), v)
+        };
+        let (c, v) = check(to.map(|_| private.as_path()));
+        assert_eq!(c, 0, "{what}: {v:#}");
+        if to.is_some() {
+            // (no status file here, so nothing at all vouches for the files)
+            assert_ne!(check(None).0, 0);
+            assert_eq!(check(Some(&wrong)).0, 2);
+        }
+        // a part that is gone: not read, and its files are named
+        if part.is_some() {
+            let second = cdir.join(&m.parts[1].file_name);
+            fs::remove_file(&second).unwrap();
+            let (c, v) = check(to.map(|_| private.as_path()));
+            assert_eq!(c, 2);
+            let lost = v["files_affected"].to_string();
+            assert!(lost.contains("06_Browser/noise.bin"), "{lost}");
+            assert!(lost.contains("07_More/noise.bin"), "{lost}");
+            let out = cdir.join("out-lost");
+            let o = run(&first, &out, &args);
+            assert_eq!(code(&o), 3);
+            assert!(codes_of(&out).contains(&"collection.not_intact".to_string()));
+            assert!(lines(&out.join("timeline.jsonl")).is_empty());
+        }
+    }
 }

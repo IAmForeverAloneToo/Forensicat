@@ -919,7 +919,12 @@ impl CollectionWriter {
                 let between = self.codec.nothing_between();
                 debug_assert_eq!(between.len() as u64, sink.pos - sink.start);
                 last.length = sink.pos - last.offset;
-                last.sha256 = hex(&self.tail.take().expect("kept").chain_update(between).finalize());
+                last.sha256 = hex(&self
+                    .tail
+                    .take()
+                    .expect("kept")
+                    .chain_update(between)
+                    .finalize());
             }
             sink.close_part()?;
             sink.start = sink.pos;
@@ -1045,7 +1050,6 @@ fn hash_whole(src: &mut dyn Read, size: u64) -> io::Result<Option<[u8; 32]>> {
         }
     }
 }
-
 
 pub fn hex(b: &[u8]) -> String {
     const H: &[u8; 16] = b"0123456789abcdef";

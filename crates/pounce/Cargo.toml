@@ -24,6 +24,10 @@ sootmark-disk = "=0.5.0"
 # pounce.toml (MIT OR Apache-2.0). Exact version, reading only.
 toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 
+[dev-dependencies]
+# Test-only: makes the key pairs the tests encrypt to.
+age = { version = "=0.13.0", default-features = false }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # System calls std has no call for: statx (birth times), O_NOATIME, SEEK_DATA,
 # xattrs, statvfs, setsid, the clocks. On Linux it makes the calls itself, with no libc.

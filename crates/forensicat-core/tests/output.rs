@@ -44,13 +44,19 @@ fn noise(seed: u64, n: usize) -> Vec<u8> {
     v
 }
 
+/// Names and contents.
+type Files = Vec<(String, Vec<u8>)>;
+
 /// What is collected, and which of it is a link to what.
-fn inputs() -> (Vec<(String, Vec<u8>)>, BTreeMap<String, String>) {
+fn inputs() -> (Files, BTreeMap<String, String>) {
     let mut v: Vec<(String, Vec<u8>)> = Vec::new();
     let big = noise(1, 2_500_000);
     let mut other = big.clone();
     *other.last_mut().unwrap() ^= 1;
-    let long = format!("06_Browser/{}/History", "Long Profile Name ".repeat(9).trim());
+    let long = format!(
+        "06_Browser/{}/History",
+        "Long Profile Name ".repeat(9).trim()
+    );
     v.push(("a/big".into(), big.clone()));
     for i in 0..30 {
         v.push((format!("b/f{i:02}"), noise(100 + i, 90_000 + i as usize)));
@@ -308,7 +314,9 @@ fn check_with_tools(m: &Made, codec: Codec, key: Option<&Key>, dir: &Path) {
         .unwrap();
     let said = String::from_utf8_lossy(&o.stderr);
     // age has something to say about classic keys from 1.4 on
-    let wrong = said.lines().any(|l| !l.starts_with("age: warning: the encrypted file could"));
+    let wrong = said
+        .lines()
+        .any(|l| !l.starts_with("age: warning: the encrypted file could"));
     assert!(o.status.success() && !wrong, "{script}: {said}");
     for (name, data) in &m.files {
         assert!(fs::read(to.join(name)).unwrap() == *data, "{name}");
@@ -369,10 +377,14 @@ fn whole(tag: &str, codec: Codec, part: Option<u64>, key: Option<fn(&Path) -> Ke
     assert_eq!(m.manifest.parts[last].sha256, None);
     // a segment is in one part unless it is larger than one
     for s in m.manifest.segments.iter().filter(|_| part.is_some()) {
-        let held = m.status.parts.iter().filter(|p| {
-            p.offset < s.offset + s.length && p.offset + p.length.unwrap() > s.offset
-        });
-        assert!(s.entries == 1 && s.length > 750_000 || held.count() == 1, "{s:?}");
+        let held =
+            m.status.parts.iter().filter(|p| {
+                p.offset < s.offset + s.length && p.offset + p.length.unwrap() > s.offset
+            });
+        assert!(
+            s.entries == 1 && s.length > 750_000 || held.count() == 1,
+            "{s:?}"
+        );
     }
     check_with_tools(&m, codec, key.as_ref(), &d);
     let _ = fs::remove_dir_all(&d);
@@ -606,7 +618,9 @@ fn finished_segments_outlive_a_killed_run() {
         let base = d.join(format!("c{}", codec.extension()));
         let mut w =
             CollectionWriter::create_as(&base, codec, 1 << 30, output(part, key.as_ref())).unwrap();
-        let names: Vec<_> = (0..4).map(|i| (i, [70_000, 1, 1_400_000, 300][i as usize])).collect();
+        let names: Vec<_> = (0..4)
+            .map(|i| (i, [70_000, 1, 1_400_000, 300][i as usize]))
+            .collect();
         for (i, n) in names {
             store(&mut w, &format!("f{i}"), &noise(i, n));
             w.sync().unwrap();
@@ -625,7 +639,11 @@ fn finished_segments_outlive_a_killed_run() {
             assert_eq!(codes(&r), ["manifest.missing"], "no status file");
             st.write(&status_path(&any).unwrap()).unwrap();
             let r = verify_visit(&any, None, ids.as_ref(), &mut Keep::default());
-            assert_eq!(codes(&r), ["manifest.missing", "collection.unfinished"], "{r:#?}");
+            assert_eq!(
+                codes(&r),
+                ["manifest.missing", "collection.unfinished"],
+                "{r:#?}"
+            );
             assert_eq!(r.finished_segments_intact, Some(i as usize + 1));
             assert_eq!(r.exit_code(), 2);
             if encrypted {
@@ -669,7 +687,11 @@ fn finished_segments_outlive_a_killed_run() {
         };
         st.write(&status_path(&base).unwrap()).unwrap();
         let r = verify_visit(&base, None, ids.as_ref(), &mut Keep::default());
-        assert_eq!(codes(&r), ["manifest.missing", "collection.unfinished"], "{r:#?}");
+        assert_eq!(
+            codes(&r),
+            ["manifest.missing", "collection.unfinished"],
+            "{r:#?}"
+        );
         assert_eq!(r.finished_segments_intact, Some(4));
         let _ = fs::remove_dir_all(&d);
     }
@@ -696,7 +718,12 @@ fn the_final_segment_moves_to_a_part_of_its_own() {
         for i in 0..6000 {
             recs.push(store(&mut w, &format!("e/{i}"), b""));
         }
-        let m = manifest(&base, codec, recs, key.as_ref().map(|k| vec![k.public.clone()]));
+        let m = manifest(
+            &base,
+            codec,
+            recs,
+            key.as_ref().map(|k| vec![k.public.clone()]),
+        );
         let done = seal(w, &m);
         assert!(done.manifest.len() as u64 > PART);
         let last = done.parts.len() - 1;
@@ -734,10 +761,16 @@ fn only_what_was_read_twice_the_same_is_a_link() {
     // the same start, then something else: nothing is stored yet
     let mut other = data.clone();
     other[1_400_000] ^= 1;
-    assert!(w.add_or_again("b", n, 0, &mut &other[..]).unwrap().is_none());
+    assert!(w
+        .add_or_again("b", n, 0, &mut &other[..])
+        .unwrap()
+        .is_none());
     // it ends early, fails, or has more to give
     let short = &data[..1_200_000];
-    assert!(w.add_or_again("b", n, 0, &mut &short[..]).unwrap().is_none());
+    assert!(w
+        .add_or_again("b", n, 0, &mut &short[..])
+        .unwrap()
+        .is_none());
     struct Fails;
     impl Read for Fails {
         fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
@@ -790,7 +823,10 @@ fn version_1_is_still_read() {
     assert!(r.intact() && r.segments_checked > 3, "{r:#?}");
     // a later one is not guessed at
     let v = String::from_utf8(done.manifest).unwrap();
-    write(v.replace("\"format_version\":1", "\"format_version\":3").as_bytes());
+    write(
+        v.replace("\"format_version\":1", "\"format_version\":3")
+            .as_bytes(),
+    );
     let r = verify(&path, None);
     assert_eq!(codes(&r), ["manifest.unsupported_format"]);
     write(br#"{"format": "forensicat.collection", "format_version": 9, "files": 7}"#);

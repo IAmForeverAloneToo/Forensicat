@@ -256,8 +256,7 @@ impl<R: Read> Reader<R> {
         let mut long_link: Option<Vec<u8>> = None;
         let text = |long: Option<Vec<u8>>, short: &[u8]| {
             let v = long.unwrap_or_else(|| short.iter().copied().take_while(|&b| b != 0).collect());
-            String::from_utf8(v)
-                .map_err(|_| ReadError::Format("entry name is not UTF-8".into()))
+            String::from_utf8(v).map_err(|_| ReadError::Format("entry name is not UTF-8".into()))
         };
         loop {
             let mut h = [0u8; BLOCK];
@@ -441,7 +440,9 @@ mod tests {
                 Some(Item::Link { name: n, target: t }) => assert_eq!((n, t), (name, target)),
                 o => panic!("{o:?}"),
             }
-            assert!(matches!(r.next_item().unwrap(), Some(Item::File { name, .. }) if name == "after"));
+            assert!(
+                matches!(r.next_item().unwrap(), Some(Item::File { name, .. }) if name == "after")
+            );
         }
         // a link name that belongs to nothing
         let mut v = Vec::new();

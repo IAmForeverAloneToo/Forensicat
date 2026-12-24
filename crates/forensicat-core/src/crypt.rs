@@ -119,6 +119,15 @@ impl Identities {
         Ok(Identities(ids))
     }
 
+    /// The keys of all these files; none when there are no files.
+    pub fn read_all<P: AsRef<Path>>(paths: &[P]) -> Result<Option<Identities>, String> {
+        let mut all = Vec::new();
+        for p in paths {
+            all.extend(Identities::read(p.as_ref())?.0);
+        }
+        Ok((!all.is_empty()).then_some(Identities(all)))
+    }
+
     /// Open an age file that starts where `r` stands.
     pub fn open<R: Read>(&self, r: R) -> io::Result<StreamReader<R>> {
         let bad = |e: age::DecryptError| {
@@ -169,13 +178,14 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(deprecated)] // classic keys must keep working beside post-quantum ones
     fn keys_are_checked_and_a_private_one_is_never_repeated() {
         let id = age::x25519::Identity::generate();
         let public = id.to_public().to_string();
         let pq = age::pq::Identity::generate().to_public().to_string();
         assert!(pq.starts_with("age1pq1"), "{pq}");
         let r = Recipients::parse(&[&public, &public]).unwrap();
-        assert_eq!(r.names(), [public.clone()]);
+        assert_eq!(r.names(), std::slice::from_ref(&public));
         assert!(Recipients::parse(&[&pq]).is_ok());
         let e = Recipients::parse(&[&public, &pq]).err().unwrap();
         assert!(e.contains("together"), "{e}");

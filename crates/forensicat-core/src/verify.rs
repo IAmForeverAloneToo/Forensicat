@@ -101,6 +101,12 @@ pub fn looks_like_collection(path: &Path) -> bool {
         }
 }
 
+/// Whether a collection, or the manifest beside it, needs a private key.
+pub fn is_locked(path: &Path) -> bool {
+    Layout::of(path).is_some_and(|l| pick(&l, path).iter().any(|(k, _)| k.encrypted))
+        || manifest_path(path).is_some_and(|p| starts_like_age(&p))
+}
+
 /// Every file `path`'s collection consists of, itself included.
 pub fn collection_files(path: &Path) -> Vec<PathBuf> {
     match Layout::of(path) {
@@ -220,6 +226,29 @@ impl Report {
     }
 }
 
+impl Report {
+    /// It is encrypted and was not opened, and every file of it is as it was
+    /// written.
+    pub fn as_written(&self) -> bool {
+        !self.contents_checked
+            && self.problems.is_empty()
+            && !self.parts.is_empty()
+            && self.parts.iter().all(|p| p.state == PartState::AsWritten)
+    }
+
+    /// What to say when the contents were not checked.
+    pub fn unchecked_note(&self) -> String {
+        let how = if !self.problems.is_empty() {
+            "and something is wrong with its files (see problems)"
+        } else if self.as_written() {
+            "its files have the hashes they had when they were written"
+        } else {
+            "and no status file beside it has the hashes of all its files"
+        };
+        format!("the collection is encrypted: its contents were not checked, {how}. --identity <key file> opens it")
+    }
+}
+
 fn problem(code: &'static str, path: Option<&str>, message: impl Into<String>) -> Problem {
     Problem {
         code,
@@ -296,6 +325,15 @@ pub fn verify(collection: &Path, expected_manifest_sha256: Option<&str>) -> Repo
     verify_visit(collection, expected_manifest_sha256, None, &mut NoVisit)
 }
 
+/// The same with the private keys that open it, if it is encrypted.
+pub fn verify_with(
+    collection: &Path,
+    expected_manifest_sha256: Option<&str>,
+    ids: Option<&Identities>,
+) -> Report {
+    verify_visit(collection, expected_manifest_sha256, ids, &mut NoVisit)
+}
+
 /// One file of the collection, as it should be.
 struct Piece {
     part: Part,
@@ -335,7 +373,10 @@ impl Stream<'_> {
             .iter()
             .enumerate()
             .filter(move |(_, p)| {
-                let stop = p.part.length.map_or(u64::MAX, |n| p.part.offset.saturating_add(n));
+                let stop = p
+                    .part
+                    .length
+                    .map_or(u64::MAX, |n| p.part.offset.saturating_add(n));
                 p.part.offset < end && stop > offset
             })
             .map(|(i, _)| i)
@@ -495,7 +536,8 @@ pub fn verify_visit(
             Err(e) => e.to_string(),
             Ok(_) => "not a file".into(),
         };
-        rep.problems.push(problem("collection.unreadable", None, why));
+        rep.problems
+            .push(problem("collection.unreadable", None, why));
         return rep;
     };
     let sizes: BTreeMap<Kind, u64> = there
@@ -740,17 +782,14 @@ pub fn verify_visit(
             ));
             continue;
         }
-        by_segment
-            .entry(seg)
-            .or_default()
-            .insert(
-                f.path.as_str(),
-                Want {
-                    size,
-                    sha,
-                    same_as: f.same_as.as_deref(),
-                },
-            );
+        by_segment.entry(seg).or_default().insert(
+            f.path.as_str(),
+            Want {
+                size,
+                sha,
+                same_as: f.same_as.as_deref(),
+            },
+        );
     }
 
     let mut ck = Checker {
@@ -960,7 +999,10 @@ fn judge(stream: &Stream, bad: &[(u64, Option<u64>)], rep: &mut Report) {
         let mut unknown = held.iter().filter(|&&i| open(states[i]));
         if let (Some(&i), None) = (unknown.next(), unknown.next()) {
             let others = held.iter().filter(|&&j| j != i);
-            if others.clone().all(|&j| states[j] == Some(PartState::AsWritten)) {
+            if others
+                .clone()
+                .all(|&j| states[j] == Some(PartState::AsWritten))
+            {
                 states[i] = Some(PartState::Damaged);
             }
         }
@@ -1029,7 +1071,9 @@ fn as_written(
             rep.problems.push(problem(
                 "manifest.hash_mismatch",
                 None,
-                format!("the status file gives the manifest's hash as {sha}, not the expected {exp}"),
+                format!(
+                    "the status file gives the manifest's hash as {sha}, not the expected {exp}"
+                ),
             ));
         }
     }

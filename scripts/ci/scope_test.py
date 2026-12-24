@@ -52,6 +52,7 @@ CASES = [
     (["tools/journal-eval/a.py"], ALL - {"journal"}),
     (["tools/linux-eval/a.py"], ALL - {"linux-logs"}),
     (["tools/linux-collector/check.py"], ALL - {"linux-collector"}),
+    (["tools/collection/parts.py"], ALL - {"collector", "linux-collector"}),
     (["tools/disk-image/a.py"], ALL - {"disk-image"}),
     # shared tools, and new ones nobody has named yet
     (["tools/verify_output.py"], WINDOWS),

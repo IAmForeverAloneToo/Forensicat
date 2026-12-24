@@ -19,6 +19,7 @@ on:
       - '!tools/disk-image/**'
       - '!tools/etl-eval/**'
       - '!tools/journal-eval/**'
+      - '!tools/collection/**'
       - '!tools/linux-collector/**'
       - '!tools/live-eval/**'
       - '!tools/memory-eval/**'

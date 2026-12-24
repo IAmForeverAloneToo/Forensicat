@@ -10,8 +10,10 @@ the same lists, applies them to the changed files the way GitHub documents it (t
 pattern that matches a file decides, and one file left in is enough), and prints a table
 of every workflow with its jobs. <changed-files> has one path per line.
 
-A workflow whose list does not start with ** is not one of the regular checks (the release,
-the dependency evaluation); it is listed only when it runs.
+The regular checks are the workflows that run on every push to main. Their list must start
+with ** and take away what they do not read, so that a new or unclear path runs them: exit
+status 1 when one names what it reads instead. Other workflows (the release, the dependency
+evaluation) are listed only when they run.
 
 GitHub looks at the first 300 changed files only. Exit status 1 when 300 or more of the
 changed files do not count for a workflow that should run, as GitHub may then leave it out.
@@ -67,7 +69,13 @@ def main():
             raise SystemExit(f"{f}: scope.py does not know {sorted(unknown)}")
         paths = how.get("paths", ["**"])
         hits = [c for c in changed if included(c, paths)]
-        if not hits and paths[0] != "**":
+        push = on.get("push", {}) if isinstance(on, dict) else {}
+        regular = "main" in (push or {}).get("branches", []) and "paths" not in push
+        if regular and paths[0] != "**":
+            raise SystemExit(f"{f}: start `paths` with '**' and take away what the checks do not read, as etl.yml does")
+        if regular and "github.sha" not in str(flow.get("concurrency", {"group": "github.sha"})):
+            raise SystemExit(f"{f}: end the concurrency group with github.sha as etl.yml does, or a newer merge replaces a waiting run on main")
+        if not hits and not regular:
             continue
         if hits and len(changed) - len(hits) >= 300:
             unsure.append(flow["name"])

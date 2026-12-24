@@ -18,7 +18,7 @@ the log itself states, or else with the collection's own time zone (from its SYS
 
 | Artifact | Files | Time |
 |---|---|---|
-| `defender_log` | `MPLog-*.log` and `MPDetection-*.log` in `ProgramData\Microsoft\Windows Defender\Support` | lines: UTC (`Z`), or the offset they carry. Blocks: local, converted with the log's own header (below) |
+| `defender_log` | `MPLog-*.log` and `MPDetection-*.log` in `ProgramData\Microsoft\Windows Defender\Support` | lines: UTC (`Z`), or the offset they carry; without either, see below. Blocks: local, converted with the log's own header (below) |
 | `defender_log` | `MpCmdRun.log`, one part per run of Defender's command line tool | local, nothing in the log says which zone |
 | `anydesk_log` | `ad.trace`, `ad_svc.trace` and rotated copies; `connection_trace.txt`; `file_transfer_trace.txt` | UTC ([RULER](https://ruler-project.github.io/RULER/remote/AnyDesk/), [dissect.target](https://github.com/fox-it/dissect.target/blob/46c4a45c3548df9e6fa87cedf027a55222af6c2d/dissect/target/plugins/apps/remoteaccess/anydesk.py)). The two lists have whole minutes only |
 | `teamviewer_log` | `TeamViewer*_Logfile*.log` | local; each start of the program writes the offset (`Start: ... (UTC-8:00)`), which converts the lines around it |
@@ -45,6 +45,15 @@ FILETIME too, and that is 0 to 7 seconds before the converted time in every one.
 
 The digits after the point are a count of nanoseconds without its leading zeros: `.61348100` is 61 ms, not
 613 ms, as the timed lines right after such a header show.
+
+Newer versions of Defender leave out the `Z`. Such a line is UTC or local, whichever of the header's two times the
+first one goes on from. Without a header that settles it, it is read as UTC, and the event has a note that
+says so. That is not documented either. The reasons: every line that does name a zone is in UTC, and
+[DLEAPP's author](https://github.com/abrignoni/DLEAPP/pull/665) found three lines without `Z` 3 to 22 ms after
+file writes recorded in UTC. The file's report entry has the count, `lines_without_a_zone_read_as_utc`.
+
+A command line that Defender reports is written with its own line ends. It is one event, to the last line that
+ends with `)` before the next entry, or to the next entry when Defender cut it.
 
 A line with no time belongs to the timed line above it. It gets that time, and `time.field` is
 `mplog.time_above`.
@@ -134,7 +143,7 @@ file with the name of one of these logs is `parsed_no_events`.
 | Intrinsec's [mplog_parser](https://github.com/Intrinsec/mplog_parser) | 641 rows from the two real MPLogs | run by hand. Each is in Forensicat's output, among them the 12 telemetry blocks dissect leaves out, with the same values |
 
 `tools/verify_output.py` finds every event's lines again with code of its own and compares the time, the text and
-the main fields: all 7,279 events of the samples and all 61 of the made-up files.
+the main fields: all 7,279 events of the samples and all 68 of the made-up files.
 `tests/applogs.rs` covers clocks, damage, renamed files, a ZIP, secrets and the exports;
 `tests/applogs_samples.rs` has the exact counts.
 
@@ -149,4 +158,5 @@ the main fields: all 7,279 events of the samples and all 61 of the made-up files
   `MpCmdRun.log`**: made-up lines only, after published descriptions and excerpts.
 - **Intune**: the public samples with Intune's names are themselves made up by the project they come from;
   the format is the one of Plaso's Configuration Manager sample.
+- **Defender's lines without `Z`**: in no public sample, so the tests use made-up lines.
 - **Defender in another language**: only English logs were seen.

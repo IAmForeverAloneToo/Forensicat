@@ -178,6 +178,14 @@ summary and `manifest.json` the counts per rule and source. The rows are leads f
 not detections. Every rule, its public sources and the evidence it was tested on are in
 [docs/pivots.md](docs/pivots.md).
 
+### Programs that ran
+
+`programs/programs.jsonl` and `programs/programs.csv` have one row for each program that the input shows ran,
+with every sign of it from every source: process creation events, Prefetch, UserAssist, BAM, SRUM, crash
+reports, process lists, Linux audit, journal and more. A run that several sources recorded is counted once, and
+so is a record that a snapshot or backup holds again. Each value refers to the timeline line it came from
+([docs/programs.md](docs/programs.md)).
+
 ### Live data
 
 A pounce collection holds lists of what was running: processes, sockets, services, loaded drivers, WMI
@@ -382,6 +390,7 @@ FORENSICAT_SMALL_VOLUME=/mnt/forensicat-small FORENSICAT_PIVOT_SAMPLES=.samples-
 - [docs/pst.md](docs/pst.md): Outlook PST and OST files: the decoder and its patch, what is read, events, damaged and encrypted stores, and the verification against libpff and libpst.
 - [docs/zip-input.md](docs/zip-input.md): reading a collection's ZIP in place, and the collector's metadata and log.
 - [docs/disk-images.md](docs/disk-images.md): disk images and Volume Shadow Copies: formats, names and evidence instances, which files are read, limits, and the verification against the Sleuth Kit, libvshadow, Plaso and Windows.
+- [docs/programs.md](docs/programs.md): the table of programs that ran: what counts as a sign in each source, how names are tied to paths, how copies and runs are counted, and its limits.
 - [docs/samples.md](docs/samples.md): sample provenance, hashes and redistribution terms.
 - [docs/verification.md](docs/verification.md): what was checked, how, the results, and what is not verified.
 - [docs/release.md](docs/release.md): the release packages of both programs: contents, build, checks, and a check to run on your own PC.

@@ -99,6 +99,13 @@ class Maker:
         return self.r.choice(["0x%x" % n, str(n), "0X%X" % n] if hexed else [n, n, str(n)]) if self.r.random() < 0.9 else \
             self.r.choice([None, "", "0x1ffffffff", "x", 0])
 
+    def session(self):
+        """An application session ID: process ID, session, boot and the start time's bytes."""
+        r = self.r
+        t = r.choice([self.time(), self.time(), 0, 1 << 63, (1 << 64) - 1]).to_bytes(8, "little").hex()
+        good = "%08x-0001-000a-%s-%s" % (r.choice(self.pids), t[:4], t[4:])
+        return r.choice([good, good.upper(), good, good[1:], "", None, "x" * 36])
+
     def add(self, artifact, body, t="now", key=None):
         t = self.time() if t == "now" else t
         r = self.r
@@ -127,7 +134,7 @@ class Maker:
         r, path, pid, user = self.r, self.path, self.pid, lambda: r.choice(self.users)
         command = lambda p: r.choice(["{} -x", '"{}" -x', "{}", "  {}\t1", ""]).replace("{}", p) if r.random() < 0.9 else None
         security, sysmon = "Microsoft-Windows-Security-Auditing", "Microsoft-Windows-Sysmon"
-        kind = r.randrange(22)
+        kind = r.randrange(28)
         if kind == 0:
             p = path()
             self.evtx(security, "4688", [
@@ -235,6 +242,26 @@ class Maker:
                 if r.random() < 0.7:
                     rec[k] = v
             self.add("live_data", {"kind": r.choice(["process_started", "process_started", "seen"]), "list": r.choice(["process", "process", "service"]), "host": r.choice([c or "WS1" for c in self.computers]), "record": rec})
+        elif kind == 21:
+            b = {"event_type": "app_permission_use", "key_path": r.choice(["k1", "k2"]), "value_name": r.choice(["LastUsedTimeStart", "LastUsedTimeStop"]),
+                 "hive_file_name": r.choice(["\\??\\C:\\Users\\Ann\\ntuser.dat", "\\x\\SOFTWARE", None]), "parsed": {"capability": "webcam"}}
+            b["parsed"][r.choice(["path", "package_family_name"])] = r.choice([path(), FAMILY, "", None])
+            self.add("registry_hive", b, key="registry")
+        elif kind == 22:
+            self.add("windows_app_permissions", {"kind": r.choice(["permission_use_started", "permission_use_stopped", "program_last_observed"]), "capability": r.choice("ab"),
+                                                 "path": self.maybe(path(), 0.6), "package_family_name": r.choice([None, FAMILY, "ID 9"]), "user_sid": user(), "sha1": r.choice(["ab" * 20, "AB" * 20, "11" + "0" * 38, None])})
+        elif kind == 23:
+            app = r.choice([{"file_name": self.maybe(r.choice(self.names)), "sha1": r.choice(["ab" * 20, "11" + "0" * 38, None])}, {"package": FULL % "1.0.0.0" + "!App"}, None])
+            self.add("windows_event_transcript", {"event_name": r.choice(["Win32kTraceLogging.AppInteractivitySummary"] * 4 + ["Other"]), "user_sid": user(), "application": app,
+                                                  "payload": r.choice(["text", {"data": {"AppSessionId": self.session()}}, {"data": {"AppSessionId": self.session()}}])})
+        elif kind == 24:
+            p = path()
+            target = r.choice([None, {"file_name": p.split("\\")[-1].upper(), "sha1": "cd" * 20}, {"file_name": "other.exe", "sha1": "ef" * 20}, {"package": FULL % "1.0.0.0" + "!App"}])
+            self.add("windows_error_report", {"kind": r.choice(["error_report"] * 3 + ["error_report_sent"]), "report_id": r.choice("12"), "app_path": r.choice([p, p, self.text(), None]),
+                                              "target": target, "user": user(), "app_session_guid": self.session()})
+        elif kind == 25:
+            self.add("windows_recall", {"kind": r.choice(["window_event", "window_event", "app_dwell_time", "web_domain_dwell_time"]), "id": r.randint(1, 3), "event": "e",
+                                        "app_path": r.choice([path(), self.text(), None]), "app_id": self.text(), "profile": r.choice([{"user": "ann"}, None])})
         elif kind == 20:
             p = r.choice(self.linux)
             b = {"kind": r.choice(["program_executed", "program_executed", "login_session", "sudo_command"]), "serial": r.randint(1, 4), "pid": pid(), "exe": self.maybe(p), "user": user(), "command": self.maybe(command(p))}

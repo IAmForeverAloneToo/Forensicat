@@ -225,6 +225,10 @@ pub fn find(artifact: &[u8], v: &Value) -> Found {
                 f.add(&a, None, Plain::AppId, s);
             }
         }
+        b"windows_app_permissions" => permission_history(&v["windows_app_permissions"], t, &mut f),
+        b"windows_event_transcript" => interactivity(&v["windows_event_transcript"], t, &mut f),
+        b"windows_error_report" => error_report(&v["windows_error_report"], t, &mut f),
+        b"windows_recall" => recall(&v["windows_recall"], t, &mut f),
         b"etl" => kernel_trace(&v["etl"], t, &mut f),
         b"live_data" => live(&v["live_data"], t, &mut f),
         b"linux_audit" => audit(&v["linux_audit"], t, &mut f),
@@ -422,6 +426,13 @@ fn prefetch(b: &Value, t: Option<i64>, f: &mut Found) {
     f.add_as(Some((Kind::Name, name.to_lowercase())), &name, s);
 }
 
+/// The user of a hive: its folder's name.
+fn hive_user(hive: &str) -> Option<&str> {
+    hive.strip_suffix(r"\ntuser.dat")
+        .map(base)
+        .filter(|u| !u.is_empty())
+}
+
 fn registry(r: &Value, t: Option<i64>, f: &mut Found) {
     let p = &r["parsed"];
     match r["event_type"].as_str() {
@@ -441,9 +452,9 @@ fn registry(r: &Value, t: Option<i64>, f: &mut Found) {
                     .unwrap_or_else(|| name.clone()),
             };
             let hive = raw(&r["hive_file_name"]).to_lowercase();
-            let folder = hive.strip_suffix(r"\ntuser.dat");
-            let user = folder.map(base).filter(|u| !u.is_empty());
-            let profile = folder
+            let user = hive_user(&hive);
+            let profile = hive
+                .strip_suffix(r"\ntuser.dat")
                 .and_then(|h| h.rsplit_once(r"\users\"))
                 .filter(|(_, u)| !u.is_empty() && !u.contains('\\'))
                 .map(|(_, u)| format!(r"\users\{u}"));
@@ -475,6 +486,21 @@ fn registry(r: &Value, t: Option<i64>, f: &mut Found) {
             };
             f.add(&path, None, Plain::AppId, s);
         }
+        Some("app_permission_use") => {
+            let hive = raw(&r["hive_file_name"]).to_lowercase();
+            // without a time the permission was not used, or is still in use
+            let Some(app) = t.and_then(|_| permission_program(p)) else {
+                return;
+            };
+            let s = Sign {
+                source: "app_permission_registry",
+                ticks: t,
+                user: hive_user(&hive).map(Into::into),
+                same: vec![hive.clone(), raw(&r["key_path"]), raw(&r["value_name"])],
+                ..Sign::default()
+            };
+            f.add(&app, None, Plain::Name, s);
+        }
         Some(kind @ ("amcache_file" | "appcompatcache_entry")) => {
             let Some(path) = p["path"].as_str() else {
                 return;
@@ -496,6 +522,164 @@ fn registry(r: &Value, t: Option<i64>, f: &mut Found) {
             }
         }
         _ => {}
+    }
+}
+
+/// The program that used a permission: a path, or a package.
+fn permission_program(b: &Value) -> Option<String> {
+    text(&b["path"]).or_else(|| text(&b["package_family_name"]))
+}
+
+fn permission_history(b: &Value, t: Option<i64>, f: &mut Found) {
+    if b["kind"] != "permission_use_started" && b["kind"] != "permission_use_stopped" {
+        return;
+    }
+    let Some(app) = t.and_then(|_| permission_program(b)) else {
+        return;
+    };
+    let s = Sign {
+        source: "app_permission_database",
+        ticks: t,
+        user: text(&b["user_sid"]),
+        hashes: sha1(&b["sha1"]),
+        same: vec![
+            raw(&b["kind"]),
+            raw(&b["user_sid"]),
+            raw(&b["capability"]),
+            app.clone(),
+        ],
+        ..Sign::default()
+    };
+    // `ID 9` stands for a text that is gone
+    let id =
+        identify(&app, None, Plain::Name).filter(|(k, _)| matches!(k, Kind::Path | Kind::Package));
+    f.add_as(id, &app, s);
+}
+
+/// The SHA-1 of a program's file ID, unless it is the placeholder Windows
+/// gives files it did not hash.
+fn sha1(v: &Value) -> Vec<String> {
+    text(v)
+        .filter(|h| *h != format!("11{}", "0".repeat(38)))
+        .map(|h| format!("sha1:{}", h.to_lowercase()))
+        .into_iter()
+        .collect()
+}
+
+/// The process ID and start time in an application session ID,
+/// `<process ID>-<session>-<boot>-<start, a FILETIME's bytes in order>`.
+fn session(v: &Value) -> Option<(u32, i64)> {
+    let parts: Vec<&str> = v.as_str()?.split('-').collect();
+    let [process, session, boot, high, low] = parts[..] else {
+        return None;
+    };
+    let lengths = [8, 4, 4, 4, 12];
+    if ![process, session, boot, high, low]
+        .iter()
+        .zip(lengths)
+        .all(|(p, n)| p.len() == n && p.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return None;
+    }
+    let start = u64::from_str_radix(&format!("{high}{low}"), 16).ok()?;
+    Some((
+        u32::from_str_radix(process, 16).ok()?,
+        i64::try_from(start.swap_bytes()).ok()?,
+    ))
+}
+
+/// A sign at the start time of its session ID when the record is not older.
+fn from_session(source: &'static str, id: &Value, t: Option<i64>) -> Sign {
+    let session = session(id);
+    let began = session
+        .map(|s| s.1)
+        .filter(|n| *n > 0 && t.is_none_or(|t| *n <= t));
+    Sign {
+        source,
+        start: began.is_some(),
+        ticks: began.or(t),
+        pid: session.map(|s| s.0),
+        ..Sign::default()
+    }
+}
+
+fn interactivity(b: &Value, t: Option<i64>, f: &mut Found) {
+    if b["event_name"] != "Win32kTraceLogging.AppInteractivitySummary" {
+        return;
+    }
+    let app = &b["application"];
+    let Some(name) = text(&app["file_name"]).or_else(|| text(&app["package"])) else {
+        return;
+    };
+    let id = &b["payload"]["data"]["AppSessionId"];
+    let s = Sign {
+        user: text(&b["user_sid"]),
+        hashes: sha1(&app["sha1"]),
+        same: vec![raw(&b["user_sid"]), raw(id), name.clone()],
+        ..from_session("app_interactivity", id, t)
+    };
+    f.add(&name, None, Plain::Name, s);
+}
+
+fn error_report(b: &Value, t: Option<i64>, f: &mut Found) {
+    if b["kind"] != "error_report" {
+        return;
+    }
+    let target = &b["target"];
+    let named = text(&target["file_name"]).or_else(|| text(&target["package"]));
+    let path = text(&b["app_path"])
+        .and_then(|p| identify(&p, None, Plain::Name).map(|id| (id, p)))
+        .filter(|(id, _)| id.0 == Kind::Path);
+    if named.is_none() && text(&b["app_path"]).is_none() {
+        return;
+    }
+    let mut s = Sign {
+        user: text(&b["user"]),
+        same: vec![raw(&b["report_id"]), raw(&b["app_path"])],
+        ..from_session("error_report", &b["app_session_guid"], t)
+    };
+    match path {
+        Some((id, p)) => {
+            // the hash is of the target, which is the program at the path when the names agree
+            if named.is_some_and(|n| n.to_lowercase() == base(&id.1)) {
+                s.hashes = sha1(&target["sha1"]);
+            }
+            f.add_as(Some(id), &p, s);
+        }
+        None => {
+            s.hashes = sha1(&target["sha1"]);
+            let n = named.unwrap_or_default();
+            f.add(&n, None, Plain::Name, s);
+        }
+    }
+}
+
+fn recall(b: &Value, t: Option<i64>, f: &mut Found) {
+    let user = text(&b["profile"]["user"]);
+    if b["kind"] == "window_event" {
+        let Some(p) = text(&b["app_path"]) else {
+            return;
+        };
+        let s = Sign {
+            source: "recall_window",
+            ticks: t,
+            same: vec![raw(&b["id"]), raw(&b["event"]), p.clone()],
+            user,
+            ..Sign::default()
+        };
+        f.add(&p, None, Plain::AppId, s);
+    } else if b["kind"] == "app_dwell_time" {
+        let Some(app) = text(&b["app_id"]) else {
+            return;
+        };
+        let s = Sign {
+            source: "recall_dwell_time",
+            ticks: t,
+            same: vec![app.clone()],
+            user,
+            ..Sign::default()
+        };
+        f.add(&app, None, Plain::AppId, s);
     }
 }
 

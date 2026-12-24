@@ -157,6 +157,21 @@ def full(v):
     return v if isinstance(v, str) and v not in ("", "-") else None
 
 
+def sha1(v):
+    v = full(v)
+    return ["sha1:" + v.lower()] if v and v != "11".ljust(40, "0") else []
+
+
+def session(v, t):
+    """(time, start and process ID) of a record at t with an application session ID."""
+    m = re.fullmatch(r"([0-9a-fA-F]{8})-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-([0-9a-fA-F]{4})-([0-9a-fA-F]{12})", v or "")
+    began = int.from_bytes(bytes.fromhex(m[2] + m[3]), "little") if m else 1 << 63
+    if began >= 1 << 63:
+        return t, {}
+    ok = began > 0 and (t is None or began <= t)
+    return began if ok else t, {"start": ok, "pid": int(m[1], 16)}
+
+
 Sign = collections.namedtuple("Sign", "source start t what cut written pid computer user cmd parent hashes counter same files")
 
 
@@ -256,6 +271,9 @@ class Reader:
 
     def on_registry_hive(self, r, t):
         p, kind = r.get("parsed") or {}, r.get("event_type")
+        hive = (r.get("hive_file_name") or "").lower()
+        m = re.search(r"([^\\/]+)\\ntuser\.dat$", hive)
+        user = m and m[1]
         if kind == "userassist_entry":
             name, n = full(p.get("name")), p.get("run_count") or 0
             if not name or not n or name.startswith("UEME_") and not name.startswith("UEME_RUNPATH:"):
@@ -265,15 +283,17 @@ class Reader:
                 shown = name[13:]
             elif not shown or shown.startswith("\\"):
                 shown = name
-            hive = (r.get("hive_file_name") or "").lower()
-            m = re.search(r"([^\\/]+)\\ntuser\.dat$", hive)
             home = re.search(r"\\users\\([^\\]+)\\ntuser\.dat$", hive)
-            user = m and m[1]
             self.add("userassist", program(shown, True, home and home[1]), shown, t,
                      (hive, p.get("guid"), name, n), start=True, user=user,
                      counter=(user + ": " + shown if user else shown, n))
         elif kind == "bam_entry" and full(p.get("path")):
             self.add("bam", program(p["path"], True), p["path"], t, (p.get("sid"), p["path"]), user=full(p.get("sid")))
+        elif kind == "app_permission_use" and t is not None:
+            app = full(p.get("path")) or full(p.get("package_family_name"))
+            if app:
+                self.add("app_permission_registry", program(app), app, t,
+                         (hive, r.get("key_path"), r.get("value_name")), user=user)
         elif kind in ("amcache_file", "appcompatcache_entry") and p.get("path"):
             w = program(p["path"])
             if w and w[0] == "path":
@@ -328,6 +348,45 @@ class Reader:
         a = full(b.get("application"))
         if b["kind"] == "activity_started" and b.get("ActivityType") in (5, 6) and a:
             self.add("windows_timeline", program(a, True), a, t, (b.get("Id"),))
+
+    def on_windows_app_permissions(self, b, t):
+        app = full(b.get("path")) or full(b.get("package_family_name"))
+        if b["kind"] in ("permission_use_started", "permission_use_stopped") and app and t is not None:
+            w = program(app)
+            self.add("app_permission_database", w if w and w[0] in ("path", "package") else None, app, t,
+                     (b["kind"], b.get("user_sid"), b.get("capability"), app), user=full(b.get("user_sid")),
+                     hashes=sha1(b.get("sha1")))
+
+    def on_windows_event_transcript(self, b, t):
+        app = b.get("application") or {}
+        name = full(app.get("file_name")) or full(app.get("package"))
+        if b["event_name"] == "Win32kTraceLogging.AppInteractivitySummary" and name:
+            data = b["payload"].get("data") or {} if isinstance(b.get("payload"), dict) else {}
+            t, more = session(data.get("AppSessionId"), t)
+            self.add("app_interactivity", program(name), name, t, (b.get("user_sid"), data.get("AppSessionId"), name),
+                     user=full(b.get("user_sid")), hashes=sha1(app.get("sha1")), **more)
+
+    def on_windows_error_report(self, b, t):
+        target = b.get("target") or {}
+        path, name = full(b.get("app_path")), full(target.get("file_name")) or full(target.get("package"))
+        if b["kind"] != "error_report" or not path and not name:
+            return
+        t, more = session(b.get("app_session_guid"), t)
+        w, hashes = path and program(path), sha1(target.get("sha1"))
+        if not w or w[0] != "path":
+            path, w = name or "", program(name or "")
+        elif not name or name.lower() != last(w[1]):
+            hashes = []
+        self.add("error_report", w, path, t, (b.get("report_id"), b.get("app_path")), user=full(b.get("user")),
+                 hashes=hashes, **more)
+
+    def on_windows_recall(self, b, t):
+        user = full((b.get("profile") or {}).get("user"))
+        path, app = full(b.get("app_path")), full(b.get("app_id"))
+        if b["kind"] == "window_event" and path:
+            self.add("recall_window", program(path, True), path, t, (b.get("id"), b.get("event"), path), user=user)
+        elif b["kind"] == "app_dwell_time" and app:
+            self.add("recall_dwell_time", program(app, True), app, t, (app,), user=user)
 
     def on_etl(self, b, t):
         name = b.get("event_name")

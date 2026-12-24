@@ -86,7 +86,7 @@ fn live(at: i64, file: &str, pid: u32, path: &str) -> (i64, Value) {
 fn build(dir: &Path) -> (programs::Programs, Written) {
     let w = read_lines(&dir.join("timeline.jsonl"), |_, _| Ok(())).unwrap();
     // little memory, so that long timelines are sorted on disk
-    let p = programs::build(dir, &w, 64 << 10).unwrap();
+    let p = programs::build(dir, &w, 64 << 10, 3).unwrap();
     assert_eq!(programs::reconcile(dir, &p), Vec::<String>::new());
     let left: Vec<_> = fs::read_dir(dir.join("programs"))
         .unwrap()
@@ -501,6 +501,121 @@ fn tasks_crashes_and_records_without_a_time() {
         ),
         (&json!(1), &json!(77))
     );
+}
+
+#[test]
+fn app_session_ids_give_the_process_and_its_start() {
+    // 16 and the bytes of T
+    let b = T.to_le_bytes().map(|b| format!("{b:02x}")).concat();
+    let id = format!("00000010-0001-000A-{}-{}", &b[..4], &b[4..]);
+    let summary = |at: i64| {
+        event(
+            Some(at),
+            "EventTranscript.db",
+            "windows_event_transcript",
+            "windows_event_transcript",
+            json!({"event_name": "Win32kTraceLogging.AppInteractivitySummary", "user_sid": "S-1",
+                "application": {"file_name": "a.exe", "sha1": "11".to_string() + &"0".repeat(38)},
+                "payload": {"data": {"AppSessionId": id}}}),
+        )
+    };
+    let report = |file: &str, target: &str| {
+        event(
+            Some(T + 90 * SEC),
+            file,
+            "windows_error_report",
+            "windows_error_report",
+            json!({"kind": "error_report", "report_id": file, "app_path": r"C:\a.exe",
+                "target": {"file_name": target, "sha1": "AB"}, "app_session_guid": id}),
+        )
+    };
+    let events = vec![
+        created(T + 1, "S", 1, r"C:\a.exe", "0x10"),
+        summary(T + 60 * SEC),
+        summary(T + 120 * SEC),
+        report("1", "A.exe"),
+        report("2", "b.exe"),
+        // from before the clock was put forward: the start is in its future
+        summary(T - 60 * SEC),
+    ];
+    let (rows, _) = table("programs-session", events);
+    assert_eq!(rows.len(), 1);
+    let r = &rows[0];
+    assert_eq!(r["runs"]["count"], 1);
+    assert_eq!(r["runs"]["shown"][0]["signs"].as_array().unwrap().len(), 5);
+    assert_eq!(r["runs"]["shown"][0]["pid"], 16);
+    assert_eq!(r["hashes"], json!(["sha1:ab"]));
+    let seen = r["signs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["class"] == "seen")
+        .unwrap();
+    assert_eq!(
+        (&seen["source"], &seen["count"]),
+        (&json!("app_interactivity"), &json!(1))
+    );
+}
+
+#[test]
+fn permissions_and_recall_show_a_running_program() {
+    let use_of = |kind: &str, path: Value| {
+        event(
+            Some(T),
+            "CapabilityAccessManager.db",
+            "windows_app_permissions",
+            "windows_app_permissions",
+            json!({"kind": kind, "capability": "webcam", "path": path, "package_family_name": "ID 9", "user_sid": "S-1"}),
+        )
+    };
+    let consent = |at: Option<i64>, app: Value| {
+        event(
+            at,
+            "NTUSER.DAT",
+            "registry_hive",
+            "registry",
+            json!({"event_type": "app_permission_use",
+            "hive_file_name": r"\??\C:\Users\Ann\ntuser.dat", "key_path": "k", "value_name": "v", "parsed": app}),
+        )
+    };
+    let recall = |kind: &str, body: Value| {
+        let mut b = json!({"kind": kind, "profile": {"user": "ann"}});
+        b.as_object_mut()
+            .unwrap()
+            .extend(body.as_object().unwrap().clone());
+        event(Some(T), "ukg.db", "windows_recall", "windows_recall", b)
+    };
+    let (rows, m) = table(
+        "programs-permissions",
+        vec![
+            use_of("permission_use_started", json!(r"C:\a.exe")),
+            use_of("program_last_observed", json!(r"C:\b.exe")),
+            use_of("permission_use_started", Value::Null),
+            consent(Some(T), json!({"path": r"C:\a.exe"})),
+            consent(
+                Some(T),
+                json!({"package_family_name": "Micro.Calc_8wekyb3d8bbwe"}),
+            ),
+            consent(None, json!({"path": r"C:\c.exe"})),
+            recall(
+                "window_event",
+                json!({"id": 1, "event": "e", "app_path": r"C:\a.exe"}),
+            ),
+            recall(
+                "window_event",
+                json!({"id": 2, "event": "e", "window_app_path": r"C:\d.exe"}),
+            ),
+            recall("app_dwell_time", json!({"app_id": "MSEdge"})),
+        ],
+    );
+    let names: Vec<_> = rows
+        .iter()
+        .map(|r| r["program"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, [r"\a.exe", "micro.calc_8wekyb3d8bbwe", "msedge"]);
+    assert_eq!(rows[0]["users"], json!(["S-1", "ann"]));
+    assert_eq!(m["not_used"], json!({"app_permission_database": 1}));
+    assert_eq!(m["runs"], 0);
 }
 
 #[test]

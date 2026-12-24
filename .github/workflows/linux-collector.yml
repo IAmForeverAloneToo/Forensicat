@@ -3,6 +3,9 @@
 #   live:     made-up evidence planted on the runner, collected as root, as an
 #             ordinary user, detached, without statx, and next to a mount that
 #             refuses root; checked against find, sha256sum, readlink and getcap.
+#   live lists: processes, sockets, open files, a BPF program and containers of Docker,
+#             Podman and rootless Podman planted on the runner; every list compared with
+#             ps, ss, lsof, systemctl, dpkg and the engines' own answers.
 #   minimal:  a container that holds nothing but pounce.
 #   distros:  the same checks in a container of each distribution in scope.
 # The comparison with the old shell script cannot run here: that script is in a
@@ -68,7 +71,7 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add "$TARGET"
-          bash scripts/ci/apt.sh musl-tools zstd xz-utils libcap2-bin strace bindfs
+          bash scripts/ci/apt.sh musl-tools zstd xz-utils libcap2-bin strace bindfs lsof podman uidmap slirp4netns
 
       - name: Build the static pounce, and forensicat
         run: |
@@ -119,10 +122,20 @@ jobs:
           for f in "$RUNNER_TEMP"/distros/*.txt; do echo "::group::$(basename "$f" .txt)"; cat "$f"; echo "::endgroup::"; done
           exit $code
 
+      - name: Live lists against the runner's own tools
+        run: |
+          sudo mkdir /var/lib/pounce-ci
+          sudo useradd --create-home --shell /bin/bash pod
+          sudo python3 tools/linux-collector/live_data.py "target/$TARGET/release/pounce" /var/lib/pounce-ci/lists \
+              --containers --podman-user pod \
+              --require "ipv6,bpf,kernel_modules,services,software,docker,podman,rootless podman"
+          # the next step has its own made-up containers and users
+          sudo runuser -u pod -- env -u XDG_RUNTIME_DIR -C / podman system reset --force
+          sudo userdel --remove pod
+
       - name: The runner itself, with made-up evidence planted
         run: |
           # not under /home/runner, which other users cannot enter
-          sudo mkdir /var/lib/pounce-ci
           sudo sh tools/linux-collector/live.sh "target/$TARGET/release/pounce" target/debug/forensicat /var/lib/pounce-ci
 
       - uses: actions/upload-artifact@v4

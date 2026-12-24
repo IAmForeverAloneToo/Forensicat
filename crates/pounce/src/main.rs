@@ -4,6 +4,8 @@ mod command;
 mod engine;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(windows, target_os = "linux"))]
+mod live;
 mod log;
 mod os;
 #[cfg(any(windows, test))]
@@ -52,7 +54,8 @@ COLLECT OPTIONS
   --skip <name>                    leave out a group (Windows: windows_old,
                                    credential_hives, live_data: process, socket
                                    and other live lists; Linux: filesystem_walk,
-                                   web_content, containers)
+                                   web_content, containers, live_data,
+                                   commands, package_checks)
   --targets <file.yaml>            add or replace targets (same keys as the built-in list)
   --foreground                     run in this process instead of detaching
   --no-vss                         Windows: read the live volume, no snapshot (locked files fail;
@@ -268,7 +271,7 @@ fn selection(o: &Opts, list: &[Target]) -> Result<Selection, String> {
     let opt_ins: BTreeSet<&str> = list.iter().filter_map(|t| t.opt_in.as_deref()).collect();
     let skippable: BTreeSet<&str> = list
         .iter()
-        .filter_map(|t| t.skip_option.as_deref())
+        .flat_map(|t| t.skip_option.iter().map(String::as_str))
         .collect();
     for i in &o.includes {
         if !opt_ins.contains(i.as_str()) {

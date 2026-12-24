@@ -32,6 +32,7 @@ on:
       - '!tools/live-eval/**'
       - '!tools/memory-eval/**'
       - '!tools/task-bits-eval/**'
+      - '!tools/windb-eval/**'
       - '!scripts/ci/scope*.py'
       - '!.github/workflows/**'
       - .github/workflows/disk-image.yml

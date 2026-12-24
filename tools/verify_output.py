@@ -1414,11 +1414,25 @@ def check_journal_event(h, o, counts):
         if at in undecoded:
             continue
         h.seek(at)
-        kind, flags, size = struct.unpack("<BB6xQ", h.read(16))
+        start = h.read(16)
+        if len(start) < 16:
+            probs.append("the event does not say that item %d is outside the file" % at)
+            continue
+        kind, flags, size = struct.unpack("<BB6xQ", start)
         h.seek(at + (72 if compact else 64))
         data = h.read(size - (72 if compact else 64))
         if flags == 1:
-            data = lzma.decompress(data)
+            # one stream, as systemd writes it; a damaged size can put bytes of
+            # the next object after it
+            xz = lzma.LZMADecompressor(lzma.FORMAT_XZ)
+            try:
+                data = xz.decompress(data)
+            except lzma.LZMAError as e:
+                probs.append("the event shows the field at %d, but its XZ data is broken: %s" % (at, e))
+                continue
+            if not xz.eof:
+                probs.append("the event shows the field at %d, but its XZ data has no end" % at)
+                continue
         elif flags:
             counts["fields_zstd_or_lz4_not_read"] += 1
             continue

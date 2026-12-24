@@ -308,8 +308,8 @@ pub fn host_name() -> String {
 
 /// The distribution's name for itself and the running kernel.
 pub fn os_description() -> Option<String> {
-    let src = std::fs::read_to_string("/etc/os-release")
-        .or_else(|_| std::fs::read_to_string("/usr/lib/os-release"))
+    let src = source::read_text("/etc/os-release")
+        .or_else(|_| source::read_text("/usr/lib/os-release"))
         .unwrap_or_default();
     // read as data: a shell would run what an attacker put there
     let field = |k: &str| {
@@ -323,7 +323,7 @@ pub fn os_description() -> Option<String> {
     let name = field("PRETTY_NAME")
         .or_else(|| field("NAME"))
         .or_else(|| {
-            std::fs::read_to_string("/etc/redhat-release")
+            source::read_text("/etc/redhat-release")
                 .ok()
                 .map(|s| s.trim().to_string())
         })

@@ -304,7 +304,9 @@ runs them on GitHub's x64 and arm64 Ubuntu runners:
 - `minimal.sh` runs pounce in a container that holds nothing else.
 - A live run on the runner itself: `getcap -r` against the capability list,
   a detached run, a run without statx (as on kernels before 4.11), a run next
-  to a mount that refuses root, and `forensicat` on the result.
+  to a mount that refuses root, and `forensicat` on the result. `joins.py` plants
+  a process whose ID an earlier one had, and only its own log lines may be
+  joined to it ([live-data.md](live-data.md#verification)).
 - `run_control.py`: pounce killed at every write of its status file, a disk
   that fills up, the priority, the clock check, and a stop and a kill while a
   program of the host runs, which must end with pounce

@@ -174,6 +174,11 @@ left out.
   half of the creation events come less than 0.1 ms after the start time and 99% within 2 ms; the slowest,
   of a process that starts with Windows, came 2.5 s after it. These machines write no Prefetch files and
   no Amcache entry for the started programs, so there Prefetch is `not_in_input`, and Amcache is checked on the machine's own programs only.
+- **Real processes on Linux.** The `linux-collector` workflow lets a process write a line to syslog and end,
+  has the kernel give its ID to another one, which writes a line and stays, and collects the machine with
+  pounce. Of the journal and of syslog only the second line may be joined (`tools/linux-collector/joins.py`),
+  and `verify_live.py` has to agree on every process of the machine. These machines have no audit log, so
+  joins with audit records are tested on made-up ones only.
 - **Named cases** (`src/live/join.rs`): a reused process ID, the edges of each time window, two programs of
   one name, a cut Prefetch name, an updated package, a replaced file, a second collection, and others.
 - **Damage** (`tests/live.rs`): empty, cut, garbled and unknown lists beside good ones, 400 lists with

@@ -13,10 +13,15 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
+use windows_sys::Win32::System::Kernel::PROCESSOR_NUMBER;
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, ControlService, DeleteService, OpenSCManagerW, OpenServiceW,
     QueryServiceStatus, SC_HANDLE, SC_MANAGER_CONNECT, SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS,
     SERVICE_STATUS, SERVICE_STOP, SERVICE_STOPPED,
+};
+use windows_sys::Win32::System::SystemInformation::GROUP_AFFINITY;
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcessorNumberEx, GetCurrentThread, SetThreadGroupAffinity,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
@@ -239,7 +244,53 @@ pub struct Info {
     pub ranges: Vec<(u64, u64)>,
 }
 
-pub struct Device(File);
+/// The device, and the one processor it is read on.
+///
+/// The driver points a single page-table entry at each page in turn and does
+/// not flush the old translation (pte_remap_rogue_page in its pte_mmap.c, with
+/// the flush commented out). A processor that has read before may still hold
+/// it, so a thread that is moved there in the middle of a page goes on
+/// reading an earlier page: about 4 pages in a million on GitHub's machines,
+/// with nothing to show for it.
+pub struct Device {
+    file: File,
+    processor: GROUP_AFFINITY,
+}
+
+/// The calling thread kept on one processor until this is dropped.
+struct Pinned(GROUP_AFFINITY);
+
+impl Pinned {
+    fn to(processor: &GROUP_AFFINITY) -> io::Result<Pinned> {
+        unsafe {
+            let mut before: GROUP_AFFINITY = std::mem::zeroed();
+            if SetThreadGroupAffinity(GetCurrentThread(), processor, &mut before) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Pinned(before))
+        }
+    }
+}
+
+impl Drop for Pinned {
+    fn drop(&mut self) {
+        unsafe {
+            SetThreadGroupAffinity(GetCurrentThread(), &self.0, null_mut());
+        }
+    }
+}
+
+/// The processor the calling thread runs on just now.
+fn this_processor() -> GROUP_AFFINITY {
+    unsafe {
+        let mut n: PROCESSOR_NUMBER = std::mem::zeroed();
+        GetCurrentProcessorNumberEx(&mut n);
+        let mut a: GROUP_AFFINITY = std::mem::zeroed();
+        a.Group = n.Group;
+        a.Mask = 1 << n.Number;
+        a
+    }
+}
 
 fn ctl_code(function: u32) -> u32 {
     const FILE_DEVICE_UNKNOWN: u32 = 0x22;
@@ -256,7 +307,12 @@ impl Device {
         const GET_INFO: u32 = 0x103;
         const MODE_PTE: u32 = 2;
         let f = open_device().map_err(|e| format!("{DEVICE}: {e}"))?;
-        let d = Device(f);
+        let d = Device {
+            file: f,
+            processor: this_processor(),
+        };
+        // better no image than one with wrong pages
+        drop(Pinned::to(&d.processor).map_err(|e| format!("reading on one processor: {e}"))?);
         d.control(SET_MODE, &MODE_PTE.to_le_bytes(), &mut [])
             .map_err(|e| format!("the driver refused its page-mapping mode: {e}"))?;
         let mut b = vec![0u8; 64 << 10];
@@ -269,7 +325,7 @@ impl Device {
         let mut n = 0u32;
         let ok = unsafe {
             DeviceIoControl(
-                self.0.as_raw_handle(),
+                self.file.as_raw_handle(),
                 ctl_code(function),
                 if input.is_empty() {
                     null()
@@ -296,8 +352,9 @@ impl Device {
 
 impl Physical for Device {
     fn read_at(&mut self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
-        self.0.seek(SeekFrom::Start(at))?;
-        self.0.read(buf)
+        let _pinned = Pinned::to(&self.processor)?;
+        self.file.seek(SeekFrom::Start(at))?;
+        self.file.read(buf)
     }
 }
 
@@ -324,6 +381,27 @@ fn info(b: &[u8]) -> Result<Info, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pinned_thread_stays_until_it_is_let_go() {
+        let affinity = || {
+            let here = this_processor();
+            let p = Pinned::to(&here).unwrap();
+            (p.0.Group, p.0.Mask)
+        };
+        let before = affinity();
+        let one = this_processor();
+        {
+            let _p = Pinned::to(&one).unwrap();
+            for _ in 0..100 {
+                std::thread::yield_now();
+                let now = this_processor();
+                assert_eq!((now.Group, now.Mask), (one.Group, one.Mask));
+            }
+            assert_eq!(affinity(), (one.Group, one.Mask));
+        }
+        assert_eq!(affinity(), before);
+    }
 
     #[test]
     fn control_codes_and_information() {

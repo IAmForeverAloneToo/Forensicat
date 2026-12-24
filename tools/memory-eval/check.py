@@ -9,6 +9,8 @@ process's memory. The dumps must be those the rules ask for."""
 
 import json
 import mmap
+import re
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -33,11 +35,28 @@ def holds(path, text):
         return m.find(text.encode()) >= 0
 
 
-def vol(*args):
-    cmd = [sys.executable, "-I", "-c", VOL, "-q", "-r", "json", "-f", str(image), *args]
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=1200)
+def vol(*args, dtb=None, needed=True):
+    """A plugin's rows. With `dtb`, Volatility is told where the System
+    process's page tables are; without, it looks for them itself."""
+    cmd = [sys.executable, "-I", "-c", VOL, "-vv", "-q", "-r", "json"]
+    if dtb is None:
+        cmd += ["-f", str(image)]
+    else:
+        layer = "kernel.layer_name"
+        config = root / "volatility.json"
+        config.write_text(json.dumps({
+            f"{layer}.class": "volatility3.framework.layers.intel.WindowsIntel32e",
+            f"{layer}.page_map_offset": dtb,
+            f"{layer}.memory_layer.class": "volatility3.framework.layers.physical.FileLayer",
+            f"{layer}.memory_layer.location": image.resolve().as_uri(),
+        }))
+        cmd += ["-c", str(config)]
+    r = subprocess.run([*cmd, *args], capture_output=True, text=True, encoding="utf-8", timeout=1200)
     if r.returncode:
-        print(r.stdout[-2000:], r.stderr[-4000:])
+        if not needed:
+            return None
+        said = [x for x in r.stderr.splitlines() if re.search("automagic|ERROR|WARNING|Unsatisfied", x)]
+        print(r.stdout[-2000:], "\n".join(said[-60:]))
         raise SystemExit(f"Volatility failed: {args}")
     return json.loads(r.stdout[r.stdout.index("[") :])
 
@@ -93,15 +112,47 @@ if not image_only:
             some = any(any(f.read(1 << 20)) for _ in range(64))
         check(some, f"{p.parent.name}: {p.stat().st_size} bytes, not all zeros")
 
-info = {r["Variable"]: r["Value"] for r in vol("windows.info")}
+# where the System process's page tables are, and where the kernel is
+if image_only:
+    said = (root / "12_Memory/memory_tool_output.txt").read_text("utf-8")
+    cr3, base = (int(re.search(rf"\b{k}: (0x[0-9a-f]+)", said)[1], 16) for k in ("CR3", "KernelBase"))
+else:
+    cr3, base = int(about["cr3"], 16), int(about["kernel_base"], 16)
+cr3 &= ~0xFFF
+with image.open("rb") as f:
+    f.seek(cr3)
+    tables = struct.unpack("<512Q", f.read(4096))
+selves = [i for i, e in enumerate(tables) if e & 1 and e & 0xFFFFFFFFFF000 == cr3]
+check(len(selves) == 1, f"the page tables at {cr3:#x} are in the image and name themselves: {selves}")
+
+# a page that repeats the one before it: a driver that maps page after page at
+# one address must not give the page it had there before
+repeats = pages = 0
+with image.open("rb") as f:
+    last = b""
+    while block := f.read(1 << 22):
+        for i in range(0, len(block), 4096):
+            page = block[i : i + 4096]
+            if page != page[:8] * 512:
+                pages += 1
+                repeats += page == last
+            last = page
+print(f"      {repeats} of {pages} pages with content repeat the page before them")
+check(repeats * 100 <= pages, "under 1% of the pages repeat the page before them")
+
+# Volatility 3 looks for page tables in a few ranges of addresses only, which
+# those of the System process may miss. Told where they are, it has to work.
+alone = vol("windows.info", needed=False)
+print("      Volatility finds the page tables by itself:", "yes" if alone else "no")
+info = {r["Variable"]: r["Value"] for r in vol("windows.info", dtb=cr3)}
 print("      " + json.dumps(info))
-if not image_only:
-    check(int(info["Kernel Base"], 16) == int(about["kernel_base"], 16), "Volatility finds the kernel where the driver says")
+# it leaves out the address's upper 16 bits
+check(int(info["Kernel Base"], 16) == base & (1 << 48) - 1, "Volatility finds the kernel where the driver says")
 pid = want["marker_pid"]
-ps = vol("windows.pslist", "--pid", str(pid))
+ps = vol("windows.pslist", "--pid", str(pid), dtb=cr3)
 print("      ", ps)
 check(any(p["ImageFileName"].startswith("fcat-marker") for p in ps), "Volatility lists the marker process")
-hits = vol("windows.vadregexscan", "--pid", str(pid), "--pattern", want["marker"])
+hits = vol("windows.vadregexscan", "--pid", str(pid), "--pattern", want["marker"], dtb=cr3)
 print("      hits:", len(hits))
 check(bool(hits), "Volatility finds the marker in that process's memory")
 

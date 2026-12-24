@@ -40,6 +40,7 @@ pub const PHASES: &[&str] = &[
     // checks that read every installed file
     "packages",
     "windows_old",
+    "other_volumes",
     "memory_files",
     "credential_hives",
 ];
@@ -57,6 +58,9 @@ pub enum Scope {
     WindowsOld,
     /// Each profile folder under `Windows.old/Users`.
     WindowsOldUser,
+    /// The root of each drive but the system one (Windows). All that is taken
+    /// from a drive is taken in one go, in phase `other_volumes`.
+    OtherVolume,
     /// Commands and live data, which are not tied to a folder.
     Host,
     /// Each web document root: the usual folders and those the Apache and
@@ -103,6 +107,9 @@ pub enum Kind {
     /// A file Windows writes memory to and keeps open: a page file, the
     /// hibernation file. Read from the volume by the NTFS reader.
     MemoryFile,
+    /// A CSV line on a drive: its label, file system, size and free space
+    /// (scope `other_volume`).
+    VolumeInfo,
 }
 
 /// What a `process_dump` or `memory_file` target picks.
@@ -217,7 +224,8 @@ pub struct Target {
     /// Command: the program writes `{outfile}` rather than standard output.
     pub capture_file: bool,
     pub timeout_secs: u64,
-    /// Recycle Bin: the largest bin copied whole.
+    /// Recycle Bin: the largest bin copied whole. Dir: how much of each
+    /// matching folder is taken, newest files first.
     pub cap_bytes: Option<u64>,
     /// Recycle Bin: where its listing goes.
     pub listing_dest: Option<String>,
@@ -228,6 +236,9 @@ pub struct Target {
     pub ignore_case: bool,
     /// Live: which list.
     pub live: Option<live::List>,
+    /// Other drives: only those with one of these file systems (`NTFS`,
+    /// `ReFS`); all when empty.
+    pub filesystems: Vec<String>,
     /// Process dump and memory file: which ones.
     pub select: Option<Select>,
     /// Process dump: how many processes at most.
@@ -265,10 +276,26 @@ pub struct List {
 
 impl List {
     /// The secret rule covering `path` (relative to the source root), given
-    /// the home folders. The first that matches decides.
-    pub fn secret<'l>(&'l self, path: &str, homes: &[String]) -> Option<&'l Secret> {
+    /// the home folders. The first that matches decides. `any_case`: match
+    /// whatever the case, as Windows does.
+    pub fn secret<'l>(
+        &'l self,
+        path: &str,
+        homes: &[String],
+        any_case: bool,
+    ) -> Option<&'l Secret> {
+        let low = |s: &str| {
+            if any_case {
+                s.to_lowercase()
+            } else {
+                s.to_string()
+            }
+        };
+        let (path, homes) = (low(path), homes.iter().map(|h| low(h)).collect::<Vec<_>>());
+        let path = path.as_str();
         self.secrets.iter().find(|s| {
-            if let Some(rest) = s.path.strip_prefix("~/") {
+            let pattern = low(&s.path);
+            if let Some(rest) = pattern.strip_prefix("~/") {
                 homes.iter().any(|h| {
                     let under = if h.is_empty() {
                         Some(path)
@@ -279,7 +306,7 @@ impl List {
                     under.is_some_and(|u| path_match(rest, u))
                 })
             } else {
-                path_match(&s.path, path)
+                path_match(&pattern, path)
             }
         })
     }
@@ -350,6 +377,7 @@ const KEYS: &[&str] = &[
     "scan_keys",
     "ignore_case",
     "live",
+    "filesystems",
     "select",
     "max_count",
     "slow",
@@ -494,13 +522,14 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         Some("user") => Scope::User,
         Some("windows_old") => Scope::WindowsOld,
         Some("windows_old_user") => Scope::WindowsOldUser,
+        Some("other_volume") => Scope::OtherVolume,
         Some("host") => Scope::Host,
         Some("web_root") => Scope::WebRoot,
         Some("docker_root") => Scope::DockerRoot,
         o => {
             return Err(err(
                 &id,
-                format!("scope {o:?} is not system, user, windows_old, windows_old_user, host, web_root or docker_root"),
+                format!("scope {o:?} is not system, user, windows_old, windows_old_user, other_volume, host, web_root or docker_root"),
             ))
         }
     };
@@ -518,11 +547,12 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         Some("memory_image") => Kind::MemoryImage,
         Some("process_dump") => Kind::ProcessDump,
         Some("memory_file") => Kind::MemoryFile,
+        Some("volume_info") => Kind::VolumeInfo,
         o => {
             return Err(err(
                 &id,
                 format!(
-                    "kind {o:?} is not file, dir, ntfs_metadata, listing, command, recycle_bin, filesystem_walk, deleted_exe, shadow_summary, live, memory_image, process_dump or memory_file"
+                    "kind {o:?} is not file, dir, ntfs_metadata, listing, command, recycle_bin, filesystem_walk, deleted_exe, shadow_summary, live, memory_image, process_dump, memory_file or volume_info"
                 ),
             ))
         }
@@ -638,6 +668,7 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
                 )
             })?),
         },
+        filesystems: str_list(&id, "filesystems", &y["filesystems"])?,
         select: match get("select") {
             None => None,
             Some(n) => Some(
@@ -780,6 +811,26 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
     if live && t.scope != Scope::Host {
         return Err(err(&id, "live data and memory have scope host"));
     }
+    let other = t.scope == Scope::OtherVolume;
+    if other != (t.phase == "other_volumes") {
+        return Err(err(
+            &id,
+            "scope other_volume and phase other_volumes go together",
+        ));
+    }
+    if (t.kind == Kind::VolumeInfo || !t.filesystems.is_empty()) && !other {
+        return Err(err(
+            &id,
+            "volume_info and filesystems apply to scope other_volume only",
+        ));
+    }
+    if t.cap_bytes.is_some() && !matches!(t.kind, Kind::RecycleBin | Kind::Dir | Kind::ProcessDump)
+    {
+        return Err(err(
+            &id,
+            "cap_bytes applies to a recycle_bin, dir or process_dump only",
+        ));
+    }
     if t.kind == Kind::MemoryFile && t.scope != Scope::System {
         return Err(err(&id, "a memory_file has scope system"));
     }
@@ -894,6 +945,9 @@ pub struct Meta {
     pub attributes: Option<u32>,
     /// NTFS MFT record number, when the source reads the MFT.
     pub mft_record: Option<u64>,
+    /// Where a junction or symbolic link leads (Windows; a Unix source says
+    /// it in `unix`).
+    pub link_target: Option<String>,
     /// What a Unix source knows besides (None on Windows).
     pub unix: Option<Box<UnixEntry>>,
 }
@@ -949,6 +1003,11 @@ pub trait Lister {
     fn unix(&self) -> bool {
         false
     }
+    /// The junctions and symbolic links in `dir`, which `list` leaves out
+    /// (Windows, where nothing follows them). Asked for after `list`.
+    fn links(&self, _dir: &str) -> Vec<Entry> {
+        Vec::new()
+    }
     /// One entry, without listing its folder (which may be unreadable).
     fn lookup(&self, _path: &str) -> io::Result<Entry> {
         Err(io::ErrorKind::Unsupported.into())
@@ -972,6 +1031,7 @@ pub struct Cached<'a> {
     inner: &'a dyn Lister,
     cache: std::cell::RefCell<HashMap<String, std::rc::Rc<Vec<Entry>>>>,
     followed: std::cell::RefCell<Vec<Followed>>,
+    passed_by: std::cell::RefCell<Vec<Followed>>,
 }
 
 impl<'a> Cached<'a> {
@@ -980,6 +1040,7 @@ impl<'a> Cached<'a> {
             inner,
             cache: Default::default(),
             followed: Default::default(),
+            passed_by: Default::default(),
         }
     }
     pub fn unix(&self) -> bool {
@@ -991,6 +1052,18 @@ impl<'a> Cached<'a> {
     /// The links to folders that patterns led through since the last call.
     pub fn take_followed(&self) -> Vec<Followed> {
         std::mem::take(&mut *self.followed.borrow_mut())
+    }
+    /// The junctions and links (Windows) that a pattern names, or that lie
+    /// in a folder that was taken, since the last call: what is behind them
+    /// was not read.
+    pub fn take_passed_by(&self) -> Vec<Followed> {
+        std::mem::take(&mut *self.passed_by.borrow_mut())
+    }
+    fn pass_by(&self, dir: &str, e: Entry) {
+        self.passed_by.borrow_mut().push(Followed {
+            path: join(dir, &e.name),
+            meta: e.meta,
+        });
     }
     pub fn list(&self, dir: &str) -> io::Result<std::rc::Rc<Vec<Entry>>> {
         let key = if self.inner.unix() {
@@ -1160,6 +1233,15 @@ pub fn expand_with(
             }
         }
         w.walk(base, &comps, Vec::new());
+    } else if comps.is_empty() && want_dir {
+        // `path: .`: the scope's folder itself
+        out.push(Match {
+            path: base.to_string(),
+            is_dir: true,
+            size: 0,
+            meta: Meta::default(),
+            captures: Vec::new(),
+        });
     } else {
         walk(
             src,
@@ -1251,6 +1333,13 @@ fn walk(
                     }
                 } else if e.is_dir {
                     walk(src, &path, rest, want_dir, caps, out, fails);
+                }
+            }
+            if let Comp::Literal(l) = first {
+                for e in src.inner.links(dir) {
+                    if eq_ci(l, &e.name) {
+                        src.pass_by(dir, e);
+                    }
                 }
             }
         }
@@ -1385,7 +1474,8 @@ impl UnixWalk<'_, '_> {
 }
 
 /// Every file under `dir` (relative paths below it), depth-first, sorted.
-/// `exclude`: names directly under `dir` to leave out.
+/// `exclude`: names directly under `dir` to leave out, or with `**/` before
+/// them names at any depth.
 pub fn tree(
     src: &Cached<'_>,
     dir: &str,
@@ -1407,15 +1497,38 @@ pub fn tree(
                 continue;
             }
         };
-        for e in entries.iter() {
-            let excluded = |x: &String| {
-                if src.unix() {
-                    glob_match_cs(x, &e.name)
-                } else {
-                    glob_match(x, &e.name)
+        let excluded = |name: &str| {
+            exclude.iter().any(|x| {
+                let deep = x.strip_prefix("**/");
+                if deep.is_none() && !rel.is_empty() {
+                    return false;
                 }
-            };
-            if rel.is_empty() && exclude.iter().any(excluded) {
+                let x = deep.unwrap_or(x);
+                if src.unix() {
+                    glob_match_cs(x, name)
+                } else {
+                    glob_match(x, name)
+                }
+            })
+        };
+        for e in src.inner.links(&abs) {
+            if excluded(&e.name) {
+                continue;
+            }
+            if include_dirs {
+                out.push(Match {
+                    path: join(&rel, &e.name),
+                    is_dir: e.is_dir,
+                    size: 0,
+                    meta: e.meta,
+                    captures: Vec::new(),
+                });
+            } else {
+                src.pass_by(&abs, e);
+            }
+        }
+        for e in entries.iter() {
+            if excluded(&e.name) {
                 continue;
             }
             if let Some(why) = e.meta.unexamined() {
@@ -1592,6 +1705,88 @@ mod tests {
     }
 
     #[test]
+    fn other_drives_and_caps() {
+        let one = |rest: &str| {
+            parse(&format!("targets:\n- {{id: a, dest: d, {rest}}}"))
+                .map(|mut v| v.remove(0))
+                .map_err(|e| e.to_string())
+        };
+        let t = one(
+            "phase: other_volumes, scope: other_volume, kind: ntfs_metadata, filesystems: [NTFS]",
+        )
+        .unwrap();
+        assert_eq!(
+            (t.scope, t.filesystems),
+            (Scope::OtherVolume, vec!["NTFS".into()])
+        );
+        let t = one("phase: web, scope: system, kind: dir, path: x, cap_bytes: 2GiB").unwrap();
+        assert_eq!(t.cap_bytes, Some(2 << 30));
+        for (rest, why) in [
+            (
+                "phase: other_volumes, scope: system, kind: file, path: x",
+                "go together",
+            ),
+            (
+                "phase: web, scope: other_volume, kind: file, path: x",
+                "go together",
+            ),
+            (
+                "phase: web, scope: system, kind: volume_info",
+                "other_volume only",
+            ),
+            (
+                "phase: web, scope: system, kind: file, path: x, filesystems: [NTFS]",
+                "other_volume only",
+            ),
+            (
+                "phase: web, scope: system, kind: file, path: x, cap_bytes: 1GiB",
+                "cap_bytes",
+            ),
+        ] {
+            let e = one(rest).unwrap_err();
+            assert!(e.contains(why), "{rest}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_whole_drive_and_names_left_out_at_any_depth() {
+        let mut m = BTreeMap::new();
+        m.insert("".into(), vec![d("a"), d("Cache"), f("x")]);
+        m.insert("a".into(), vec![d("Cache"), f("y")]);
+        m.insert("Cache".into(), vec![f("top")]);
+        m.insert("a/Cache".into(), vec![f("deep")]);
+        let mem = Mem(m);
+        let c = Cached::new(&mem);
+        let (hits, _) = expand(&c, "", ".", true);
+        assert_eq!(hits.len(), 1);
+        assert_eq!((hits[0].path.as_str(), hits[0].is_dir), ("", true));
+        // a file target has no use for the folder itself
+        assert!(expand(&c, "", ".", false).0.is_empty());
+        let names = |exclude: &str| {
+            let (all, fails) = tree(&c, "", &[exclude.into()], None, false);
+            assert!(fails.is_empty());
+            all.into_iter().map(|e| e.path).collect::<Vec<_>>()
+        };
+        assert_eq!(names("cache"), ["a/Cache/deep", "a/y", "x"]);
+        assert_eq!(names("**/cache"), ["a/y", "x"]);
+    }
+
+    #[test]
+    fn secret_rules_whatever_the_case() {
+        let l = parse_list(
+            "secrets: [{path: '~/.Codex/auth*.json'}]\ntargets:\n- {id: a, phase: web, scope: system, kind: file, path: x, dest: d}",
+        )
+        .unwrap();
+        let homes = vec!["Users/Ann".to_string()];
+        let path = "users/ann/.codex/AUTH.json";
+        assert!(l.secret(path, &homes, true).is_some());
+        assert!(l.secret(path, &homes, false).is_none());
+        assert!(l
+            .secret("users/bob/.codex/auth.json", &homes, true)
+            .is_none());
+    }
+
+    #[test]
     fn globs_alternation_captures_and_any_depth() {
         let mut m = BTreeMap::new();
         m.insert("".into(), vec![d("User Data")]);
@@ -1638,7 +1833,7 @@ mod tests {
         )
         .unwrap();
         let homes = vec!["root".to_string(), "home/ann".to_string()];
-        let hit = |p: &str| l.secret(p, &homes).map(|s| s.path.as_str());
+        let hit = |p: &str| l.secret(p, &homes, false).map(|s| s.path.as_str());
         assert_eq!(hit("etc/shadow-"), Some("etc/{shadow,gshadow}*"));
         assert_eq!(hit("etc/Shadow"), None);
         assert_eq!(hit("etc/shadow-maint/useradd-post.d/x"), None);

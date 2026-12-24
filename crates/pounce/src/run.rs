@@ -154,6 +154,25 @@ pub fn cmd_collect(args: &[String]) -> i32 {
         }
     }
     let linux = os_of(&o) == Os::Linux;
+    if !o.source_volumes.is_empty() {
+        if live || linux {
+            return usage_err(
+                "--source-volume goes with --source, for a Windows host; a run on the host itself finds its drives",
+            );
+        }
+        let system = o.volume.as_deref().unwrap_or("C:");
+        for (letter, p) in &o.source_volumes {
+            if letter == system {
+                return usage_err(&format!("--source-volume {letter}: --source stands for it"));
+            }
+            if !p.exists() {
+                return usage_err(&format!(
+                    "--source-volume {letter}={}: not found",
+                    p.display()
+                ));
+            }
+        }
+    }
     if linux {
         if !cfg!(target_os = "linux") {
             return usage_err("a Linux tree can be read on Linux only: Windows loses its links, owners and permissions");
@@ -632,7 +651,13 @@ fn collect(
             snapshots: Vec::new(),
             shadow_id: None,
         },
-        None => windows::open_live(o.no_vss, &volume, &mut st, &p.status, engine.log),
+        None => {
+            let how = windows::Reading {
+                no_snapshot: o.no_vss.then(|| "--no-vss".into()),
+                raw: None,
+            };
+            windows::open_live(how, &volume, &mut st, &p.status, engine.log)
+        }
         Some(s) => match windows::open_given(s, &volume, engine.log) {
             Ok(x) => x,
             Err(e) => {
@@ -673,19 +698,28 @@ fn collect(
             warnings.extend(notes);
             (ctx, Some(h))
         }
-        None => (windows::host_ctx(src, live, &volume, engine.log), None),
+        None => (
+            windows::host_ctx(src, live, &volume, &o.source_volumes, engine.log),
+            None,
+        ),
     };
     #[cfg(not(target_os = "linux"))]
-    let host = windows::host_ctx(src, live, &volume, engine.log);
+    let host = windows::host_ctx(src, live, &volume, &o.source_volumes, engine.log);
     engine.log.info(&format!(
         "{} user profile(s): {}",
-        host.users.len(),
+        host.users.len() + host.windows.away.len(),
         host.users
             .iter()
+            .chain(host.windows.away.iter().map(|(_, u)| u))
             .map(|u| u.name.as_str())
             .collect::<Vec<_>>()
             .join(", ")
     ));
+
+    let others = (!linux).then(|| {
+        let drives = windows::others::drives(live, &volume, &o.source_volumes, engine.log);
+        windows::others::volumes(drives, &host, o.no_vss, engine.log)
+    });
 
     // ---------------------------------------------------------- collect
     engine.look_at(src, &host);
@@ -697,6 +731,7 @@ fn collect(
             engine.live = Some(Box::new(l));
         }
     }
+    engine.others = others.as_ref();
     engine.raw = ntfs.as_ref();
     engine.raw_note = raw_note;
     engine.raw_error = raw_error;
@@ -718,6 +753,11 @@ fn collect(
     } = engine;
     warnings.extend(more);
     let mut st = status.map(|(s, _)| s).expect("status kept");
+    if let Some(x) = &others {
+        // one is open still when the run was stopped while it read there
+        x.close(&mut st, &mut log);
+        snapshots.append(&mut x.snapshots.borrow_mut());
+    }
     windows::remove_snapshot(&mut shadow_id, &mut snapshots, &mut st, &mut log);
     let _ = write_status(&st, &p.status);
     if let Err(f) = result {
@@ -819,6 +859,14 @@ fn collect(
         "source",
         "default",
     );
+    if !o.source_volumes.is_empty() {
+        let given: BTreeMap<_, _> = o
+            .source_volumes
+            .iter()
+            .map(|(v, p)| (v.clone(), text(p)))
+            .collect();
+        set("source_volumes", json!(given), "source_volume", "default");
+    }
     set(
         "targets",
         file(o.targets.as_ref(), targets_sha.as_deref()),
@@ -860,10 +908,13 @@ fn collect(
         "foreground",
         "default",
     );
-    if live && on_collected_volume(&p.collection, &volume) {
-        warnings.push(format!(
-            "the collection was written to {volume}, the volume it was collected from: its writes can overwrite deleted data there"
-        ));
+    let read = others.map(|x| x.read.take()).unwrap_or_default();
+    for v in std::iter::once(&volume).chain(&read) {
+        if live && on_collected_volume(&p.collection, v) {
+            warnings.push(format!(
+                "the collection was written to {v}, a volume it was collected from: its writes can overwrite deleted data there, and its files are in that volume's $MFT and journal"
+            ));
+        }
     }
     let (complete, partial, failed) = files.iter().fold((0, 0, 0), |a, f| match f.status {
         FileStatus::Complete => (a.0 + 1, a.1, a.2),

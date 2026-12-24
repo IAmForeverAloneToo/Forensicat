@@ -67,10 +67,13 @@ COLLECT OPTIONS
                                    it. The log and the status file are not encrypted
   --case <id>, --operator <name>   recorded in the manifest and the custody log
   --include <name>                 add an opt-in target group (Windows: search_index,
-                                   browser_cache, recall_images; and pagefile, hiberfil,
-                                   swapfile, crash_dumps, which the full profile takes)
+                                   browser_cache, recall_images, outlook_mail,
+                                   screenshots, defender_quarantine, exchange_logs,
+                                   pagefile, hiberfil, swapfile, crash_dumps); the full
+                                   profile takes them all
   --skip <name>                    leave out a group (Windows: windows_old,
-                                   credential_hives, live_data: process, socket
+                                   credential_hives, other_volumes: the drives
+                                   besides the system one, live_data: process, socket
                                    and other live lists; Linux: filesystem_walk,
                                    web_content, containers, live_data,
                                    commands, package_checks)
@@ -107,6 +110,8 @@ COLLECT OPTIONS
                                    or whose list `pounce targets` shows
   --volume <X:>                    Windows: the drive letter recorded for --source
                                    (default C:)
+  --source-volume <X:=dir|image>   Windows: what stands for another drive of the --source
+                                   host; can be given more than once
 
 CLEANUP OPTIONS
   pounce cleanup with nothing else looks at every run where runs go by default; name a folder, a
@@ -193,6 +198,8 @@ struct Opts {
     no_vss: bool,
     source: Option<PathBuf>,
     volume: Option<String>,
+    /// `--source-volume`: a drive letter and the folder or image for it.
+    source_volumes: Vec<(String, PathBuf)>,
     os: Option<Os>,
     run_id: Option<String>,
     segment_target: Option<u64>,
@@ -359,14 +366,19 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--foreground" => o.foreground = true,
             "--no-vss" => o.no_vss = true,
             "--source" => o.source = Some(PathBuf::from(val(&mut i, a)?)),
-            "--volume" => {
+            "--volume" => o.volume = Some(drive_letter(a, &val(&mut i, a)?)?),
+            "--source-volume" => {
                 let v = val(&mut i, a)?;
-                if v.len() != 2 || !v.ends_with(':') || !v.as_bytes()[0].is_ascii_alphabetic() {
-                    return Err(format!(
-                        "--volume {v}: give a drive letter and colon, like C:"
-                    ));
+                let (letter, path) = v.split_once('=').ok_or_else(|| {
+                    format!(
+                        "--source-volume {v}: give a drive and what stands for it, like D:=folder"
+                    )
+                })?;
+                let letter = drive_letter(a, letter)?;
+                if o.source_volumes.iter().any(|x| x.0 == letter) {
+                    return Err(format!("--source-volume names {letter} twice"));
                 }
-                o.volume = Some(v.to_ascii_uppercase());
+                o.source_volumes.push((letter, PathBuf::from(path)));
             }
             "--os" => {
                 o.os = Some(match val(&mut i, a)?.as_str() {
@@ -391,6 +403,15 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         i += 1;
     }
     Ok(o)
+}
+
+fn drive_letter(option: &str, v: &str) -> Result<String, String> {
+    if v.len() != 2 || !v.ends_with(':') || !v.as_bytes()[0].is_ascii_alphabetic() {
+        return Err(format!(
+            "{option} {v}: give a drive letter and colon, like C:"
+        ));
+    }
+    Ok(v.to_ascii_uppercase())
 }
 
 fn pace_name(priority: bool) -> &'static str {
@@ -433,7 +454,10 @@ fn load_targets(o: &Opts) -> Result<Loaded, String> {
     };
     let base = targets::parse_list(text).map_err(|e| format!("built-in target list: {e}"))?;
     let Some(p) = &o.targets else {
-        return Ok((base, Vec::new(), None));
+        // in the order of the phases, wherever a target stands in the list
+        let (targets, _) = targets::merge(base.targets, Vec::new());
+        let list = targets::List { targets, ..base };
+        return Ok((list, Vec::new(), None));
     };
     let text = std::fs::read_to_string(p).map_err(|e| format!("--targets {}: {e}", p.display()))?;
     let extra =

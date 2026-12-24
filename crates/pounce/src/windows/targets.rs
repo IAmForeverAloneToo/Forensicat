@@ -63,7 +63,7 @@ impl Engine<'_> {
         &mut self,
         t: &Target,
         m: &Match,
-        dest: &str,
+        (dest, listing): (&str, Option<String>),
         acc: &mut Acc,
     ) -> Result<(), Fatal> {
         let (all, fails) = tree(&self.cache, &m.path, &[], None, false);
@@ -110,7 +110,7 @@ impl Engine<'_> {
                 )?;
             }
         }
-        if let Some(ld) = &t.listing_dest {
+        if let Some(ld) = &listing {
             let csv = csv(&LISTING_HEADER, &rows);
             self.store_bytes(
                 &csv,
@@ -127,18 +127,27 @@ impl Engine<'_> {
     }
 
     pub(crate) fn t_ntfs(&mut self, t: &Target, acc: &mut Acc) -> Result<Option<String>, Fatal> {
-        let Some(raw) = self.raw else {
-            if let Some(e) = &self.raw_error {
+        let other = self
+            .others
+            .filter(|_| self.on_other)
+            .and_then(|o| o.view.now());
+        let (raw, error, note) = match &other {
+            Some(o) => (o.ntfs.as_ref(), o.raw_error.clone(), o.raw_note.clone()),
+            None => (self.raw, self.raw_error.clone(), self.raw_note.clone()),
+        };
+        let Some(raw) = raw else {
+            if let Some(e) = error {
                 acc.failed += 1;
-                acc.notes.push(e.clone());
+                acc.notes.push(e);
                 return Ok(None);
             }
-            return Ok(Some(self.raw_note.clone().unwrap_or_else(|| {
+            return Ok(Some(note.unwrap_or_else(|| {
                 "no NTFS volume to read the metadata from".into()
             })));
         };
+        let vars = self.base_vars();
         for (name, path, stream) in NTFS_METADATA {
-            let dest = format!("{}/{}", t.dest, name);
+            let dest = format!("{}/{}", fill(&t.dest, &vars), name);
             let shown = match stream {
                 Some(s) => format!("{}:{s}", path.join("\\")),
                 None => path.join("\\"),
@@ -153,7 +162,8 @@ impl Engine<'_> {
                 acc,
             )?;
             if !there {
-                acc.notes.push(format!("{shown} is not on this volume"));
+                acc.notes
+                    .push(format!("{shown} is not on {}", self.host.volume));
                 continue;
             }
             if *name == "$UsnJrnl" {
@@ -247,7 +257,8 @@ impl Engine<'_> {
         let per_sid: Vec<&targets::CommandRun> = t.runs_per_sid.iter().collect();
         match t.scope {
             Scope::User => {
-                for u in &self.host.users {
+                let away = self.host.windows.away.iter().map(|(_, u)| u);
+                for u in self.host.users.iter().chain(away) {
                     let Some(sid) = &u.sid else {
                         acc.notes.push(format!("{}: no SID, not run", u.name));
                         continue;

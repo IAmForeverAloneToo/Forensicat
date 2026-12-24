@@ -140,7 +140,7 @@ On Linux also:
 | `capabilities` | Effective capabilities, one bit each (capabilities(7)) |
 | `state` | `running`, `sleeping`, `disk_sleep`, `stopped`, `traced`, `zombie`, `dead`, `idle`, or the kernel's letter |
 | `kernel_thread` | `true` for the kernel's own threads, by the kernel's flag. A program that calls itself `[kworker/0:1]` does not have it |
-| `process_group`, `terminal` | `terminal` is `pts/0`, `tty1`, or `major:minor` |
+| `process_group`, `terminal` | `terminal` is `pts/0`, `tty1`, `ttyAMA0`, or `major:minor` for a device without a name |
 | `traced_by` | The process that debugs it |
 | `root_directory` | When that is not `/` |
 | `container_id` | The container it is in, from its control group or its mount namespace |

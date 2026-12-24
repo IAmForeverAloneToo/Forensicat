@@ -14,7 +14,8 @@ What the tools list both before and after, pounce must have with the same
 values. What only pounce has must be new or gone, or be explained."""
 import argparse, collections, ctypes, glob, json, os, pathlib, platform, pwd, re, shutil, socket, struct, subprocess, sys, time
 
-CANARY = "POUNCE_CANARY"
+# another word than plant.sh's: container engines write their containers' variables to the journal
+CANARY = "POUNCE_LISTS_SECRET"
 PLANT = "/tmp/pounce-planted"
 
 # ------------------------------------------------------------- what is planted
@@ -42,6 +43,7 @@ def holder(state):
     f = open("/tmp/pounce-gone.log", "w+"); f.write("kept only by its descriptor\n" * 100); f.flush()
     os.unlink("/tmp/pounce-gone.log"); keep.append(f)
     os.setgroups([]); os.setresgid(4001, 4001, 4001); os.setresuid(4001, 4001, 4001)
+    out["pidfd"] = os.pidfd_open(os.getpid())
     a = socket.create_server(("127.0.0.1", 0)); keep.append(a)
     c = socket.create_connection(a.getsockname()); keep += [c, a.accept()[0]]
     try:
@@ -189,7 +191,7 @@ def ref_ss():
         ino = re.search(r"\bino:(\d+)", l)
         if not ino or ino[1] == "0":
             continue
-        rows[int(ino[1])] = dict(protocol={"???": "raw", "icmp6": "icmp"}.get(v[0], v[0]), state=v[1], local=v[4], peer=v[5],
+        rows[int(ino[1])] = dict(protocol={"???": "raw", "icmp6": "icmp"}.get(v[0], v[0]), word=v[0], state=v[1], local=v[4], peer=v[5],
                                  pids=set(map(int, re.findall(r"pid=(\d+)", l))),
                                  uid=int((re.search(r"\buid:(\d+)", l) or [0, 0])[1]))
     return rows
@@ -459,7 +461,9 @@ def compare(live, before, after, planted, h, a):
         pids = ({r["pid"]} if "pid" in r else set()) | set(r.get("other_pids", []))
         if x["protocol"] in ("tcp", "udp") and (not same_ip or r["local_port"] != int(port)):
             fails.append(f"socket {ino} is {r['local_address']} {r['local_port']}, ss {x['local']}")
-        if r["protocol"] != x["protocol"]:
+        # ss calls both kinds of ICMPv6 socket icmp6: ping's, and a raw one that receives ICMPv6
+        raw6 = x["word"] == "icmp6" and r["protocol"] == "raw" and r.get("ip_protocol") == 58
+        if r["protocol"] != x["protocol"] and not raw6:
             fails.append(f"socket {ino} is {r['protocol']}, ss {x['protocol']}")
         if x["protocol"] == "tcp" and x["state"] == t[ino]["state"] and r["state"] != states[x["state"]]:
             fails.append(f"socket {ino} is {r['state']}, ss {x['state']}")
@@ -506,12 +510,17 @@ def compare(live, before, after, planted, h, a):
     (f0, m0), (f1, m1) = before["lsof"], after["lsof"]
     here, fails, n = {(r["pid"], r["fd"]): r for r in rows}, [], 0
     kinds = {"REG": ("file", "memory"), "DIR": ("file",), "CHR": ("file",), "FIFO": ("pipe", "file"), "IPv4": ("socket",), "IPv6": ("socket",), "unix": ("socket",), "sock": ("socket",), "a_inode": ("kernel",)}
+    again = 0
     for k in f0.keys() & f1.keys():
         x = f0[k]
         if x.get("n") != f1[k].get("n") or x.get("t") != f1[k].get("t"):
             continue
         n += 1
         r = here.get(k)
+        if not r and x["n"].startswith("[pidfd:"):
+            # one that was closed and one opened later look the same to lsof, so this proves nothing.
+            # The planted one stays open and must be there
+            again += 1; continue
         if not r:
             fails.append(f"{k} {x} missing"); continue
         if r["kind"] in ("net", "mnt", "pid", "user", "uts", "ipc", "cgroup", "time"):
@@ -526,7 +535,11 @@ def compare(live, before, after, planted, h, a):
             fails.append(f"{k} is {r['path']!r}, lsof {x['n']!r}")
         if x.get("a", " ") in "rwu" and r.get("access") != {"r": "read", "w": "write", "u": "read_write"}[x["a"]]:
             fails.append(f"{k} {x['n']} access {r.get('access')}, lsof {x['a']}")
-    report("open_files", f"{len(rows)}, {n} compared with lsof", fails)
+    if not any(r["pid"] == h["pid"] and r["fd"] == h["pidfd"] and r["kind"] == "kernel" for r in rows):
+        fails.append("the planted pidfd is missing")
+    if again > 3:
+        fails.append(f"{again} pidfds that lsof saw before and after are missing")
+    report("open_files", f"{len(rows)}, {n} compared with lsof" + (f", {again} pidfd(s) open before and after, not in between" if again else ""), fails)
     if not any(r["pid"] == h["pid"] and r["path"] == "/tmp/pounce-gone.log" and r.get("deleted") and r.get("size_bytes") == 2800 for r in rows):
         fail("planted deleted open file missing: " + str([r for r in rows if r["pid"] == h["pid"]]))
 

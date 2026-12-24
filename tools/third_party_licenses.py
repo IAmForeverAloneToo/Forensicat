@@ -45,6 +45,9 @@ MATERIAL = [
      "pySigma, pySigma-pipeline-windows and pySigma-pipeline-sysmon by Thomas Patzke, frack113 and\n"
      "        contributors, https://github.com/SigmaHQ",
      "GPL-3.0-only (published under LGPL-2.1-only; section 3 of that license allows this)", "GPL-3.0-only.txt"),
+    ("System call names and numbers (src/linux/syscalls.tsv)",
+     "audit by Red Hat and Steve Grubb, https://github.com/linux-audit/audit-userspace",
+     "GPL-3.0-only (published under LGPL-2.1-or-later; section 3 of LGPL-2.1 allows this)", "GPL-3.0-only.txt"),
 ]
 
 # LICENSE*, COPYING*, ... and also <name>-LICENSE (yaml-rust2 ships MIT-LICENSE and Apache-LICENSE)

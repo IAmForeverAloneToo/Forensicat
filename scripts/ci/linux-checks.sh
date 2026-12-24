@@ -429,6 +429,12 @@ pst_references() {
   python3 -I tools/pst-eval/lspst_compare.py "$WORK/out-pst-linux" "${lspairs[@]}"
 }
 
+# made-up process lists beside real event logs, Prefetch files, SRUM and Amcache
+live_joins() {
+  bash tools/live-eval/samples.sh $F . "$WORK/live-joins"
+  mv "$WORK/live-joins/all" "$WORK/out-live-linux"
+}
+
 group_hives() {
   local o
   # Exit 3: some of these hives are dirty and their logs are not published with them.
@@ -443,6 +449,7 @@ group_hives() {
   par "run: synthetic browser tree" run_report $F 0 "$WORK/brsyn/input" "$WORK/out-brsyn-linux" browser-synthetic --bodyfile
   par "run: Windows Timeline, notifications, WebCache" run_report $F 0 .samples-winact "$WORK/out-winact-linux" winact-samples --bodyfile
   par "run: synthetic Timeline tree (expect exit 3)" run_tree $F 3 "$WORK/winsyn/input" "$WORK/out-winsyn-linux" winact-synthetic --bodyfile
+  par "live data: joins of 1,201 processes, every field" live_joins
   par "run: PST and OST samples" run_report $F 0 .samples-pst "$WORK/out-pst-linux" pst-samples --bodyfile
   par "install: Plaso" plaso_venv
   par "install: yarp" venv yarp-venv python3 "$YARP"

@@ -468,6 +468,13 @@ own fuzzing corpus, a 100,000 entry journal within a memory limit, and the tests
 natively on Windows. Not verified: the seals of sealed files, and big-endian machines (the format is
 little endian everywhere, but no journal from such a machine was available).
 
+## Live data
+
+The checks and their results are in [live-data.md](live-data.md#verification). They run in `ci` (the
+joins on public samples, on Linux and Windows), in the `live-data` workflow (processes started on a
+Windows runner) and in the `linux-collector` workflow (the same on a Linux runner). Not verified: joins
+with the audit log of a real Linux machine.
+
 ## ETL
 
 The checks and their results on the 8 pinned ETL files are in [etl.md](etl.md#verification). Run

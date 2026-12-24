@@ -7,7 +7,7 @@
 Every `forensicat timeline` run writes six filtered views of the timeline it has just written:
 `pivots/execution.jsonl`, `pivots/logon.jsonl`, `pivots/persistence.jsonl`, `pivots/lateral_movement.jsonl`, `pivots/powershell.jsonl`, `pivots/network.jsonl`.
 Each row points at one timeline line that a pivot rule matched. Rule set version
-**2026-12-24.1** (99 rules, schema `forensicat.pivot-rules/1`).
+**2026-12-24.2** (102 rules, schema `forensicat.pivot-rules/1`).
 
 A pivot row is a lead for an analyst to read, not a detection: most rules select a kind of
 event (a network logon, a service install), and almost all such events are routine. The rules
@@ -67,7 +67,7 @@ The rules are data (`src/pivots/rules.json`, compiled into the binary); the sema
 
 - **Artifact.** A rule applies to one artifact: `evtx`, `mft`, `usn`, `registry_hive`, `prefetch`,
   `lnk`, `jump_list`, `recycle_bin`, `pca`, `powershell_transcript`, `firewall_log`,
-  `chromium_history`, `firefox_places`, `firefox_downloads`, `srum`, `scheduled_task`, `bits`,
+  `chromium_history`, `firefox_places`, `firefox_downloads`, `srum`, `scheduled_task`, `bits`, `live_data`,
   `linux_login_records`, `linux_login_database`, `linux_syslog`, `linux_audit` or `shell_history`.
 - **EVTX candidates.** An EVTX event is a candidate for a rule when its provider name is one
   of the rule's providers and its log (channel) is one of the rule's logs, both compared
@@ -128,6 +128,7 @@ Programs that ran: process creation events, scheduled task actions, Prefetch fil
 | `execution.shell_history`<br>Command in a shell's history | shell history command; `/shell_history/kind` equals `command` | `/shell_history/user`, `/shell_history/shell`, `/shell_history/command`, `/shell_history/number` | [bash-history](#ref-bash-history) | 2 cases, 2 look-alikes<br>no labelled public sample |
 | `execution.defender_scan_record`<br>Program named in a Defender support log (scan time, behavior telemetry, reported command line) | Defender log event; `/defender_log/kind` equals `scan_time` or `behavior_telemetry` or `command_line_lowfi` or `command_line_threat` | `/defender_log/kind`, `/defender_log/process`, `/defender_log/image_path`, `/defender_log/pid`, `/defender_log/command_line`, `/defender_log/max_time_file`, `/defender_log/process_creation_time`, `/defender_log/target_file_name` | [crowdstrike-mplog](#ref-crowdstrike-mplog) | 2 cases, 1 look-alike<br>no labelled public sample |
 | `execution.screenconnect_command`<br>Command, tool or file run through ScreenConnect | ScreenConnect session database event; `/screenconnect_database/kind` equals `command_queued` or `command_run` or `tool_queued` or `files_run` | `/screenconnect_database/kind`, `/screenconnect_database/event_type_name`, `/screenconnect_database/session_name`, `/screenconnect_database/Host`, `/screenconnect_database/participant`, `/screenconnect_database/Data` | [python-screenconnect](#ref-python-screenconnect) | 1 case, 2 look-alikes<br>no labelled public sample |
+| `execution.live_process`<br>Process that was running when the system was collected | live-data record; `/live_data/list` equals `process`; `/live_data/kind` equals `process_started` or `seen` | `/live_data/record/name`, `/live_data/record/pid`, `/live_data/record/image_path`, `/live_data/record/command_line`, `/live_data/record/user/sid`, `/live_data/record/user/uid`, `/live_data/record/logon_id`, `/live_data/host` | [ms-ntquerysysteminformation](#ref-ms-ntquerysysteminformation) | 2 cases, 2 look-alikes<br>no labelled public sample |
 
 Notes:
 
@@ -148,6 +149,7 @@ Notes:
 - `execution.shell_history`: A command typed, not proof that it ran. bash writes times only when HISTTIMEFORMAT is set; a command without one has no time here. History is easy to edit, switch off or lose.
 - `execution.defender_scan_record`: Defender counts the time it spent on the files a running process opened, so the process ran; it writes the line some time later, not when the process started. Only processes that cost Defender time are listed.
 - `execution.screenconnect_command`: From the server's session database. RanCommand holds what the command printed, QueuedCommand the command. Built from published names only: no public database was found to test with.
+- `execution.live_process`: One row per process in the list, at its start time. live/processes.jsonl has the same processes with the Prefetch, event log, SRUM and Amcache records that belong to each (docs/live-data.md).
 
 ### Logon and authentication (`pivots/logon.jsonl`)
 
@@ -212,6 +214,7 @@ Services, scheduled tasks (events, task XML and .job files), accounts and group 
 | `persistence.linux_account_change_audit`<br>Account, group or password changed (audit) | Linux audit event; `/linux_audit/kind` equals `account_change` | `/linux_audit/account`, `/linux_audit/operation`, `/linux_audit/result`, `/linux_audit/exe`, `/linux_audit/user`, `/linux_audit/login_user`, `/linux_audit/terminal`, `/linux_audit/node` | [linux-audit-messages](#ref-linux-audit-messages) | 1 case, 1 look-alike<br>no labelled public sample |
 | `persistence.linux_crontab_change`<br>A crontab replaced or edited (syslog) | syslog line; `/linux_syslog/parsed/action` equals `crontab_replaced` or `crontab_edited` or `crontab_deleted` | `/linux_syslog/parsed/action`, `/linux_syslog/parsed/user`, `/linux_syslog/parsed/crontab_of`, `/linux_syslog/host` | [cronie-command](#ref-cronie-command) | 1 case, 2 look-alikes<br>no labelled public sample |
 | `persistence.linux_journal_crontab_change`<br>A crontab replaced or edited (systemd journal) | systemd journal entry; `/systemd_journal/parsed/action` equals `crontab_replaced` or `crontab_edited` or `crontab_deleted` | `/systemd_journal/parsed/action`, `/systemd_journal/parsed/user`, `/systemd_journal/parsed/crontab_of`, `/systemd_journal/fields/_HOSTNAME`, `/systemd_journal/fields/SYSLOG_IDENTIFIER`, `/systemd_journal/fields/_COMM`, `/systemd_journal/fields/_EXE`, `/systemd_journal/fields/_UID` | [cronie-command](#ref-cronie-command), [systemd-journal-fields](#ref-systemd-journal-fields) | 1 case, 2 look-alikes<br>no labelled public sample |
+| `persistence.live_wmi_consumer`<br>WMI event consumer registered on the running system | live-data record; `/live_data/list` equals `wmi_subscription`; `/live_data/record/part` equals `consumer` | `/live_data/record/class`, `/live_data/record/name`, `/live_data/record/namespace`, `/live_data/record/creator/sid`, `/live_data/record/properties/CommandLineTemplate`, `/live_data/record/properties/ExecutablePath`, `/live_data/record/properties/ScriptText`, `/live_data/record/properties/ScriptFileName`, `/live_data/host` | [attack-t1546-003](#ref-attack-t1546-003) | 1 case, 2 look-alikes<br>no labelled public sample |
 
 Notes:
 
@@ -230,6 +233,7 @@ Notes:
 - `persistence.linux_account_change_audit`: Installing packages adds system accounts the same way.
 - `persistence.linux_crontab_change`: The log says whose crontab changed, not what is in it. Files put into /etc/cron.d leave no such line.
 - `persistence.linux_journal_crontab_change`: The entry says whose crontab changed, not what is in it. Any user can write an entry under any SYSLOG_IDENTIFIER; _UID and _EXE are what journald saw itself.
+- `persistence.live_wmi_consumer`: What runs when a permanent subscription fires. The time is when the list was read: WMI keeps no creation time. The filter that starts it and the binding between them are on the timeline. Windows has one of its own, SCM Event Log Consumer.
 
 ### Lateral movement (`pivots/lateral_movement.jsonl`)
 
@@ -323,6 +327,7 @@ Network connections and DNS queries recorded by the Windows Filtering Platform, 
 | `network.linux_firewall_packet`<br>Packet logged by the Linux firewall (kernel log) | syslog line; `/linux_syslog/parsed/action` equals `firewall_packet` | `/linux_syslog/parsed/source_ip`, `/linux_syslog/parsed/source_port`, `/linux_syslog/parsed/dest_ip`, `/linux_syslog/parsed/dest_port`, `/linux_syslog/parsed/protocol`, `/linux_syslog/parsed/interface_in`, `/linux_syslog/parsed/interface_out`, `/linux_syslog/parsed/rule`, `/linux_syslog/host` | [iptables-log](#ref-iptables-log) | 1 case, 1 look-alike<br>no labelled public sample |
 | `network.linux_journal_firewall_packet`<br>Packet logged by the Linux firewall (systemd journal) | systemd journal entry; `/systemd_journal/parsed/action` equals `firewall_packet` | `/systemd_journal/parsed/source_ip`, `/systemd_journal/parsed/source_port`, `/systemd_journal/parsed/dest_ip`, `/systemd_journal/parsed/dest_port`, `/systemd_journal/parsed/protocol`, `/systemd_journal/parsed/interface_in`, `/systemd_journal/parsed/interface_out`, `/systemd_journal/parsed/rule`, `/systemd_journal/fields/_HOSTNAME`, `/systemd_journal/fields/SYSLOG_IDENTIFIER`, `/systemd_journal/fields/_TRANSPORT`, `/systemd_journal/fields/_EXE`, `/systemd_journal/fields/_UID` | [iptables-log](#ref-iptables-log), [systemd-journal-fields](#ref-systemd-journal-fields) | 1 case, 1 look-alike<br>no labelled public sample |
 | `network.anydesk_file_transfer`<br>File copied through AnyDesk | AnyDesk log event; `/anydesk_log/kind` equals `transfer_started` or `transfer_finished` or `transfer` or `files_prepared` or `download_started` or `download_finished` | `/anydesk_log/kind`, `/anydesk_log/direction`, `/anydesk_log/file`, `/anydesk_log/folder`, `/anydesk_log/progress`, `/anydesk_log/method`, `/anydesk_log/user` | [ncc-anydesk](#ref-ncc-anydesk) | 1 case, 1 look-alike<br>no labelled public sample |
+| `network.live_connection`<br>TCP connection that was open when the system was collected | live-data record; `/live_data/list` equals `socket`; `/live_data/record/state` equals `established` or `syn_sent` or `syn_received` or `fin_wait_1` or `fin_wait_2` or `close_wait` or `closing` or `last_ack` or `time_wait` | `/live_data/record/process_name`, `/live_data/record/pid`, `/live_data/record/local_address`, `/live_data/record/local_port`, `/live_data/record/remote_address`, `/live_data/record/remote_port`, `/live_data/record/state`, `/live_data/host` | [ms-getextendedtcptable](#ref-ms-getextendedtcptable) | 1 case, 2 look-alikes<br>no labelled public sample |
 
 Notes:
 
@@ -338,6 +343,7 @@ Notes:
 - `network.linux_firewall_packet`: Only packets a LOG rule matched. The rule's own prefix, when it sets one, is the only sign of whether it was dropped (ufw writes [UFW BLOCK]).
 - `network.linux_journal_firewall_packet`: Only packets a LOG rule matched. Any user can write an entry under the name kernel; _TRANSPORT is what journald saw itself, and is kernel for a real one.
 - `network.anydesk_file_transfer`: file_transfer_trace.txt names files; the trace names only the folder and how many. Whole minutes only in the former.
+- `network.live_connection`: Connections within the host are here too. Listening ports and UDP sockets, which have no remote address, are on the timeline and not in this view. Windows names no process for a connection in time_wait.
 
 ## Verification
 
@@ -345,7 +351,7 @@ Every check below runs on Linux and, in CI, natively on Windows x64 (except the 
 failure, which uses a Unix shell file-size limit).
 
 - **Synthetic cases** (`tests/fixtures/pivots/cases.jsonl`, generated by `make_cases.py`
-  beside it): 280 timeline events, each naming exactly the rules it must match (often none).
+  beside it): 288 timeline events, each naming exactly the rules it must match (often none).
   Every rule has at least one true match and at least one look-alike: the same event ID from
   another provider or log (several taken from real records in the pinned benign samples), a
   neighbouring event ID, a near-miss path or value. `tests/pivots.rs` evaluates every case
@@ -380,7 +386,7 @@ failure, which uses a Unix shell file-size limit).
   and of the Linux and Windows runs.
 
 Rules with no labelled public sample, which rest on the synthetic cases and the cited
-documentation (some of them still produce rows in the sample runs, recomputed by the checker): `execution.scheduled_task_action`, `execution.prefetch_file_usn`, `execution.bam_registry`, `execution.userassist_registry`, `logon.special_privileges`, `logon.session_reconnect_disconnect`, `persistence.service_installed_security`, `persistence.scheduled_task_registered`, `persistence.wmi_subscription_wmi_activity`, `persistence.autostart_registry_value`, `persistence.service_registry`, `persistence.startup_folder_lnk`, `lateral_movement.rdp_session`, `lateral_movement.psexec_pipe`, `lateral_movement.scheduled_task_registered`, `lateral_movement.winrs_process_security`, `powershell.module_logging`, `powershell.process_created_security`, `network.wfp_connection_blocked`, `execution.linux_audit_program`, `execution.linux_audit_sudo`, `execution.linux_sudo_command`, `execution.linux_journal_sudo_command`, `execution.linux_cron_command`, `execution.linux_journal_cron_command`, `execution.shell_history`, `logon.linux_login_record`, `logon.linux_login_database`, `logon.linux_auth_log`, `logon.linux_journal_auth`, `logon.linux_audit`, `persistence.linux_account_change`, `persistence.linux_journal_account_change`, `persistence.linux_account_change_audit`, `persistence.linux_crontab_change`, `persistence.linux_journal_crontab_change`, `lateral_movement.linux_ssh_login`, `lateral_movement.linux_journal_ssh_login`, `network.linux_firewall_packet`, `network.linux_journal_firewall_packet`, `execution.defender_scan_record`, `execution.screenconnect_command`, `logon.screenconnect_account`, `lateral_movement.anydesk_session`, `lateral_movement.teamviewer_session`, `lateral_movement.screenconnect_session`, `powershell.command_history`, `network.anydesk_file_transfer`.
+documentation (some of them still produce rows in the sample runs, recomputed by the checker): `execution.scheduled_task_action`, `execution.prefetch_file_usn`, `execution.bam_registry`, `execution.userassist_registry`, `logon.special_privileges`, `logon.session_reconnect_disconnect`, `persistence.service_installed_security`, `persistence.scheduled_task_registered`, `persistence.wmi_subscription_wmi_activity`, `persistence.autostart_registry_value`, `persistence.service_registry`, `persistence.startup_folder_lnk`, `lateral_movement.rdp_session`, `lateral_movement.psexec_pipe`, `lateral_movement.scheduled_task_registered`, `lateral_movement.winrs_process_security`, `powershell.module_logging`, `powershell.process_created_security`, `network.wfp_connection_blocked`, `execution.linux_audit_program`, `execution.linux_audit_sudo`, `execution.linux_sudo_command`, `execution.linux_journal_sudo_command`, `execution.linux_cron_command`, `execution.linux_journal_cron_command`, `execution.shell_history`, `logon.linux_login_record`, `logon.linux_login_database`, `logon.linux_auth_log`, `logon.linux_journal_auth`, `logon.linux_audit`, `persistence.linux_account_change`, `persistence.linux_journal_account_change`, `persistence.linux_account_change_audit`, `persistence.linux_crontab_change`, `persistence.linux_journal_crontab_change`, `lateral_movement.linux_ssh_login`, `lateral_movement.linux_journal_ssh_login`, `network.linux_firewall_packet`, `network.linux_journal_firewall_packet`, `execution.defender_scan_record`, `execution.screenconnect_command`, `logon.screenconnect_account`, `lateral_movement.anydesk_session`, `lateral_movement.teamviewer_session`, `lateral_movement.screenconnect_session`, `powershell.command_history`, `network.anydesk_file_transfer`, `execution.live_process`, `network.live_connection`, `persistence.live_wmi_consumer`.
 
 ## Known gaps
 
@@ -592,7 +598,7 @@ Cited by: `persistence.autostart_registry_sysmon`, `persistence.autostart_regist
 
 <a id="ref-attack-t1546-003"></a>**attack-t1546-003**: [MITRE ATT&CK T1546.003 Event Triggered Execution: WMI Event Subscription](https://attack.mitre.org/techniques/T1546/003/)  
 Used for: WMI event subscriptions as a persistence technique (the page names no event ID; the IDs come from the Sysmon page and the Splunk analytic).  
-Cited by: `persistence.wmi_subscription_sysmon`, `persistence.wmi_subscription_wmi_activity`
+Cited by: `persistence.wmi_subscription_sysmon`, `persistence.wmi_subscription_wmi_activity`, `persistence.live_wmi_consumer`
 
 <a id="ref-attack-t1136-001"></a>**attack-t1136-001**: [MITRE ATT&CK T1136.001 Create Account: Local Account](https://attack.mitre.org/techniques/T1136/001/)  
 Used for: Its analytic names account creation event 4720.  
@@ -769,6 +775,14 @@ Cited by: `logon.screenconnect_account`
 <a id="ref-psreadline-history"></a>**psreadline-history**: [PSReadLine source: History.cs](https://github.com/PowerShell/PSReadLine/blob/master/PSReadLine/History.cs)  
 Used for: That the history file holds commands only, one per line, without times.  
 Cited by: `powershell.command_history`
+
+<a id="ref-ms-ntquerysysteminformation"></a>**ms-ntquerysysteminformation**: [Microsoft Learn: NtQuerySystemInformation function (winternl.h)](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation)  
+Used for: SystemProcessInformation returns a SYSTEM_PROCESS_INFORMATION structure for each process running in the system: where pounce's process list comes from on Windows.  
+Cited by: `execution.live_process`
+
+<a id="ref-ms-getextendedtcptable"></a>**ms-getextendedtcptable**: [Microsoft Learn: GetExtendedTcpTable function (iphlpapi.h)](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable)  
+Used for: The table of TCP endpoints with the process that owns each: where pounce's TCP socket list comes from on Windows.  
+Cited by: `network.live_connection`
 
 ## Changing the rules
 

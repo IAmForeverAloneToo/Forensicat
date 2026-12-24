@@ -91,6 +91,10 @@ pub struct Report {
     pub segments_checked: usize,
     pub entries_checked: u64,
     pub bytes_checked: u64,
+    /// For a run that did not finish: how many of the segments its status
+    /// file lists are whole.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished_segments_intact: Option<usize>,
     pub files_complete: u64,
     pub files_partial: u64,
     pub files_failed: u64,
@@ -209,6 +213,7 @@ pub fn verify_visit(
         segments_checked: 0,
         entries_checked: 0,
         bytes_checked: 0,
+        finished_segments_intact: None,
         files_complete: 0,
         files_partial: 0,
         files_failed: 0,
@@ -231,8 +236,16 @@ pub fn verify_visit(
             rep.problems.push(problem(
                 "collection.not_a_collection",
                 None,
-                "the file starts like neither a zstd frame nor an .xz stream",
+                if size == 0 {
+                    "the file is empty"
+                } else {
+                    "the file starts like neither a zstd frame nor an .xz stream"
+                },
             ));
+            if size == 0 {
+                // killed before the first segment was written
+                unfinished(collection, Detected::Zstd, &mut rep);
+            }
             return rep;
         }
         Err(e) => {
@@ -262,6 +275,7 @@ pub fn verify_visit(
                     mpath.display()
                 ),
             ));
+            unfinished(collection, codec, &mut rep);
             return rep;
         }
     };
@@ -439,7 +453,7 @@ pub fn verify_visit(
             Some(seg.length),
             &seg.sha256,
             seg.entries,
-            &mut want,
+            Some(&mut want),
             &mut rep,
             visit,
             seg.index,
@@ -487,6 +501,69 @@ pub fn verify_visit(
     rep
 }
 
+/// A run that was killed leaves a status file but no manifest. The status
+/// file lists the segments that were finished, so those can still be
+/// checked. The collection is not intact whatever this finds.
+fn unfinished(collection: &Path, codec: Detected, rep: &mut Report) {
+    let Some(st) = crate::status::status_path(collection)
+        .and_then(|p| crate::status::Status::read(&p).ok())
+        .filter(|s| s.manifest_sha256.is_none())
+    else {
+        return;
+    };
+    let file = match File::open(collection) {
+        Ok(f) => f,
+        Err(e) => {
+            rep.problems
+                .push(problem("collection.unreadable", None, e.to_string()));
+            return;
+        }
+    };
+    let (mut end, mut good) = (0u64, 0);
+    for seg in &st.segments {
+        let stop = seg.offset.saturating_add(seg.length);
+        if seg.offset != end || stop > rep.size {
+            rep.problems.push(problem(
+                "segment.missing",
+                None,
+                format!(
+                    "segment {} is recorded at bytes {} to {stop}; the one before it ends at {end} and the file holds {}",
+                    seg.index, seg.offset, rep.size
+                ),
+            ));
+            break;
+        }
+        end = stop;
+        let before = rep.problems.len();
+        rep.segments_checked += 1;
+        check_segment(
+            &file,
+            codec,
+            seg.offset,
+            Some(seg.length),
+            &seg.sha256,
+            seg.entries,
+            None,
+            rep,
+            &mut NoVisit,
+            seg.index,
+        );
+        if rep.problems.len() == before {
+            good += 1;
+        }
+    }
+    rep.finished_segments_intact = Some(good);
+    rep.problems.push(problem(
+        "collection.unfinished",
+        None,
+        format!(
+            "the run did not finish: {good} of the {} finished segment(s) its status file lists are intact, up to byte {end} of {}",
+            st.segments.len(),
+            rep.size
+        ),
+    ));
+}
+
 /// Reads `len` bytes from `offset` (or to the end), hashing them.
 fn range(
     file: &File,
@@ -511,7 +588,8 @@ fn check_segment(
     len: Option<u64>,
     sha: &str,
     entries: u64,
-    want: &mut BTreeMap<&str, (u64, &str)>,
+    // what it should hold, when that is known
+    mut want: Option<&mut BTreeMap<&str, (u64, &str)>>,
     rep: &mut Report,
     visit: &mut dyn Visit,
     index: u32,
@@ -522,7 +600,9 @@ fn check_segment(
                 rep.problems.push(problem(
                     "segment.hash_mismatch",
                     None,
-                    format!("segment {index} ({n} bytes) hashes to {got}, the manifest says {sha}"),
+                    format!(
+                        "segment {index} ({n} bytes) hashes to {got}, not to the recorded {sha}"
+                    ),
                 ));
             }
         }
@@ -593,6 +673,9 @@ fn check_segment(
                 }
                 rep.bytes_checked += sink.n;
                 let got = hex(&sink.h.finalize());
+                let Some(want) = want.as_deref_mut() else {
+                    continue;
+                };
                 match want.remove(name.as_str()) {
                     Some((esize, esha)) => {
                         if esize != size || esha != got {
@@ -626,7 +709,7 @@ fn check_segment(
         rep.problems.push(problem(
             "segment.entry_count",
             None,
-            format!("segment {index} holds {seen} entries, the manifest says {entries}"),
+            format!("segment {index} holds {seen} entries, not the recorded {entries}"),
         ));
     }
 }

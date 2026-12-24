@@ -19,5 +19,6 @@ yaml-rust2 = { version = "=0.13.2", default-features = false }
 # (MIT OR Apache-2.0, building xz-utils' liblzma from the bundled source) is
 # the opt-in `xz -9e` one. Exact versions; no default features, so zstd has
 # no legacy-format decoder and liblzma needs no bindgen.
-zstd = { version = "=0.14.5", default-features = false }
+# zstdmt: more than one compression thread, for a run in priority mode.
+zstd = { version = "=0.14.5", default-features = false, features = ["zstdmt"] }
 liblzma = { version = "=0.4.9", default-features = false, features = ["static"] }

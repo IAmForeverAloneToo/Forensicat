@@ -6,7 +6,7 @@ said about it (reference.sh), and against its own rules.
 
 Needs GNU tar and zstd. Prints what differs and exits 1 if anything does.
 """
-import argparse, collections, csv, io, json, os, pathlib, subprocess, sys
+import argparse, collections, csv, io, json, os, pathlib, re, subprocess, sys
 
 ap = argparse.ArgumentParser()
 ap.add_argument("folder", type=pathlib.Path)
@@ -121,11 +121,20 @@ if a.planted:
                   ".config/google-chrome/Default/History", ".config/google-chrome/Default/History-wal",
                   ".config/google-chrome/Default/Network/Cookies", ".config/google-chrome/Profile 1/Bookmarks",
                   ".vscode-server/data/logs/20261223T000000/remoteagent.log",
-                  ".vscode-server/extensions/extensions.json", ".vscode/cli/code_tunnel.json"):
+                  ".vscode-server/extensions/extensions.json", ".vscode/cli/code_tunnel.json",
+                  ".config/gh/config.yml", ".claude/settings.json", ".claude/hooks/pre/run.sh",
+                  ".claude/projects/-src/0001.jsonl", ".codex/config.toml", ".codex/sessions/2026/12/23/rollout-1.jsonl",
+                  ".npm/_logs/2026-12-23T00_00_00_000Z-debug-0.log", ".local/share/Trash/info/x.sh.trashinfo",
+                  ".local/share/Trash/files/x.sh", ".config/Code/User/History/-1a2b/entries.json",
+                  ".config/Code/User/globalStorage/state.vscdb", ".ipython/profile_default/history.sqlite",
+                  ".jupyter/jupyter_server_config.py", *(f".local/share/containers/storage/overlay-containers/{f}" for f in (
+                      "containers.json", "fedcba/userdata/config.json", "fedcba/userdata/ctr.log"))):
             want[f"{h}/{f}"] = "file"
         for f in (".ssh/id_ed25519", ".aws/credentials", ".kube/config", ".docker/config.json",
                   ".config/gcloud/credentials.db", ".netrc", ".gitconfig", ".gnupg/private-keys-v1.d/ABC.key",
-                  ".vscode/cli/token.json"):
+                  ".vscode/cli/token.json", ".config/gh/hosts.yml", ".pypirc", ".terraform.d/credentials.tfrc.json",
+                  ".config/ngrok/ngrok.yml", ".claude/.credentials.json", ".claude.json", ".codex/auth.json",
+                  ".gemini/oauth_creds.json"):
             want[f"{h}/{f}"] = "secret"
     for f in ("/etc/cron.d/evil", "/etc/app/odd|name", "/etc/app/dev-disk\\x2duuid.swap", "/var/spool/cron/ann",
               "/var/spool/at/a0001", "/var/log/wtmp.1", "/var/lib/lastlog/lastlog2.db",
@@ -135,10 +144,17 @@ if a.planted:
               "/usr/lib/systemd/system-generators/planted", "/var/www/html/index.php", "/var/www/html/up/SHELL.PHP",
               "/var/www/html/.htaccess", "/data/site/cmd.jsp", "/var/lib/docker/containers/abc/config.v2.json",
               "/var/lib/docker/containers/abc/abc-json.log", "/var/lib/cloud/instance/user-data.txt",
+              "/var/lib/containers/storage/overlay-containers/containers.json",
+              "/var/lib/containers/storage/overlay-containers/abcdef/userdata/config.json",
+              "/var/lib/containers/storage/overlay-containers/abcdef/userdata/ctr.log", "/var/lib/kubelet/config.yaml",
+              "/var/lib/rancher/k3s/server/manifests/evil.yaml", "/var/lib/waagent/run-command/download/0/script.sh",
+              "/var/lib/amazon/ssm/i-1/document/orchestration/c-1/awsrunShellScript/0.awsrunShellScript/stdout",
               "/proc/net/tcp", "/proc/mounts"):
         want[f] = "file"
     for f in ("/etc/shadow", "/etc/NetworkManager/system-connections/wifi.nmconnection",
-              "/etc/ssh/ssh_host_made_up_key", "/etc/app/deploy.conf", "/var/lib/cloud/instances/i-1/obj.pkl"):
+              "/etc/ssh/ssh_host_made_up_key", "/etc/app/deploy.conf", "/var/lib/cloud/instances/i-1/obj.pkl",
+              "/var/lib/kubelet/pki/kubelet-client-current.pem", "/var/lib/rancher/k3s/server/token",
+              "/var/lib/amazon/ssm/Vault/Store/RegistrationKey", "/tmp/krb5cc_4001", "/var/lib/sss/db/cache_made.up.ldb"):
         want[f] = "secret"
     for f, kind in want.items():
         # a folder on the way can be a link: /var/lib/cloud/instance is, after a real boot
@@ -157,6 +173,42 @@ if a.planted:
                  ("owner_not_in_passwd.csv", "/tmp/nobodys"), ("recent_binaries.csv", "/usr/local/bin/suid-cat")):
         if f not in {r["FullName"] for r in listing(n)}:
             bad.append(f"{n} does not list {f}")
+
+# the lists pounce reads from the running system, and what the host's own programs said
+lists = {}
+for f in stored:
+    if f["path"].startswith("09_LiveData/live/"):
+        name = f["path"][17:-6]
+        lines = [json.loads(l) for l in member(f["path"]).decode().splitlines()]
+        h, e = lines[0], lines[-1]
+        lists[name] = [l for l in lines if l["record"] == h["list"]]
+        n = sum(l["record"] == "problem" for l in lines)
+        if (h["record"], h["format"], e["record"], e["records"], e["problems"]) != ("header", "forensicat.live/1", "end", len(lists[name]), n):
+            bad.append(f"{f['path']} is not a whole list")
+notes = {t["id"]: "; ".join(t["notes"]) for t in m["targets"]}
+taken = {t["id"] for t in m["targets"] if t["status"] != "skipped"}
+if "live.processes" in taken:
+    for name in ("processes", "sockets", "unix_sockets", "packet_sockets", "open_files", "modules"):
+        if name not in lists:
+            bad.append(f"no list of {name}: {notes['live.' + name]}")
+    me = [p for p in lists.get("processes", []) if p["name"] == "pounce" and p.get("image_sha256")]
+    if not me:
+        bad.append("pounce is not in its own list of processes")
+    said = sorted(f["path"] for f in stored if f["target"].startswith(("commands.", "packages.")))
+    print("live: " + ", ".join(f"{len(v)} {k}" for k, v in sorted(lists.items())))
+    print(f"commands: {len(said)} answered; " + "; ".join(sorted(re.findall(r"not on this host: ([^;]*)", " ; ".join(notes.values())))))
+if a.reference and (a.reference / "packages").exists() and "software" in lists:
+    want = set((a.reference / "packages").read_text().split())
+    got = {f"{p['name']}={p['version']}" for p in lists["software"]}
+    print(f"packages: {len(got)}, the package manager lists {len(want)}")
+    bad += [f"package only the package manager has: {p}" for p in sorted(want - got)[:10]]
+    bad += [f"package only pounce has: {p}" for p in sorted(got - want)[:10]]
+if a.reference and (a.reference / "processes").exists() and "processes" in lists:
+    got = {p["pid"]: p.get("command_line", "") for p in lists["processes"]}
+    for l in (a.reference / "processes").read_bytes().decode("utf-8", "replace").splitlines():
+        pid, _, line = l.partition(" ")
+        if got.get(int(pid), "").split() != line.split():
+            bad.append(f"process {pid} {line!r}: {got.get(int(pid))!r}")
 
 print(f"{m['host']['os']}: {len(stored)} files, {len(secret)} secrets recorded, {len(links)} links, targets {dict(states)}")
 for b in bad[:60]:

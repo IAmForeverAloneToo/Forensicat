@@ -14,19 +14,25 @@ use std::io;
 
 use yaml_rust2::{Yaml, YamlLoader};
 
-use crate::live::List;
+use crate::live;
+use crate::manifest::{Sparse, UnixMeta};
 
-/// Run order: the script's order of volatility, credential hives last.
+/// Run order: the scripts' order of volatility, credential hives last. The
+/// Windows and Linux lists each use some of them.
 pub const PHASES: &[&str] = &[
     "network",
     "live",
     "filesystem",
     "registry",
     "eventlogs",
+    "logs",
+    "config",
     "execution",
     "userdata",
     "browser",
     "persistence",
+    "web",
+    "containers",
     "windows_old",
     "credential_hives",
 ];
@@ -46,6 +52,12 @@ pub enum Scope {
     WindowsOldUser,
     /// Commands and live data, which are not tied to a folder.
     Host,
+    /// Each web document root: the usual folders and those the Apache and
+    /// nginx configuration name (Linux).
+    WebRoot,
+    /// Each Docker data folder: `/var/lib/docker`, the snap's, and the
+    /// `data-root` in `/etc/docker/daemon.json` (Linux).
+    DockerRoot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -64,6 +76,15 @@ pub enum Kind {
     Command,
     /// The Recycle Bin: whole under `cap`, else its `$I` records only.
     RecycleBin,
+    /// One walk of every local file system: a body file of every name, and
+    /// listings of what stands out (Linux). `dest` is a folder.
+    FilesystemWalk,
+    /// The program of each running process whose file is gone, read through
+    /// `/proc/<pid>/exe` (Linux, live only). `dest` is a folder.
+    DeletedExe,
+    /// `/etc/shadow` with the hashes taken out: which accounts have a
+    /// password, of what kind, and its dates (Linux).
+    ShadowSummary,
     /// One list of live data (docs/live-data-format.md).
     Live,
 }
@@ -140,8 +161,75 @@ pub struct Target {
     pub cap_bytes: Option<u64>,
     /// Recycle Bin: where its listing goes.
     pub listing_dest: Option<String>,
+    /// Read each file through for a private key before storing it; one that
+    /// holds a key is treated as a secret.
+    pub scan_keys: bool,
+    /// Match names whatever their case, on a system that tells case apart.
+    pub ignore_case: bool,
     /// Live: which list.
-    pub live: Option<List>,
+    pub live: Option<live::List>,
+}
+
+/// A rule of a list's `secrets`: files whose contents are secret whichever
+/// target finds them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Secret {
+    /// Path pattern; `~/` stands for any user's home folder.
+    pub path: String,
+    /// Globs of file names under it that hold no secret.
+    pub public: Vec<String>,
+}
+
+/// A parsed target file.
+#[derive(Debug, Clone, Default)]
+pub struct List {
+    pub targets: Vec<Target>,
+    pub secrets: Vec<Secret>,
+}
+
+impl List {
+    /// The secret rule covering `path` (relative to the source root), given
+    /// the home folders. The first that matches decides.
+    pub fn secret<'l>(&'l self, path: &str, homes: &[String]) -> Option<&'l Secret> {
+        self.secrets.iter().find(|s| {
+            if let Some(rest) = s.path.strip_prefix("~/") {
+                homes.iter().any(|h| {
+                    let under = if h.is_empty() {
+                        Some(path)
+                    } else {
+                        path.strip_prefix(h.as_str())
+                            .and_then(|p| p.strip_prefix('/'))
+                    };
+                    under.is_some_and(|u| path_match(rest, u))
+                })
+            } else {
+                path_match(&s.path, path)
+            }
+        })
+    }
+}
+
+/// Whether a whole path matches a pattern (case-sensitive; `**` matches any
+/// number of components, and at the end at least one).
+pub fn path_match(pattern: &str, path: &str) -> bool {
+    fn go(pat: &[Comp], path: &[&str]) -> bool {
+        let Some((first, rest)) = pat.split_first() else {
+            return path.is_empty();
+        };
+        match first {
+            Comp::AnyDepth if rest.is_empty() => !path.is_empty(),
+            Comp::AnyDepth => (0..=path.len()).any(|i| go(rest, &path[i..])),
+            Comp::Literal(l) => path.first() == Some(&l.as_str()) && go(rest, &path[1..]),
+            Comp::Glob(alts) => {
+                path.first()
+                    .is_some_and(|n| alts.iter().any(|a| glob_match_cs(a, n)))
+                    && go(rest, &path[1..])
+            }
+        }
+    }
+    let pat: Vec<Comp> = pattern.split('/').map(parse_comp).collect();
+    let path: Vec<&str> = path.split('/').collect();
+    go(&pat, &path)
 }
 
 #[derive(Debug)]
@@ -183,6 +271,8 @@ const KEYS: &[&str] = &[
     "timeout_secs",
     "cap_bytes",
     "listing_dest",
+    "scan_keys",
+    "ignore_case",
     "live",
 ];
 
@@ -288,10 +378,12 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         Some("windows_old") => Scope::WindowsOld,
         Some("windows_old_user") => Scope::WindowsOldUser,
         Some("host") => Scope::Host,
+        Some("web_root") => Scope::WebRoot,
+        Some("docker_root") => Scope::DockerRoot,
         o => {
             return Err(err(
                 &id,
-                format!("scope {o:?} is not system, user, windows_old, windows_old_user or host"),
+                format!("scope {o:?} is not system, user, windows_old, windows_old_user, host, web_root or docker_root"),
             ))
         }
     };
@@ -302,13 +394,16 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         Some("listing") => Kind::Listing,
         Some("command") => Kind::Command,
         Some("recycle_bin") => Kind::RecycleBin,
+        Some("filesystem_walk") => Kind::FilesystemWalk,
+        Some("deleted_exe") => Kind::DeletedExe,
+        Some("shadow_summary") => Kind::ShadowSummary,
         Some("live") => Kind::Live,
         o => {
             return Err(err(
                 &id,
                 format!(
-                "kind {o:?} is not file, dir, ntfs_metadata, listing, command, recycle_bin or live"
-            ),
+                    "kind {o:?} is not file, dir, ntfs_metadata, listing, command, recycle_bin, filesystem_walk, deleted_exe, shadow_summary or live"
+                ),
             ))
         }
     };
@@ -404,10 +499,12 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         },
         cap_bytes: size("cap_bytes")?,
         listing_dest: get("listing_dest"),
+        scan_keys: flag("scan_keys")?,
+        ignore_case: flag("ignore_case")?,
         live: match get("live") {
             None => None,
-            Some(n) => Some(List::from_name(&n).ok_or_else(|| {
-                let names: Vec<_> = List::ALL.iter().map(|l| l.name()).collect();
+            Some(n) => Some(live::List::from_name(&n).ok_or_else(|| {
+                let names: Vec<_> = live::List::ALL.iter().map(|l| l.name()).collect();
                 err(
                     &id,
                     format!("live {n:?} is not one of {}", names.join(", ")),
@@ -452,7 +549,7 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         }
         _ => {}
     }
-    if let Some(p) = &t.path {
+    for p in t.path.iter().chain(&t.items) {
         // an alternation is one path component: {a,b} cannot hold a /
         let mut rest = p.as_str();
         while let Some(a) = rest.find('{') {
@@ -486,8 +583,36 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
     Ok(t)
 }
 
-/// Parse a target list (a mapping with a `targets` list).
+fn parse_secret(y: &Yaml) -> Result<Secret, TargetError> {
+    let bad = |m: String| TargetError(format!("secrets: {m}"));
+    let Yaml::Hash(h) = y else {
+        return Err(bad("each rule is a mapping with path".into()));
+    };
+    for k in h.keys() {
+        let k = as_str(k).unwrap_or_default();
+        if k != "path" && k != "public" {
+            return Err(bad(format!("unknown key {k:?}")));
+        }
+    }
+    let path = as_str(&y["path"]).ok_or_else(|| bad("a rule has no path".into()))?;
+    if path.starts_with('/') || path.is_empty() {
+        return Err(bad(format!(
+            "{path:?}: give the path relative to the root, or under ~/"
+        )));
+    }
+    Ok(Secret {
+        path,
+        public: str_list("secrets", "public", &y["public"])?,
+    })
+}
+
+/// Parse a target list (a mapping with a `targets` list) for its targets.
 pub fn parse(text: &str) -> Result<Vec<Target>, TargetError> {
+    parse_list(text).map(|l| l.targets)
+}
+
+/// Parse a target file: `targets`, and the `secrets` rules if it has any.
+pub fn parse_list(text: &str) -> Result<List, TargetError> {
     let docs = YamlLoader::load_from_str(text).map_err(|e| TargetError(e.to_string()))?;
     let [doc] = docs.as_slice() else {
         return Err(TargetError(
@@ -496,9 +621,9 @@ pub fn parse(text: &str) -> Result<Vec<Target>, TargetError> {
     };
     if let Yaml::Hash(h) = doc {
         for k in h.keys() {
-            if as_str(k).as_deref() != Some("targets") {
+            if !matches!(as_str(k).as_deref(), Some("targets" | "secrets")) {
                 return Err(TargetError(format!(
-                    "unknown top-level key {k:?}; the file holds `targets:`"
+                    "unknown top-level key {k:?}; the file holds `targets:` and `secrets:`"
                 )));
             }
         }
@@ -515,7 +640,15 @@ pub fn parse(text: &str) -> Result<Vec<Target>, TargetError> {
         }
         out.push(t);
     }
-    Ok(out)
+    let secrets = match &doc["secrets"] {
+        Yaml::Array(a) => a.iter().map(parse_secret).collect::<Result<_, _>>()?,
+        Yaml::BadValue => Vec::new(),
+        _ => return Err(TargetError("secrets must be a list".into())),
+    };
+    Ok(List {
+        targets: out,
+        secrets,
+    })
 }
 
 /// The built-in list with `extra` merged in: a target with an existing id
@@ -552,6 +685,41 @@ pub struct Meta {
     pub attributes: Option<u32>,
     /// NTFS MFT record number, when the source reads the MFT.
     pub mft_record: Option<u64>,
+    /// What a Unix source knows besides (None on Windows).
+    pub unix: Option<Box<UnixEntry>>,
+}
+
+impl Meta {
+    /// Where the entry points, when it is a symbolic link.
+    pub fn link(&self) -> Option<&str> {
+        self.unix.as_ref().and_then(|u| u.link.as_deref())
+    }
+    /// A socket, pipe or device: named by its type, never read.
+    pub fn special(&self) -> Option<&'static str> {
+        self.unix.as_ref().and_then(|u| u.special)
+    }
+    /// Why the source could not examine the entry, when it could not.
+    pub fn unexamined(&self) -> Option<&str> {
+        self.unix.as_ref().and_then(|u| u.unexamined.as_deref())
+    }
+}
+
+/// A Unix source's knowledge of an entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnixEntry {
+    pub meta: UnixMeta,
+    /// The whole `st_mode`: type and permission bits.
+    pub st_mode: u32,
+    pub links: u32,
+    /// Where it points, when the entry is a symbolic link.
+    pub link: Option<String>,
+    /// `socket`, `pipe`, `block device` or `character device`.
+    pub special: Option<&'static str>,
+    /// Set by a read that hands over a sparse file's data only.
+    pub sparse: Option<Sparse>,
+    /// Why nothing but the name is known: another user's FUSE mount, say,
+    /// which refuses even root.
+    pub unexamined: Option<String>,
 }
 
 /// One directory entry, as a source lists it.
@@ -567,12 +735,34 @@ pub struct Entry {
 /// source's root, `""` being the root.
 pub trait Lister {
     fn list(&self, dir: &str) -> io::Result<Vec<Entry>>;
+    /// A Unix source: names differ by case, links are listed (and followed
+    /// where a pattern names them), and `lookup` and `resolve` work.
+    fn unix(&self) -> bool {
+        false
+    }
+    /// One entry, without listing its folder (which may be unreadable).
+    fn lookup(&self, _path: &str) -> io::Result<Entry> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    /// Follow the links in `path` inside the source's root. Returns the path
+    /// with none left in it, and what is there.
+    fn resolve(&self, _path: &str) -> io::Result<(String, Entry)> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// A symbolic link to a folder that a pattern led through.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Followed {
+    pub path: String,
+    pub meta: Meta,
 }
 
 /// Caches listings for one run (a snapshot does not change underneath).
 pub struct Cached<'a> {
     inner: &'a dyn Lister,
     cache: std::cell::RefCell<HashMap<String, std::rc::Rc<Vec<Entry>>>>,
+    followed: std::cell::RefCell<Vec<Followed>>,
 }
 
 impl<'a> Cached<'a> {
@@ -580,10 +770,25 @@ impl<'a> Cached<'a> {
         Cached {
             inner,
             cache: Default::default(),
+            followed: Default::default(),
         }
     }
+    pub fn unix(&self) -> bool {
+        self.inner.unix()
+    }
+    pub fn lookup(&self, path: &str) -> io::Result<Entry> {
+        self.inner.lookup(path)
+    }
+    /// The links to folders that patterns led through since the last call.
+    pub fn take_followed(&self) -> Vec<Followed> {
+        std::mem::take(&mut *self.followed.borrow_mut())
+    }
     pub fn list(&self, dir: &str) -> io::Result<std::rc::Rc<Vec<Entry>>> {
-        let key = dir.to_ascii_lowercase();
+        let key = if self.inner.unix() {
+            dir.to_string()
+        } else {
+            dir.to_ascii_lowercase()
+        };
         if let Some(v) = self.cache.borrow().get(&key) {
             return Ok(v.clone());
         }
@@ -630,6 +835,17 @@ fn parse_comp(c: &str) -> Comp {
 pub fn glob_match(pat: &str, name: &str) -> bool {
     let p: Vec<char> = pat.chars().flat_map(char::to_lowercase).collect();
     let n: Vec<char> = name.chars().flat_map(char::to_lowercase).collect();
+    glob_chars(&p, &n)
+}
+
+/// The same, telling case apart.
+pub fn glob_match_cs(pat: &str, name: &str) -> bool {
+    let p: Vec<char> = pat.chars().collect();
+    let n: Vec<char> = name.chars().collect();
+    glob_chars(&p, &n)
+}
+
+fn glob_chars(p: &[char], n: &[char]) -> bool {
     let (mut pi, mut ni) = (0usize, 0usize);
     let (mut star, mut mark) = (None, 0usize);
     while ni < n.len() {
@@ -672,6 +888,18 @@ pub struct Match {
     pub captures: Vec<String>,
 }
 
+impl Match {
+    fn new(path: String, e: &Entry, captures: Vec<String>) -> Self {
+        Match {
+            path,
+            is_dir: e.is_dir,
+            size: e.size,
+            meta: e.meta.clone(),
+            captures,
+        }
+    }
+}
+
 /// Directories that could not be listed while matching.
 #[derive(Debug, Clone)]
 pub struct ListFailure {
@@ -688,22 +916,52 @@ pub fn expand(
     pattern: &str,
     want_dir: bool,
 ) -> (Vec<Match>, Vec<ListFailure>) {
+    expand_with(src, base, pattern, want_dir, false)
+}
+
+/// `expand`, matching names whatever their case on a Unix source too when
+/// `ignore_case` is set.
+pub fn expand_with(
+    src: &Cached<'_>,
+    base: &str,
+    pattern: &str,
+    want_dir: bool,
+    ignore_case: bool,
+) -> (Vec<Match>, Vec<ListFailure>) {
     let comps: Vec<Comp> = pattern
         .split('/')
-        .filter(|c| !c.is_empty())
+        .filter(|c| !c.is_empty() && *c != ".")
         .map(parse_comp)
         .collect();
     let mut out = Vec::new();
     let mut fails = Vec::new();
-    walk(
-        src,
-        base,
-        &comps,
-        want_dir,
-        Vec::new(),
-        &mut out,
-        &mut fails,
-    );
+    if src.unix() {
+        let mut w = UnixWalk {
+            src,
+            want_dir,
+            ignore_case,
+            out: &mut out,
+            fails: &mut fails,
+        };
+        if comps.is_empty() && want_dir {
+            // `path: .`: the scope's folder itself
+            match src.lookup(base) {
+                Ok(e) => w.hit(base.to_string(), &e, &[], Vec::new()),
+                Err(e) => w.fail(base, &e),
+            }
+        }
+        w.walk(base, &comps, Vec::new());
+    } else {
+        walk(
+            src,
+            base,
+            &comps,
+            want_dir,
+            Vec::new(),
+            &mut out,
+            &mut fails,
+        );
+    }
     out.sort_by(|a, b| a.path.cmp(&b.path));
     out.dedup_by(|a, b| a.path == b.path);
     (out, fails)
@@ -790,6 +1048,133 @@ fn walk(
     }
 }
 
+/// `walk` for a Unix source. A literal component is looked up rather than
+/// listed, because a folder can let through what it does not let list. A
+/// link to a folder is followed when a pattern component names or matches
+/// it, and matching goes on at the folder's real path; `**` does not follow
+/// links, so it cannot loop.
+struct UnixWalk<'w, 'c> {
+    src: &'w Cached<'c>,
+    want_dir: bool,
+    ignore_case: bool,
+    out: &'w mut Vec<Match>,
+    fails: &'w mut Vec<ListFailure>,
+}
+
+/// Nothing is there, as opposed to something that could not be read.
+fn is_absent(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
+impl UnixWalk<'_, '_> {
+    fn fail(&mut self, path: &str, e: &io::Error) {
+        if !is_absent(e) {
+            self.fails.push(ListFailure {
+                dir: path.to_string(),
+                error: e.to_string(),
+            });
+        }
+    }
+
+    fn walk(&mut self, dir: &str, comps: &[Comp], caps: Vec<String>) {
+        let Some((first, rest)) = comps.split_first() else {
+            return;
+        };
+        if let Comp::Literal(l) = first {
+            if !self.ignore_case {
+                let path = join(dir, l);
+                match self.src.lookup(&path) {
+                    Ok(e) => self.hit(path, &e, rest, caps),
+                    Err(e) => self.fail(&path, &e),
+                }
+                return;
+            }
+        }
+        let entries = match self.src.list(dir) {
+            Ok(e) => e,
+            Err(e) => return self.fail(dir, &e),
+        };
+        if *first == Comp::AnyDepth {
+            self.walk(dir, rest, caps.clone());
+            for e in entries.iter().filter(|e| e.is_dir) {
+                self.walk(&join(dir, &e.name), comps, caps.clone());
+            }
+            return;
+        }
+        for e in entries.iter() {
+            let (hit, captured) = match first {
+                Comp::Literal(l) => (eq_ci(l, &e.name), false),
+                Comp::Glob(alts) if self.ignore_case => {
+                    (alts.iter().any(|a| glob_match(a, &e.name)), true)
+                }
+                Comp::Glob(alts) => (alts.iter().any(|a| glob_match_cs(a, &e.name)), true),
+                Comp::AnyDepth => unreachable!(),
+            };
+            if hit {
+                let mut caps = caps.clone();
+                if captured {
+                    caps.push(e.name.clone());
+                }
+                self.hit(join(dir, &e.name), e, rest, caps);
+            }
+        }
+    }
+
+    fn hit(&mut self, path: String, e: &Entry, rest: &[Comp], caps: Vec<String>) {
+        if let Some(why) = e.meta.unexamined() {
+            self.fails.push(ListFailure {
+                dir: path,
+                error: why.to_string(),
+            });
+            return;
+        }
+        let last = rest.is_empty();
+        if last && !self.want_dir {
+            if !e.is_dir {
+                self.out.push(Match::new(path, e, caps));
+            }
+            return;
+        }
+        if e.is_dir {
+            if last {
+                self.out.push(Match::new(path, e, caps));
+            } else {
+                self.walk(&path, rest, caps);
+            }
+            return;
+        }
+        if e.meta.link().is_none() {
+            return;
+        }
+        let (real, re) = match self.src.inner.resolve(&path) {
+            Ok(r) => r,
+            Err(x) => return self.fail(&path, &x),
+        };
+        if !re.is_dir {
+            return;
+        }
+        self.src.followed.borrow_mut().push(Followed {
+            path: path.clone(),
+            meta: e.meta.clone(),
+        });
+        // /proc's links (net, self) name the process asking, so their real
+        // path would hold this process's number: keep the path as asked
+        let to = if path.starts_with("proc/") {
+            path
+        } else {
+            real
+        };
+        if last {
+            self.out.push(Match::new(to, &re, caps));
+        } else {
+            self.walk(&to, rest, caps);
+        }
+    }
+}
+
 /// Every file under `dir` (relative paths below it), depth-first, sorted.
 /// `exclude`: names directly under `dir` to leave out.
 pub fn tree(
@@ -814,7 +1199,21 @@ pub fn tree(
             }
         };
         for e in entries.iter() {
-            if rel.is_empty() && exclude.iter().any(|x| glob_match(x, &e.name)) {
+            let excluded = |x: &String| {
+                if src.unix() {
+                    glob_match_cs(x, &e.name)
+                } else {
+                    glob_match(x, &e.name)
+                }
+            };
+            if rel.is_empty() && exclude.iter().any(excluded) {
+                continue;
+            }
+            if let Some(why) = e.meta.unexamined() {
+                fails.push(ListFailure {
+                    dir: join(&abs, &e.name),
+                    error: why.to_string(),
+                });
                 continue;
             }
             let r = join(&rel, &e.name);
@@ -961,6 +1360,26 @@ mod tests {
     }
 
     #[test]
+    fn secret_rules() {
+        let l = parse_list(
+            "targets: []\nsecrets:\n  - {path: \"etc/{shadow,gshadow}*\"}\n  - {path: \"~/.ssh/**\", public: [\"*.pub\"]}\n  - {path: \"**/private/**\"}\n",
+        )
+        .unwrap();
+        let homes = vec!["root".to_string(), "home/ann".to_string()];
+        let hit = |p: &str| l.secret(p, &homes).map(|s| s.path.as_str());
+        assert_eq!(hit("etc/shadow-"), Some("etc/{shadow,gshadow}*"));
+        assert_eq!(hit("etc/Shadow"), None);
+        assert_eq!(hit("etc/shadow-maint/useradd-post.d/x"), None);
+        assert_eq!(hit("home/ann/.ssh/id_ed25519"), Some("~/.ssh/**"));
+        assert_eq!(hit("home/ann/.ssh/old/id_rsa"), Some("~/.ssh/**"));
+        assert_eq!(hit("home/anna/.ssh/id_rsa"), None);
+        assert_eq!(hit("home/ann/.ssh"), None);
+        assert_eq!(hit("private/x"), Some("**/private/**"));
+        assert_eq!(hit("etc/ssl/private/a/b.key"), Some("**/private/**"));
+        assert_eq!(hit("etc/ssl/private"), None);
+    }
+
+    #[test]
     fn glob_and_fill() {
         assert!(glob_match("setupapi*.log", "SetupAPI.dev.log"));
         assert!(glob_match("$I*", "$IABC.txt"));
@@ -977,6 +1396,11 @@ mod tests {
         assert!(parse(y).unwrap_err().0.contains("unknown key"));
         let y = "targets:\n  - {id: a, phase: registry, scope: system, kind: file, path: x, dest: ../y}\n";
         assert!(parse(y).is_err());
+        let y = "targets: []\nsecrets:\n  - {path: /etc/shadow}\n";
+        assert!(parse_list(y)
+            .unwrap_err()
+            .0
+            .contains("relative to the root"));
         let y = "targets:\n  - {id: a, phase: registry, scope: user, kind: file, path: \"{A,B/C}\", dest: y}\n";
         assert!(parse(y).unwrap_err().0.contains("spans a /"));
     }

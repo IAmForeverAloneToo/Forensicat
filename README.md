@@ -6,8 +6,9 @@ Portable, offline command-line tools for incident responders, in two programs:
   artifacts and produces one forensic timeline, structured errors and a coverage report. It never
   collects evidence and never reads live host logs, hives, profiles, disks or shadow copies. It is
   one Windows x64 file, `forensicat.exe`: no installation, admin rights, Python, Docker or WSL.
-- **`pounce`**, the collector, which copies a Windows host's artifacts into one hashed collection
-  that `forensicat` reads ([docs/pounce.md](docs/pounce.md)).
+- **`pounce`**, the collector, which copies a Windows or Linux host's artifacts into one hashed
+  collection that `forensicat` reads ([docs/pounce.md](docs/pounce.md),
+  [Linux](docs/pounce-linux.md)).
 
 Forensicat was called Windows Log Parser (WLP), and the parser `wlp`, up to and including the
 v0.1.0 pre-release. Output written by `wlp` has the same content under the old names

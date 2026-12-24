@@ -614,7 +614,9 @@ mod tests {
         ));
         assert!(containerd(&d.join("containerd"), &known, &mut t));
         fs::remove_dir_all(&d).unwrap();
-        let [c, k] = &t.rows[..] else { panic!("{t:?}") };
+        let [c, k] = &t.rows[..] else {
+            panic!("{:?}", t.rows)
+        };
         assert_eq!(
             (c.engine.as_str(), c.pod.as_deref(), c.pid, c.privileged),
             ("cri-o", Some("default/shop"), Some(50), Some(true))

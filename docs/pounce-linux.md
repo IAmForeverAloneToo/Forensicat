@@ -300,6 +300,6 @@ runs them on GitHub's x64 and arm64 Ubuntu runners:
   files, secrets, from a made-up tree.
 
 Not tested: containers of CRI-O and of a Kubernetes node on a real host (a
-unit test has their files' layout), a host with SELinux enforcing, kernels older than the runner's,
-and file systems other than ext4, overlayfs and tmpfs. Virtual machines for these
-are roadmap piece F2.
+unit test has the layout of their files), a host with SELinux enforcing,
+kernels older than the runner's, and file systems other than ext4, overlayfs
+and tmpfs. Virtual machines for these are roadmap piece F2.

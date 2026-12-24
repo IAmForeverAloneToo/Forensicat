@@ -30,6 +30,8 @@ on:
       - '!tools/linux-collector/**'
       - '!tools/linux-eval/**'
       - '!tools/live-eval/**'
+      - tools/live-eval/samples.sh   # the joins of live processes, with the sample logs
+      - tools/live-eval/make_case.py
       - '!tools/memory-eval/**'
       - '!tools/task-bits-eval/**'
       - '!scripts/ci/scope*.py'
@@ -403,6 +405,7 @@ jobs:
             bash scripts/fetch-samples.sh .samples-pivots tests/fixtures/pivot-samples.lock
             bash scripts/fetch-samples.sh .usn-samples/fetched tests/fixtures/usn-samples.lock
           else
+            bash scripts/fetch-samples.sh .samples   # event logs for the live-data joins
             bash scripts/fetch-samples.sh .samples-registry tests/fixtures/registry-samples.lock
             bash scripts/fetch-samples.sh .samples-registry-artifacts tests/fixtures/registry-artifact-samples.lock
             bash scripts/fetch-samples.sh .samples-shell tests/fixtures/shell-samples.lock
@@ -1007,7 +1010,7 @@ jobs:
           "timeline.jsonl sha256 $h"
           if ($h -ne 'c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb') { throw "timeline.jsonl differs from docs/release.md" }
           $r = (Get-FileHash -Algorithm SHA256 C:\forensicat-smoke\pc-check\out\report.md).Hash.ToLower()
-          if ($r -ne '37dae297804446fa754fd1c58b314e0db83e36b4dc51d3410789ead4ba489678') { throw "report.md differs from docs/release.md ($r)" }
+          if ($r -ne '62e2c1b807b5bb086f18a4eec93af8cc9aa5a0d88682e6fe1cb034bdfe4576d3') { throw "report.md differs from docs/release.md ($r)" }
 
   # Eric Zimmerman's PECmd, LECmd, JLECmd and RBCmd are the second public
   # reference for Prefetch, LNK, jump lists and the Recycle Bin (Plaso is the

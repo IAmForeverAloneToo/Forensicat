@@ -14,6 +14,7 @@ static class Marker
             "fcat-" + Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"));
         IntPtr held = Marshal.AllocHGlobal(marker.Length);
         Marshal.Copy(marker, 0, held, marker.Length);
+        File.WriteAllText(args[0] + ".at", held.ToInt64().ToString());
         File.WriteAllBytes(args[0] + ".tmp", marker);
         File.Move(args[0] + ".tmp", args[0]);
         int sum = 0;

@@ -33,6 +33,7 @@ if ($LASTEXITCODE) { throw 'csc failed' }
 $text = Join-Path $Out 'marker.txt'
 $m = Start-Process $marker -ArgumentList "`"$text`"" -PassThru -WindowStyle Hidden
 $text = Wait-File $text
+$at = [long](Wait-File (Join-Path $Out 'marker.txt.at'))
 
 # a program that is gone while it runs: Windows refuses to delete the last
 # name of a running program. Windows Server 2025 lets one of two go, Windows
@@ -53,7 +54,7 @@ $c = Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.e
 $address = (Wait-File $ready).Trim()
 
 [ordered]@{
-    marker_pid = $m.Id; marker = $text; gone_pid = $g.Id; gone = $goneText
+    marker_pid = $m.Id; marker = $text; marker_at = $at; gone_pid = $g.Id; gone = $goneText
     gone_deleted = -not (Test-Path $gone)
     connected_pid = $c.Id; address = $address
 } | ConvertTo-Json | Set-Content -Encoding UTF8 $json

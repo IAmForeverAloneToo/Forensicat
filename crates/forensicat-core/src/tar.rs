@@ -7,7 +7,9 @@
 //! `tarfile` read them by default. A name over 100 bytes is carried by a GNU
 //! `././@LongLink` entry (type `L`) before the real header. A size of 8 GiB or
 //! more is written in GNU's base-256 form (top bit of the first byte set).
-//! Only regular files (type `0`) and long-name entries are ever written.
+//! A file identical to one stored before is a hard link entry to that one
+//! (type `1`, no data), with a GNU long-link entry (type `K`) before it when
+//! that name is over 100 bytes. Nothing else is ever written.
 //! References: GNU tar manual, "Basic Tar Format" and "GNU Extensions to the
 //! Archive Format" (docs/pounce.md, References).
 
@@ -45,12 +47,15 @@ fn header(name: &[u8], size: u64, mtime: u64, typeflag: u8) -> [u8; BLOCK] {
     put_octal(&mut h[136..148], mtime.min(OCTAL_SIZE_MAX));
     h[156] = typeflag;
     h[257..265].copy_from_slice(b"ustar  \0");
-    // checksum: computed with the checksum field as eight spaces
+    checksum(&mut h);
+    h
+}
+
+/// Set the checksum, which is computed with its own field as eight spaces.
+fn checksum(h: &mut [u8; BLOCK]) {
     h[148..156].copy_from_slice(b"        ");
     let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
-    let s = format!("{sum:06o}\0 ");
-    h[148..156].copy_from_slice(s.as_bytes());
-    h
+    h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
 }
 
 /// Bytes of zero padding after `size` bytes of data.
@@ -61,6 +66,36 @@ pub fn padding(size: u64) -> usize {
     } else {
         BLOCK - r
     }
+}
+
+/// A GNU entry that gives the next one a long name (`L`) or link name (`K`).
+fn write_long<W: Write>(w: &mut W, name: &[u8], typeflag: u8) -> io::Result<u64> {
+    let mut long = name.to_vec();
+    long.push(0);
+    w.write_all(&header(LONGLINK, long.len() as u64, 0, typeflag))?;
+    w.write_all(&long)?;
+    let pad = padding(long.len() as u64);
+    w.write_all(&[0u8; BLOCK][..pad])?;
+    Ok((BLOCK + long.len() + pad) as u64)
+}
+
+/// Write a hard link entry: `name` has the content of `target`, an entry
+/// earlier in the archive. Returns the number of bytes written.
+pub fn write_link<W: Write>(w: &mut W, name: &str, target: &str, mtime: u64) -> io::Result<u64> {
+    let (name, target) = (name.as_bytes(), target.as_bytes());
+    let mut written = 0u64;
+    if target.len() > 100 {
+        written += write_long(w, target, b'K')?;
+    }
+    if name.len() > 100 {
+        written += write_long(w, name, b'L')?;
+    }
+    let mut h = header(name, 0, mtime, b'1');
+    let n = target.len().min(100);
+    h[157..157 + n].copy_from_slice(&target[..n]);
+    checksum(&mut h);
+    w.write_all(&h)?;
+    Ok(written + BLOCK as u64)
 }
 
 /// Write the header(s) for a regular file named `name` (`/`-separated, no
@@ -74,13 +109,7 @@ pub fn write_file_header<W: Write>(
     let bytes = name.as_bytes();
     let mut written = 0u64;
     if bytes.len() > 100 {
-        let mut long = bytes.to_vec();
-        long.push(0);
-        w.write_all(&header(LONGLINK, long.len() as u64, 0, b'L'))?;
-        w.write_all(&long)?;
-        let pad = padding(long.len() as u64);
-        w.write_all(&[0u8; BLOCK][..pad])?;
-        written += (BLOCK + long.len() + pad) as u64;
+        written += write_long(w, bytes, b'L')?;
     }
     w.write_all(&header(bytes, size, mtime, b'0'))?;
     Ok(written + BLOCK as u64)
@@ -98,6 +127,11 @@ pub enum Item {
     File {
         name: String,
         size: u64,
+    },
+    /// `name` has the content of `target`, which came before it.
+    Link {
+        name: String,
+        target: String,
     },
     /// Two zero blocks.
     End,
@@ -141,8 +175,8 @@ fn checksum_ok(h: &[u8]) -> bool {
 }
 
 /// Reads entries from a stream of tar blocks. Strict: a bad checksum, an
-/// entry type other than a regular file or a GNU long name, or a truncated
-/// entry is an error.
+/// entry type other than a regular file, a hard link or a GNU long name, or a
+/// truncated entry is an error.
 pub struct Reader<R: Read> {
     r: R,
     /// Bytes of the current entry's data (and padding) not yet consumed.
@@ -219,11 +253,17 @@ impl<R: Read> Reader<R> {
     pub fn next_item(&mut self) -> Result<Option<Item>, ReadError> {
         self.skip_rest()?;
         let mut long_name: Option<Vec<u8>> = None;
+        let mut long_link: Option<Vec<u8>> = None;
+        let text = |long: Option<Vec<u8>>, short: &[u8]| {
+            let v = long.unwrap_or_else(|| short.iter().copied().take_while(|&b| b != 0).collect());
+            String::from_utf8(v)
+                .map_err(|_| ReadError::Format("entry name is not UTF-8".into()))
+        };
         loop {
             let mut h = [0u8; BLOCK];
             let n = read_full(&mut self.r, &mut h)?;
             if n == 0 {
-                if long_name.is_some() {
+                if long_name.is_some() || long_link.is_some() {
                     return Err(ReadError::Format("long name with no entry after it".into()));
                 }
                 return Ok(None);
@@ -249,7 +289,7 @@ impl<R: Read> Reader<R> {
             let size = parse_octal(&h[124..136])
                 .ok_or_else(|| ReadError::Format("unreadable size field".into()))?;
             match h[156] {
-                b'L' => {
+                t @ (b'L' | b'K') => {
                     if size > 65536 {
                         return Err(ReadError::Format("long name over 64 KiB".into()));
                     }
@@ -265,18 +305,31 @@ impl<R: Read> Reader<R> {
                     while name.last() == Some(&0) {
                         name.pop();
                     }
-                    long_name = Some(name);
+                    if t == b'L' {
+                        long_name = Some(name);
+                    } else {
+                        long_link = Some(name);
+                    }
                 }
                 b'0' | 0 => {
-                    let name = match long_name.take() {
-                        Some(n) => n,
-                        None => h[..100].iter().copied().take_while(|&b| b != 0).collect(),
-                    };
-                    let name = String::from_utf8(name)
-                        .map_err(|_| ReadError::Format("entry name is not UTF-8".into()))?;
+                    if long_link.is_some() {
+                        return Err(ReadError::Format(
+                            "a link name before an entry that is no link".into(),
+                        ));
+                    }
+                    let name = text(long_name.take(), &h[..100])?;
                     self.remaining = size;
                     self.pad = padding(size);
                     return Ok(Some(Item::File { name, size }));
+                }
+                b'1' => {
+                    if size != 0 {
+                        return Err(ReadError::Format("a hard link with data".into()));
+                    }
+                    return Ok(Some(Item::Link {
+                        name: text(long_name.take(), &h[..100])?,
+                        target: text(long_link.take(), &h[157..257])?,
+                    }));
                 }
                 t => {
                     return Err(ReadError::Format(format!(
@@ -367,6 +420,35 @@ mod tests {
         let h = header(b"big", big, 0, b'0');
         assert_eq!(parse_octal(&h[124..136]), Some(big));
         assert!(checksum_ok(&h));
+    }
+
+    #[test]
+    fn links_round_trip_with_short_and_long_names() {
+        let long = |c: &str| format!("{}/end", c.repeat(120));
+        for (name, target) in [
+            ("b".to_string(), "a".to_string()),
+            (long("n"), "a".into()),
+            ("b".into(), long("t")),
+            (long("n"), long("t")),
+            ("n".repeat(100), "t".repeat(100)),
+        ] {
+            let mut v = Vec::new();
+            let n = write_link(&mut v, &name, &target, 1).unwrap();
+            assert_eq!(n, v.len() as u64);
+            write_file_header(&mut v, "after", 0, 1).unwrap();
+            let mut r = Reader::new(&v[..]);
+            match r.next_item().unwrap() {
+                Some(Item::Link { name: n, target: t }) => assert_eq!((n, t), (name, target)),
+                o => panic!("{o:?}"),
+            }
+            assert!(matches!(r.next_item().unwrap(), Some(Item::File { name, .. }) if name == "after"));
+        }
+        // a link name that belongs to nothing
+        let mut v = Vec::new();
+        write_long(&mut v, b"x", b'K').unwrap();
+        assert!(Reader::new(&v[..]).next_item().is_err());
+        write_file_header(&mut v, "f", 0, 1).unwrap();
+        assert!(Reader::new(&v[..]).next_item().is_err());
     }
 
     #[test]

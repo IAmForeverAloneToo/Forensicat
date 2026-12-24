@@ -22,3 +22,10 @@ yaml-rust2 = { version = "=0.13.2", default-features = false }
 # zstdmt: more than one compression thread, for a run in priority mode.
 zstd = { version = "=0.14.5", default-features = false, features = ["zstdmt"] }
 liblzma = { version = "=0.4.9", default-features = false, features = ["static"] }
+# Encryption to a public key (`--encrypt-to`), in the format of the `age` tool.
+# `legacy` is the crate's name for the classic X25519 keys (age1...); the
+# post-quantum ones (age1pq1...) need no feature. No plugins, no passphrases.
+age = { version = "=0.13.0", default-features = false, features = ["legacy"] }
+
+[dev-dependencies]
+age = { version = "=0.13.0", default-features = false, features = ["legacy"] }

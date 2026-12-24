@@ -141,6 +141,8 @@ fn build_from(
             segment_target_bytes: 2048,
         },
         file_name: path.file_name().unwrap().to_string_lossy().into_owned(),
+        parts: vec![],
+        encryption: None,
         segments: vec![],
         final_segment_offset: 0,
         files: recs,
@@ -154,13 +156,15 @@ fn build_from(
         warnings: vec![],
     };
     let bytes = w
-        .finish(LOG, |segs, off| {
+        .finish(LOG, |s| {
             let mut m = m.clone();
-            m.segments = segs.to_vec();
-            m.final_segment_offset = off;
+            m.segments = s.segments.to_vec();
+            m.parts = s.parts.to_vec();
+            m.final_segment_offset = s.final_segment_offset;
             m.to_bytes()
         })
-        .unwrap();
+        .unwrap()
+        .manifest;
     fs::write(verify::manifest_path(&path).unwrap(), &bytes).unwrap();
     (path, bytes)
 }

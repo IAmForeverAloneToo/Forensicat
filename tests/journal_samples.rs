@@ -166,6 +166,29 @@ fn public_journals_decode_with_exact_counts() {
     assert_eq!(equal, 15_387);
     // four values used by 169 entries
     assert_eq!(xz, 169, "XZ values, which sootmark-journal does not read");
+
+    // every message of these kinds is decoded, held against a plain text search
+    for (action, n, sign) in [
+        ("ssh_login_accepted", 21, "Accepted "),
+        ("ssh_login_failed", 38, "Failed password for "),
+        ("session_opened", 374, "session opened for user "),
+        ("session_closed", 326, "session closed for user "),
+        ("sudo_command", 36, " ; COMMAND="),
+        ("pkexec_command", 17, "Executing command [USER="),
+        ("cron_command", 280, ") CMD ("),
+    ] {
+        let of = |e: &&Value| e["systemd_journal"]["parsed"]["action"] == action;
+        let says = |e: &&Value| {
+            let m = e["systemd_journal"]["fields"]["MESSAGE"].as_str();
+            m.is_some_and(|m| m.contains(sign))
+        };
+        assert_eq!(events.iter().filter(of).count(), n, "{action}");
+        assert_eq!(
+            events.iter().filter(|e| of(e) && says(e)).count(),
+            events.iter().filter(says).count(),
+            "{action}"
+        );
+    }
 }
 
 #[test]

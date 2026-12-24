@@ -68,6 +68,14 @@ allocated is stored as its data extents one after another, and the record's
 `09_LiveData/live/` holds what the running system reported about itself, as
 JSON Lines in a format of its own: [live-data-format.md](live-data-format.md).
 
+`12_Memory/` holds what was taken of a Windows host's memory
+([pounce.md](pounce.md#memory-windows)): `physical_memory.raw`, in which an
+offset is a physical address, with `physical_memory.json`
+(`forensicat.memory-image/1`: the tool and its SHA-256, the times, the memory
+ranges, and the ranges that could not be read and are zeros in the image);
+`processes/` and `lsass/` with minidumps; and `files/` with page, swap,
+hibernation and crash files.
+
 ## Compression
 
 zstd level 3 by default (`--compression zstd`), xz preset 9 extreme with
@@ -86,13 +94,15 @@ from `liblzma` (built from its bundled source, statically).
 - `host` (the computer name as reported and as used in file names, the OS,
   `source`: `live`, `directory` or `ntfs_image`, the system volume);
 - `started_utc`, `finished_utc`, every `setting` in effect and whether it
-  came from a flag or a default;
+  came from a flag or a default (`memory` and `memory_tool` can also be
+  `detected`: a tool was beside pounce);
 - `compression`, `file_name`, `segments` (index, byte offset, compressed
   length, SHA-256 of the compressed bytes, entries, tar bytes) and
   `final_segment_offset`;
 - `files`: one record per stored or failed file: its path in the
   collection, its source (host path or command line), `method` (`api`,
-  `raw_ntfs`, `command`, `reg_save`, `generated`), `origin` (`snapshot`,
+  `raw_ntfs`, `command`, `reg_save`, `generated`, `winpmem`, `memory_tool`,
+  `minidump`), `origin` (`snapshot`,
   `live`, `directory`, `image`), the target, `status` (`complete`,
   `partial`, `failed`), size, bytes read, SHA-256 of the stored bytes, its
   segment, the error, and the source's created, modified and accessed times
@@ -165,7 +175,11 @@ unpacks it into the output's work folder (`.forensicat-work/collection`), then
 reads the unpacked folder as it would any collection folder, and removes it
 at the end. Only entries verify has just hashed are written, in the same
 pass, and that includes the collection log and the manifest from the final
-segment, so the unpacked folder holds exactly what `tar -xf` gives. A
+segment, so the unpacked folder holds exactly what `tar -xf` gives, but for
+what is under `12_Memory/`: images, dumps and page files are verified and not
+unpacked, because nothing in forensicat reads them and they are as large as the
+host's memory. The report counts them and `input.memory_not_read` in
+`manifest.json` lists them. A
 collection that does not verify, including one whose manifest is missing, is
 not read at all: the run records `collection.not_intact` errors, lists no
 sources and exits 3. Files the collector recorded as

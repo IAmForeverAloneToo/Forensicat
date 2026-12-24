@@ -22,6 +22,7 @@ use crate::manifest::{Sparse, UnixMeta};
 pub const PHASES: &[&str] = &[
     "network",
     "live",
+    "memory",
     "filesystem",
     "registry",
     "eventlogs",
@@ -34,6 +35,7 @@ pub const PHASES: &[&str] = &[
     "web",
     "containers",
     "windows_old",
+    "memory_files",
     "credential_hives",
 ];
 
@@ -87,6 +89,50 @@ pub enum Kind {
     ShadowSummary,
     /// One list of live data (docs/live-data-format.md).
     Live,
+    /// The computer's physical memory, through a memory tool (Windows, live
+    /// only). `dest` is a folder.
+    MemoryImage,
+    /// A dump of each process `select` picks (Windows, live only). `dest` is
+    /// a folder.
+    ProcessDump,
+    /// A file Windows writes memory to and keeps open: a page file, the
+    /// hibernation file. Read from the volume by the NTFS reader.
+    MemoryFile,
+}
+
+/// What a `process_dump` or `memory_file` target picks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Select {
+    /// Processes whose program file is no longer there.
+    ImageDeleted,
+    /// Processes whose program lies in one of `items` (folders users can
+    /// write to) and carries no valid signature.
+    Unsigned,
+    /// Processes named in `items` with a connection to a public address.
+    OutsideConnection,
+    /// Processes named in `items`.
+    Named,
+    /// The process that holds the sign-in secrets; only with `--lsass`.
+    Lsass,
+    /// `path`, and every other page file the registry lists.
+    PageFiles,
+    /// `path`, and every other swap file the registry lists.
+    SwapFiles,
+}
+
+impl Select {
+    const NAMES: [(&'static str, Select); 7] = [
+        ("image_deleted", Select::ImageDeleted),
+        ("unsigned", Select::Unsigned),
+        ("outside_connection", Select::OutsideConnection),
+        ("named", Select::Named),
+        ("lsass", Select::Lsass),
+        ("page_files", Select::PageFiles),
+        ("swap_files", Select::SwapFiles),
+    ];
+    fn of_files(self) -> bool {
+        matches!(self, Select::PageFiles | Select::SwapFiles)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -168,6 +214,10 @@ pub struct Target {
     pub ignore_case: bool,
     /// Live: which list.
     pub live: Option<live::List>,
+    /// Process dump and memory file: which ones.
+    pub select: Option<Select>,
+    /// Process dump: how many processes at most.
+    pub max_count: Option<u64>,
 }
 
 /// A rule of a list's `secrets`: files whose contents are secret whichever
@@ -274,6 +324,8 @@ const KEYS: &[&str] = &[
     "scan_keys",
     "ignore_case",
     "live",
+    "select",
+    "max_count",
 ];
 
 fn err(id: &str, msg: impl std::fmt::Display) -> TargetError {
@@ -398,11 +450,14 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         Some("deleted_exe") => Kind::DeletedExe,
         Some("shadow_summary") => Kind::ShadowSummary,
         Some("live") => Kind::Live,
+        Some("memory_image") => Kind::MemoryImage,
+        Some("process_dump") => Kind::ProcessDump,
+        Some("memory_file") => Kind::MemoryFile,
         o => {
             return Err(err(
                 &id,
                 format!(
-                    "kind {o:?} is not file, dir, ntfs_metadata, listing, command, recycle_bin, filesystem_walk, deleted_exe, shadow_summary or live"
+                    "kind {o:?} is not file, dir, ntfs_metadata, listing, command, recycle_bin, filesystem_walk, deleted_exe, shadow_summary, live, memory_image, process_dump or memory_file"
                 ),
             ))
         }
@@ -469,6 +524,9 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
             }
             if !p.is_empty() {
                 p
+            } else if matches!(kind, Kind::MemoryImage | Kind::ProcessDump) {
+                // the memory level decides
+                PROFILES.iter().map(|p| p.to_string()).collect()
             } else if y["opt_in"].as_str().is_some() {
                 vec!["full".to_string()]
             } else {
@@ -511,12 +569,67 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
                 )
             })?),
         },
+        select: match get("select") {
+            None => None,
+            Some(n) => Some(
+                Select::NAMES
+                    .iter()
+                    .find(|x| x.0 == n)
+                    .map(|x| x.1)
+                    .ok_or_else(|| {
+                        let names: Vec<_> = Select::NAMES.iter().map(|x| x.0).collect();
+                        err(
+                            &id,
+                            format!("select {n:?} is not one of {}", names.join(", ")),
+                        )
+                    })?,
+            ),
+        },
+        max_count: match &y["max_count"] {
+            Yaml::Integer(i) if *i > 0 => Some(*i as u64),
+            Yaml::BadValue => None,
+            _ => return Err(err(&id, "max_count must be a positive whole number")),
+        },
         id: id.clone(),
     };
     // what each kind needs
     match t.kind {
-        Kind::File | Kind::Dir | Kind::Listing | Kind::RecycleBin if t.path.is_none() => {
+        Kind::File | Kind::Dir | Kind::Listing | Kind::RecycleBin | Kind::MemoryFile
+            if t.path.is_none() =>
+        {
             return Err(err(&id, "needs a path"))
+        }
+        Kind::MemoryFile if t.path.iter().any(|p| p.contains(['*', '?', '{'])) => {
+            return Err(err(&id, "a memory_file names one file, with no wildcard"))
+        }
+        Kind::ProcessDump if t.select.is_none_or(Select::of_files) => {
+            return Err(err(
+                &id,
+                "a process_dump needs select: image_deleted, unsigned, outside_connection, named or lsass",
+            ))
+        }
+        Kind::ProcessDump
+            if t.items.is_empty()
+                && !matches!(t.select, Some(Select::ImageDeleted | Select::Lsass)) =>
+        {
+            return Err(err(
+                &id,
+                "this select needs items: folders for unsigned, program names for the others",
+            ))
+        }
+        _ if t.select.is_some_and(|s| {
+            t.kind
+                != if s.of_files() {
+                    Kind::MemoryFile
+                } else {
+                    Kind::ProcessDump
+                }
+        }) =>
+        {
+            return Err(err(&id, "this select does not go with this kind"))
+        }
+        _ if t.max_count.is_some() && t.kind != Kind::ProcessDump => {
+            return Err(err(&id, "max_count applies to a process_dump only"))
         }
         Kind::Command if t.exe.is_none() || (t.runs.is_empty() && t.runs_per_sid.is_empty()) => {
             return Err(err(&id, "a command needs exe and runs (or runs_per_sid)"))
@@ -568,11 +681,18 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
             rest = &rest[a + b + 1..];
         }
     }
-    if t.scope == Scope::Host && !matches!(t.kind, Kind::Command | Kind::Live) {
-        return Err(err(&id, "only commands and live data have scope host"));
+    let live = matches!(t.kind, Kind::Live | Kind::MemoryImage | Kind::ProcessDump);
+    if t.scope == Scope::Host && !live && t.kind != Kind::Command {
+        return Err(err(
+            &id,
+            "only commands, live data and memory have scope host",
+        ));
     }
-    if t.kind == Kind::Live && t.scope != Scope::Host {
-        return Err(err(&id, "live data has scope host"));
+    if live && t.scope != Scope::Host {
+        return Err(err(&id, "live data and memory have scope host"));
+    }
+    if t.kind == Kind::MemoryFile && t.scope != Scope::System {
+        return Err(err(&id, "a memory_file has scope system"));
     }
     if t.dest.starts_with('/') || t.dest.split('/').any(|c| c == "..") || t.dest.contains('\\') {
         return Err(err(
@@ -1316,6 +1436,69 @@ mod tests {
             is_dir: true,
             size: 0,
             meta: Meta::default(),
+        }
+    }
+
+    #[test]
+    fn memory_targets() {
+        let one = |rest: &str| {
+            parse(&format!(
+                "targets:\n- {{id: a, phase: memory, dest: d, {rest}}}"
+            ))
+            .map(|mut v| v.remove(0))
+            .map_err(|e| e.to_string())
+        };
+        let t = one("scope: host, kind: memory_image").unwrap();
+        assert_eq!((t.kind, t.profiles.len()), (Kind::MemoryImage, 3));
+        let t = one("scope: host, kind: process_dump, select: named, items: [a.exe], max_count: 2")
+            .unwrap();
+        assert_eq!((t.select, t.max_count), (Some(Select::Named), Some(2)));
+        let t = one("scope: system, kind: memory_file, path: pagefile.sys, select: page_files, opt_in: pagefile")
+            .unwrap();
+        assert_eq!(t.profiles, ["full"]);
+        for (rest, why) in [
+            ("scope: system, kind: memory_image", "scope host"),
+            ("scope: host, kind: process_dump", "needs select"),
+            (
+                "scope: host, kind: process_dump, select: page_files",
+                "needs select",
+            ),
+            (
+                "scope: host, kind: process_dump, select: nobody",
+                "not one of",
+            ),
+            (
+                "scope: host, kind: process_dump, select: unsigned",
+                "needs items",
+            ),
+            (
+                "scope: host, kind: memory_image, select: lsass",
+                "does not go with",
+            ),
+            (
+                "scope: host, kind: memory_image, max_count: 1",
+                "process_dump only",
+            ),
+            (
+                "scope: host, kind: process_dump, select: lsass, max_count: 0",
+                "positive",
+            ),
+            ("scope: system, kind: memory_file", "needs a path"),
+            (
+                "scope: system, kind: memory_file, path: '*.sys'",
+                "no wildcard",
+            ),
+            (
+                "scope: user, kind: memory_file, path: a.sys",
+                "scope system",
+            ),
+            (
+                "scope: system, kind: memory_file, path: a.sys, select: lsass",
+                "does not go with",
+            ),
+        ] {
+            let e = one(rest).unwrap_err();
+            assert!(e.contains(why), "{rest}: {e}");
         }
     }
 

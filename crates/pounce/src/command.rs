@@ -12,6 +12,8 @@ pub enum Outcome {
     Exited(i32),
     /// Killed after the timeout.
     TimedOut(u64),
+    /// Killed because the caller said so.
+    Stopped,
     /// Ended without an exit code (a signal, on Unix).
     Killed,
 }
@@ -19,6 +21,18 @@ pub enum Outcome {
 /// Run `exe` with `args`, standard output and standard error both appended
 /// to `out` (as `2>&1` would), standard input empty, no window.
 pub fn run(exe: &Path, args: &[String], out: &File, timeout: Duration) -> io::Result<Outcome> {
+    run_while(exe, args, out, timeout, &mut || true)
+}
+
+/// As [`run`], for as long as `go_on` says so. It is asked twenty times a
+/// second.
+pub fn run_while(
+    exe: &Path,
+    args: &[String],
+    out: &File,
+    timeout: Duration,
+    go_on: &mut dyn FnMut() -> bool,
+) -> io::Result<Outcome> {
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -43,6 +57,11 @@ pub fn run(exe: &Path, args: &[String], out: &File, timeout: Duration) -> io::Re
             let _ = child.kill();
             let _ = child.wait();
             return Ok(Outcome::TimedOut(timeout.as_secs()));
+        }
+        if !go_on() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(Outcome::Stopped);
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -89,6 +108,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r, Outcome::TimedOut(0));
+        let mut asked = 0;
+        let r = run_while(
+            sh,
+            &["-c".into(), "sleep 5".into()],
+            &f,
+            Duration::from_secs(10),
+            &mut || {
+                asked += 1;
+                asked < 3
+            },
+        )
+        .unwrap();
+        assert_eq!((r, asked), (Outcome::Stopped, 3));
         let text = std::fs::read_to_string(&p).unwrap();
         assert!(
             text.contains("out\n") && text.contains("err\n") && text.contains("slow\n"),

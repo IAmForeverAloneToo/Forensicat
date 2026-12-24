@@ -44,6 +44,8 @@ fn manifest_for(name: &str, codec: Codec, files: Vec<FileRecord>) -> Manifest {
             segment_target_bytes: 4096,
         },
         file_name: name.into(),
+        parts: vec![],
+        encryption: None,
         segments: vec![],
         final_segment_offset: 0,
         files,
@@ -166,13 +168,15 @@ fn build(dir: &Path, codec: Codec) -> PathBuf {
     });
     let m = manifest_for(&name, codec, files);
     let bytes = w
-        .finish(b"log line\n", |segs, off| {
+        .finish(b"log line\n", |s| {
             let mut m = m.clone();
-            m.segments = segs.to_vec();
-            m.final_segment_offset = off;
+            m.segments = s.segments.to_vec();
+            m.parts = s.parts.to_vec();
+            m.final_segment_offset = s.final_segment_offset;
             m.to_bytes()
         })
-        .unwrap();
+        .unwrap()
+        .manifest;
     std::fs::write(verify::manifest_path(&path).unwrap(), &bytes).unwrap();
     path
 }

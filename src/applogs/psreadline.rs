@@ -17,13 +17,14 @@ use crate::artifacts::Emitter;
 use crate::evtx_source::Sink;
 use crate::timefmt::TimeField;
 
-/// `ConsoleHost_history.txt`, `Visual Studio Code Host_history.txt`, with a
-/// lower-case name.
+/// `ConsoleHost_history.txt`, `Visual Studio Code Host_history.txt`, and
+/// `PSReadLine_history.txt` as some collectors rename it, with a lower-case
+/// name.
 pub fn is_name(name: &str) -> bool {
     name.strip_suffix("host_history.txt")
         .or_else(|| {
             name.strip_suffix("_history.txt")
-                .filter(|h| h.contains("powershell"))
+                .filter(|h| h.contains("powershell") || *h == "psreadline")
         })
         .is_some()
 }
@@ -35,6 +36,8 @@ pub fn decode<S: Sink>(t: &Text, rel: &str, em: &mut Emitter<'_, S>) -> io::Resu
         .rsplit('/')
         .next()
         .and_then(|n| n.get(..n.len().checked_sub("_history.txt".len())?))
+        // a collector's name for the file, not a host program's
+        .filter(|h| !h.eq_ignore_ascii_case("psreadline"))
         .map(str::to_string);
     let lines = &t.lines;
     let mut i = 0;
@@ -99,6 +102,7 @@ mod tests {
             "consolehost_history.txt",
             "visual studio code host_history.txt",
             "windows powershell ise host_history.txt",
+            "psreadline_history.txt",
         ] {
             assert!(is_name(n), "{n}");
         }

@@ -10,7 +10,7 @@ $now = @(
     Get-CimInstance Win32_SystemDriver | ForEach-Object { "WMI: $($_.Name) $($_.PathName)" }
     driverquery /fo csv | ConvertFrom-Csv | ForEach-Object { "driverquery: $($_.'Module Name')" }
     Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services | ForEach-Object { "registry: $($_.PSChildName)" }
-    Get-ChildItem "$env:SystemRoot\Temp", $env:TEMP -Filter '*.sys' -Force | ForEach-Object { "file: $($_.FullName)" }
+    Get-ChildItem $env:SystemRoot, "$env:SystemRoot\Temp", $env:TEMP -Filter '*.sys' -Force | ForEach-Object { "file: $($_.FullName)" }
 )
 if ($now.Count -lt 300) { throw "only $($now.Count) drivers and services listed" }
 if (-not $Compare) {

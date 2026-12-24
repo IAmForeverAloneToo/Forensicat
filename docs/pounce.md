@@ -8,8 +8,7 @@ The collection format is in [collection-format.md](collection-format.md).
 This page is written for Windows; [pounce-linux.md](pounce-linux.md) says what
 differs on Linux.
 
-Not built yet: deduplication, upload, encryption and chunked parts. The design
-doc has the plan for each.
+Not built yet: upload. The design doc has the plan for it.
 
 ## Running it
 
@@ -38,8 +37,8 @@ killed is reported as interrupted; see [Interrupted runs](#interrupted-runs-and-
 
 `pounce verify <collection>` checks a collection against its manifest and
 prints the result as JSON: 0 intact and complete, 3 intact with files or
-targets the collector recorded as partial or failed, 2 not intact. `forensicat verify` runs the
-same check.
+targets the collector recorded as partial or failed, 2 not intact, 4 encrypted
+and no `--identity <key file>` given. `forensicat verify` runs the same check.
 
 `pounce cleanup` removes what a killed run left on the host.
 
@@ -50,24 +49,27 @@ what a test or a script that waits for the result wants.
 
 | Option | Meaning |
 |---|---|
-| `--profile quick\|standard\|full` | What to take. With the built-in list: quick 48 targets, standard 163, full 177 (`pounce targets --profile <p>` lists them). |
+| `--profile quick\|standard\|full` | What to take. With the built-in list: quick 55 targets, standard 206, full 220 (`pounce targets --profile <p>` lists them). |
 | `--sensitive include\|exclude` | Whether to take the contents of private keys, cloud tokens, credential files and DPAPI material. The default is `exclude`, which records that they exist; see [Secrets](#secrets). |
 | `--compression zstd\|xz` | zstd level 3 (default) or xz preset 9 extreme. |
+| `--part-size [size]` | Write the collection as numbered parts of at most this size (1 GiB if none is given, at least 1 MiB); see [Parts](#parts-and-encryption). |
+| `--encrypt-to <public key>` | Encrypt the collection and the manifest to this age public key. Can be repeated; see [Encryption](#parts-and-encryption). |
 | `--case`, `--operator` | Written to the manifest and the log. |
 | `--memory none\|triage\|targeted\|full` | How much memory work to do; see [Memory](#memory-windows). The default is the profile's: quick `triage`, standard `targeted`, full `full`. |
 | `--memory-tool <exe>`, `--memory-tool-args "<args>"`, `--memory-tool-sha256 <hash>` | The program that takes the full image, its switches, and the hash it must have. |
 | `--lsass` | Dump `lsass.exe` too. |
-| `--include <group>` | Add an opt-in group: `search_index`, `browser_cache`, `recall_images`, `pagefile`, `swapfile`, `hiberfil`, `crash_dumps`. The full profile includes them. |
+| `--include <group>` | Add an opt-in group: `search_index`, `browser_cache`, `recall_images`, `pagefile`, `swapfile`, `hiberfil`, `crash_dumps`, `outlook_mail` (data files and opened attachments), `screenshots`, `defender_quarantine`, `exchange_logs` (all of them). The full profile includes them; without them pounce lists what is there. |
 | `--priority`, `--low-impact` | How hard the run works the host; see [Pace](#pace). |
 | `--min-free-space <size>` | How much stays free on the disk the collection goes to (default 1 GiB, `0` turns it off); see [Free space](#free-space). |
 | `--time-server <host[:port]>` | Ask this time server once how far off the host's clock is; see [Clock](#clock). |
 | `--cleanup` | Delete pounce and what was put beside it once the run has succeeded; see [Interrupted runs and cleanup](#interrupted-runs-and-cleanup). |
 | `--config <file>`, `--no-config` | Read this settings file, or none; see [Settings file](#settings-file). |
-| `--skip <group>` | Leave out `windows_old`, `credential_hives` or `live_data` (the lists in [Live data](#live-data)). |
+| `--skip <group>` | Leave out `windows_old`, `credential_hives`, `other_volumes` ([Other drives](#other-drives)) or `live_data` (the lists in [Live data](#live-data-windows)). |
 | `--targets <file.yaml>` | Add targets, or replace built-in ones with the same `id`. |
 | `--out <dir>` | Where the collection goes. If it is on the volume being collected, the manifest and log say so. |
 | `--no-vss` | Read the live volume without a snapshot. Locked files fail and hives fall back to `reg save`. |
 | `--os windows\|linux` | What `--source` holds (worked out from it by default), or whose list `pounce targets` prints. |
+| `--source-volume <X:=dir\|image>` | What stands for another drive of the host `--source` holds. Can be given more than once. |
 | `--source <dir\|ntfs-image>`, `--volume X:` | Read a copied tree or an NTFS image instead of this host. No commands run and no snapshot is taken. Used by the tests. |
 
 `pounce targets [same options]` prints every target with `take`, `record`
@@ -91,10 +93,10 @@ cleanup = true
 
 - The keys are the options' names with underscores: `profile`, `out`,
   `memory`, `memory_tool`, `memory_tool_args`, `memory_tool_sha256`, `lsass`,
-  `sensitive`, `compression`, `case`, `operator`, `include`, `skip`,
+  `sensitive`, `compression`, `part_size`, `encrypt_to`, `case`, `operator`, `include`, `skip`,
   `targets`, `no_vss`, `foreground`, `time_server`, `min_free_space` and
   `cleanup`. `pace` is `"priority"` or `"low-impact"`. What belongs to one run
-  (`--source`, `--os`, `--volume`) is for the command line only.
+  (`--source`, `--source-volume`, `--os`, `--volume`) is for the command line only.
 - An option on the command line wins over the file. The manifest's `settings`
   say for each value whether it came from a `flag`, `pounce.toml`, the
   `profile`, something `detected` or the `default`, and the log has the file's
@@ -107,6 +109,41 @@ cleanup = true
   pounce or to the owner of pounce itself, and, on Linux, when nobody else can
   write it. Otherwise the run stops and says so. `--config` uses it all the
   same. The same rule decides whether a WinPmem found beside pounce is run.
+
+### Parts and encryption
+
+The collection is one file unless you ask for parts. Two cases call for them:
+a transfer with a limit per file (CrowdStrike RTR's `get` takes up to 4 GB; a
+run whose file comes out larger says so in the status file and names this option), and
+a slow line, where a failed part is cheaper to send again than everything.
+
+```
+pounce.exe --part-size                      parts of 1 GiB
+pounce.exe --part-size 500MiB
+pounce.exe --encrypt-to age1pq1...          only the holder of the private key can open it
+```
+
+Make the key pair once, on your own machine, with `age-keygen -o key.txt`
+([age](https://github.com/FiloSottile/age)). It prints the public key, which
+goes on the command line or into `pounce.toml`:
+
+```toml
+part_size = "1GiB"
+encrypt_to = ["age1pq1..."]
+```
+
+Keep `key.txt` away from the hosts, and keep a copy: without it nobody can open
+the collection, pounce included. Then:
+
+```
+forensicat verify <any part> --identity key.txt
+forensicat timeline <any part> --identity key.txt --out <folder>
+```
+
+What a lost part costs, how to join and decrypt with standard tools, and what
+stays readable in the log and the status file are in
+[collection-format.md](collection-format.md#parts). Files with the same content are
+stored once in every collection; there is no option for it.
 
 ### Pace
 
@@ -185,7 +222,8 @@ snapshots that were there already, and the ID as soon as it has one. If it was
 killed in between, cleanup waits for Windows to finish the snapshot and then
 names the one made at that time, but does not delete it by itself, because
 another program could have made it: `--snapshot <id>` does. `--output` deletes
-a collection that verifies; `--force` deletes one that does not. A run that is
+a collection that verifies, or whose files are as they were written when it is
+encrypted; `--force` deletes one that does not. A run that is
 still going is never touched.
 
 Exit codes: 0 nothing is left, 3 something is (each is named), 5 a run is still
@@ -208,6 +246,8 @@ That still answers which credentials were on the host and need replacing.
 | SSH files with no secret: `authorized_keys*`, `known_hosts*`, `config`, `*.pub` in `.ssh`, and the server's `sshd_config`, `administrators_authorized_keys` and public host keys | collected | collected |
 | Every other file in `.ssh`, and the server's private host keys | recorded | collected |
 | `.aws`, `.azure`, kubeconfig, Docker, git and rclone credential files | recorded | collected |
+| Sign-in files of AI coding agents and their lists of servers, VS Code tunnel tokens, FileZilla's and WinSCP's saved servers, RustDesk's and Tailscale's keys | recorded | collected |
+| Any file of an AI coding agent, an editor or AnyDesk that contains a private key | recorded | collected |
 | Windows Credential Manager files and DPAPI master keys | recorded | collected |
 
 The manifest's `sensitive_files` lists each secret, in both modes, with its
@@ -258,15 +298,49 @@ Credential Manager, DPAPI and host key targets are in standard and full.
 8. Reads the other live lists when their targets run.
 9. Deletes the snapshot and checks it is gone.
 
-It does not follow junctions or symbolic links, and it does not open cloud
-placeholder files (OneDrive files whose content is not on the disk), because
-reading one would download it. Those are recorded as skipped.
+10. Reads the host's other drives; see [Other drives](#other-drives).
+
+It does not follow junctions or symbolic links. The listings have them, with
+where they lead, and a target whose path stops at one has a note in the
+manifest. It does not open cloud placeholder files either (OneDrive files whose
+content is not on the disk), because reading one would download it. Those are
+recorded as skipped.
 
 Every file goes into the collection as it is read, with its SHA-256, size,
 times, attributes and where it came from (`snapshot`, `live`, `raw`). A file
 that could not be read whole is stored with what was read and marked
 partial; one that could not be opened is marked failed. Neither stops the
 run.
+
+## Other drives
+
+After the system drive, pounce takes each fixed drive that has a letter, one
+at a time, and puts what it finds in `11_OtherVolumes/<letter>/`. An NTFS or
+ReFS drive gets a snapshot of its own, which is deleted before the next drive's
+turn, so there are never more than two. A drive without snapshots (FAT, exFAT)
+is read live.
+
+| | NTFS | ReFS, Dev Drives included | Others |
+|---|---|---|---|
+| `_volume_info.csv`: label, file system, size, free space | yes | yes | yes |
+| `$MFT`, `$Boot`, `$LogFile`, `$UsnJrnl` | yes | there is no `$MFT`; the change journal comes from `fsutil usn readjournal`, as CSV | no |
+| Recycle Bin (whole up to 2 GiB, otherwise its `$I` records) and its listing | yes | yes | yes |
+| A listing five levels deep | yes | yes | yes |
+| IIS logs, the newest 2 GiB | yes | yes | yes |
+| What `fsutil` says of the file system | `volumeinfo`, `ntfsinfo` | `volumeinfo`, `refsinfo`, `devdrv query` | `volumeinfo` |
+
+A user profile that was moved to another drive is collected like the rest, to
+the same places. `--skip other_volumes` leaves out the drives, but not such a
+profile.
+
+The quick profile takes nothing from other drives but the profiles there. Not
+read, and named in the log: removable drives, network drives, drives BitLocker
+keeps locked, a letter that `subst` made, a second letter of the same volume.
+A volume without a letter is not read either, and neither are the Desktop or
+Documents folders of a user who moved only those to another drive.
+
+`forensicat` reads the `$MFT` and the change journal of these drives. The CSV
+of a ReFS journal is for people for now.
 
 ## Live data (Windows)
 
@@ -446,21 +520,22 @@ the commit. Keys:
 | `id`, `description` | Name (`phase.what`) and a sentence. |
 | `upstream` | Where it was ported from, with the commit. |
 | `phase` | The run phase it belongs to; phases run in a fixed order, credential hives last. On Linux `live` is read first, `commands` run after the file system was listed, and `packages` is last. |
-| `scope` | `system`, `user` (each profile), `windows_old`, `windows_old_user`, `host` (commands, live data and memory). Linux: `system`, `user`, `web_root`, `docker_root`, `host`. |
-| `kind` | `file`, `dir`, `ntfs_metadata`, `listing`, `command`, `recycle_bin`, `live`, `memory_image`, `process_dump`, `memory_file`. Linux: `file`, `dir`, `listing`, `filesystem_walk`, `deleted_exe`, `shadow_summary`, `live`, `command`. |
+| `scope` | `system`, `user` (each profile), `windows_old`, `windows_old_user`, `other_volume` (each drive but the system one, in phase `other_volumes`), `host` (commands, live data and memory). Linux: `system`, `user`, `web_root`, `docker_root`, `host`. |
+| `kind` | `file`, `dir`, `ntfs_metadata`, `listing`, `command`, `recycle_bin`, `live`, `memory_image`, `process_dump`, `memory_file`, `volume_info`. Linux: `file`, `dir`, `listing`, `filesystem_walk`, `deleted_exe`, `shadow_summary`, `live`, `command`. |
+| `filesystems` | With scope `other_volume`: only on drives with one of these file systems. |
 | `live` | On a `live` target: which list. |
 | `select` | On a `process_dump`: `image_deleted`, `unsigned` (`items` are folders), `outside_connection` or `named` (`items` are program names), `lsass`. On a `memory_file`: `page_files` or `swap_files`, for those on other volumes too. |
 | `max_count` | On a `process_dump`: how many processes at most. |
 | `path`, `items`, `roots` | What to match. `*` and `?` match within one path component and `{a,b}` is an alternation within one component (an alternation containing `/` is refused; use `items`). `**` stands for any number of folders. Case matters on Linux only. |
 | `dest` | Where it goes in the collection. |
-| `exclude` | Globs left out of a `dir` target. |
+| `exclude` | Globs left out of a `dir` or `listing` target: names directly in the folder, or with `**/` before them at any depth. |
 | `sidecars` | `hive_logs` (`.LOG`, `.LOG1`, `.LOG2`) or `sqlite` (`-wal`, `-shm`, `-journal`, 512 MiB at most each). |
-| `max_file_bytes`, `cap_bytes`, `listing_dest` | Size limits; a Recycle Bin over `cap_bytes` keeps its `$I` records and a listing instead. |
+| `max_file_bytes`, `cap_bytes`, `listing_dest` | Size limits; a Recycle Bin over `cap_bytes` keeps its `$I` records and a listing instead; a `dir` over it gives its newest files up to that size, for each folder that matches. |
 | `profiles`, `opt_in`, `unless_included`, `skip_option` | Selection, as above. `skip_option` can be a list of groups; any of them leaves the target out. |
 | `slow` | `true`: left out with `--priority` unless `--include` names its group (the last one of `skip_option`). |
-| `sensitive` | Holds secrets, which are recorded without their contents unless `--sensitive include` is given (`file` and `dir` targets only). Six targets carry it: `userdata.credentials`, `userdata.dpapi`, `userdata.ssh`, `userdata.cloud_cli_dirs`, `userdata.credential_files`, `persistence.openssh_host_keys`. |
+| `sensitive` | Holds secrets, which are recorded without their contents unless `--sensitive include` is given (`file` and `dir` targets only). Eight targets carry it: `userdata.credentials`, `userdata.dpapi`, `userdata.ssh`, `userdata.cloud_cli_dirs`, `userdata.credential_files`, `userdata.rclone_system`, `persistence.openssh_host_keys`, `execution.tailscale`. |
 | `public` | On a sensitive target: globs of file names that hold no secret and are always collected. |
-| `scan_keys` | Look for a private key inside each file; one that holds a key is treated as a secret (Linux). |
+| `scan_keys` | Look for a private key inside each file; one that holds a key is treated as a secret. |
 | `ignore_case` | Match without regard to case (Linux; Windows always does). |
 | `fallback_reg_save` | On a live run, `reg save` this key when the hive file could not be copied. |
 | `depth`, `list_matches` | Listing depth, and whether to list the matches rather than their content. |
@@ -469,8 +544,8 @@ the commit. Keys:
 
 A list can also start with `secrets:`, rules that apply to every target: a
 `path` pattern (`~/` is any user's home) and optional `public` globs of names
-that hold no secret. The first rule that matches a path decides. `linux.yaml`
-uses it.
+that hold no secret. The first rule that matches a path decides. Case matters
+on Linux only.
 
 Placeholders are listed at the top of `windows.yaml`.
 
@@ -478,17 +553,24 @@ Placeholders are listed at the top of `windows.yaml`.
 
 The list was ported from `Invoke-DFIRCollector.ps1` 1.34.0 in the DFIR
 repository. The scripts there are unchanged. Same artifacts, same collection
-paths (`01_FileSystem` to `10_WindowsOld`), same order. Not ported, or done
-differently:
+paths (`01_FileSystem` to `11_OtherVolumes`), same order. What was added since
+comes from the KapeFiles targets or the page each target's `upstream` names.
+Not ported, or done differently:
 
 - **Live data the script gathers with PowerShell cmdlets or WMI** comes from
   pounce's own readers and is written in one format, not as the script's CSV
   files: see [Live data](#live-data). Left out: environment variables (the
   persistent ones are in the collected hives), the clipboard, the
   `_COLLECTION_CONTEXT` summary (the manifest has it) and the Autoruns run.
+  The lists are longer than the script's: services include the drivers and the
+  per-user service templates, which `Get-Service` leaves out, and software
+  includes each user's own programs and the `Uninstall` keys that hold no name.
 - **Memory**: the script runs a tool named with `-MemoryToolPath`. pounce does
   more, and in its own way: see [Memory](#memory-windows).
-- **`11_OtherVolumes`** and the script's `ParseEventLogs` step: not ported.
+- **The script's `ParseEventLogs` step**: not ported; `forensicat` reads the logs.
+- **`11_OtherVolumes`**: the script lists a drive after it has removed the
+  snapshot; pounce lists the snapshot. New in pounce: ReFS drives, IIS logs and
+  moved profiles.
 - **`collection_metadata.json`**: replaced by the manifest.
 - **The BAM/DAM text fallback**: not ported; the hives are collected.
 - **Command output encoding**: stored as the program wrote it. The script
@@ -501,7 +583,8 @@ differently:
   during the run too; see [Free space](#free-space).
 - **Listings**: one set of columns for every listing (`FullName`,
   `Attributes`, `Length`, `CreationTimeUtc`, `LastWriteTimeUtc`,
-  `LastAccessTimeUtc`), where the script used different columns for a few.
+  `LastAccessTimeUtc`, `LinkTarget`), where the script used different columns
+  for a few.
 - **`$UsnJrnl:$J`** is stored at its full logical size, with the sparse
   start as zeros, the way a file copy of it reads.
 
@@ -522,6 +605,18 @@ What the tests show, and on what:
   -t`; a detached run reports through its status file; and, with
   `FCAT_NTFS_IMAGE` pointing at an NTFS image, `$MFT`, `$LogFile` and `$Boot`
   are byte-identical to Sleuth Kit's `icat` of inodes 0, 2 and 7.
+- `crates/pounce/tests/windows_targets.rs`: every target added after the first
+  port has at least one file on a made-up host, which must arrive at the path
+  the list gives with the right hash, or only be recorded; what a target must
+  leave out is there too. Other drives are folders given with
+  `--source-volume`, one with a user profile on it.
+- `crates/pounce/tests/output.rs`: identical files are stored once; parts and
+  encryption from the command line and from `pounce.toml`; a missing part names
+  its files; the wrong key, or none, never passes for checked; a killed run's parts
+  open; cleanup removes every part.
+- `tools/collection/parts.py`, on the Linux and Windows runners' own
+  collections and made-up ones: each part removed and damaged in turn, against what `age`, zstd and
+  Python's `tarfile` still give back.
 - `tests/collection.rs` (forensicat): a collection gives the same outputs as the
   folder it unpacks to; recorded problems and damage are reported.
 
@@ -580,7 +675,13 @@ On Windows, the CI workflow `collector.yml` runs on GitHub's Windows Server
 2025 runner: `selftest-vss`, a live `standard` collection with a shadow copy
 (the first one took 674 files and read 5.7 GB, all complete, verified, with
 the snapshot removed afterwards), `forensicat.exe` on that collection, and a
-detached run. Of the two field tests below, the snapshot test has passed on
+detached run. Before the live run `tools/windows-collector/other_drives.py`
+gives the machine three virtual disks: NTFS, a Dev Drive (ReFS) and exFAT.
+Afterwards it checks what pounce took from each, a file that another program
+held open included, which only a snapshot gives.
+`tools/windows-collector/compare_old.py` compares a collection with one the
+DFIR script made just before on the same host; the script is private, so that
+comparison is made by hand. Of the two field tests below, the snapshot test has passed on
 one desktop Windows machine; the Falcon RTR test has not been run.
 
 During a long read, such as a large `$MFT` under xz, the status file names
@@ -616,7 +717,7 @@ runscript -Raw=```& 'C:\Windows\Temp\pounce\pounce.exe' status 'C:\Windows\Temp\
 Close the RTR session. Wait a few minutes, open a new session, and run the
 status command again. A pass is `"state": "complete"` (or
 `complete_with_problems`) and exit 0 or 3. Then fetch the results (`get` is
-limited to 4 GB a file):
+limited to 4 GB a file; add `--part-size` to the run if it may be larger):
 
 ```
 get "C:\Windows\Temp\pounce\pounce_<HOST>_<time>.tar.zst"

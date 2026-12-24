@@ -3,15 +3,15 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io;
 use std::time::Duration;
 
 use forensicat_core::manifest::{FileRecord, FileStatus};
-use forensicat_core::targets::{self, fill, glob_match, tree, Match, Meta, Scope, Target};
+use forensicat_core::targets::{self, fill, glob_match, tree, Match, Scope, Target};
 
 use super::ntfs::NTFS_METADATA;
 use crate::command::{self, Outcome};
-use crate::engine::{csv, failed_record, row, Acc, Engine, Fatal, Progress, LISTING_HEADER};
+use crate::engine::{csv, failed_record, row, Acc, Engine, Fatal, LISTING_HEADER};
 use crate::source::{Consume, Source};
 
 /// One command job: its placeholders, its runs, its runs per loaded SID.
@@ -63,7 +63,7 @@ impl Engine<'_> {
         &mut self,
         t: &Target,
         m: &Match,
-        dest: &str,
+        (dest, listing): (&str, Option<String>),
         acc: &mut Acc,
     ) -> Result<(), Fatal> {
         let (all, fails) = tree(&self.cache, &m.path, &[], None, false);
@@ -110,7 +110,7 @@ impl Engine<'_> {
                 )?;
             }
         }
-        if let Some(ld) = &t.listing_dest {
+        if let Some(ld) = &listing {
             let csv = csv(&LISTING_HEADER, &rows);
             self.store_bytes(
                 &csv,
@@ -127,18 +127,27 @@ impl Engine<'_> {
     }
 
     pub(crate) fn t_ntfs(&mut self, t: &Target, acc: &mut Acc) -> Result<Option<String>, Fatal> {
-        let Some(raw) = self.raw else {
-            if let Some(e) = &self.raw_error {
+        let other = self
+            .others
+            .filter(|_| self.on_other)
+            .and_then(|o| o.view.now());
+        let (raw, error, note) = match &other {
+            Some(o) => (o.ntfs.as_ref(), o.raw_error.clone(), o.raw_note.clone()),
+            None => (self.raw, self.raw_error.clone(), self.raw_note.clone()),
+        };
+        let Some(raw) = raw else {
+            if let Some(e) = error {
                 acc.failed += 1;
-                acc.notes.push(e.clone());
+                acc.notes.push(e);
                 return Ok(None);
             }
-            return Ok(Some(self.raw_note.clone().unwrap_or_else(|| {
+            return Ok(Some(note.unwrap_or_else(|| {
                 "no NTFS volume to read the metadata from".into()
             })));
         };
+        let vars = self.base_vars();
         for (name, path, stream) in NTFS_METADATA {
-            let dest = format!("{}/{}", t.dest, name);
+            let dest = format!("{}/{}", fill(&t.dest, &vars), name);
             let shown = match stream {
                 Some(s) => format!("{}:{s}", path.join("\\")),
                 None => path.join("\\"),
@@ -153,7 +162,8 @@ impl Engine<'_> {
                 acc,
             )?;
             if !there {
-                acc.notes.push(format!("{shown} is not on this volume"));
+                acc.notes
+                    .push(format!("{shown} is not on {}", self.host.volume));
                 continue;
             }
             if *name == "$UsnJrnl" {
@@ -184,40 +194,7 @@ impl Engine<'_> {
             return Ok(true);
         }
         let dest_u = self.unique(dest, acc);
-        let mut fatal = None;
-        let mut out = None;
-        let w = &mut self.w;
-        let status = &mut self.status;
-        let last_status = &mut self.last_status;
-        let reserve = &mut self.reserve;
-        let read_before = self.bytes_read;
-        let res = read(&mut |r: &mut dyn Read, size: u64, meta: &Meta| match w.add(
-            &dest_u,
-            size,
-            meta.mtime_unix.unwrap_or(0).max(0) as u64,
-            &mut Progress {
-                inner: r,
-                n: 0,
-                base: read_before,
-                file: &dest_u,
-                status: &mut *status,
-                last: &mut *last_status,
-                reserve: &mut *reserve,
-            },
-        ) {
-            Ok((s, _)) => {
-                out = Some((s, meta.clone()));
-                Ok(())
-            }
-            Err(e) => {
-                let msg = e.to_string();
-                fatal = Some(e);
-                Err(io::Error::other(msg))
-            }
-        });
-        if let Some(e) = fatal {
-            return Err(Fatal(e));
-        }
+        let (res, out) = self.read_in(&dest_u, read)?;
         let failed = |why: &str| failed_record(&dest_u, host, "raw_ntfs", origin, target, why);
         let rec = match (res, out) {
             (_, Some((s, meta))) => FileRecord {
@@ -235,6 +212,7 @@ impl Engine<'_> {
                 bytes_read: Some(s.bytes_read),
                 sha256: Some(s.sha256),
                 segment: Some(s.segment),
+                same_as: s.same_as,
                 error: s.source_error,
                 created_utc: meta.created_utc,
                 modified_utc: meta.modified_utc,
@@ -279,7 +257,8 @@ impl Engine<'_> {
         let per_sid: Vec<&targets::CommandRun> = t.runs_per_sid.iter().collect();
         match t.scope {
             Scope::User => {
-                for u in &self.host.users {
+                let away = self.host.windows.away.iter().map(|(_, u)| u);
+                for u in self.host.users.iter().chain(away) {
                     let Some(sid) = &u.sid else {
                         acc.notes.push(format!("{}: no SID, not run", u.name));
                         continue;

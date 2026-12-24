@@ -327,6 +327,74 @@ fn zip_input_gives_the_same_events_as_the_folder() {
     fs::remove_dir_all(&base).unwrap();
 }
 
+/// A copy taken while a checkpoint was under way: page 1 of the database file
+/// already says how large it is, and its newest pages are only in the WAL.
+#[test]
+fn a_database_whose_newest_pages_are_only_in_its_wal_is_read_with_it() {
+    let base = tmp("browser-short");
+    let work = base.join("work");
+    fs::create_dir_all(&work).unwrap();
+    let p = work.join("History");
+    let side = PathBuf::from(format!("{}-wal", p.display()));
+    let c = Connection::open(&p).unwrap();
+    c.execute_batch(HISTORY_SCHEMA).unwrap();
+    c.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))
+        .unwrap();
+    c.execute_batch("PRAGMA wal_autocheckpoint=0").unwrap();
+    url(&c, 1, "https://www.example.com/", "Example", T0);
+    c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    c.execute_batch("BEGIN").unwrap();
+    for i in 1..=2000 {
+        visit(&c, i, 1, T0 + i, 0);
+    }
+    c.execute_batch("COMMIT").unwrap();
+    let read = |p: &Path, to: &str| {
+        copy_open(p, &work.join(to));
+        fs::read(work.join(to)).unwrap()
+    };
+    let mut short = read(&p, "before");
+    let wal = read(&side, "wal");
+    c.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
+        .unwrap();
+    let whole = read(&p, "after");
+    drop(c);
+    assert!(short.len() < whole.len());
+    let page = u16::from_be_bytes([whole[16], whole[17]]) as usize;
+    short[..page].copy_from_slice(&whole[..page]);
+
+    let input = base.join("in");
+    for (rel, b) in [
+        ("u1/Chrome/Default/History", &short),
+        ("u1/Chrome/Default/History-wal", &wal),
+        ("u2/Chrome/Default/History", &short),
+    ] {
+        let p = input.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, b).unwrap();
+    }
+    let before = snapshot(&input);
+    let out = base.join("out");
+    let o = run(&input, &out, &[]);
+    assert_eq!(code(&o), 3, "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(snapshot(&input), before, "inputs changed");
+    let m = manifest(&out);
+    let f = file(&m, "u1/Chrome/Default/History");
+    assert_eq!(f["disposition"], "parsed_with_events", "{f}");
+    assert_eq!((&f["events"], &f["errors"]), (&2000.into(), &0.into()));
+    let why = f["reason"].as_str().unwrap();
+    assert!(why.contains("The file alone cannot be read"), "{why}");
+    assert_eq!(f["details"]["sqlite"]["sidecar"]["kind"], "wal");
+    assert_eq!(f["details"]["sqlite"]["page_size"], page);
+    // the same file with no WAL beside it cannot be read, and that is said
+    let f = file(&m, "u2/Chrome/Default/History");
+    assert_eq!(f["disposition"], "failed", "{f}");
+    let errs = lines(&out.join("errors.jsonl"));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0]["code"], "sqlite.unreadable");
+    fs::remove_dir_all(&base).unwrap();
+}
+
 #[test]
 fn damaged_databases_and_lone_sidecars_are_reported() {
     let base = tmp("browser-damaged");

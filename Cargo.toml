@@ -131,3 +131,18 @@ outlook-pst-ost = { path = "vendor/outlook-pst-ost" }
 # is the whole change, and CI checks the copy against the commit.
 [patch."https://github.com/strozfriedberg/notatin"]
 notatin = { path = "vendor/notatin" }
+
+# Hashing, compression and encryption are most of what the tests do, and
+# without optimisation they are twenty times slower.
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.age]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.poly1305]
+opt-level = 3
+[profile.dev.package.liblzma-sys]
+opt-level = 3
+[profile.dev.package.zstd-sys]
+opt-level = 3

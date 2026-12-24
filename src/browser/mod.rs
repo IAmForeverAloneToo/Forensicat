@@ -52,9 +52,10 @@ pub const PUSH_NOTIFICATIONS: &str = windows::PUSH_NOTIFICATIONS;
 pub const SQLITE_SIDECAR: &str = "sqlite_sidecar";
 
 /// Every artifact read through SQLite: the browser databases and the two
-/// Windows databases (Timeline, push notifications) that use the same
+/// Windows databases (Timeline, push notifications) and Linux's lastlog2 and
+/// wtmpdb (`crate::linux::databases`), which use the same
 /// reader, views and record locator.
-pub const ARTIFACTS: [&str; 9] = [
+pub const ARTIFACTS: [&str; 10] = [
     CHROMIUM_HISTORY,
     CHROMIUM_COOKIES,
     CHROMIUM_AUTOFILL,
@@ -64,6 +65,7 @@ pub const ARTIFACTS: [&str; 9] = [
     FIREFOX_DOWNLOADS,
     WINDOWS_TIMELINE,
     PUSH_NOTIFICATIONS,
+    crate::linux::LOGIN_DATABASE,
 ];
 
 /// The reader named in the report; `sqlite_version_is_the_one_named` checks
@@ -148,6 +150,9 @@ pub enum Db {
     FirefoxDownloads,
     WindowsTimeline,
     PushNotifications,
+    /// `lastlog2.db` and wtmpdb's `wtmp.db`, see `crate::linux::databases`.
+    Lastlog2,
+    Wtmpdb,
 }
 
 impl Db {
@@ -162,6 +167,7 @@ impl Db {
             Db::FirefoxDownloads => FIREFOX_DOWNLOADS,
             Db::WindowsTimeline => WINDOWS_TIMELINE,
             Db::PushNotifications => PUSH_NOTIFICATIONS,
+            Db::Lastlog2 | Db::Wtmpdb => crate::linux::LOGIN_DATABASE,
         }
     }
 }
@@ -291,7 +297,7 @@ pub fn identify(s: &Schema) -> Option<Db> {
     ) {
         return Some(Db::FirefoxDownloads);
     }
-    windows::identify(s)
+    windows::identify(s).or_else(|| crate::linux::databases::identify(s))
 }
 
 /// How a time column is encoded.
@@ -449,6 +455,7 @@ pub fn queries(db: Db, s: &Schema, user_version: i64) -> Vec<Query> {
     match db {
         Db::ChromiumHistory => chromium_history(s),
         Db::WindowsTimeline | Db::PushNotifications => windows::queries(db, s),
+        Db::Lastlog2 | Db::Wtmpdb => crate::linux::databases::queries(db),
         Db::ChromiumCookies => {
             let mut q = Q::new("cookie", "cookies", "cookies")
                 .c("cookies.creation_utc", "creation_utc")
@@ -1172,6 +1179,7 @@ fn enrich(db: Db, record: &str, body: &mut Map<String, Value>) {
     let int = |b: &Map<String, Value>, k: &str| b.get(k).and_then(Value::as_i64);
     match (db, record) {
         (Db::WindowsTimeline | Db::PushNotifications, _) => windows::enrich(db, record, body),
+        (Db::Lastlog2 | Db::Wtmpdb, _) => crate::linux::databases::enrich(db, body),
         (Db::ChromiumHistory, "visit") => {
             if let Some(t) = int(body, "transition") {
                 let core = (t & 0xff) as u8;
@@ -1613,7 +1621,11 @@ fn emit_row<S: Sink>(
         .iter()
         .map(|t| {
             let v = by_alias.get(t.alias).copied().unwrap_or(&SqlValue::Null);
-            (time_of(v, t.enc, t.field), t.kind)
+            let kind = match db {
+                Db::Wtmpdb => crate::linux::databases::kind(&body, t.kind),
+                _ => t.kind,
+            };
+            (time_of(v, t.enc, t.field), kind)
         })
         .collect();
     let any = times
@@ -1723,6 +1735,7 @@ pub fn path_hint(rel: &str) -> Value {
 pub fn path_hint_for(db: Db, rel: &str) -> Value {
     match db {
         Db::WindowsTimeline | Db::PushNotifications => windows::user_hint(rel),
+        Db::Lastlog2 | Db::Wtmpdb => Value::Null,
         _ => path_hint(rel),
     }
 }

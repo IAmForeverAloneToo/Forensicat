@@ -281,6 +281,7 @@ jobs:
           bash scripts/fetch-samples.sh .samples-browser tests/fixtures/browser-samples.lock
           bash scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
           bash scripts/fetch-samples.sh .samples-linux tests/fixtures/linux-samples.lock
+          bash scripts/fetch-samples.sh .samples-applog tests/fixtures/applog-samples.lock
           bash scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock
           bash scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
           bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
@@ -543,6 +544,7 @@ jobs:
           bash scripts/fetch-samples.sh .samples-browser tests/fixtures/browser-samples.lock
           bash scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
           bash scripts/fetch-samples.sh .samples-linux tests/fixtures/linux-samples.lock
+          bash scripts/fetch-samples.sh .samples-applog tests/fixtures/applog-samples.lock
           bash scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock
           bash scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
           bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
@@ -1005,7 +1007,7 @@ jobs:
           "timeline.jsonl sha256 $h"
           if ($h -ne 'c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb') { throw "timeline.jsonl differs from docs/release.md" }
           $r = (Get-FileHash -Algorithm SHA256 C:\forensicat-smoke\pc-check\out\report.md).Hash.ToLower()
-          if ($r -ne 'a06285ec0d848ee9b002f9d98469b821a7bab98aad42298a75af103727a361c9') { throw "report.md differs from docs/release.md ($r)" }
+          if ($r -ne '37dae297804446fa754fd1c58b314e0db83e36b4dc51d3410789ead4ba489678') { throw "report.md differs from docs/release.md ($r)" }
 
   # Eric Zimmerman's PECmd, LECmd, JLECmd and RBCmd are the second public
   # reference for Prefetch, LNK, jump lists and the Recycle Bin (Plaso is the

@@ -56,7 +56,7 @@ def once(tag):
     for l in glob.glob(out + r"\*.log"):
         print("\n".join(x for x in open(l,encoding="utf-8") if "pagefile" in x or "WARN" in x or "ERROR" in x or "napshot" in x))
     os.makedirs(out + r"\x")
-    subprocess.run(["bash","-c",f"zstd -dc '{out}'/*.tar.zst | tar -xf - -C '{out}/x' --force-local --wildcards '12_Memory/*' manifest.json"])
+    subprocess.run([r"C:\Program Files\Git\bin\bash.exe","-c",f"cd /d/diag{tag} && zstd -dc *.tar.zst | tar -xf - -C x --wildcards '12_Memory/*' manifest.json"])
     m = json.load(open(out + r"\x\manifest.json", encoding="utf-8"))
     print([f for f in m["files"] if "pagefile" in json.dumps(f)][:4] if "files" in m else list(m))
     for p in glob.glob(out + r"\x\12_Memory\files\*\pagefile.sys"):

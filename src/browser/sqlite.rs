@@ -265,7 +265,8 @@ pub fn immutable_uri(path: &Path) -> Result<String, String> {
 /// Settings applied to every connection: no schema-defined code is trusted
 /// (`trusted_schema=OFF`, `SQLITE_DBCONFIG_DEFENSIVE`), nothing is written,
 /// and temporary structures stay in memory (Forensicat's queries walk tables in
-/// rowid order and look rows up by key, so they need none).
+/// rowid order and look rows up by key, so they need only those of
+/// [`make_lookups`]).
 fn harden(c: &Connection, read_only: bool) -> rusqlite::Result<()> {
     use rusqlite::config::DbConfig;
     c.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
@@ -339,16 +340,24 @@ impl WorkCopy {
     }
 }
 
-/// The tables (not views) of a database and their columns.
+/// The tables (not views) of a database and their columns. A virtual table
+/// (root page 0) is given without columns: asking for them runs its module,
+/// which a program's own tokenizer or an unfinished index can make fail (Windows
+/// Recall's text index needs `msft_icu`), and Forensicat reads none.
 pub fn schema(c: &Connection) -> rusqlite::Result<std::collections::BTreeMap<String, Vec<String>>> {
     let mut out = std::collections::BTreeMap::new();
-    let names: Vec<String> = {
-        let mut st =
-            c.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")?;
-        let r = st.query_map([], |r| r.get::<_, String>(0))?;
+    let names: Vec<(String, bool)> = {
+        let mut st = c.prepare(
+            "SELECT name, COALESCE(rootpage, 0) = 0 FROM sqlite_schema WHERE type = 'table' ORDER BY name",
+        )?;
+        let r = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         r.collect::<rusqlite::Result<_>>()?
     };
-    for n in names {
+    for (n, is_virtual) in names {
+        if is_virtual {
+            out.insert(n, Vec::new());
+            continue;
+        }
         let mut st = c.prepare("SELECT name FROM pragma_table_info(?1) ORDER BY cid")?;
         let cols: Vec<String> = st
             .query_map([&n], |r| r.get::<_, String>(0))?
@@ -391,6 +400,23 @@ pub fn for_each_row(
             Err(e) => return Ok(Err(e.to_string())),
         }
     }
+}
+
+/// Run the statements that make a query's temporary lookup tables. They are
+/// Forensicat's own (`Query::lookups`) and write to the connection's temporary
+/// database only, which is in memory; the evidence is opened read-only.
+pub fn make_lookups(c: &Connection, statements: &[String]) -> Result<(), String> {
+    let run = || -> rusqlite::Result<()> {
+        c.pragma_update(None, "query_only", false)?;
+        for s in statements {
+            c.execute_batch(s)?;
+        }
+        Ok(())
+    };
+    let r = run().map_err(|e| e.to_string());
+    c.pragma_update(None, "query_only", true)
+        .map_err(|e| e.to_string())?;
+    r
 }
 
 /// One row by its driving rowid (the statement has `?1`).

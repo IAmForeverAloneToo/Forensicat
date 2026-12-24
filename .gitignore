@@ -24,3 +24,4 @@ image_export-*.log.gz
 .samples-linux/
 .samples-task-bits/
 .samples-applog/
+.samples-windb/

@@ -8,6 +8,7 @@
 //! | `bam_entry` | SYSTEM `ControlSetNNN\Services\{bam,dam}\[State\]UserSettings\<SID>` | `simple` |
 //! | `userassist_entry` | NTUSER `Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{GUID}\Count` | `simple` |
 //! | `autostart_entry` | Run, RunOnce and the other autostart locations listed in `simple::AUTOSTART` | `simple` |
+//! | `app_permission_use` | NTUSER and SOFTWARE `...\CurrentVersion\CapabilityAccessManager\ConsentStore\<capability>\[NonPackaged\]<app>` | `simple` |
 //! | `shellbag_entry` | NTUSER and UsrClass `...\Shell\BagMRU` trees | `shellbags` |
 //! | `service` | SYSTEM `ControlSetNNN\Services\<name>` with `Type` and `Start` | `devices` |
 //! | `usb_device` | SYSTEM `ControlSetNNN\Enum\USBSTOR\<device>\<instance>` and `Enum\USB\<device>\<instance>` | `devices` |
@@ -511,6 +512,7 @@ impl Parsers {
         simple::bam(k, out);
         simple::userassist(k, &mut self.userassist_versions, out);
         simple::autostart(k, out);
+        simple::consent_store(k, out);
         self.shellbags.on_key(k, out);
         self.pending.on_key(k, out);
     }

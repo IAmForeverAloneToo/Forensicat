@@ -183,6 +183,9 @@ jobs:
           mkdir "$RUNNER_TEMP/rc"
           sudo python3 -I tools/linux-collector/run_control.py "target/$TARGET/release/pounce" "$RUNNER_TEMP/rc"
 
+      - name: The program tested above is the one BUILD-INFO.txt describes
+        run: grep -xF "pounce sha256: $(sha256sum "target/$TARGET/release/pounce" | cut -d' ' -f1)" "target/$TARGET/release/BUILD-INFO.txt"
+
       # What release.yml packages.
       - uses: actions/upload-artifact@v4
         with:

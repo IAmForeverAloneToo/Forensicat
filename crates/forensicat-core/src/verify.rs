@@ -22,7 +22,9 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::manifest::{FileStatus, Manifest, FORMAT, FORMAT_VERSION, LOG_ENTRY, MANIFEST_ENTRY};
+use crate::manifest::{
+    FileStatus, Manifest, TargetStatus, FORMAT, FORMAT_VERSION, LOG_ENTRY, MANIFEST_ENTRY,
+};
 use crate::tar::{Item, Reader};
 use crate::writer::hex;
 
@@ -92,6 +94,9 @@ pub struct Report {
     pub files_complete: u64,
     pub files_partial: u64,
     pub files_failed: u64,
+    /// Targets the manifest records as partial or failed. One can be that
+    /// with no file to show for it, such as a folder that could not be read.
+    pub targets_incomplete: u64,
     /// Files the manifest records as partial or failed, with the reason.
     pub recorded_problems: Vec<Problem>,
     /// Anything that makes the collection untrustworthy as a whole.
@@ -108,7 +113,7 @@ impl Report {
     pub fn exit_code(&self) -> i32 {
         if !self.intact() {
             2
-        } else if self.files_partial + self.files_failed > 0 {
+        } else if self.files_partial + self.files_failed + self.targets_incomplete > 0 {
             3
         } else {
             0
@@ -207,6 +212,7 @@ pub fn verify_visit(
         files_complete: 0,
         files_partial: 0,
         files_failed: 0,
+        targets_incomplete: 0,
         recorded_problems: Vec::new(),
         problems: Vec::new(),
     };
@@ -323,6 +329,16 @@ pub fn verify_visit(
     // what each segment should hold
     let mut by_segment: BTreeMap<u32, BTreeMap<&str, (u64, &str)>> = BTreeMap::new();
     let mut stored_paths = BTreeSet::new();
+    for t in &manifest.targets {
+        if matches!(t.status, TargetStatus::Partial | TargetStatus::Failed) {
+            rep.targets_incomplete += 1;
+            rep.recorded_problems.push(problem(
+                "target.incomplete",
+                None,
+                format!("{} ({:?}): {}", t.id, t.status, t.notes.join("; ")),
+            ));
+        }
+    }
     for f in &manifest.files {
         match f.status {
             FileStatus::Complete => rep.files_complete += 1,

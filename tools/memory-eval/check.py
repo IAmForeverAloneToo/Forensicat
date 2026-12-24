@@ -2,10 +2,14 @@
 """Test tooling for .github/workflows/memory.yml: check what pounce took of
 the memory against what plant.ps1 planted.
 
-  check.py <unpacked collection> <planted.json> <image> [--image-only]
+  check.py <unpacked collection> <planted.json> <image> [--image-only | --by-hand]
 
 Volatility 3 must find the marker process in the image and the marker in that
-process's memory. The dumps must be those the rules ask for."""
+process's memory. The dumps must be those the rules ask for.
+
+--by-hand is for a run on a computer in use: made without --lsass, so there
+must be no dump of it, and on a Windows that may refuse to delete a running
+program, which leaves the rule for those unchecked."""
 
 import json
 import mmap
@@ -17,6 +21,7 @@ from pathlib import Path
 
 root, planted, image = (Path(a) for a in sys.argv[1:4])
 image_only = "--image-only" in sys.argv
+by_hand = "--by-hand" in sys.argv
 want = json.loads(planted.read_text("utf-8-sig"))
 manifest = json.loads((root / "manifest.json").read_text("utf-8"))
 failures = []
@@ -101,10 +106,16 @@ if not image_only:
         "connected": "memory.process_outside_connection",
     }
     for key, t in by.items():
+        if key == "gone" and by_hand and not want["gone_deleted"]:
+            print(f"SKIPPED  {t}: Windows refused to delete the running program")
+            continue
         pid = f"({want[key + '_pid']})"
         check(any(pid in n for n in targets[t].get("notes") or []), f"{t} picked {key}")
     lsass = root / "12_Memory/lsass/lsass.dmp"
-    check(lsass.is_file() and lsass.stat().st_size > 1 << 20, "lsass.exe was dumped, as asked")
+    if by_hand:
+        check(not lsass.exists(), "lsass.exe was not dumped, as nobody asked for it")
+    else:
+        check(lsass.is_file() and lsass.stat().st_size > 1 << 20, "lsass.exe was dumped, as asked")
     # what is in them, pagefile.py checks
     page = {p.parent.name: p.stat().st_size for p in (root / "12_Memory/files").glob("*/pagefile.sys")}
     check(bool(page), f"a page file was taken: {page}")

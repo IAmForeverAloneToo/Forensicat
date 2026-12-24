@@ -439,13 +439,24 @@ mod imp {
         v
     }
 
+    /// The registry of Windows 11 still says "Windows 10"; its build number is
+    /// what tells it apart, 22000 or higher.
+    pub(super) fn product(name: &str, build: Option<&str>) -> String {
+        match name.strip_prefix("Windows 10") {
+            Some(edition) if build.and_then(|b| b.parse().ok()).unwrap_or(0) >= 22000u32 => {
+                format!("Windows 11{edition}")
+            }
+            _ => name.to_owned(),
+        }
+    }
+
     pub fn os_description() -> Option<String> {
         const CV: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
         let name = string_value(HKEY_LOCAL_MACHINE, CV, "ProductName")?;
         let disp = string_value(HKEY_LOCAL_MACHINE, CV, "DisplayVersion");
         let build = string_value(HKEY_LOCAL_MACHINE, CV, "CurrentBuildNumber");
         let ubr = dword_value(HKEY_LOCAL_MACHINE, CV, "UBR");
-        let mut s = name;
+        let mut s = product(&name, build.as_deref());
         if let Some(d) = disp {
             s.push_str(&format!(" {d}"));
         }
@@ -636,3 +647,26 @@ mod imp {
 
 #[cfg(not(windows))]
 pub use imp::*;
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::imp::product;
+
+    #[test]
+    fn windows_11_is_not_called_windows_10() {
+        for (name, build, want) in [
+            ("Windows 10 Enterprise", "26200", "Windows 11 Enterprise"),
+            ("Windows 10 Pro", "22000", "Windows 11 Pro"),
+            ("Windows 10 Pro", "19045", "Windows 10 Pro"),
+            ("Windows 11 Pro", "28000", "Windows 11 Pro"),
+            (
+                "Windows Server 2025 Datacenter",
+                "26100",
+                "Windows Server 2025 Datacenter",
+            ),
+        ] {
+            assert_eq!(product(name, Some(build)), want);
+        }
+        assert_eq!(product("Windows 10 Pro", None), "Windows 10 Pro");
+    }
+}

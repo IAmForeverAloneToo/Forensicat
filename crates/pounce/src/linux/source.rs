@@ -218,6 +218,7 @@ impl LinuxSource {
             mtime_unix: Some(st.mtime.0),
             attributes: None,
             mft_record: None,
+            link_target: None,
             unix: Some(Box::new(UnixEntry {
                 meta: UnixMeta {
                     uid: st.uid,

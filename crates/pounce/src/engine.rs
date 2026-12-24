@@ -891,6 +891,20 @@ impl<'a> Engine<'a> {
         for f in self.cache.take_followed() {
             self.link(&f.path, &f.meta, &t.id, acc);
         }
+        let mut by = self.cache.take_passed_by();
+        by.dedup();
+        let more = by.len().saturating_sub(3);
+        for f in by.iter().take(3) {
+            acc.notes.push(format!(
+                "{} leads to {} and was not followed",
+                self.src.host_path(&f.path),
+                f.meta.link_target.as_deref().unwrap_or_default()
+            ));
+        }
+        if more > 0 {
+            acc.notes
+                .push(format!("and {more} more junctions or links not followed"));
+        }
         Ok(skipped)
     }
 
@@ -1844,13 +1858,14 @@ pub fn write_status(st: &Status, path: &Path) -> io::Result<()> {
 
 // ------------------------------------------------------------- listings
 
-pub const LISTING_HEADER: [&str; 6] = [
+pub const LISTING_HEADER: [&str; 7] = [
     "FullName",
     "Attributes",
     "Length",
     "CreationTimeUtc",
     "LastWriteTimeUtc",
     "LastAccessTimeUtc",
+    "LinkTarget",
 ];
 
 pub(crate) fn row(full: &str, is_dir: bool, size: u64, m: &Meta) -> Vec<String> {
@@ -1865,6 +1880,7 @@ pub(crate) fn row(full: &str, is_dir: bool, size: u64, m: &Meta) -> Vec<String> 
         m.created_utc.clone().unwrap_or_default(),
         m.modified_utc.clone().unwrap_or_default(),
         m.accessed_utc.clone().unwrap_or_default(),
+        m.link_target.clone().unwrap_or_default(),
     ]
 }
 

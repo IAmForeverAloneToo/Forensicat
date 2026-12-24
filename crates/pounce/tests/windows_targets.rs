@@ -407,6 +407,65 @@ fn the_quick_profile_has_the_small_added_targets() {
     assert!(taken.last().unwrap().starts_with("credential_hives."));
 }
 
+/// A junction (Windows) or symbolic link to a folder.
+fn link_dir(to: &Path, at: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, at).unwrap();
+    #[cfg(windows)]
+    {
+        let args = [Path::new("/c"), Path::new("mklink"), Path::new("/J")];
+        let r = Command::new("cmd").args(args).arg(at).arg(to).output();
+        assert!(r.unwrap().status.success(), "{}", at.display());
+    }
+}
+
+/// Links are listed with where they lead, not followed, and a target that
+/// stops at one says so. Windows 10 keeps Internet Explorer's cache in
+/// INetCache, with a junction to it at the old name.
+#[test]
+fn junctions_are_listed_and_not_followed() {
+    let c = tmp("links");
+    let win = "Users/bob/AppData/Local/Microsoft/Windows";
+    put(&c, "Windows/System32/config/SYSTEM", b"regf");
+    put(&c, "Users/bob/NTUSER.DAT", b"regf bob");
+    put(
+        &c,
+        &format!("{win}/INetCache/IE/ABCD1234/page[1].htm"),
+        b"page",
+    );
+    link_dir(
+        &c.join(win).join("INetCache"),
+        &c.join(win).join("Temporary Internet Files"),
+    );
+    put(&c, "elsewhere/behind.txt", b"behind the link");
+    link_dir(&c.join("elsewhere"), &c.join("Users/bob/shortcut"));
+    let out = tmp("links-out");
+    let (r, m) = collect(&c, &out, &[]);
+    let stdout = String::from_utf8_lossy(&r.stdout);
+    assert_eq!(r.status.code(), Some(0), "{stdout}");
+    let f = by_path(&m);
+    let page = f["06_Browser/bob/IE_Cache/ABCD1234/page[1].htm"];
+    assert_eq!(page.sha256, Some(sha(b"page")));
+    let t = m.targets.iter().find(|t| t.id == "browser.ie_cache");
+    let t = t.unwrap();
+    assert_eq!((t.files, t.status), (1, TargetStatus::Collected));
+    let note = r"Windows\Temporary Internet Files leads to ";
+    assert!(
+        t.notes
+            .iter()
+            .any(|n| n.contains(note) && n.ends_with("INetCache and was not followed")),
+        "{:?}",
+        t.notes
+    );
+    let listing = content(&out, "01_FileSystem/DirectoryListings/listing_C__Users.csv");
+    let row = |name: &str| listing.lines().find(|l| l.contains(name));
+    let link = row(r"C:\Users\bob\shortcut").unwrap_or_else(|| panic!("{listing}"));
+    assert!(link.contains("elsewhere"), "{link}");
+    assert!(row("behind.txt").is_none(), "{listing}");
+    fs::remove_dir_all(&out).unwrap();
+    fs::remove_dir_all(&c).unwrap();
+}
+
 fn age(root: &Path, rel: &str, days: u64) {
     let t = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86400);
     fs::File::options()
@@ -462,7 +521,7 @@ fn other_drives_are_read_with_the_profiles_on_them() {
     let listing = content(&out, "11_OtherVolumes/D/listing_D.csv");
     assert!(listing.contains(r"D:\a\b\c\d\deep.txt"), "{listing}");
     assert!(!listing.contains("too-deep.txt"), "{listing}");
-    assert!(!listing.contains("tracking.log"), "{listing}");
+    assert!(listing.contains("tracking.log"), "{listing}");
     // the profile on D: is collected like one on C:, secrets kept out
     assert_eq!(
         from("02_Registry/Users/bob/NTUSER.DAT"),

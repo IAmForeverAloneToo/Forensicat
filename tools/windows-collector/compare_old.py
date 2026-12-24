@@ -61,7 +61,7 @@ with tarfile.open(fileobj=unpack(folder / m["file_name"]), mode="r|") as t:
         if re.search(r"listing[^/]*\.csv$", e.name):
             listings[e.name.lower()] = t.extractfile(e).read().decode("utf-8-sig")
         elif e.name.startswith("09_LiveData/live/"):
-            live.add(e.name[18:-6])
+            live.add(pathlib.PurePosixPath(e.name).stem)
 theirs = {p.relative_to(old).as_posix(): p for p in sorted(old.rglob("*")) if p.is_file()}
 # the first thing the script writes
 start = min(p.stat().st_ctime for p in theirs.values()) - 60
@@ -96,8 +96,8 @@ def one(rel, p):
         while b := f.read(1 << 20):
             h.update(b)
     sha, f = h.hexdigest(), mine.get(rel.lower())
-    if sha in stored:
-        same = rel.lower() in (x.lower() for x in stored[sha])
+    same = rel.lower() in (x.lower() for x in stored.get(sha, []))
+    if same or sha in stored and p.stat().st_size:
         return why["same bytes, same path" if same else "same bytes, another path"].append(rel)
     if sha in recorded:
         return why["a secret: recorded with the same SHA-256, contents left out"].append(rel)

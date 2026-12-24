@@ -83,6 +83,7 @@ def setup(work):
             p = pathlib.Path(f"{letter}:\\") / name
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(content(letter, pathlib.PureWindowsPath(name).name))
+    cmd("cmd", "/c", "mklink", "/J", r"N:\work\link", r"N:\inetpub")
     (work / "subst").mkdir()
     cmd("subst", "S:", work / "subst")
     pathlib.Path(r"N:\deleted.txt").write_bytes(content("N", "deleted"))
@@ -197,9 +198,13 @@ def check(work, folder, timeline):
         row = list(csv.DictReader(io.StringIO(read.get(f"11_OtherVolumes/{letter}/_volume_info.csv", ""))))
         expect(f"{letter}: is described as {fs}", len(row) == 1 and row[0]["FileSystem"] == fs
                and row[0]["Label"] == f"test{letter}", row)
-        rows = {r["FullName"] for r in
+        rows = {r["FullName"]: r["LinkTarget"] for r in
                 csv.DictReader(io.StringIO(read.get(f"11_OtherVolumes/{letter}/listing_{letter}.csv", "")))}
         expect(f"{letter}: is listed", rf"{letter}:\work\a\b\c\report.txt" in rows, sorted(rows)[:20])
+        if letter == "N":
+            link = [(k, v) for k, v in rows.items() if k.startswith(r"N:\work\link")]
+            expect("N:'s junction is listed with where it leads, and not followed",
+                   len(link) == 1 and link[0][1].endswith("inetpub"), link)
     refs = read.get("11_OtherVolumes/R/fsutil_refs.txt", "")
     print(refs)
     expect("fsutil calls R: a Dev Drive", "developer volume" in refs.lower())

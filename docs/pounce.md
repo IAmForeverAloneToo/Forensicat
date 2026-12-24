@@ -263,9 +263,11 @@ Credential Manager, DPAPI and host key targets are in standard and full.
 
 10. Reads the host's other drives; see [Other drives](#other-drives).
 
-It does not follow junctions or symbolic links, and it does not open cloud
-placeholder files (OneDrive files whose content is not on the disk), because
-reading one would download it. Those are recorded as skipped.
+It does not follow junctions or symbolic links. The listings have them, with
+where they lead, and a target whose path stops at one has a note in the
+manifest. It does not open cloud placeholder files either (OneDrive files whose
+content is not on the disk), because reading one would download it. Those are
+recorded as skipped.
 
 Every file goes into the collection as it is read, with its SHA-256, size,
 times, attributes and where it came from (`snapshot`, `live`, `raw`). A file
@@ -523,6 +525,9 @@ Not ported, or done differently:
   files: see [Live data](#live-data). Left out: environment variables (the
   persistent ones are in the collected hives), the clipboard, the
   `_COLLECTION_CONTEXT` summary (the manifest has it) and the Autoruns run.
+  The lists are longer than the script's: services include the drivers and the
+  per-user service templates, which `Get-Service` leaves out, and software
+  includes each user's own programs and the `Uninstall` keys that hold no name.
 - **Memory**: the script runs a tool named with `-MemoryToolPath`. pounce does
   more, and in its own way: see [Memory](#memory-windows).
 - **The script's `ParseEventLogs` step**: not ported; `forensicat` reads the logs.
@@ -541,7 +546,8 @@ Not ported, or done differently:
   during the run too; see [Free space](#free-space).
 - **Listings**: one set of columns for every listing (`FullName`,
   `Attributes`, `Length`, `CreationTimeUtc`, `LastWriteTimeUtc`,
-  `LastAccessTimeUtc`), where the script used different columns for a few.
+  `LastAccessTimeUtc`, `LinkTarget`), where the script used different columns
+  for a few.
 - **`$UsnJrnl:$J`** is stored at its full logical size, with the sparse
   start as zeros, the way a file copy of it reads.
 

@@ -24,6 +24,9 @@ pub const PHASES: &[&str] = &[
     "live",
     "memory",
     "filesystem",
+    // what the host's own programs print: after the walk, because running a
+    // program moves its access time
+    "commands",
     "registry",
     "eventlogs",
     "logs",
@@ -34,6 +37,8 @@ pub const PHASES: &[&str] = &[
     "persistence",
     "web",
     "containers",
+    // checks that read every installed file
+    "packages",
     "windows_old",
     "memory_files",
     "credential_hives",
@@ -149,6 +154,14 @@ pub struct CommandRun {
     /// Written as `=== title ===` before the run's output, when set.
     pub title: Option<String>,
     pub args: Vec<String>,
+    /// Linux: the output file, in the target's `dest` folder.
+    pub file: Option<String>,
+    /// Linux: command lines that tell the same thing, best first. The next is
+    /// used when the program of one is not there or fails.
+    pub any: Vec<Vec<String>>,
+    /// Linux: run only while one of these programs runs. Asking a service
+    /// that is off can start it.
+    pub needs: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,8 +199,8 @@ pub struct Target {
     pub opt_in: Option<String>,
     /// Not run when `--include <name>` (or the full profile) is in effect.
     pub unless_included: Option<String>,
-    /// Not run with `--skip <name>`.
-    pub skip_option: Option<String>,
+    /// Not run with `--skip <name>`, for any of these names.
+    pub skip_option: Vec<String>,
     /// When the file cannot be copied and the source is the live system,
     /// `reg save` this key instead (`{sid}` allowed).
     pub fallback_reg_save: Option<String>,
@@ -195,7 +208,8 @@ pub struct Target {
     pub depth: Option<u32>,
     /// Listing: list the matched paths themselves rather than their content.
     pub list_matches: bool,
-    /// Command: program, relative to the system directory (System32).
+    /// Command, Windows: program, relative to the system directory (System32).
+    /// On Linux each run names its own.
     pub exe: Option<String>,
     pub runs: Vec<CommandRun>,
     /// Command: runs repeated for each user hive loaded under HKEY_USERS.
@@ -224,9 +238,11 @@ pub struct Target {
 }
 
 impl Target {
-    /// The group `--include` or `--skip` knows it by.
+    /// The group `--include` or `--skip` knows it by: with several, the last,
+    /// which is the narrowest.
     pub fn group(&self) -> Option<&str> {
-        self.opt_in.as_deref().or(self.skip_option.as_deref())
+        let skip = self.skip_option.last().map(String::as_str);
+        self.opt_in.as_deref().or(skip)
     }
 }
 
@@ -379,6 +395,35 @@ pub fn parse_size(s: &str) -> Option<u64> {
     num.trim().parse::<u64>().ok()?.checked_mul(mul)
 }
 
+/// Command lines, each a text split at its spaces (there is no shell and no
+/// quoting) or a list of arguments.
+fn command_lines(id: &str, y: &Yaml) -> Result<Vec<Vec<String>>, TargetError> {
+    let Yaml::Array(a) = y else {
+        if matches!(y, Yaml::BadValue) {
+            return Ok(Vec::new());
+        }
+        return Err(err(id, "any must be a list of command lines"));
+    };
+    a.iter()
+        .map(|c| {
+            let words = match c {
+                Yaml::String(s) => s.split_whitespace().map(str::to_string).collect(),
+                _ => str_list(id, "any", c)?,
+            };
+            match words.first() {
+                None => Err(err(id, "any has an empty command line")),
+                Some(p) if p.contains('/') || p == ".." => Err(err(
+                    id,
+                    format!(
+                        "{p:?}: name the program only; it is looked for in the system's folders"
+                    ),
+                )),
+                _ => Ok(words),
+            }
+        })
+        .collect()
+}
+
 fn runs(id: &str, key: &str, y: &Yaml) -> Result<Vec<CommandRun>, TargetError> {
     let Yaml::Array(a) = y else {
         if matches!(y, Yaml::BadValue) {
@@ -392,17 +437,26 @@ fn runs(id: &str, key: &str, y: &Yaml) -> Result<Vec<CommandRun>, TargetError> {
             Yaml::Array(_) => out.push(CommandRun {
                 title: None,
                 args: str_list(id, key, r)?,
+                file: None,
+                any: Vec::new(),
+                needs: Vec::new(),
             }),
             Yaml::Hash(h) => {
                 for k in h.keys() {
                     let k = as_str(k).unwrap_or_default();
-                    if k != "title" && k != "args" {
+                    if !["title", "args", "file", "any", "needs"].contains(&k.as_str()) {
                         return Err(err(id, format!("{key}: unknown key {k:?}")));
                     }
                 }
                 out.push(CommandRun {
                     title: as_str(&r["title"]),
                     args: str_list(id, key, &r["args"])?,
+                    file: as_str(&r["file"]),
+                    any: command_lines(id, &r["any"])?,
+                    needs: match &r["needs"] {
+                        Yaml::String(s) => vec![s.clone()],
+                        y => str_list(id, "needs", y)?,
+                    },
                 })
             }
             _ => {
@@ -549,7 +603,10 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         upstream: get("upstream"),
         opt_in: get("opt_in"),
         unless_included: get("unless_included"),
-        skip_option: get("skip_option"),
+        skip_option: match &y["skip_option"] {
+            Yaml::Array(_) => str_list(&id, "skip_option", &y["skip_option"])?,
+            _ => get("skip_option").into_iter().collect(),
+        },
         fallback_reg_save: get("fallback_reg_save"),
         depth: match &y["depth"] {
             Yaml::Integer(i) if *i >= 0 => Some(*i as u32),
@@ -642,6 +699,26 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         }
         _ if t.max_count.is_some() && t.kind != Kind::ProcessDump => {
             return Err(err(&id, "max_count applies to a process_dump only"))
+        }
+        Kind::Command if t.runs.iter().any(|r| !r.any.is_empty() || r.file.is_some()) => {
+            // the Linux form
+            if t.exe.is_some() || !t.runs_per_sid.is_empty() || t.capture_file {
+                return Err(err(
+                    &id,
+                    "exe, runs_per_sid and capture_file do not go with any",
+                ));
+            }
+            for r in &t.runs {
+                let named = r.file.as_deref().is_some_and(|f| {
+                    !f.is_empty() && f != "." && f != ".." && !f.contains(['/', '\\'])
+                });
+                if !named || r.any.is_empty() || !r.args.is_empty() || r.title.is_some() {
+                    return Err(err(
+                        &id,
+                        "each run needs a file name and any: [command line, ...]",
+                    ));
+                }
+            }
         }
         Kind::Command if t.exe.is_none() || (t.runs.is_empty() && t.runs_per_sid.is_empty()) => {
             return Err(err(&id, "a command needs exe and runs (or runs_per_sid)"))
@@ -1583,6 +1660,35 @@ mod tests {
         v.insert("user", "bob".to_string());
         assert_eq!(fill("05/{user}/{x}", &v), "05/bob/{x}");
         assert_eq!(parse_size("512MiB"), Some(512 << 20));
+    }
+
+    #[test]
+    fn command_lines_of_a_linux_target() {
+        let y = |runs: &str| {
+            parse_list(&format!(
+                "targets:\n  - {{id: a, phase: commands, scope: host, kind: command, skip_option: [commands, x], dest: d, runs: [{runs}]}}\n"
+            ))
+        };
+        let t = y("{file: a.txt, any: [\"ss -tan\", [\"ls\", \"a b\"]], needs: dockerd}, {file: b.txt, any: [w], needs: [a, b]}")
+            .unwrap()
+            .targets
+            .remove(0);
+        assert_eq!(t.skip_option, ["commands", "x"]);
+        assert_eq!(t.runs[0].any, [vec!["ss", "-tan"], vec!["ls", "a b"]]);
+        assert_eq!(t.runs[0].file.as_deref(), Some("a.txt"));
+        assert_eq!(t.runs[0].needs, ["dockerd"]);
+        assert_eq!(t.runs[1].needs, ["a", "b"]);
+        // a folder, no file to put it in, nothing to run
+        for bad in [
+            "{file: a.txt, any: [\"/tmp/ss -t\"]}",
+            "{file: a.txt, any: [\"../ss\"]}",
+            "{any: [ss]}",
+            "{file: a.txt}",
+            "{file: a.txt, any: [\"\"]}",
+            "{file: ../a.txt, any: [ss]}",
+        ] {
+            assert!(y(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

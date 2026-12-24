@@ -29,62 +29,21 @@ mod tests;
 pub use imp::Live;
 
 #[cfg(windows)]
-use taken::Taken;
-
-#[cfg(windows)]
-mod taken {
-    use serde_json::{Map, Value};
-
-    use crate::log::now_utc;
-
-    /// Records of one list, as read from the system.
-    pub struct Taken<T> {
-        pub taken_utc: String,
-        pub rows: Vec<T>,
-        /// What could not be read: what it concerns, and why.
-        pub problems: Vec<(Map<String, Value>, String)>,
-        /// How many of them Windows never allows (a protected process), or
-        /// are over before they can be read (a process that ended).
-        pub expected: usize,
-    }
-
-    impl<T> Default for Taken<T> {
-        fn default() -> Self {
-            Taken {
-                taken_utc: now_utc(),
-                rows: Vec::new(),
-                problems: Vec::new(),
-                expected: 0,
-            }
-        }
-    }
-
-    impl<T> Taken<T> {
-        pub fn problem(&mut self, about: Value, message: &str) {
-            let about = match about {
-                Value::Object(m) => m,
-                _ => Map::new(),
-            };
-            self.problems.push((about, message.into()));
-        }
-    }
-}
+use crate::live::Taken;
 
 #[cfg(windows)]
 mod imp {
     use std::collections::BTreeSet;
 
-    use forensicat_core::live::{
-        CollectedAs, CollectorRef, Header, List, Module, NamedPipe, Process, Record, Socket,
-        Writer, FORMAT,
-    };
+    use forensicat_core::live::{CollectedAs, List, Module, NamedPipe, Process, Record, Socket};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
     use super::files::Files;
     use super::paths::DeviceMap;
     use super::sys::{boot_utc, device_map, token_facts, Accounts};
     use super::{cim, process, service, socket, software, Taken};
-    use crate::engine::{LiveData, LiveFile, LiveOutcome};
+    use crate::engine::{LiveData, LiveOutcome};
+    use crate::live::Origin;
     use crate::log::{now_utc, Log};
     use crate::memory::{public, Proc};
     use crate::windows::api::{enable_privilege, is_elevated};
@@ -92,9 +51,7 @@ mod imp {
     /// The live lists of this run: the volatile ones, already read, and what
     /// is needed to read the others.
     pub struct Live {
-        host: String,
-        boot_utc: Option<String>,
-        collected_as: CollectedAs,
+        origin: Origin,
         devices: DeviceMap,
         accounts: Accounts,
         files: Files,
@@ -182,12 +139,15 @@ mod imp {
                 t0.elapsed().as_secs_f64()
             ));
             Live {
-                host: std::env::var("COMPUTERNAME").unwrap_or_default(),
-                boot_utc: boot_utc(),
-                collected_as: CollectedAs {
-                    user: me.as_ref().and_then(|m| m.user.clone()),
-                    session_id: me.as_ref().and_then(|m| m.session_id),
-                    elevated: is_elevated(),
+                origin: Origin {
+                    platform: "windows",
+                    host: std::env::var("COMPUTERNAME").unwrap_or_default(),
+                    boot_utc: boot_utc(),
+                    collected_as: CollectedAs {
+                        user: me.as_ref().and_then(|m| m.user.clone()),
+                        session_id: me.as_ref().and_then(|m| m.session_id),
+                        elevated: is_elevated(),
+                    },
                 },
                 devices,
                 accounts,
@@ -202,40 +162,7 @@ mod imp {
         }
 
         fn write<R: Record>(&self, t: Taken<R>, method: &str) -> Result<LiveOutcome, String> {
-            let h = Header {
-                format: FORMAT.into(),
-                list: R::LIST,
-                platform: "windows".into(),
-                host: self.host.clone(),
-                taken_utc: t.taken_utc,
-                boot_utc: self.boot_utc.clone(),
-                collector: CollectorRef {
-                    name: "pounce".into(),
-                    version: crate::VERSION.into(),
-                    pid: std::process::id(),
-                },
-                collected_as: self.collected_as.clone(),
-                method: method.into(),
-            };
-            let io = |e: std::io::Error| e.to_string();
-            let mut w = Writer::new(Vec::new(), &h).map_err(io)?;
-            for r in &t.rows {
-                w.add(r).map_err(io)?;
-            }
-            let gaps = t.rows.iter().filter(|r| !r.unread().is_empty()).count();
-            let problems = t.problems.len();
-            for (about, m) in t.problems {
-                w.problem(about, &m).map_err(io)?;
-            }
-            let (bytes, end) = w.finish(&now_utc()).map_err(io)?;
-            Ok(LiveOutcome::File(LiveFile {
-                bytes,
-                records: end.records,
-                gaps: gaps as u64,
-                method: method.into(),
-                expected_problems: t.expected as u64,
-                problems: (problems - t.expected) as u64,
-            }))
+            self.origin.write(t, method)
         }
     }
 
@@ -306,6 +233,11 @@ mod imp {
                     let t = cim::shadow_copies(self.own_shadow.as_deref())?;
                     self.write(t, "WMI: Win32_ShadowCopy")
                 }
+                List::OpenFile
+                | List::UnixSocket
+                | List::PacketSocket
+                | List::BpfProgram
+                | List::Container => Ok(LiveOutcome::Absent("a list of Linux hosts".into())),
                 List::File => {
                     let taken_utc = now_utc();
                     let t = Taken {

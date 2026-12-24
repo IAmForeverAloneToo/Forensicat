@@ -21,6 +21,11 @@ cp "$sh" /tmp/busybox-gone
 if [ "$sh" = /bin/busybox ]; then /tmp/busybox-gone sh -c "sleep 300; :" & else /tmp/busybox-gone -c "sleep 300; :" & fi
 sleep 1
 rm /tmp/busybox-gone
+# the processes that will still be there, as the kernel tells it. This shell and
+# its children hold all of this text in their command line
+for p in /proc/[0-9]*; do
+    printf "%s %s\n" "${p#/proc/}" "$(tr "\000\n" "  " < "$p/cmdline" 2>/dev/null)"
+done | grep "slee[p]" | grep -v "set -eu" > /out/reference/processes
 mkdir -p /out/root /out/user
 chmod 777 /out/user'
 code=0
@@ -35,12 +40,16 @@ echo "== $image as root"
 python3 "$here/check.py" "$res/root" --reference "$res/reference" --planted \
     --allow-change /etc/mtab
 test "$(cat "$res/root.rc")" = 0
+tar --zstd -xOf "$res"/root/*.tar.zst 09_LiveData/live/processes.jsonl > "$res/processes.jsonl"
 python3 - "$res" <<'PY'
 import glob, json, sys
 root = json.load(open(glob.glob(sys.argv[1] + "/root/*.manifest.json")[0]))
 gone = [f for f in root["files"] if f["target"] == "live.deleted_programs"]
 print("deleted programs:", [(f["source"], f["link_target"]) for f in gone])
 assert any(f["link_target"] == "/tmp/busybox-gone (deleted)" for f in gone), "deleted program missed"
+live = [json.loads(l) for l in open(sys.argv[1] + "/processes.jsonl")]
+held = [p for p in live if p.get("image_path") == "/tmp/busybox-gone"]
+assert len(held) == 1 and held[0]["image_deleted"] and held[0]["image_sha256"] == gone[0]["sha256"], held
 user = json.load(open(glob.glob(sys.argv[1] + "/user/*.manifest.json")[0]))
 assert any("not run as root" in w for w in user["warnings"])
 own = {f["source"] for f in user["files"] if f["status"] == "complete"}

@@ -14,6 +14,12 @@ BITS: Get-BitsTransfer gives every job's state, owner, times and files, bitsadmi
 Get-BitsTransfer is read again once BITS was stopped, its database copied, and BITS started; that
 listing is the one compared, and what differs from the one before is printed.
 
+Windows changes some of its own tasks at any time (its licensing service moves SvcRestartTask, for
+one), so a file can be ahead of the service's copy or behind it. Each task's XML is therefore read
+before and after the files are copied, and one of the two has to match. If neither does, Forensicat has
+to agree with the file as Python reads it; that is printed, counted (`file_and_service_differ`) and
+allowed for three tasks at most, none of them made here.
+
 A task or job Windows lists and Forensicat does not, or the reverse, is a difference. Exits 1 on
 any difference, or when fewer tasks or jobs than asked for were compared.
 """
@@ -74,14 +80,39 @@ def command(a):
     return None
 
 
-def tasks(events, truth, registry, bad):
+def parse(xml):
+    return ET.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", xml))
+
+
+def facts(x, sids):
+    """What is compared of a task, from its XML."""
+    times = [("registered", moment(text(x, "RegistrationInfo/Date")))]
+    trig = x.find(NS + "Triggers")
+    for tr in trig if trig is not None else []:
+        for kind, el in (("trigger_start", "StartBoundary"), ("trigger_end", "EndBoundary")):
+            if text(tr, el):
+                times.append((kind, moment(text(tr, el))))
+    acts = x.find(NS + "Actions")
+    return {
+        "times": times, "author": text(x, "RegistrationInfo/Author"),
+        "commands": [c for c in map(command, acts if acts is not None else []) if c is not None],
+        "accounts": [account(text(p, "UserId") or text(p, "GroupId"), sids) for p in x.iter(NS + "Principal")],
+        "enabled": (text(x, "Settings/Enabled") or "true").lower() in ("true", "1"),
+    }
+
+
+def unlike(theirs, ours):
+    return {k: (v, ours[k]) for k, v in theirs.items() if v != ours[k]}
+
+
+def tasks(events, truth, registry, source, bad):
     ours = {}
     for o in events:
         if o["scheduled_task"]["format"] == "xml":
             rel = o["source"]["relative_path"]
             ours.setdefault("/" + rel.split("System32/Tasks/", 1)[1].lower(), []).append(o)
     done = {"tasks": 0, "times": 0, "next_run_times": 0, "tasks_without_xml": 0,
-            "only_in_the_registry": 0, "authors_kept_as_a_reference": 0}
+            "only_in_the_registry": 0, "authors_kept_as_a_reference": 0, "file_and_service_differ": 0}
     for t in truth:
         key = t["path"].replace("\\", "/").lower()  # the service and the disk differ in letter case
         got = ours.pop(key, None)
@@ -98,35 +129,35 @@ def tasks(events, truth, registry, bad):
         done["tasks"] += 1
         got.sort(key=lambda o: o["locator"]["item"])
         b = got[0]["scheduled_task"]
-        x = ET.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", t["xml"]))
-        want = [("registered", text(x, "RegistrationInfo/Date"))]
-        trig = x.find(NS + "Triggers")
-        for tr in trig if trig is not None else []:
-            for kind, el in (("trigger_start", "StartBoundary"), ("trigger_end", "EndBoundary")):
-                if text(tr, el):
-                    want.append((kind, text(tr, el)))
-        have = [(o["scheduled_task"]["kind"], (o["time"].get("raw") or "").strip() or None) for o in got]
-        done["times"] += len(want)
-        if [(k, moment(v)) for k, v in have] != [(k, moment(v)) for k, v in want]:
-            bad.append("%s: times: Windows %s, Forensicat %s" % (t["path"], want, have))
-        acts = x.find(NS + "Actions")
-        checks = [
-            ("author", text(x, "RegistrationInfo/Author"), b["author"]),
-            ("commands", [c for c in map(command, acts if acts is not None else []) if c is not None], b["commands"]),
-            ("accounts", [account(text(p, "UserId") or text(p, "GroupId"), t["sids"]) for p in x.iter(NS + "Principal")],
-             [account(a, t["sids"]) for a in b["run_as"]]),
-            ("enabled", t["state"] != "Disabled", b["enabled"]),
-        ]
-        for name, w, h in checks:
-            if name == "author" and w != h and (h or "").startswith("$(@"):
-                done["authors_kept_as_a_reference"] += 1
-            elif w != h:
-                bad.append("%s: %s: Windows %r, Forensicat %r" % (t["path"], name, w, h))
+        have = {
+            "times": [(o["scheduled_task"]["kind"], moment((o["time"].get("raw") or "").strip() or None)) for o in got],
+            "author": b["author"], "commands": b["commands"],
+            "accounts": [account(a, t["sids"]) for a in b["run_as"]], "enabled": b["enabled"],
+        }
+        done["times"] += len(have["times"])
+        # what the service held before the files were copied, and after if that had changed
+        apart = [unlike(facts(parse(v), t["sids"]), have) for v in (t["xml"], t.get("xml_after")) if v]
+        if any("author" in d and str(have["author"]).startswith("$(@") for d in apart):
+            done["authors_kept_as_a_reference"] += 1
+            for d in apart:
+                d.pop("author", None)
+        if all(apart):
+            # The file itself may say something else than the service: Windows changes some of its own
+            # tasks at any time. Then Forensicat has to agree with the file, read here by Python.
+            file = ET.fromstring((source / got[0]["source"]["relative_path"]).read_bytes())
+            if t["path"].startswith("\\Forensicat\\") or unlike(facts(file, t["sids"]), have):
+                bad += ["%s: %s: Windows %r, Forensicat %r" % (t["path"], k, *v) for k, v in apart[0].items()]
+            else:
+                done["file_and_service_differ"] += 1
+                print("%s: the file and the service differ; the service's copy %s while the files were copied; (service, file): %r" % (
+                    t["path"], "changed" if t.get("xml_after") else "did not change", apart))
         if t["path"].startswith("\\Forensicat\\Next run"):
             done["next_run_times"] += 1
             h = [o["time"].get("filetime") for o in got if o["scheduled_task"]["kind"] == "trigger_start"]
             if h != [t["next_run"]]:
                 bad.append("%s: Windows will run it at %s, Forensicat has %s" % (t["path"], say(t["next_run"]), list(map(say, h))))
+    if done["file_and_service_differ"] > 3:
+        bad.append("%d files differ from the service: too many to be tasks Windows was changing" % done["file_and_service_differ"])
     known = {k.replace("\\", "/").lower() for k in registry}
     done["files_of_no_task"] = len(set(ours) - known)
     for k in ours:
@@ -252,7 +283,7 @@ def main():
             bits_events.append(json.loads(line))
     bad = []
     t = read(truth / "tasks.json")
-    done = tasks(task_events, t, read(truth / "registry.json"), bad)
+    done = tasks(task_events, t, read(truth / "registry.json"), truth.parent / "input", bad)
     done["job_files"] = job_files(task_events, t, bad)
     admin = {}
     for part in re.split(r"(?=^GUID: )", (truth / "bitsadmin.txt").read_text(encoding="utf-8-sig"), flags=re.M):

@@ -230,6 +230,10 @@ The Linux and Windows output for the samples is compared byte for byte.
   jobs had a description that Windows listed before BITS was stopped and no longer listed once it had
   started again, and their modification time went back by 2 to 4 ms. The file has what Windows lists after
   the restart, so `compare_windows.py` compares with that and prints what changed.
+- **Tasks Windows is changing.** Windows moves the start of some of its own tasks at any time. In one run
+  the service gave a start for `SvcRestartTask` 21 seconds later than its file did. The comparison reads
+  the service before and after copying the files. If neither matches, Forensicat has to agree with the
+  file as Python's XML parser reads it, and the task is printed and counted (`file_and_service_differ`).
 - **Files of no task.** The runner's image has two files under `System32\Tasks` that no task in the
   registry belongs to, left from the accounts it was built with. Forensicat puts them on the timeline, and
   Windows does not list them. `compare_windows.py` prints them (`files_of_no_task`).

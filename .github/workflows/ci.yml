@@ -24,9 +24,15 @@ on:
       - docs/pivots.md   # tests/pivots.rs compares it with the rules
       - '!README.md'
       - '!eval/**'
-      - '!scripts/ci/scope*.py'
-      - '!tools/etl-eval/**'
       - '!tools/disk-image/**'
+      - '!tools/etl-eval/**'
+      - '!tools/journal-eval/**'
+      - '!tools/linux-collector/**'
+      - '!tools/linux-eval/**'
+      - '!tools/live-eval/**'
+      - '!tools/memory-eval/**'
+      - '!tools/task-bits-eval/**'
+      - '!scripts/ci/scope*.py'
       - '!.github/workflows/**'
       - .github/workflows/ci.yml
   push:

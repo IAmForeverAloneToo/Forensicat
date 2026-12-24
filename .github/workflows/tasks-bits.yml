@@ -16,6 +16,13 @@ on:
       - '!docs/**'
       - '!README.md'
       - '!eval/**'
+      - '!tools/disk-image/**'
+      - '!tools/etl-eval/**'
+      - '!tools/journal-eval/**'
+      - '!tools/linux-collector/**'
+      - '!tools/linux-eval/**'
+      - '!tools/live-eval/**'
+      - '!tools/memory-eval/**'
       - '!scripts/ci/scope*.py'
       - '!.github/workflows/**'
       - .github/workflows/tasks-bits.yml

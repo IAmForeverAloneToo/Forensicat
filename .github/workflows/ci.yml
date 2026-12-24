@@ -270,6 +270,7 @@ jobs:
           bash scripts/fetch-samples.sh .samples-linux tests/fixtures/linux-samples.lock
           bash scripts/fetch-samples.sh .samples-applog tests/fixtures/applog-samples.lock
           bash scripts/fetch-samples.sh .samples-windb tests/fixtures/windb-samples.lock
+          bash scripts/fetch-samples.sh .samples-browser-files tests/fixtures/browser-files-samples.lock
           bash scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock
           bash scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
           bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
@@ -535,6 +536,7 @@ jobs:
           bash scripts/fetch-samples.sh .samples-linux tests/fixtures/linux-samples.lock
           bash scripts/fetch-samples.sh .samples-applog tests/fixtures/applog-samples.lock
           bash scripts/fetch-samples.sh .samples-windb tests/fixtures/windb-samples.lock
+          bash scripts/fetch-samples.sh .samples-browser-files tests/fixtures/browser-files-samples.lock
           bash scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock
           bash scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
           bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
@@ -997,7 +999,7 @@ jobs:
           "timeline.jsonl sha256 $h"
           if ($h -ne 'c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb') { throw "timeline.jsonl differs from docs/release.md" }
           $r = (Get-FileHash -Algorithm SHA256 C:\forensicat-smoke\pc-check\out\report.md).Hash.ToLower()
-          if ($r -ne '2fd7cb14cb761b7f87ec6d2ac38ff49b4ab3abada6e25c699b126251851a51ff') { throw "report.md differs from docs/release.md ($r)" }
+          if ($r -ne '3a4ab674eeaef38c08bd538032446188bee6272190dcc9c3d0af3ac55f1465cb') { throw "report.md differs from docs/release.md ($r)" }
 
   # Eric Zimmerman's PECmd, LECmd, JLECmd and RBCmd are the second public
   # reference for Prefetch, LNK, jump lists and the Recycle Bin (Plaso is the

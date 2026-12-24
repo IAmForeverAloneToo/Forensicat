@@ -33,8 +33,9 @@ BUNDLED_C = {"libsqlite3-sys": "sqlite3/sqlite3.c"}
 # Crates that compile bundled C whose license files sit in the bundled tree rather
 # than at the crate root: copied verbatim. liblzma is 0BSD (xz/COPYING says so);
 # zstd's BSD text is zstd/LICENSE (zstd is dual BSD-3-Clause or GPLv2; the crate
-# declares the BSD side).
-BUNDLED_C_FILES = {"liblzma-sys": ["xz/COPYING", "xz/COPYING.0BSD"], "zstd-sys": ["zstd/LICENSE"]}
+# declares the BSD side). mimalloc is MIT.
+BUNDLED_C_FILES = {"liblzma-sys": ["xz/COPYING", "xz/COPYING.0BSD"], "zstd-sys": ["zstd/LICENSE"],
+                   "libmimalloc-sys": ["mimalloc/LICENSE"]}
 
 # What is no crate: in which program (or for which target), what, from where, terms, text in LICENSES/.
 # docs/licensing.md lists the same parts and why they fit AGPL-3.0-only.

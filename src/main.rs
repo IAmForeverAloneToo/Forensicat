@@ -54,6 +54,11 @@ exit status: 0 complete; 3 complete but some inputs failed, were partial or
 unreadable, or a Sigma rule document was invalid; 2 failed (output not
 usable); 64 usage error.";
 
+/// See Cargo.toml: musl's own allocator is slow with several threads.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     ExitCode::from(real_main(args) as u8)

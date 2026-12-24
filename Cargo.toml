@@ -101,6 +101,12 @@ forensicat-core = { path = "crates/forensicat-core" }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_IO", "Win32_System_Ioctl"] }
 
+# The release for Linux is linked statically with musl, whose memory allocator makes the
+# worker threads wait for one another: the registry samples took 3.6 times as long
+# (docs/release.md). C code, compiled in. Exact version.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "=3.7.3", default-features = false }
+
 # Test-only second references for the text logs and Defender DetectionHistory
 # (tests/logs_samples.rs); Forensicat's own readers are in src/artifacts. Exact
 # versions; the library names are `winlogs` and `defender`.

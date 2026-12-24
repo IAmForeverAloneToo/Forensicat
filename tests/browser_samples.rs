@@ -27,7 +27,7 @@ fn tree() -> PathBuf {
     p
 }
 
-const BROWSER_ARTIFACTS: [&str; 7] = [
+const BROWSER_ARTIFACTS: [&str; 9] = [
     "chromium_history",
     "chromium_cookies",
     "chromium_autofill",
@@ -35,6 +35,8 @@ const BROWSER_ARTIFACTS: [&str; 7] = [
     "firefox_places",
     "firefox_cookies",
     "firefox_downloads",
+    "firefox_form_history",
+    "firefox_permissions",
 ];
 
 fn by_kind(events: &[Value]) -> BTreeMap<String, u64> {
@@ -90,25 +92,11 @@ fn public_browser_samples_decode_with_exact_counts() {
     assert_eq!(m["status"], "complete");
     assert_eq!(m["verification"]["readback"], "passed");
     assert_eq!(m["totals"]["files_discovered"], 24);
-    assert_eq!(m["totals"]["by_disposition"]["parsed_with_events"], 22);
-    assert_eq!(m["totals"]["by_disposition"]["unsupported"], 2);
+    assert_eq!(m["totals"]["by_disposition"]["parsed_with_events"], 24);
     assert_eq!(m["totals"]["error_lines"], 0);
     assert_eq!(m["totals"]["warning_lines"], 0);
-    // Hindsight's form history and permissions databases are SQLite that Forensicat
-    // does not read; they are named as such rather than skipped silently.
-    for rel in [
-        "hindsight/firefox/formhistory.sqlite",
-        "hindsight/firefox/permissions.sqlite",
-    ] {
-        let f = file(&m, rel);
-        assert_eq!(f["disposition"], "unsupported");
-        assert!(f["reason"]
-            .as_str()
-            .unwrap()
-            .starts_with("SQLite database whose tables match none"));
-    }
     let events = lines(&out.join("timeline.jsonl"));
-    assert_eq!(events.len(), 2908);
+    assert_eq!(events.len(), 2914);
     assert_eq!(
         by_kind(&events),
         want(&[
@@ -126,6 +114,9 @@ fn public_browser_samples_decode_with_exact_counts() {
             ("firefox_cookies/cookie_last_accessed/valid", 105),
             ("firefox_downloads/download_finished/valid", 1),
             ("firefox_downloads/download_started/valid", 1),
+            ("firefox_form_history/form_text_first_used/valid", 2),
+            ("firefox_form_history/form_text_last_used/valid", 2),
+            ("firefox_permissions/site_permission_set/valid", 2),
             ("firefox_places/bookmark_added/valid", 138),
             ("firefox_places/bookmark_annotation_added/valid", 14),
             ("firefox_places/bookmark_annotation_modified/valid", 7),

@@ -347,6 +347,9 @@ pub fn from_event(v: &Value) -> Result<Row, String> {
         a @ (crate::browser::winapps::EVENT_TRANSCRIPT
         | crate::browser::winapps::APP_PERMISSIONS
         | crate::browser::winapps::RECALL) => crate::browser::winapps::row(a, &v[a], &mut row),
+        a if crate::browser::profile::has_row(a) => {
+            crate::browser::profile::row(a, &v[a], &mut row)
+        }
         a if crate::browser::ARTIFACTS.contains(&a) => webhist(v, a, &mut row),
         _ => generic(v, &mut row),
     }

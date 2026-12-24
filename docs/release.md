@@ -11,7 +11,8 @@ The zip holds one folder, `forensicat-<version>-windows-x64\`:
 |---|---|
 | `forensicat.exe` | the program; the only executable in the zip |
 | `README.md`, `docs\*.md` | usage, output formats, verification and limits (this file is `docs\release.md`) |
-| `THIRD-PARTY-LICENSES.txt` | license expression and license, notice and copyright files of every Rust crate linked into `forensicat.exe`, and the notice of the C code one of them compiles in (SQLite, public domain) |
+| `LICENSE` | Forensicat's own license, AGPL-3.0-only (see `docs\licensing.md`) |
+| `THIRD-PARTY-LICENSES.txt` | license expression and license, notice and copyright files of every Rust crate linked into `forensicat.exe`, the notice of the C code one of them compiles in (SQLite, public domain), and the notices of tables taken from other projects |
 | `BUILD-INFO.txt` | commit, workflow run, runner image, `rustc -vV`, and the SHA-256 of `forensicat.exe` |
 | `SHA256SUMS.txt` | SHA-256 of every other file in the folder |
 
@@ -75,8 +76,6 @@ and no Rust toolchain is used. On each:
 - **Code signing.** `forensicat.exe` is not signed. Windows SmartScreen may warn when it is started from
   Explorer after a download; running it from a PowerShell or Command Prompt window is the
   expected use.
-- **Forensicat's own license.** The repository has no license file yet; `THIRD-PARTY-LICENSES.txt` covers
-  only the third-party code in `forensicat.exe`.
 
 ## Checked on a Windows 10 PC
 
@@ -129,7 +128,7 @@ fetch a public sample; everything after it can run with the network off.
    ```
    Expected: `forensicat: complete: 1 file(s), 2261 event(s), 0 error line(s), ...`, exit status `0`,
    timeline.jsonl `c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb`, and report.md
-   `bbf3be5883a14d9ab6ea26c3c3ffa3e58e033885253f941a5916a6f83b10625e`.
+   `37dae297804446fa754fd1c58b314e0db83e36b4dc51d3410789ead4ba489678`.
 
    Builds from before the rename to Forensicat (`wlp.exe`) give timeline.jsonl
    `7d243d8fb73e3aa476479f8313aaff2a47be621eba1a93f9ca2017f015999844`, the same events under the

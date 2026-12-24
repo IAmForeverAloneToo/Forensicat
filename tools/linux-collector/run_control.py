@@ -5,10 +5,12 @@ purpose, and check what it says and leaves (docs/pounce.md, Interrupted runs).
   clock     a time server of our own, ahead, behind, and not there
   pace      the priority of the running process, as the kernel tells it
   kill      killed at every write of its status file, once each
+  parts     the same for a collection in parts and encrypted: what was
+            finished opens with the real age and zstd
   command   stopped and killed while a program of the host runs: it ends too
   space     a small disk with a reserve, and one that really fills up
 
-Needs root (for the small disk), strace and util-linux.
+Needs root (for the small disk), strace, util-linux, zstd and age.
 """
 import json
 import os
@@ -47,15 +49,28 @@ def no_leftovers(folder):
     assert not left, left
 
 
-def unfinished_but_whole(folder):
+def collection(folder):
+    """The files of the collection, in order."""
+    return sorted(p for p in folder.iterdir() if ".tar.zst" in p.name)
+
+
+def unfinished_but_whole(folder, key=None):
     """verify refuses the collection as such, and finds nothing wrong with
     what the status file lists."""
-    c = one(folder, ".tar.zst")
-    p = run("verify", c, code=2)
+    v = collection(folder)
+    p = run("verify", v[0], *(["--identity", key] if key else []), code=2)
     out = p.stdout + p.stderr
-    assert "collection.unfinished" in out and "segment." not in out, out
-    # an independent reader agrees: each listed part is a whole zstd file
-    data = c.read_bytes()
+    assert "collection.unfinished" in out and not any(x in out for x in ('"segment.', '"part.')), out
+    # an independent reader agrees: each listed segment is a whole zstd file
+    data = b""
+    for i, c in enumerate(v):
+        if key:
+            # the last one is cut off; age gives what comes before that
+            t = subprocess.run(["age", "-d", "-i", str(key), str(c)], capture_output=True)
+            assert t.returncode == 0 or i + 1 == len(v), (c, t.stderr)
+            data += t.stdout
+        else:
+            data += c.read_bytes()
     for s in load(folder, ".status.json")["segments"]:
         part = data[s["offset"] : s["offset"] + s["length"]]
         t = subprocess.run(["zstd", "-dc"], input=part, capture_output=True)
@@ -138,17 +153,25 @@ def pace():
     tree()
 
 
-def kill():
-    src = tree()
+def parts():
+    key = base / "key.txt"
+    subprocess.run(["age-keygen", "-o", str(key)], check=True, capture_output=True)
+    public = subprocess.run(["age-keygen", "-y", str(key)], check=True, capture_output=True, text=True).stdout.strip()
+    kill(tree(big=4 << 20), "parts", ["--part-size", "1MiB", "--encrypt-to", public], key)
+
+
+def kill(src=None, name="kill", options=(), key=None):
+    src = src or tree()
+    most = 0
     n = 0
     while True:
         n += 1
-        out = base / f"kill{n}"
+        out = base / f"{name}{n}"
         out.mkdir()
         p = subprocess.run(
             ["strace", "-qq", "-o", "/dev/null", "-e", "trace=rename,renameat,renameat2",
              "-e", f"inject=rename,renameat,renameat2:signal=SIGKILL:when={n}",
-             pounce, "--foreground", "--source", str(src), "--out", str(out)],
+             pounce, "--foreground", "--source", str(src), "--out", str(out), *options],
             capture_output=True, timeout=120)
         if p.returncode in (0, 3):
             break  # it has no more than n - 1
@@ -158,16 +181,19 @@ def kill():
             assert st["state"] == "running", st
             s = run("status", one(out, ".status.json"), code=1)
             assert '"state": "interrupted"' in s.stdout, s.stdout
-            if one(out, ".manifest.json"):
-                run("verify", one(out, ".tar.zst"), code=0)
-            elif one(out, ".tar.zst"):
-                unfinished_but_whole(out)
+            most = max(most, len(st["parts"]))
+            if one(out, ".manifest.json.age" if key else ".manifest.json"):
+                run("verify", collection(out)[0], *(["--identity", key] if key else []), code=0)
+            elif collection(out):
+                unfinished_but_whole(out, key)
         run("cleanup", out, code=0)
         no_leftovers(out)
         if st:
             assert load(out, ".status.json")["state"] == "interrupted"
-        print(f"kill   at status write {n}: phase {st and st['phase']}, "
-              f"{len(st['segments']) if st else 0} part(s) whole")
+        print(f"{name:6} at status write {n}: phase {st and st['phase']}, "
+              f"{len(st['segments']) if st else 0} segment(s) whole, "
+              f"{len(collection(out))} file(s)")
+    assert not key or most >= 4, "never got to a later part"
     assert n > 12, "too few to have been in every phase"
     assert load(out, ".status.json")["state"].startswith("complete")
 
@@ -246,7 +272,7 @@ def space():
         subprocess.run(["umount", str(disk)], check=True)
 
 
-for part in (clock, pace, kill, command, space):
+for part in (clock, pace, kill, parts, command, space):
     t = time.time()
     part()
     print(f"== {part.__name__} passed in {time.time() - t:.1f} s", flush=True)

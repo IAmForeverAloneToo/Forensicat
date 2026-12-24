@@ -129,11 +129,11 @@ fetch a public sample; everything after it can run with the network off.
    ```
    Expected: `forensicat: complete: 1 file(s), 2261 event(s), 0 error line(s), ...`, exit status `0`,
    timeline.jsonl `c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb`, and report.md
-   `0601a806f98a094b428b01b962a7345a09d3502a4ccefe1bfce92cf183ad622f`.
+   `2d10d6ed8ee02c8cbcee684a82bfc5c7c545422832a2b26d4ce00f1bb0e091aa`.
 
    Builds from before the rename to Forensicat (`wlp.exe`) give timeline.jsonl
    `7d243d8fb73e3aa476479f8313aaff2a47be621eba1a93f9ca2017f015999844`, the same events under the
-   old schema name and source ID prefix. Their report.md differs by build, because the report names
+   old schema name and source ID prefix. The report.md differs by build, because the report names
    the decoders and pivot rules of the build that wrote it:
 
    | Build | report.md |
@@ -144,6 +144,8 @@ fetch a public sample; everything after it can run with the network off.
    | with SRUM, before the Outlook PST/OST reader (v0.1.0) | `cdb4f09ee05cd2217155f22640b866dd2d265a089e65b299afcad8583bcb310b` |
    | with the PST/OST reader, before ETL trace logs | `367a831a26fdb5a96272364e49280a249cecbc59315b1c64df1da4763a9cd270` |
    | the last builds named `wlp` | `12498065e5ee933aa54170dcb011ed7e30beb080860fb62abb5e038b4e364833` |
+   | the first builds named `forensicat`, before the scheduled task and BITS readers | `f188c7279d628139eb3dc8a74a54e850d118a7c9802c175b6fca62eb74b453fc` |
+   | with the scheduled task and BITS readers, before the systemd journal reader | `0601a806f98a094b428b01b962a7345a09d3502a4ccefe1bfce92cf183ad622f` |
 6. Send back the Windows edition, version and architecture from the last command, the exit
    status and the two hashes. Matching hashes mean the PC produced byte-for-byte the output that
    Linux and the CI Windows runners produce. Delete `$HOME\forensicat-check` afterwards.

@@ -117,10 +117,15 @@ pub fn cmd_collect(args: &[String]) -> i32 {
         Err(e) => return usage_err(&e),
     };
     let live = o.source.is_none();
-    if !live || os_of(&o) == Os::Linux {
-        if let Some(n) = o.memory.first() {
+    if let Some(n) = o.memory.first().filter(|_| !live) {
+        return usage_err(&format!(
+            "{n} is for collecting a running host: memory is taken from nothing else"
+        ));
+    }
+    if os_of(&o) == Os::Linux {
+        if let Some(n) = o.memory.for_windows() {
             return usage_err(&format!(
-                "{n} is for collecting a running Windows host: memory is taken from nothing else"
+                "{n} is for Windows: on Linux pounce reads the memory itself (--memory full)"
             ));
         }
     }
@@ -534,7 +539,7 @@ fn collect(
         log.warn(w);
         warnings.push(w.into());
     }
-    if live && !linux {
+    if live {
         log.info(&format!(
             "memory level {} ({})",
             sel.memory.level.name(),
@@ -545,7 +550,7 @@ fn collect(
         }
     }
     // what changes by the second comes first, before the snapshot
-    let with_memory = live && !linux && (sel.memory.level >= Level::Targeted || sel.lsass);
+    let with_memory = live && (sel.memory.level >= Level::Targeted || sel.lsass);
     #[cfg(windows)]
     let live_data = live.then(|| {
         windows::live::Live::capture(
@@ -560,6 +565,7 @@ fn collect(
     let mut live_data = (live && linux).then(|| {
         crate::linux::live::Live::capture(
             &crate::engine::live_lists(&list.targets, sel),
+            with_memory,
             sel.sensitive,
             &mut log,
         )
@@ -602,6 +608,25 @@ fn collect(
     }
     let threads = writer.threads();
     let seg_target = writer.segment_target();
+    #[cfg(target_os = "linux")]
+    let linux_src = linux.then(|| {
+        crate::linux::LinuxSource::new(
+            o.source
+                .as_ref()
+                .map(|s| std::fs::canonicalize(s).unwrap_or_else(|_| s.clone()))
+                .unwrap_or_else(|| PathBuf::from("/")),
+            live,
+            p.collection
+                .parent()
+                .map(|d| (d.to_path_buf(), format!("{name}."))),
+        )
+    });
+    #[cfg(target_os = "linux")]
+    let linux_host = linux_src.as_ref().map(|l| {
+        let (ctx, h, notes) = crate::linux::host_ctx(l, &mut log);
+        warnings.extend(notes);
+        (ctx, h)
+    });
     let before = windows::host_before(&volume);
     let keeping = Reserve::new(out_dir, keep);
     let mut engine = Engine::new(&NoFiles, &before, writer, p.work.clone(), keeping, &mut log);
@@ -618,6 +643,22 @@ fn collect(
         }
         engine.live = Some(Box::new(l));
     }
+    #[cfg(target_os = "linux")]
+    if let (Some(src), Some((ctx, h))) = (&linux_src, &linux_host) {
+        engine.look_at(src, ctx);
+        engine.linux = Some((src, h));
+        if let Some(mut l) = live_data.take() {
+            if with_memory {
+                engine.memory = Some(crate::memory::Run {
+                    plan: sel.memory.clone(),
+                    procs: std::mem::take(&mut l.procs),
+                    dumped: Default::default(),
+                });
+            }
+            l.places = crate::linux::container_places(src, h, &ctx.users);
+            engine.live = Some(Box::new(l));
+        }
+    }
     if with_memory {
         engine.status = Some((st, p.status.clone()));
         let r = whole(|| engine.run_some(&list.targets, sel, &before_snapshot));
@@ -628,19 +669,6 @@ fn collect(
     }
 
     // ---------------------------------------------------------- the source
-    #[cfg(target_os = "linux")]
-    let linux_src = linux.then(|| {
-        crate::linux::LinuxSource::new(
-            o.source
-                .as_ref()
-                .map(|s| std::fs::canonicalize(s).unwrap_or_else(|_| s.clone()))
-                .unwrap_or_else(|| PathBuf::from("/")),
-            live,
-            p.collection
-                .parent()
-                .map(|d| (d.to_path_buf(), format!("{name}."))),
-        )
-    });
     let opened = match &o.source {
         _ if linux => Opened {
             kind: if live { "live" } else { "directory" },
@@ -691,20 +719,18 @@ fn collect(
     };
 
     // ---------------------------------------------------------- the host
+    let opened_host;
     #[cfg(target_os = "linux")]
-    let (host, linux_host) = match &linux_src {
-        Some(l) => {
-            let (ctx, h, notes) = crate::linux::host_ctx(l, engine.log);
-            warnings.extend(notes);
-            (ctx, Some(h))
-        }
-        None => (
-            windows::host_ctx(src, live, &volume, &o.source_volumes, engine.log),
-            None,
-        ),
-    };
+    let known = linux_host.as_ref().map(|(ctx, _)| ctx);
     #[cfg(not(target_os = "linux"))]
-    let host = windows::host_ctx(src, live, &volume, &o.source_volumes, engine.log);
+    let known: Option<&crate::engine::HostCtx> = None;
+    let host = match known {
+        Some(h) => h,
+        None => {
+            opened_host = windows::host_ctx(src, live, &volume, &o.source_volumes, engine.log);
+            &opened_host
+        }
+    };
     engine.log.info(&format!(
         "{} user profile(s): {}",
         host.users.len() + host.windows.away.len(),
@@ -718,19 +744,11 @@ fn collect(
 
     let others = (!linux).then(|| {
         let drives = windows::others::drives(live, &volume, &o.source_volumes, engine.log);
-        windows::others::volumes(drives, &host, o.no_vss, engine.log)
+        windows::others::volumes(drives, host, o.no_vss, engine.log)
     });
 
     // ---------------------------------------------------------- collect
-    engine.look_at(src, &host);
-    #[cfg(target_os = "linux")]
-    {
-        engine.linux = linux_src.as_ref().zip(linux_host.as_ref());
-        if let (Some(mut l), Some((src, h))) = (live_data.take(), engine.linux) {
-            l.places = crate::linux::container_places(src, h, &host.users);
-            engine.live = Some(Box::new(l));
-        }
-    }
+    engine.look_at(src, host);
     engine.others = others.as_ref();
     engine.raw = ntfs.as_ref();
     engine.raw_note = raw_note;
@@ -823,13 +841,15 @@ fn collect(
     );
     set("include", json!(o.includes), "include", "default");
     set("skip", json!(o.skips), "skip", "default");
-    if live && !linux {
+    if live {
         set(
             "memory",
             json!(sel.memory.level.name()),
             "",
             sel.memory.source,
         );
+    }
+    if live && !linux {
         let tool = sel.memory.tool.as_ref();
         set(
             "memory_tool",

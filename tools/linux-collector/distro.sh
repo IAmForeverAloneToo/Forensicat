@@ -29,7 +29,7 @@ done | grep "slee[p]" | grep -v "set -eu" > /out/reference/processes
 mkdir -p /out/root /out/user
 chmod 777 /out/user'
 code=0
-docker exec "$c" /pounce --foreground --out /out/root --profile full > "$res/root.txt" 2>&1 || code=$?
+docker exec "$c" /pounce --foreground --out /out/root --profile full --memory targeted > "$res/root.txt" 2>&1 || code=$?
 echo "$code" > "$res/root.rc"
 # ann has no rights over most of it
 code=0

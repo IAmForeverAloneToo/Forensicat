@@ -31,6 +31,7 @@ use process::{Clock, Known, Wanted};
 use crate::engine::{LiveData, LiveOutcome};
 use crate::live::{Origin, Taken};
 use crate::log::Log;
+use crate::memory::{public, Proc};
 
 pub struct Live {
     origin: Origin,
@@ -49,6 +50,39 @@ pub struct Live {
     packet_sockets: Option<Taken<PacketSocket>>,
     kernel_modules: Option<Result<Option<Taken<KernelModule>>, String>>,
     bpf: Option<Bpf>,
+    /// The processes, for the rules that pick which to dump.
+    pub procs: Vec<Proc>,
+}
+
+/// The processes with what the memory rules look at.
+fn procs(p: &process::Pass, sockets: &[Socket]) -> Vec<Proc> {
+    let mut outside: std::collections::BTreeMap<u32, BTreeSet<String>> = Default::default();
+    for s in sockets {
+        if let Some(a) = s.remote_address.as_ref().filter(|a| public(a)) {
+            for pid in s.pid.iter().chain(&s.other_pids) {
+                outside.entry(*pid).or_default().insert(a.clone());
+            }
+        }
+    }
+    p.processes
+        .rows
+        .iter()
+        .filter_map(|q| {
+            Some(Proc {
+                pid: q.pid,
+                created: p.known.get(&q.pid)?.start_ticks,
+                start_utc: q.start_utc.clone(),
+                name: q.name.clone(),
+                path: q.image_path.clone(),
+                deleted: q.image_deleted == Some(true),
+                outside: outside
+                    .remove(&q.pid)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
+            })
+        })
+        .collect()
 }
 
 /// The names of the processes that run now.
@@ -63,8 +97,9 @@ pub fn running() -> BTreeSet<String> {
 
 impl Live {
     /// Read what changes by the second, in the order it changes. `secrets`:
-    /// keep the value of every environment variable.
-    pub fn capture(wanted: &BTreeSet<List>, secrets: bool, log: &mut Log) -> Live {
+    /// keep the value of every environment variable. `memory`: what its rules
+    /// look at is needed, even with no list wanted.
+    pub fn capture(wanted: &BTreeSet<List>, memory: bool, secrets: bool, log: &mut Log) -> Live {
         let t0 = std::time::Instant::now();
         let ids = super::LinuxSource::new(PathBuf::from("/"), true, None).ids;
         let clock = Clock::now();
@@ -102,8 +137,9 @@ impl Live {
             packet_sockets: None,
             kernel_modules: None,
             bpf: None,
+            procs: Vec::new(),
         };
-        if wanted.is_empty() {
+        if wanted.is_empty() && !memory {
             return live;
         }
         let w = Wanted {
@@ -114,6 +150,9 @@ impl Live {
             Ok(mut p) => {
                 let mut s = net::sockets(&mut p, &ids);
                 net::owners(&p, &mut s);
+                if memory {
+                    live.procs = procs(&p, &s.inet.rows);
+                }
                 live.sockets = Some(s.inet);
                 live.unix_sockets = Some(s.unix);
                 live.packet_sockets = Some(s.packet);

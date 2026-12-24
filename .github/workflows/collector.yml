@@ -5,7 +5,7 @@
 #            $LogFile and $Boot on dfVFS's NTFS image), and a collection read
 #            by forensicat giving the same timeline as the folder it unpacks to.
 #   windows: a real live collection of the runner with a shadow copy, the
-#            snapshot self-test, a detached run, verify, and forensicat on the result.
+#            snapshot self-test, other drives (NTFS, a Dev Drive, exFAT), a detached run, verify, and forensicat on the result.
 #            GitHub's runner refuses CREATE_BREAKAWAY_FROM_JOB (access denied), so
 #            the detached run here takes the fallback that stays in the job.
 #            Then pounce killed in one phase after the other, the snapshot's
@@ -174,6 +174,9 @@ jobs:
              sha256 = (Get-FileHash "$d\id_citest").Hash.ToLower() } | ConvertTo-Json |
             Set-Content "$env:RUNNER_TEMP\planted.json"
 
+      - name: Give the runner an NTFS drive, a Dev Drive (ReFS) and an exFAT drive, with a user profile on one
+        run: python -I tools/windows-collector/other_drives.py setup "$(cygpath -w "$RUNNER_TEMP/drives")"
+
       - name: Live collection in the foreground (standard profile, shadow copy)
         run: |
           O="$(cygpath -w "$RUNNER_TEMP/live")"
@@ -199,7 +202,7 @@ jobs:
           grep -F "for raw NTFS reads" "$L"
           grep -E "raw NTFS reads from .*opened in [0-9.]+ s" "$L"
           python -I -c "import json,sys; m=json.load(open(sys.argv[1],encoding='utf-8')); \
-            snaps=[(s.get('id'), s['state']) for s in m['snapshots']]; print('snapshots', snaps); \
+            snaps=[(s.get('id'), s['state']) for s in m['snapshots'] if s['volume'] != 'X:']; print('snapshots', snaps); \
             ok=[f for f in m['files'] if f['status']=='complete']; bad=[f for f in m['files'] if f['status']!='complete']; \
             print(len(ok), 'complete', len(bad), 'partial or failed'); [print(' ', f['status'], f['path'], f.get('error')) for f in bad[:40]]; \
             need=['01_FileSystem/\$MFT','02_Registry/SYSTEM','02_Registry/SOFTWARE','03_EventLogs/Security.evtx']; \
@@ -214,6 +217,16 @@ jobs:
           sed -n '/^## Collection/,/^## /p' "$RUNNER_TEMP/forensicat-live/report.md"
           python -I -c "import json,sys; m=json.load(open(sys.argv[1],encoding='utf-8')); print(json.dumps(m['input']['verify'], indent=1)); \
             assert m['input']['verify']['intact'] is True; print('events', m['outputs']['timeline.jsonl']['lines'])" "$RUNNER_TEMP/forensicat-live/manifest.json"
+
+      - name: What the live collection took from the other drives
+        if: "!cancelled()"
+        run: |
+          python -I tools/windows-collector/other_drives.py check "$(cygpath -w "$RUNNER_TEMP/drives")" \
+            "$(cygpath -w "$RUNNER_TEMP/live")" "$(cygpath -w "$RUNNER_TEMP/forensicat-live")"
+
+      - name: Take the drives away
+        if: "!cancelled()"
+        run: python -I tools/windows-collector/other_drives.py remove "$(cygpath -w "$RUNNER_TEMP/drives")"
 
       # zstd here: xz -9e runs one thread at a few MB/s, so the runner's 1.4 GB $MFT
       # alone takes longer than this step should (xz is covered by the Linux tests)

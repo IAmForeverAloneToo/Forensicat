@@ -2,11 +2,12 @@
 //! clock, who owns a file, and deleting one that is in use.
 
 use std::path::Path;
-use std::ptr::null;
+use std::ptr::{null, null_mut};
 
 use forensicat_core::manifest::Clock;
 use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::Storage::FileSystem::{
+    GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
     GetVolumeNameForVolumeMountPointW, MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT,
 };
 use windows_sys::Win32::System::Threading::{
@@ -18,7 +19,8 @@ use windows_sys::Win32::System::Time::{
 
 use super::api::{owner_sid, time_service};
 use super::live::sys::{boot_utc, error_text, ft, last_error, until_nul, user_sid, wide, Handle};
-use crate::log::now_utc;
+use super::others::Drive;
+use crate::log::{now_utc, Log};
 
 /// When a process started, as a FILETIME.
 pub fn pid_start(pid: u32) -> Option<String> {
@@ -72,6 +74,91 @@ pub fn volume_name(drive: &str) -> Option<String> {
     (ok != 0).then(|| String::from_utf16_lossy(until_nul(&b)))
 }
 
+/// The fixed drives of this host but `system`, in the order of their letters.
+/// A volume with no letter, or mounted in a folder, is not among them.
+pub fn drives(system: &str, log: &mut Log) -> Vec<Drive> {
+    // winbase.h
+    const REMOVABLE: u32 = 2;
+    const FIXED: u32 = 3;
+    let mut seen: Vec<_> = volume_name(system).into_iter().collect();
+    let mut out = Vec::new();
+    let mask = unsafe { GetLogicalDrives() };
+    for i in (0..26u8).filter(|i| mask & (1 << i) != 0) {
+        let letter = format!("{}:", char::from(b'A' + i));
+        if letter.eq_ignore_ascii_case(system) {
+            continue;
+        }
+        let root = wide(&format!("{letter}\\"));
+        match unsafe { GetDriveTypeW(root.as_ptr()) } {
+            FIXED => {}
+            REMOVABLE => {
+                log.info(&format!("{letter} is a removable drive; not collected"));
+                continue;
+            }
+            _ => continue,
+        }
+        // `subst` makes a letter for a folder, which has no volume of its own
+        let Some(name) = volume_name(&letter) else {
+            log.info(&format!(
+                "{letter} has no volume of its own, like a letter subst makes for a folder; not collected"
+            ));
+            continue;
+        };
+        if seen.contains(&name) {
+            log.info(&format!(
+                "{letter} is a second letter of a volume already listed"
+            ));
+            continue;
+        }
+        seen.push(name);
+        out.push(describe(letter, &root));
+    }
+    for d in &out {
+        log.info(&format!(
+            "other drive {}: {}",
+            d.letter,
+            match &d.problem {
+                Some(p) => format!("not readable: {p}"),
+                None => format!("{}, {} bytes", d.filesystem, d.total.unwrap_or(0)),
+            }
+        ));
+    }
+    out
+}
+
+fn describe(letter: String, root: &[u16]) -> Drive {
+    let mut d = Drive {
+        letter,
+        ..Drive::default()
+    };
+    let (mut label, mut fs) = ([0u16; 261], [0u16; 261]);
+    let ok = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(),
+            label.as_mut_ptr(),
+            label.len() as u32,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            fs.as_mut_ptr(),
+            fs.len() as u32,
+        )
+    };
+    if ok == 0 {
+        // a drive BitLocker holds locked answers like this
+        d.problem = Some(error_text(last_error()));
+        return d;
+    }
+    d.label = String::from_utf16_lossy(until_nul(&label));
+    d.filesystem = String::from_utf16_lossy(until_nul(&fs));
+    let (mut total, mut free) = (0u64, 0u64);
+    if unsafe { GetDiskFreeSpaceExW(root.as_ptr(), null_mut(), &mut total, &mut free) } != 0 {
+        d.total = Some(total);
+        d.free = Some(free);
+    }
+    d
+}
+
 /// Have Windows delete a file when it starts next: for a program that runs.
 pub fn delete_at_reboot(path: &Path) -> Result<(), String> {
     let w = wide(&path.to_string_lossy());
@@ -115,6 +202,24 @@ pub fn clock() -> Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_drive_is_none_of_the_others() {
+        let system = std::env::var("SystemDrive").unwrap();
+        let p = std::env::temp_dir().join(format!("pounce-drives-{}.log", std::process::id()));
+        let mut log = Log::create(&p).unwrap();
+        let got = drives(&system, &mut log);
+        assert!(got.iter().all(|d| d.letter != system), "{got:?}");
+        for d in got.iter().filter(|d| d.problem.is_none()) {
+            assert!(!d.filesystem.is_empty() && d.total > d.free, "{d:?}");
+        }
+        // asked as another drive, the system drive is there and NTFS
+        let got = drives("B:", &mut log);
+        let c = got.iter().find(|d| d.letter == system).unwrap();
+        assert_eq!(c.filesystem, "NTFS");
+        drop(log);
+        std::fs::remove_file(p).unwrap();
+    }
 
     #[test]
     fn this_process_and_its_files() {

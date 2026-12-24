@@ -9,6 +9,7 @@ pub mod host;
 pub mod live;
 pub mod memory;
 pub mod ntfs;
+pub mod others;
 #[cfg(windows)]
 pub mod selftest;
 mod targets;
@@ -37,6 +38,8 @@ pub struct Host {
     pub windir: String,
     /// The profiles under `Windows.old/Users`.
     pub old_users: Vec<User>,
+    /// The profiles on other drives than the one read, each with its drive.
+    pub away: Vec<(String, User)>,
     /// SIDs of the user hives loaded under HKEY_USERS.
     pub hku_sids: Vec<String>,
     /// Where the programs are (`C:\Windows\System32`), live runs only.
@@ -121,14 +124,20 @@ fn shadow_ids(log: &mut Log) -> Vec<String> {
     Vec::new()
 }
 
-/// Note in the status what has become of the snapshot.
+/// Note in the status what has become of the snapshot `id`; or, when it is not
+/// known there yet, of the one asked for last.
 fn note_snapshot(st: &mut Status, state: MadeState, id: Option<&str>) {
-    if let Some(m) = st
-        .made
-        .iter_mut()
-        .rev()
-        .find(|m| m.kind == MadeKind::Snapshot)
-    {
+    let mut all = st.made.iter_mut().filter(|m| m.kind == MadeKind::Snapshot);
+    let found = match id {
+        Some(i) => {
+            let mut all: Vec<_> = all.collect();
+            let known = all.iter().position(|m| m.id.as_deref() == Some(i));
+            let at = known.or_else(|| all.iter().rposition(|m| m.id.is_none()));
+            at.map(|n| all.swap_remove(n))
+        }
+        None => all.rfind(|m| m.id.is_none()),
+    };
+    if let Some(m) = found {
         m.state = state;
         if let Some(i) = id {
             m.id = Some(i.into());
@@ -153,7 +162,7 @@ pub fn remove_snapshot(
     match r {
         Ok(()) => {
             log.info(&format!("snapshot {i} removed"));
-            note_snapshot(st, MadeState::Removed, None);
+            note_snapshot(st, MadeState::Removed, Some(&i));
             if let Some(s) = s {
                 s.state = "removed".into();
             }
@@ -184,6 +193,26 @@ pub struct Opened {
     pub shadow_id: Option<String>,
 }
 
+impl Opened {
+    /// The files: of the tree when there is one, else of the volume.
+    pub fn source(&self) -> Option<&dyn Source> {
+        match (&self.dir, &self.ntfs) {
+            (Some(d), _) => Some(d),
+            (None, Some(n)) => Some(n),
+            _ => None,
+        }
+    }
+}
+
+/// How to read a live volume.
+#[derive(Default)]
+pub struct Reading {
+    /// Why no snapshot is made; one is when None.
+    pub no_snapshot: Option<String>,
+    /// Why its NTFS metadata is not read; it is when None.
+    pub raw: Option<String>,
+}
+
 /// The system drive of this host; `C:` for a `--source`.
 pub fn default_volume(live: bool) -> String {
     live.then(|| std::env::var("SystemDrive").ok())
@@ -208,10 +237,10 @@ fn no_snapshot(volume: &str, note: String) -> Snapshot {
     }
 }
 
-/// Snapshot the live volume (unless `no_vss`), and open the snapshot, or the
-/// live volume when there is none, for file reads and raw NTFS reads.
+/// Snapshot the live volume (unless told not to), and open the snapshot, or
+/// the live volume when there is none, for file reads and raw NTFS reads.
 pub fn open_live(
-    no_vss: bool,
+    how: Reading,
     volume: &str,
     st: &mut Status,
     status_path: &Path,
@@ -226,9 +255,11 @@ pub fn open_live(
             format!(r"\\.\{volume}"),
         )
     };
-    let (root, origin, device) = if no_vss {
-        log.warn("--no-vss: reading the live volume; files in use will fail to copy");
-        snapshots.push(no_snapshot(volume, "--no-vss".into()));
+    let (root, origin, device) = if let Some(why) = how.no_snapshot {
+        log.warn(&format!(
+            "{why}: reading the live volume {volume}; files in use will fail to copy"
+        ));
+        snapshots.push(no_snapshot(volume, why));
         live()
     } else {
         let before = shadow_ids(log);
@@ -281,6 +312,17 @@ pub fn open_live(
             "cannot list the root of {}: {e}",
             ds.os_path("").display()
         ));
+    }
+    if how.raw.is_some() {
+        return Opened {
+            kind: "live",
+            dir: Some(ds),
+            ntfs: None,
+            raw_note: how.raw,
+            raw_error: None,
+            snapshots,
+            shadow_id,
+        };
     }
     // Opening the volume reads its whole $MFT index, which can take a
     // while on a large volume: say so first, so the wait is visible.
@@ -489,7 +531,40 @@ fn live_windir(volume: &str) -> String {
         .unwrap_or_else(|| "Windows".into())
 }
 
-pub fn host_ctx(src: &dyn Source, live: bool, volume: &str, log: &mut Log) -> HostCtx {
+/// The profiles on the drives given with `--source-volume`: the folders in
+/// `Users` that hold a user hive.
+fn given_users(given: &[(String, PathBuf)], log: &mut Log) -> Vec<(String, User)> {
+    let mut out = Vec::new();
+    for (letter, path) in given {
+        // one that does not open is reported when its turn comes
+        let Ok(o) = open_given(path, letter, log) else {
+            continue;
+        };
+        let Some(src) = o.source() else { continue };
+        let holds_hive = |u: &User| {
+            core_targets::Lister::list(src, &u.rel).is_ok_and(|l| {
+                l.iter()
+                    .any(|e| !e.is_dir && e.name.eq_ignore_ascii_case("NTUSER.DAT"))
+            })
+        };
+        let users = folder_users(src, "Users");
+        out.extend(
+            users
+                .into_iter()
+                .filter(holds_hive)
+                .map(|u| (letter.clone(), u)),
+        );
+    }
+    out
+}
+
+pub fn host_ctx(
+    src: &dyn Source,
+    live: bool,
+    volume: &str,
+    given: &[(String, PathBuf)],
+    log: &mut Log,
+) -> HostCtx {
     let root = core_targets::Lister::list(src, "").unwrap_or_default();
     let find = |n: &str| {
         root.iter()
@@ -503,6 +578,7 @@ pub fn host_ctx(src: &dyn Source, live: bool, volume: &str, log: &mut Log) -> Ho
     };
     let users_dir = find("Users").unwrap_or_else(|| "Users".into());
     let mut users = Vec::new();
+    let mut away = given_users(given, log);
     #[cfg(windows)]
     if live {
         let mut seen = BTreeSet::new();
@@ -521,16 +597,16 @@ pub fn host_ctx(src: &dyn Source, live: bool, volume: &str, log: &mut Log) -> Ho
             {
                 continue;
             }
-            if !path.to_ascii_uppercase().starts_with(&prefix) {
+            let b = path.as_bytes();
+            if b.len() < 4 || !b[0].is_ascii_alphabetic() || &b[1..3] != b":\\" {
                 log.warn(&format!(
-                    "profile {path} ({sid}) is not on {volume}; not collected"
+                    "profile {path} ({sid}) is not on a drive of this host; not collected"
                 ));
                 continue;
             }
-            let rel = path[prefix.len()..]
-                .trim_end_matches('\\')
-                .replace('\\', "/");
-            if !seen.insert(rel.to_lowercase()) {
+            let own = path.to_ascii_uppercase().starts_with(&prefix);
+            let rel = path[3..].trim_end_matches('\\').replace('\\', "/");
+            if !seen.insert(path.to_lowercase()) {
                 log.warn(&format!(
                     "ProfileList holds more than one key for {path}; ignoring {sid}"
                 ));
@@ -540,6 +616,18 @@ pub fn host_ctx(src: &dyn Source, live: bool, volume: &str, log: &mut Log) -> Ho
                 Some(i) => (rel[..i].to_string(), rel[i + 1..].to_string()),
                 None => (String::new(), rel.clone()),
             };
+            if !own {
+                // whether it is there shows when its drive is read
+                away.push((
+                    path[..2].to_ascii_uppercase(),
+                    User {
+                        name: leaf,
+                        rel,
+                        sid: Some(sid),
+                    },
+                ));
+                continue;
+            }
             let exists = core_targets::Lister::list(src, &parent)
                 .map(|l| {
                     l.iter()
@@ -562,7 +650,13 @@ pub fn host_ctx(src: &dyn Source, live: bool, volume: &str, log: &mut Log) -> Ho
     if !live {
         users = folder_users(src, &users_dir);
     }
+    // two profiles on different drives can share a folder name too
+    let own = users.len();
+    users.extend(away.iter().map(|(_, u)| u.clone()));
     dedupe_names(&mut users, log);
+    for (slot, u) in away.iter_mut().zip(users.drain(own..)) {
+        slot.1 = u;
+    }
     let old_root = find("Windows.old");
     let mut old_users = match &old_root {
         Some(r) => {
@@ -585,6 +679,7 @@ pub fn host_ctx(src: &dyn Source, live: bool, volume: &str, log: &mut Log) -> Ho
         windows: Host {
             windir,
             old_users,
+            away,
             hku_sids,
             system32,
             crash_dump,

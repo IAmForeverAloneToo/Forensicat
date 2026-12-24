@@ -92,7 +92,10 @@ fn items(b: &[u8], dir: &Path) -> Result<Vec<Item>, String> {
             let mut m = format!("it has no key {k:?}");
             if k.contains('-') && KEYS.iter().any(|x| x.0 == k.replace('-', "_")) {
                 m.push_str(&format!(" (write {})", k.replace('-', "_")));
-            } else if matches!(k.as_str(), "source" | "os" | "volume" | "config") {
+            } else if matches!(
+                k.as_str(),
+                "source" | "os" | "volume" | "source_volume" | "config"
+            ) {
                 m.push_str(&format!(
                     ": {} belongs to one run, so it is for the command line only",
                     option(k)

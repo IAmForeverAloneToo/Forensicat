@@ -14,6 +14,12 @@ pub fn ticks_from_timestamp(ts: jiff::Timestamp) -> i64 {
     (ns.div_euclid(100) as i64) + FILETIME_UNIX_DIFF_TICKS
 }
 
+/// The instant of FILETIME ticks, when `jiff` can hold it.
+pub fn timestamp_from_ticks(ticks: i64) -> Option<jiff::Timestamp> {
+    let ns = (i128::from(ticks) - i128::from(FILETIME_UNIX_DIFF_TICKS)) * 100;
+    jiff::Timestamp::from_nanosecond(ns).ok()
+}
+
 /// `YYYY-MM-DDTHH:MM:SS.fffffffZ` (always seven fractional digits, always UTC).
 /// `None` when the instant is outside the range this formatter supports.
 pub fn format_ticks(ticks: i64) -> Option<String> {

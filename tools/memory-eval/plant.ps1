@@ -21,7 +21,9 @@ New-Item -ItemType Directory -Force $Out, $dir | Out-Null
 
 function Wait-File($path) {
     for ($i = 0; $i -lt 120 -and -not (Test-Path $path); $i++) { Start-Sleep -Milliseconds 500 }
-    Get-Content $path -Raw
+    # ToString: Windows PowerShell 5.1 writes what Get-Content gives into JSON
+    # as an object, not as a string
+    (Get-Content $path -Raw).ToString()
 }
 
 # an unsigned program in a user's folder, holding the marker
@@ -33,15 +35,15 @@ $m = Start-Process $marker -ArgumentList "`"$text`"" -PassThru -WindowStyle Hidd
 $text = Wait-File $text
 
 # a program that is gone while it runs: Windows refuses to delete the last
-# name of a running program, but not one of two
+# name of a running program. Windows Server 2025 lets one of two go, Windows
+# 10 does not: gone_deleted says so, and check.py decides what that means
 $gone = Join-Path $dir 'fcat-gone.exe'
 Copy-Item $marker (Join-Path $dir 'other-name.bin')
 New-Item -ItemType HardLink -Path $gone -Target (Join-Path $dir 'other-name.bin') | Out-Null
 $goneText = Join-Path $Out 'gone.txt'
 $g = Start-Process $gone -ArgumentList "`"$goneText`"" -PassThru -WindowStyle Hidden
 $goneText = Wait-File $goneText
-Remove-Item $gone -Force
-if (Test-Path $gone) { throw 'the running program was not deleted' }
+Remove-Item $gone -Force -ErrorAction Continue
 
 # Windows PowerShell, connected to a public address
 $ready = Join-Path $Out 'connected.txt'
@@ -52,6 +54,7 @@ $address = (Wait-File $ready).Trim()
 
 [ordered]@{
     marker_pid = $m.Id; marker = $text; gone_pid = $g.Id; gone = $goneText
+    gone_deleted = -not (Test-Path $gone)
     connected_pid = $c.Id; address = $address
 } | ConvertTo-Json | Set-Content -Encoding UTF8 $json
 Get-Content $json

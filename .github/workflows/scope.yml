@@ -60,7 +60,7 @@ jobs:
       - name: The documents fit the release packages
         run: |
           cd "$RUNNER_TEMP" && printf 'MZ' > stand-in.exe && echo none > none.txt
-          for p in forensicat-windows-x64 pounce-windows-x64 pounce-linux-x86_64 pounce-linux-aarch64; do
+          for p in {forensicat,pounce}-{windows-x64,linux-x86_64,linux-aarch64}; do
             python3 -I "$GITHUB_WORKSPACE/tools/package_release.py" build --repo "$GITHUB_WORKSPACE" --package "$p" --exe stand-in.exe --stand-in \
               --licenses none.txt --build-info none.txt --timestamp 2026-01-01T00:00:00Z --out-dir stand-in
           done

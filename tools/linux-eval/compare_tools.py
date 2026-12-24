@@ -28,6 +28,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 ENV = {"PATH": os.environ["PATH"], "TZ": "UTC", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "HOME": "/nonexistent", "TERM": "dumb"}
 problems, counts = [], collections.Counter()
@@ -277,7 +278,13 @@ def shell(name, path, events):
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(f"{d}/fish")
             with open(path, "rb") as f, open(f"{d}/fish/fish_history", "wb") as o:
-                o.write(f.read())
+                data = f.read()
+                o.write(data)
+            # fish leaves out entries dated after its own start, and the made history can
+            # be a second old, or ahead when the runner's clock was set back meanwhile
+            newest = max(map(int, re.findall(rb"^  when: (\d+)$", data, re.M)), default=0)
+            if 0 <= newest + 1 - time.time() < 60:
+                time.sleep(newest + 2 - time.time())
             env = {**ENV, "XDG_DATA_HOME": d, "XDG_CONFIG_HOME": d, "HOME": d}
             text = tool("fish", "-c", "history --reverse --null --show-time='%s\x02'", env=env)
         rows = [tuple(x.lstrip("\n").split("\x02", 1)) for x in text.split("\0") if x.strip()]

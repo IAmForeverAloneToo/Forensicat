@@ -153,15 +153,18 @@ class Lost(Exception):
     """An address that the image does not lead to."""
 
 
-def follow(top, address, say=True):
+def follow(top, address, say=True, table_only=False):
     """Where `address` is in physical memory, by the page tables at `top`, as
     the processor looks it up (Intel SDM volume 3, 4-level paging). A page
-    that Windows only marked as in transition is still in its place."""
+    that Windows only marked as in transition is still in its place. With
+    `table_only`, where the last table is."""
     lost = [] if image_only else [(r["start"], r["start"] + r["length"]) for r in about["unreadable"]]
     table = top & 0xFFFFFFFFFF000
     with image.open("rb") as f:
         for level, shift in (("PML4", 39), ("PDPT", 30), ("PD", 21), ("PT", 12)):
             where = f"{level} at {table:#x}"
+            if table_only and shift == 12:
+                return table
             if any(a <= table < b for a, b in lost):
                 raise Lost(f"{where} is in a range that could not be read")
             f.seek(table)
@@ -221,6 +224,39 @@ def where_is(text):
     return found
 
 
+def numbered(process):
+    """The numbered pages of pages.cs, each looked up and compared whole: how
+    many there are, how many could not be read, how many are not where the
+    page tables say, and the mixed ones, which start right and go on wrong."""
+    top = struct.unpack("<Q", read(cr3, process + 0x28, 8))[0]
+    lost = [] if image_only else about["unreadable"]
+    lost = {p for r in lost for p in range(r["start"], r["start"] + r["length"], 4096)}
+    first, size = want["pages_at"], want["pages_size"]
+    seed = struct.pack("<q", want["pages_seed"])
+    unread, moved, mixed, table, at_table = 0, 0, [], None, None
+    with image.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+        for address in range(first, first + size, 4096):
+            if address >> 21 != at_table:
+                at_table = address >> 21
+                try:
+                    table = follow(top, address, say=False, table_only=True)
+                    table = None if table in lost else struct.unpack("<512Q", m[table : table + 4096])
+                except Lost as e:
+                    if "could not be read" not in str(e):
+                        raise
+                    table = None
+            entry = table[address >> 12 & 511] if table else 0
+            at = entry & 0xFFFFFFFFFF000
+            number = seed + struct.pack("<Q", address)
+            if not table or at in lost:
+                unread += 1
+            elif not entry & 1 or m[at : at + 16] != number:
+                moved += 1
+            elif m[at : at + 4096] != number * 256:
+                mixed.append(f"{address:#x} at {at:#x}")
+    return size // 4096, unread, moved, mixed
+
+
 # Volatility 3 looks for page tables in a few ranges of addresses only, which
 # those of the System process may miss. Told where they are, it has to work.
 alone = vol("windows.info", needed=False)
@@ -229,10 +265,12 @@ info = {r["Variable"]: r["Value"] for r in vol("windows.info", dtb=cr3)}
 print("      " + json.dumps(info))
 # it leaves out the address's upper 16 bits
 check(int(info["Kernel Base"], 16) == base & (1 << 48) - 1, "Volatility finds the kernel where the driver says")
+LISTED = "Volatility lists the marker process"
+FOUND = "Volatility finds the marker in that process's memory"
 pid = want["marker_pid"]
 ps = vol("windows.pslist", "--pid", str(pid), dtb=cr3)
 print("      ", ps)
-check(any(p["ImageFileName"].startswith("fcat-marker") for p in ps), "Volatility lists the marker process")
+check(any(p["ImageFileName"].startswith("fcat-marker") for p in ps), LISTED)
 hits = vol("windows.vadregexscan", "--pid", str(pid), "--pattern", want["marker"], dtb=cr3)
 print("      hits:", len(hits))
 leads = explain(ps[0]["Offset(V)"]) if ps else False
@@ -243,7 +281,28 @@ if not hits or not leads:
         f"      Volatility lists {len(areas)} memory areas of the process, with the marker's address in",
         [f"{a['Start VPN']:#x}-{a['End VPN']:#x}" for a in areas if a["Start VPN"] <= want["marker_at"] <= a["End VPN"]],
     )
-check(bool(hits), "Volatility finds the marker in that process's memory")
+check(bool(hits), FOUND)
+
+# Windows can move many pages while an image is taken, and then a process may be
+# lost in it whoever reads. The numbered pages tell that from a reading fault
+MANY = 1000
+ps = vol("windows.pslist", "--pid", str(want["pages_pid"]), dtb=cr3)
+try:
+    pages, unread, moved, mixed = numbered(ps[0]["Offset(V)"]) if ps else (0, 0, 0, [])
+except Lost as e:
+    print(f"      the way to the numbered pages ends: {e}")
+    pages, unread, moved, mixed = 0, 0, 0, []
+print(f"      of {pages} numbered pages {unread} could not be read, {moved} are not in their place, {len(mixed)} are mixed: {mixed[:8]}")
+if image_only:
+    # how WinPmem's own program reads is not pounce's doing
+    print("      mixed pages are not judged: the tool read this image, not pounce")
+else:
+    check(not mixed, "no numbered page goes on with another page's content")
+    check(unread < 1 + pages // 50, "under 2% of the numbered pages could not be read")
+if not pages or (moved >= MANY and set(failures) & {LISTED, FOUND}):
+    if not set(failures) - {LISTED, FOUND}:
+        print("\nUNDECIDED: Windows moved memory while this image was taken. This is not a pass: take another")
+        raise SystemExit(3)
 
 print()
 if failures:

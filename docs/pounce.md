@@ -352,6 +352,23 @@ address. What lies between the memory ranges is zeros, and so is a page the
 driver cannot read. `physical_memory.json` beside it lists the ranges and
 every unreadable stretch.
 
+**When Volatility 3 does not find the kernel** ("A translation layer
+requirement was not fulfilled"), the image need not be damaged. Version
+2.28.2 looks for Windows' page tables in a few ranges of addresses only, and
+new Windows versions can keep them elsewhere. pounce records where they are:
+`cr3` in `physical_memory.json`. Put it, as a decimal number, in a file such
+as this one, and give that to Volatility in place of `-f`
+(`vol -c image.json windows.pslist`):
+
+```json
+{
+  "kernel.layer_name.class": "volatility3.framework.layers.intel.WindowsIntel32e",
+  "kernel.layer_name.page_map_offset": 8212480,
+  "kernel.layer_name.memory_layer.class": "volatility3.framework.layers.physical.FileLayer",
+  "kernel.layer_name.memory_layer.location": "file:///D:/case/physical_memory.raw"
+}
+```
+
 The risks, which the log and the manifest also name:
 
 - Reading physical memory can crash the host. WinPmem up to 4.1 has a known

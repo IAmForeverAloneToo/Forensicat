@@ -471,8 +471,9 @@ little endian everywhere, but no journal from such a machine was available).
 ## Live data
 
 The checks and their results are in [live-data.md](live-data.md#verification). They run in `ci` (the
-joins on public samples, on Linux and Windows) and in the `live-data` workflow (processes started on the
-runner). Not verified: joins on Linux with a real process list, because pounce does not write one yet.
+joins on public samples, on Linux and Windows), in the `live-data` workflow (processes started on a
+Windows runner) and in the `linux-collector` workflow (the same on a Linux runner). Not verified: joins
+with the audit log of a real Linux machine.
 
 ## ETL
 

@@ -437,8 +437,10 @@ mod imp {
             let pid = std::process::id();
             let service = format!("pounce_pmem_{pid}");
             let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-            // on this host's own disk, wherever the collection goes
-            let file = PathBuf::from(format!(r"{root}\Temp\{service}.sys"));
+            // on this host's own disk, wherever the collection goes, and where
+            // only administrators can write: in Windows' Temp folder any user
+            // could swap the file before it is loaded
+            let file = PathBuf::from(format!(r"{root}\{service}.sys"));
             if let Some((st, p)) = &mut self.status {
                 st.notes.push(format!(
                     "WinPmem's driver was loaded for this run as the service {service}; if the run is killed, remove it with: {}",

@@ -148,7 +148,7 @@ fn every_list_is_readable() {
     let dir = std::env::temp_dir().join(format!("pounce-live-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&dir);
     let mut log = crate::log::Log::create(&dir).unwrap();
-    let mut live = super::Live::capture(&List::ALL.iter().copied().collect(), &mut log);
+    let mut live = super::Live::capture(&List::ALL.iter().copied().collect(), true, &mut log);
     for &l in List::ALL {
         match live.list(l) {
             Ok(LiveOutcome::File(f)) => {

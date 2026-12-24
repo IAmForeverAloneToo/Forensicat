@@ -123,6 +123,11 @@ def match_text(r):
                   "linux_audit": "Linux audit event", "shell_history": "shell history command",
                   "systemd_journal": "systemd journal entry",
                   "scheduled_task": "scheduled task event", "bits": "BITS queue event",
+                  "defender_log": "Defender log event", "anydesk_log": "AnyDesk log event",
+                  "teamviewer_log": "TeamViewer log event",
+                  "screenconnect_config": "ScreenConnect User.xml or user.config event",
+                  "screenconnect_database": "ScreenConnect session database event",
+                  "powershell_history": "PowerShell history command",
                   "live_data": "live-data record"}[
             r["artifact"]
         ])

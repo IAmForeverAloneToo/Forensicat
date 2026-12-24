@@ -30,6 +30,27 @@ pub trait Source: Lister {
     }
 }
 
+/// Nothing to read from: what a run has before its snapshot.
+pub struct NoFiles;
+
+impl Lister for NoFiles {
+    fn list(&self, _: &str) -> io::Result<Vec<Entry>> {
+        Err(io::Error::new(io::ErrorKind::NotFound, "not open yet"))
+    }
+}
+
+impl Source for NoFiles {
+    fn read(&self, _: &str, _: &mut Consume<'_>) -> io::Result<()> {
+        Err(io::Error::new(io::ErrorKind::NotFound, "not open yet"))
+    }
+    fn host_path(&self, path: &str) -> String {
+        path.into()
+    }
+    fn origin(&self) -> &'static str {
+        "live"
+    }
+}
+
 // ------------------------------------------------------------------ times
 
 /// .NET's round-trip format for a UTC time: seven fractional digits and Z.

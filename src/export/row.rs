@@ -331,6 +331,14 @@ pub fn from_event(v: &Value) -> Result<Row, String> {
         a @ crate::linux::AUDIT => crate::linux::rows::audit(&v[a], &mut row),
         a @ crate::linux::SHELL_HISTORY => crate::linux::rows::history(&v[a], &mut row),
         a @ crate::linux::PACKAGE_LOG => crate::linux::rows::packages(&v[a], &mut row),
+        a @ crate::applogs::DEFENDER_LOG => crate::applogs::rows::defender(&v[a], &mut row),
+        a @ crate::applogs::ANYDESK => crate::applogs::rows::anydesk(&v[a], &mut row),
+        a @ crate::applogs::TEAMVIEWER => crate::applogs::rows::teamviewer(&v[a], &mut row),
+        a @ (crate::applogs::SCREENCONNECT | crate::applogs::SCREENCONNECT_DATABASE) => {
+            crate::applogs::rows::screenconnect(&v[a], &mut row)
+        }
+        a @ crate::applogs::POWERSHELL_HISTORY => crate::applogs::rows::history(&v[a], &mut row),
+        a @ crate::applogs::CMTRACE => crate::applogs::rows::cmtrace(&v[a], &mut row),
         crate::artifacts::SCHEDULED_TASK => scheduled_task(v, &mut row),
         crate::bits::ARTIFACT => bits(v, &mut row),
         a if crate::browser::ARTIFACTS.contains(&a) => webhist(v, a, &mut row),

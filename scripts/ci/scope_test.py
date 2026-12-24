@@ -7,8 +7,11 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ALL = {"ci", "etl", "disk-image", "collector", "tasks-bits", "journal", "linux-logs", "live-data", "linux-collector"}
-COLLECTOR = {"collector", "live-data", "linux-collector"}
+ALL = {"ci", "etl", "disk-image", "collector", "tasks-bits", "journal", "linux-logs", "live-data", "memory",
+       "linux-collector"}
+COLLECTOR = {"collector", "live-data", "memory", "linux-collector"}
+# the collector on Windows only: nothing of the parser, its samples or scripts
+WINDOWS = {"live-data", "memory"}
 
 
 def table(*changed):
@@ -25,12 +28,12 @@ def table(*changed):
 
 CASES = [
     # the parser, what it is built from, its samples, tools and scripts: everything runs
-    (["src/mft_source.rs"], set()),
+    (["src/mft_source.rs"], {"memory"}),
     (["Cargo.lock"], set()),
     (["crates/forensicat-core/src/lib.rs"], set()),
     (["vendor/notatin/src/lib.rs"], set()),
-    (["tests/fixtures/samples.lock"], {"live-data"}),
-    (["scripts/ci/par.sh"], {"live-data"}),
+    (["tests/fixtures/samples.lock"], WINDOWS),
+    (["scripts/ci/par.sh"], WINDOWS),
     (["scripts/ci/scope.py"], ALL),
     (["a-new-top-level-file"], set()),
     # one file left in is enough
@@ -44,23 +47,24 @@ CASES = [
     # the tools only one workflow uses
     (["tools/etl-eval/compare_dissect.py"], ALL - {"etl"}),
     (["tools/live-eval/compare.py"], ALL - {"live-data"}),
+    (["tools/memory-eval/check.py"], ALL - {"memory"}),
     (["tools/task-bits-eval/compare_windows.py"], ALL - {"tasks-bits"}),
     (["tools/journal-eval/a.py"], ALL - {"journal"}),
     (["tools/linux-eval/a.py"], ALL - {"linux-logs"}),
     (["tools/linux-collector/check.py"], ALL - {"linux-collector"}),
     (["tools/disk-image/a.py"], ALL - {"disk-image"}),
     # shared tools, and new ones nobody has named yet
-    (["tools/verify_output.py"], {"live-data"}),
-    (["tools/export-eval/a.py"], {"live-data"}),
-    (["tools/a-new-eval/a.py"], {"live-data"}),
+    (["tools/verify_output.py"], WINDOWS),
+    (["tools/export-eval/a.py"], WINDOWS),
+    (["tools/a-new-eval/a.py"], WINDOWS),
 ]
 for changed, want in CASES:
     code, left = table(*changed)
     assert code == 0 and left == want, (changed, code, left, want)
 docs = [f"docs/{i}.md" for i in range(300)]
 assert table(*docs) == (0, ALL)
-assert table(*docs, "src/run.rs") == (1, set())  # GitHub reads 300 files and may miss the last
-assert table(*docs[1:], "src/run.rs") == (0, set())
+assert table(*docs, "src/run.rs") == (1, {"memory"})  # GitHub reads 300 files and may miss the last
+assert table(*docs[1:], "src/run.rs") == (0, {"memory"})
 # no workflow skips a tool or script that it, or a script it calls, names
 named = 0
 for f in sorted(Path(".github/workflows").glob("*.yml")):

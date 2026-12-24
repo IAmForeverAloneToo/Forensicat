@@ -1,0 +1,6 @@
+<![LOG[[Win32App] ExecManager: processing targeted app (made up)]LOG]!><time="08:30:00.1234567" date="7-1-2024" component="AppWorkload" context="" type="1" thread="12" file="">
+<![LOG[first line
+second line]LOG]!><time="08:30:01.000-120" date="07-01-2024" component="AppWorkload" context="" type="2" thread="12" file="a.cs:10">
+<![LOG[written by a script]LOG]!><time="08:30:02.000+-120" date="07-01-2024" component="Script" context="" type="3" thread="12" file="">
+<![LOG[an entry with an impossible date]LOG]!><time="08:30:03.000" date="02-30-2024" component="Script" context="" type="1" thread="12" file="">
+<![LOG[an entry the log was cut inside

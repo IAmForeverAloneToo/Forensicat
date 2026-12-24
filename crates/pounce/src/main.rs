@@ -5,6 +5,8 @@ mod engine;
 #[cfg(target_os = "linux")]
 mod linux;
 mod log;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod memory;
 mod os;
 #[cfg(any(windows, test))]
 mod pe_version;
@@ -48,11 +50,24 @@ COLLECT OPTIONS
   --compression zstd|xz            zstd (default, level 3) or xz (preset 9, extreme)
   --case <id>, --operator <name>   recorded in the manifest and the custody log
   --include <name>                 add an opt-in target group (Windows: search_index,
-                                   browser_cache, recall_images)
+                                   browser_cache, recall_images; and pagefile, hiberfil,
+                                   swapfile, crash_dumps, which the full profile takes)
   --skip <name>                    leave out a group (Windows: windows_old,
                                    credential_hives, live_data: process, socket
                                    and other live lists; Linux: filesystem_walk,
                                    web_content, containers)
+  --memory none|triage|targeted|full
+                                   Windows: none; the live lists; and dumps of the
+                                   processes the target list's rules pick; and an image of
+                                   the physical memory. Default: the profile's (quick
+                                   triage, standard targeted, full full), or full when one
+                                   go-winpmem is beside pounce
+  --memory-tool <exe>              Windows: take the image with this program (implies
+                                   --memory full); go-winpmem needs nothing more
+  --memory-tool-args \"<args>\"       its switches, {out} standing for the image's path
+  --memory-tool-sha256 <hash>      do not run it unless it has this SHA-256
+  --lsass                          Windows: dump lsass.exe too (it holds the credentials of
+                                   whoever is signed in; never taken otherwise)
   --targets <file.yaml>            add or replace targets (same keys as the built-in list)
   --foreground                     run in this process instead of detaching
   --no-vss                         Windows: read the live volume, no snapshot (locked files fail;
@@ -87,6 +102,9 @@ fn main() -> ExitCode {
         Some("selftest-vss") => windows::selftest::cmd_selftest_vss(&args[1..]),
         #[cfg(not(windows))]
         Some("selftest-vss") => usage_err("selftest-vss runs on Windows only"),
+        // one process, dumped by a copy of pounce that may die of it
+        #[cfg(windows)]
+        Some("dump-process") => windows::memory::cmd_dump_process(&args[1..]),
         Some("collect") => run::cmd_collect(&args[1..]),
         _ => run::cmd_collect(&args),
     };
@@ -134,6 +152,7 @@ struct Opts {
     os: Option<Os>,
     run_id: Option<String>,
     segment_target: Option<u64>,
+    memory: memory::Asked,
     positional: Vec<String>,
     manifest_sha256: Option<String>,
 }
@@ -180,6 +199,17 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--skip" => {
                 o.skips.insert(val(&mut i, a)?);
             }
+            "--memory" => {
+                let v = val(&mut i, a)?;
+                o.memory.level =
+                    Some(memory::Level::from_name(&v).ok_or_else(|| {
+                        format!("--memory {v}: use none, triage, targeted or full")
+                    })?);
+            }
+            "--memory-tool" => o.memory.tool = Some(PathBuf::from(val(&mut i, a)?)),
+            "--memory-tool-args" => o.memory.args = Some(val(&mut i, a)?),
+            "--memory-tool-sha256" => o.memory.sha256 = Some(val(&mut i, a)?),
+            "--lsass" => o.memory.lsass = true,
             "--targets" => o.targets = Some(PathBuf::from(val(&mut i, a)?)),
             "--foreground" => o.foreground = true,
             "--no-vss" => o.no_vss = true,
@@ -264,6 +294,24 @@ fn load_targets(o: &Opts) -> Result<Loaded, String> {
     Ok((list, notes, Some(sha256_bytes(text.as_bytes()))))
 }
 
+/// What the run does about memory. Only a run on a live Windows host takes
+/// any, and only there is a tool beside pounce looked for.
+fn memory_plan(o: &Opts, profile: &str) -> Result<memory::Plan, String> {
+    let dir = exe_dir();
+    let mut beside = Vec::new();
+    if cfg!(windows) && o.source.is_none() && os_of(o) == Os::Windows {
+        beside = std::fs::read_dir(&dir)
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        beside.sort();
+    }
+    memory::plan(&o.memory, profile, &dir, &beside)
+}
+
 fn selection(o: &Opts, list: &[Target]) -> Result<Selection, String> {
     let opt_ins: BTreeSet<&str> = list.iter().filter_map(|t| t.opt_in.as_deref()).collect();
     let skippable: BTreeSet<&str> = list
@@ -286,8 +334,11 @@ fn selection(o: &Opts, list: &[Target]) -> Result<Selection, String> {
             ));
         }
     }
+    let profile = o.profile.clone().unwrap_or_else(|| "standard".into());
     Ok(Selection {
-        profile: o.profile.clone().unwrap_or_else(|| "standard".into()),
+        memory: memory_plan(o, &profile)?,
+        lsass: o.memory.lsass,
+        profile,
         includes: o.includes.clone(),
         skips: o.skips.clone(),
         sensitive: o.sensitive.unwrap_or(false),
@@ -401,9 +452,14 @@ fn cmd_targets(args: &[String]) -> i32 {
         text.push_str(&format!("# {n}\n"));
     }
     text.push_str(&format!(
-        "# {}, profile {}; {} targets\n",
+        "# {}, profile {}{}; {} targets\n",
         os_of(&o).name(),
         sel.profile,
+        if os_of(&o) == Os::Windows {
+            format!(", memory {}", sel.memory.level.name())
+        } else {
+            String::new()
+        },
         list.len()
     ));
     for t in &list {

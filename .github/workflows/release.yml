@@ -332,7 +332,7 @@ jobs:
             if ((Get-FileHash $zip).Hash.ToLower() -ne $want) { throw "$zip is not what its .sha256 file says" }
             Expand-Archive $zip -DestinationPath C:\release-check\app
             python -I tools/package_release.py check-dir "C:\release-check\app\$p-$env:VERSION-windows-x64"
-            if ($LASTEXITCODE -ne 0) { throw "$p: unpacked folder check failed" }
+            if ($LASTEXITCODE -ne 0) { throw "${p}: unpacked folder check failed" }
           }
           Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version, OSArchitecture
 

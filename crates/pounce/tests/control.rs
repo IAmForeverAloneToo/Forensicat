@@ -27,6 +27,12 @@ impl Kit {
             "pounce"
         });
         fs::copy(env!("CARGO_BIN_EXE_pounce"), &exe).unwrap();
+        // Another test may be starting a program just now: until that has
+        // begun, it holds the copy open for writing, and Linux refuses to run it.
+        while let Err(e) = Command::new(&exe).arg("help").output() {
+            assert_eq!(e.kind(), std::io::ErrorKind::ExecutableFileBusy, "{e}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let k = Kit { dir, exe };
         k.put("src/Windows/System32/drivers/etc/hosts", b"127.0.0.1 x\n");
         k.put("src/Windows/System32/config/SYSTEM", b"regf");

@@ -58,13 +58,15 @@ public sealed class ForensicatTestSource : EventSource
 $guid = [System.Diagnostics.Tracing.EventSource]::GetGuid([ForensicatTestSource])
 $t = Join-Path $Out 'tracelogging.etl'
 Invoke-Logman start 'forensicat-tracelogging' -p "{$guid}" -o $t -ets
+# The provider stays registered until the session is stopped: once, with the provider gone just before,
+# logman stop failed with ERROR_WMI_GUID_NOT_FOUND (0x80071068).
+$src = New-Object ForensicatTestSource
 try {
-    $src = New-Object ForensicatTestSource
     for ($i = 1; $i -le 5; $i++) { $src.Emit($i); Start-Sleep -Milliseconds 20 }
-    $src.Dispose()
 } finally {
     Invoke-Logman stop 'forensicat-tracelogging' -ets
 }
+$src.Dispose()
 
 # 3. A manifest-based provider Forensicat does not decode.
 $p = Join-Path $Out 'powershell.etl'

@@ -142,7 +142,16 @@ def plant_containers(user):
             run("run", "-d", "--name", "planted-privileged", "--privileged", "--pid", "host", "--restart", "always", *(["-p", "127.0.0.1:18080:80"] if e == "docker" else base), "busybox", "sleep", "3611")
             run("run", "-d", "--name", "planted-paused", *base, "busybox", "sleep", "3612"); out(e, "pause", made[-1][2])
         wait_for("the ended container", lambda: "exited" in out(e, "inspect", "-f", "{{.State.Status}}", "planted-ended", user=u))
+    if has_containerd() and os.path.exists(image):
+        # beside Docker's, which are containerd's too
+        out("ctr", "images", "import", image)
+        out("ctr", "run", "-d", "--cap-add", "CAP_SYS_PTRACE", "docker.io/library/busybox:latest", "planted-ctr", "sleep", "3614")
+        made.append(("ctr", None, "planted-ctr"))
     return made
+
+
+def has_containerd():
+    return bool(shutil.which("ctr")) and os.path.exists("/run/containerd/containerd.sock")
 
 
 # ------------------------------------------------------------- the references
@@ -249,7 +258,13 @@ def ref_containers(podman_user):
         add("podman", None, "podman"); done.append("podman")
         if podman_user:
             add("podman", podman_user, "podman"); done.append("rootless podman")
-    return done, rows
+    ctr = {}
+    if has_containerd():
+        done.append("containerd")
+        tasks = {l.split()[0]: int(l.split()[1]) for l in out("ctr", "tasks", "ls").splitlines()[1:]}
+        for i in out("ctr", "containers", "ls", "-q").split():
+            ctr[i] = (tasks.get(i), json.loads(out("ctr", "containers", "info", i))["Spec"])
+    return done, rows, ctr
 
 
 def references(podman_user):
@@ -338,6 +353,10 @@ def main():
             p.wait()
         subprocess.run(["pkill", "-f", "read -t 3605"])
         for e, u, i in made:
+            if e == "ctr":
+                out("ctr", "tasks", "kill", "-s", "KILL", i, ok=None); time.sleep(1)
+                out("ctr", "tasks", "rm", i, ok=None); out("ctr", "containers", "rm", i, ok=None)
+                continue
             out(e, "rm", "-f", i, user=u, ok=None)
         shutil.rmtree(PLANT, ignore_errors=True)
     for u in untested:
@@ -585,9 +604,9 @@ def compare(live, before, after, planted, h, a):
         diff = sorted(want ^ got)
         report("software", f"{len(rows)}, {len(want)} compared with {manager}", diff)
 
-    (done, x), (_, y) = before["containers"], after["containers"]
+    (done, x, ctr), (_, y, _) = before["containers"], after["containers"]
     rows, _ = read(live, "containers")
-    for e in ("docker", "podman", "rootless podman"):
+    for e in ("docker", "podman", "rootless podman", "containerd"):
         if e not in done:
             untested.append(f"{e}: not here")
     here, fails = {r["id"]: r for r in rows}, []
@@ -611,9 +630,18 @@ def compare(live, before, after, planted, h, a):
         if ref["pid"] and by.get(ref["pid"], {}).get("container_id") != i:
             fails.append(f"{engine} {ref['name']}: its process has container_id {by.get(ref['pid'], {}).get('container_id')}")
     fails += [f"{r['engine']} {r['id'][:12]} is not known to the engine" for r in rows if r["id"] not in x and r["id"] not in y and r["engine"] in ("docker", "podman")]
+    for i, (pid, spec) in ctr.items():
+        r = here.get(i, {})
+        want = dict(engine="containerd", pid=pid, state="running", command=" ".join(spec["process"]["args"]))
+        # one that does not run is only in containerd's database
+        fails += [f"containerd {i} {k}: {r.get(k)!r}, ctr {v!r}" for k, v in want.items() if pid and r.get(k) != v]
+        if pid and by.get(pid, {}).get("container_id") != i:
+            fails.append(f"containerd {i}: its process has container_id {by.get(pid, {}).get('container_id')}")
+    if "containerd" in done and a.containers and here.get("planted-ctr", {}).get("capabilities_added") != ["CAP_SYS_PTRACE"]:
+        fails.append(f"planted-ctr: {here.get('planted-ctr')}")
     if a.containers and done and (len(x) < 5 or not any(by.get(r.get("pid"), {}).get("container_id") == r["id"] for r in rows)):
         fail(f"planted containers missing: {len(x)}")
-    report("containers", f"{len(rows)}, {len(x)} compared with inspect ({', '.join(done)})", fails)
+    report("containers", f"{len(rows)}, {len(x) + len(ctr)} compared with inspect ({', '.join(done)})", fails)
 
 
 def when(t):

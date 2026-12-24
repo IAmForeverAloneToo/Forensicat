@@ -328,7 +328,8 @@ needs root. systemd and container engines load some of their own.
 
 ## container
 
-Linux: containers of Docker, Podman, CRI-O and containerd, running or not. They
+Linux: containers of Docker, Podman and CRI-O, running or not, and those of
+containerd that have a task (it keeps the others in a database only). They
 come from the engines' own files, so an engine that is stopped or broken does
 not matter, and a user's own (rootless) containers are found without running
 anything as that user.

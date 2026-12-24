@@ -4,7 +4,7 @@
 #             ordinary user, detached, without statx, and next to a mount that
 #             refuses root; checked against find, sha256sum, readlink and getcap.
 #   live lists: processes, sockets, open files, a BPF program and containers of Docker,
-#             Podman and rootless Podman planted on the runner; every list compared with
+#             Podman, rootless Podman and containerd planted on the runner; every list compared with
 #             ps, ss, lsof, systemctl, dpkg and the engines' own answers.
 #   minimal:  a container that holds nothing but pounce.
 #   distros:  the same checks in a container of each distribution in scope.
@@ -128,7 +128,7 @@ jobs:
           sudo useradd --create-home --shell /bin/bash pod
           sudo python3 tools/linux-collector/live_data.py "target/$TARGET/release/pounce" /var/lib/pounce-ci/lists \
               --containers --podman-user pod \
-              --require "ipv6,bpf,kernel_modules,services,software,docker,podman,rootless podman"
+              --require "ipv6,bpf,kernel_modules,services,software,docker,podman,rootless podman,containerd"
           # the next step has its own made-up containers and users
           sudo runuser -u pod -- env -u XDG_RUNTIME_DIR -C / podman system reset --force
           sudo userdel --remove pod

@@ -318,6 +318,11 @@ fn storage(
                 let started = s.is_some();
                 if let Some(s) = &s {
                     runtime_spec(s, &mut r);
+                    if meta["privileged"] == true {
+                        // CRI-O's own word
+                        r.privileged = Some(true);
+                        r.capabilities_added.clear();
+                    }
                 }
                 r.pid = alive(run("pidfile").and_then(|p| p.trim().parse().ok()), known)
                     .or_else(|| by_id(&id, known));
@@ -551,6 +556,78 @@ mod tests {
             command: args.iter().map(|a| a.as_bytes().to_vec()).collect(),
             ..Known::default()
         }
+    }
+
+    /// The names CRI-O 1.31 (internal/storage/runtime.go, SpecAddAnnotations)
+    /// and containerd's CRI plugin give things.
+    #[test]
+    fn kubernetes_containers() {
+        let d = std::env::temp_dir().join(format!("pounce-kube-{}", std::process::id()));
+        let put = |p: &str, v: String| {
+            let p = d.join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, v).unwrap();
+        };
+        let meta = json!({
+            "pod-name": "k8s_shop_default_u1_0", "pod-id": "p1", "image-name": "quay.io/a/shop:1",
+            "image-id": "i1", "name": "k8s_web_shop_default_u1_0", "metadata-name": "web",
+            "created-at": 1, "privileged": true,
+        });
+        put(
+            "graph/overlay-containers/containers.json",
+            json!([{"id": "c1", "names": ["k8s_web_shop_default_u1_0"], "image": "i1",
+                    "metadata": meta.to_string(), "created": "2026-12-23T09:00:00Z"}])
+            .to_string(),
+        );
+        put(
+            "run/overlay-containers/c1/userdata/config.json",
+            json!({"process": {"args": ["/shop"]}, "annotations": {
+                "io.kubernetes.pod.namespace": "default", "io.kubernetes.pod.name": "shop",
+                "io.kubernetes.container.name": "web"}})
+            .to_string(),
+        );
+        put("run/overlay-containers/c1/userdata/pidfile", "50".into());
+        put(
+            "containerd/io.containerd.runtime.v2.task/k8s.io/c2/config.json",
+            json!({"process": {"args": ["/pause"]}, "annotations": {
+                "io.kubernetes.cri.sandbox-namespace": "kube-system",
+                "io.kubernetes.cri.sandbox-name": "dns",
+                "io.kubernetes.cri.container-name": "dnsd",
+                "io.kubernetes.cri.image-name": "registry.example/dns:2"}})
+            .to_string(),
+        );
+        put(
+            "containerd/io.containerd.runtime.v2.task/k8s.io/c2/init.pid",
+            "51".into(),
+        );
+        let known = BTreeMap::from([
+            (50, process("shop", 1, Some("c1"), &[])),
+            (51, process("pause", 1, None, &[])),
+        ]);
+        let mut t = Taken::default();
+        assert!(storage(
+            &d.join("graph"),
+            &[d.join("run")],
+            None,
+            &known,
+            &mut t
+        ));
+        assert!(containerd(&d.join("containerd"), &known, &mut t));
+        fs::remove_dir_all(&d).unwrap();
+        let [c, k] = &t.rows[..] else { panic!("{t:?}") };
+        assert_eq!(
+            (c.engine.as_str(), c.pod.as_deref(), c.pid, c.privileged),
+            ("cri-o", Some("default/shop"), Some(50), Some(true))
+        );
+        assert_eq!(c.image.as_deref(), Some("quay.io/a/shop:1"));
+        assert_eq!(
+            (k.engine.as_str(), k.pod.as_deref(), k.pid),
+            ("containerd", Some("kube-system/dns"), Some(51))
+        );
+        assert_eq!(
+            (k.name.as_deref(), k.image.as_deref(), k.command.as_deref()),
+            (Some("dnsd"), Some("registry.example/dns:2"), Some("/pause"))
+        );
     }
 
     #[test]

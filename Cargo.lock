@@ -1124,6 +1124,7 @@ version = "0.1.0"
 dependencies = [
  "forensicat-core",
  "jiff",
+ "libc",
  "rustix",
  "serde",
  "serde_json",

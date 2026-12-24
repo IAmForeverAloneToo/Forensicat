@@ -52,7 +52,7 @@ const BINARY_DIRS: [&str; 6] = [
 const RECENT_DAYS: i64 = 90;
 
 /// `/proc/mounts` writes space, tab, newline, `\` and `#` as `\040` and so on.
-fn unescape_mount(s: &str) -> Vec<u8> {
+pub fn unescape_mount(s: &str) -> Vec<u8> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -76,7 +76,7 @@ fn unescape_mount(s: &str) -> Vec<u8> {
 }
 
 /// Mount points of remote file systems, with their type.
-fn remote_mounts(mounts: &str) -> Vec<(PathBuf, String)> {
+pub fn remote_mounts(mounts: &str) -> Vec<(PathBuf, String)> {
     mounts
         .lines()
         .filter_map(|l| {

@@ -136,6 +136,8 @@ run.
 
 ## Live data (Windows)
 
+[pounce-linux.md](pounce-linux.md#live-data) has the same for Linux.
+
 `09_LiveData/live/` holds twelve lists as JSON Lines: `processes`, `sockets`,
 `modules`, `named_pipes`, `services`, `kernel_modules`, `wmi_subscriptions`,
 `defender`, `software`, `hotfixes`, `shadow_copies` and `files`.
@@ -177,16 +179,16 @@ the commit. Keys:
 |---|---|
 | `id`, `description` | Name (`phase.what`) and a sentence. |
 | `upstream` | Where it was ported from, with the commit. |
-| `phase` | The run phase it belongs to; phases run in a fixed order, credential hives last. |
-| `scope` | `system`, `user` (each profile), `windows_old`, `windows_old_user`, `host` (commands and live data). Linux: `system`, `user`, `web_root`, `docker_root`. |
-| `kind` | `file`, `dir`, `ntfs_metadata`, `listing`, `command`, `recycle_bin`, `live`. Linux: `file`, `dir`, `listing`, `filesystem_walk`, `deleted_exe`, `shadow_summary`. |
+| `phase` | The run phase it belongs to; phases run in a fixed order, credential hives last. On Linux `live` is read first, `commands` run after the file system was listed, and `packages` is last. |
+| `scope` | `system`, `user` (each profile), `windows_old`, `windows_old_user`, `host` (commands and live data). Linux: `system`, `user`, `web_root`, `docker_root`, `host`. |
+| `kind` | `file`, `dir`, `ntfs_metadata`, `listing`, `command`, `recycle_bin`, `live`. Linux: `file`, `dir`, `listing`, `filesystem_walk`, `deleted_exe`, `shadow_summary`, `live`, `command`. |
 | `live` | On a `live` target: which list. |
 | `path`, `items`, `roots` | What to match. `*` and `?` match within one path component and `{a,b}` is an alternation within one component (an alternation containing `/` is refused; use `items`). `**` stands for any number of folders. Case matters on Linux only. |
 | `dest` | Where it goes in the collection. |
 | `exclude` | Globs left out of a `dir` target. |
 | `sidecars` | `hive_logs` (`.LOG`, `.LOG1`, `.LOG2`) or `sqlite` (`-wal`, `-shm`, `-journal`, 512 MiB at most each). |
 | `max_file_bytes`, `cap_bytes`, `listing_dest` | Size limits; a Recycle Bin over `cap_bytes` keeps its `$I` records and a listing instead. |
-| `profiles`, `opt_in`, `unless_included`, `skip_option` | Selection, as above. |
+| `profiles`, `opt_in`, `unless_included`, `skip_option` | Selection, as above. `skip_option` can be a list of groups; any of them leaves the target out. |
 | `sensitive` | Holds secrets, which are recorded without their contents unless `--sensitive include` is given (`file` and `dir` targets only). Six targets carry it: `userdata.credentials`, `userdata.dpapi`, `userdata.ssh`, `userdata.cloud_cli_dirs`, `userdata.credential_files`, `persistence.openssh_host_keys`. |
 | `public` | On a sensitive target: globs of file names that hold no secret and are always collected. |
 | `scan_keys` | Look for a private key inside each file; one that holds a key is treated as a secret (Linux). |
@@ -194,6 +196,7 @@ the commit. Keys:
 | `fallback_reg_save` | On a live run, `reg save` this key when the hive file could not be copied. |
 | `depth`, `list_matches` | Listing depth, and whether to list the matches rather than their content. |
 | `exe`, `runs`, `runs_per_sid`, `capture_file`, `timeout_secs` | Commands: the program in `System32`, its argument lists, lists repeated for each loaded user hive, and whether it writes `{outfile}` itself. |
+| `runs` (Linux) | Each entry has `file`, the output's name under `dest`; `any`, command lines of which the first whose program is there and succeeds is used (a text split at spaces, or a list of arguments); and optionally `needs`, processes of which one has to run. Programs are named without a folder. |
 
 A list can also start with `secrets:`, rules that apply to every target: a
 `path` pattern (`~/` is any user's home) and optional `public` globs of names

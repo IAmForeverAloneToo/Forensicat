@@ -50,8 +50,7 @@ pub trait LiveData {
     fn list(&mut self, list: List) -> Result<LiveOutcome, String>;
 }
 
-// Linux has no live data yet
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub enum LiveOutcome {
     File(LiveFile),
     /// The system does not have what the list describes, and why.
@@ -74,7 +73,7 @@ pub struct LiveFile {
 }
 
 /// The live lists that will be asked for.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub fn live_lists(list: &[Target], sel: &Selection) -> BTreeSet<List> {
     list.iter()
         .filter(|t| !matches!(decide(t, sel), Decision::Skip(_)))
@@ -118,10 +117,8 @@ pub fn decide(t: &Target, sel: &Selection) -> Decision {
             return Decision::Skip(format!("replaced by the {u} target, which is included"));
         }
     }
-    if let Some(s) = &t.skip_option {
-        if sel.skips.contains(s) {
-            return Decision::Skip(format!("--skip {s}"));
-        }
+    if let Some(s) = t.skip_option.iter().find(|s| sel.skips.contains(*s)) {
+        return Decision::Skip(format!("--skip {s}"));
     }
     if t.sensitive && !sel.sensitive {
         return Decision::Record;
@@ -212,6 +209,9 @@ pub struct Engine<'a> {
     taken: HashMap<String, String>,
     #[cfg(target_os = "linux")]
     pub linux: Option<(&'a crate::linux::LinuxSource, &'a crate::linux::Host)>,
+    /// Linux: the hash of each program that was run.
+    #[cfg(target_os = "linux")]
+    pub(crate) programs: HashMap<PathBuf, String>,
     pub targets: Vec<TargetResult>,
     pub phases: Vec<Phase>,
     pub(crate) stored: HashSet<String>,
@@ -284,6 +284,8 @@ impl<'a> Engine<'a> {
             taken: HashMap::new(),
             #[cfg(target_os = "linux")]
             linux: None,
+            #[cfg(target_os = "linux")]
+            programs: HashMap::new(),
             targets: Vec::new(),
             phases: Vec::new(),
             stored: HashSet::new(),
@@ -699,6 +701,8 @@ impl<'a> Engine<'a> {
         self.progress(None, Some(&t.id), false);
         let mut acc = Acc::default();
         let skipped = match t.kind {
+            #[cfg(target_os = "linux")]
+            Kind::Command if self.linux.is_some() => self.t_linux(t, &mut acc)?,
             Kind::Command => self.t_command(t, &mut acc)?,
             Kind::NtfsMetadata => self.t_ntfs(t, &mut acc)?,
             Kind::FilesystemWalk | Kind::DeletedExe | Kind::ShadowSummary => {
@@ -740,6 +744,16 @@ impl<'a> Engine<'a> {
         } else {
             TargetStatus::Collected
         };
+        if acc.notes.is_empty() && acc.failed + acc.partial > 0 {
+            // the reason is with the file; say which one
+            let bad = self.files.iter().rev().filter(|f| f.target == t.id);
+            if let Some((f, e)) = bad.filter_map(|f| Some((f, f.error.as_ref()?))).next_back() {
+                acc.notes.push(format!("{}: {e}", f.source));
+            }
+        }
+        // several patterns can meet the same closed folder
+        let mut said = BTreeSet::new();
+        acc.notes.retain(|n| said.insert(n.clone()));
         let line = format!(
             "{:<9} {} ({} file(s), {} bytes){}",
             format!("{status:?}"),
@@ -826,6 +840,7 @@ impl<'a> Engine<'a> {
             Kind::FilesystemWalk => self.filesystem_walk(t, src, acc).map(|()| None),
             Kind::DeletedExe => self.deleted_exe(t, src, acc),
             Kind::ShadowSummary => self.shadow_summary(t, src, acc).map(|()| None),
+            Kind::Command => self.host_commands(t, acc),
             _ => unreachable!("run_target sends only these"),
         }
     }

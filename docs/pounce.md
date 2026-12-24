@@ -8,9 +8,8 @@ The collection format is in [collection-format.md](collection-format.md).
 This page is written for Windows; [pounce-linux.md](pounce-linux.md) says what
 differs on Linux.
 
-Not in phase 1, on purpose: deduplication, the clock check, the fast priority
-mode, upload, encryption and chunked
-parts. The design doc has the plan for each.
+Not built yet: deduplication, upload, encryption and chunked parts. The design
+doc has the plan for each.
 
 ## Running it
 
@@ -33,15 +32,16 @@ pounce_<HOST>_<yyyymmddThhmmssZ>.log                the chain-of-custody log
 ```
 
 `pounce status [file-or-folder]` prints the newest status file in a folder
-(default: pounce's own) and returns 0 complete, 3 complete with partial or
-failed files or targets, 5 still running, 1 failed or interrupted. A run whose state says
-running but whose process is gone is reported as interrupted, with the
-segments that were written whole before it stopped.
+(default: `out` in `pounce.toml`, or pounce's own) and returns 0 complete, 3 complete with partial or
+failed files or targets, 5 still running, 1 failed or interrupted. A run that was
+killed is reported as interrupted; see [Interrupted runs](#interrupted-runs-and-cleanup).
 
 `pounce verify <collection>` checks a collection against its manifest and
 prints the result as JSON: 0 intact and complete, 3 intact with files or
 targets the collector recorded as partial or failed, 2 not intact. `forensicat verify` runs the
 same check.
+
+`pounce cleanup` removes what a killed run left on the host.
 
 `--foreground` runs the collection in the calling process instead, which is
 what a test or a script that waits for the result wants.
@@ -58,6 +58,11 @@ what a test or a script that waits for the result wants.
 | `--memory-tool <exe>`, `--memory-tool-args "<args>"`, `--memory-tool-sha256 <hash>` | The program that takes the full image, its switches, and the hash it must have. |
 | `--lsass` | Dump `lsass.exe` too. |
 | `--include <group>` | Add an opt-in group: `search_index`, `browser_cache`, `recall_images`, `pagefile`, `swapfile`, `hiberfil`, `crash_dumps`. The full profile includes them. |
+| `--priority`, `--low-impact` | How hard the run works the host; see [Pace](#pace). |
+| `--min-free-space <size>` | How much stays free on the disk the collection goes to (default 1 GiB, `0` turns it off); see [Free space](#free-space). |
+| `--time-server <host[:port]>` | Ask this time server once how far off the host's clock is; see [Clock](#clock). |
+| `--cleanup` | Delete pounce and what was put beside it once the run has succeeded; see [Interrupted runs and cleanup](#interrupted-runs-and-cleanup). |
+| `--config <file>`, `--no-config` | Read this settings file, or none; see [Settings file](#settings-file). |
 | `--skip <group>` | Leave out `windows_old`, `credential_hives` or `live_data` (the lists in [Live data](#live-data)). |
 | `--targets <file.yaml>` | Add targets, or replace built-in ones with the same `id`. |
 | `--out <dir>` | Where the collection goes. If it is on the volume being collected, the manifest and log say so. |
@@ -67,6 +72,130 @@ what a test or a script that waits for the result wants.
 
 `pounce targets [same options]` prints every target with `take`, `record`
 (its secrets are listed without their contents), or `skip` and the reason.
+
+### Settings file
+
+A `pounce.toml` beside pounce holds the options a team wants on every run, so
+that the command on the host stays short:
+
+```toml
+profile = "standard"
+out = "results"              # relative to this file's folder
+case = "IR-123"
+skip = ["windows_old"]
+time_server = "192.0.2.10"
+min_free_space = "2GiB"
+memory_tool = "go-winpmem_amd64_1.0-rc2_signed.exe"
+cleanup = true
+```
+
+- The keys are the options' names with underscores: `profile`, `out`,
+  `memory`, `memory_tool`, `memory_tool_args`, `memory_tool_sha256`, `lsass`,
+  `sensitive`, `compression`, `case`, `operator`, `include`, `skip`,
+  `targets`, `no_vss`, `foreground`, `time_server`, `min_free_space` and
+  `cleanup`. `pace` is `"priority"` or `"low-impact"`. What belongs to one run
+  (`--source`, `--os`, `--volume`) is for the command line only.
+- An option on the command line wins over the file. The manifest's `settings`
+  say for each value whether it came from a `flag`, `pounce.toml`, the
+  `profile`, something `detected` or the `default`, and the log has the file's
+  path and SHA-256.
+- An unknown key or a wrong value stops the run before it starts, with the
+  reason. A key for the other system, or for a live run when `--source` is
+  given, is left out and the log says so, so that one file serves every host.
+- pounce runs as an administrator or root and nobody named this file, so it is
+  used only when it belongs to an administrator or root, to whoever runs
+  pounce or to the owner of pounce itself, and, on Linux, when nobody else can
+  write it. Otherwise the run stops and says so. `--config` uses it all the
+  same. The same rule decides whether a WinPmem found beside pounce is run.
+
+### Pace
+
+| | `--low-impact` (the default) | `--priority` (the default of the quick profile) |
+|---|---|---|
+| Windows | The collecting thread runs in background mode: low CPU, disk and memory priority | Normal priority |
+| Linux | nice 19, and the idle disk class (`ionice -c 3`) | Normal priority |
+| Compression | One core | Up to eight cores with zstd; xz always uses one |
+| Order | The order of the phases | The quick profile's targets first, then the rest; the credential hives last either way |
+| Slow targets | Taken as the profile says | Left out: `windows_old` and `filesystem_walk`. `--include <group>` adds them |
+
+The full memory image is read at normal priority in both, since memory changes
+while it is copied.
+
+### Clock
+
+The manifest's `clock` says what the host's clock showed at the start, its time
+zone and offset, when the host started, and how it keeps its clock right (the
+W32Time service's type and servers; on Linux the kernel's own view and the time
+service that runs). None of this asks the network.
+
+With `--time-server`, pounce sends that server one SNTP question (RFC 4330,
+UDP port 123) and records how far the host's clock is off. That is the only
+time pounce itself sends anything over the network. It never sets the clock, and no
+time in the collection or in `forensicat`'s output is shifted by the result:
+the report states it, and the reader decides. A server that does not answer is
+a warning, not a failure.
+
+### Free space
+
+A full system disk can take a host down, so pounce leaves 1 GiB free on the
+disk the collection goes to, or what `--min-free-space` says.
+
+- With less than that free, the run does not start (exit 1, nothing written).
+- During the run it looks again after every 8 MiB it reads. When too little is
+  left, the file it is reading is stored up to there and marked partial, and
+  what comes after is marked failed with the reason, until there is room again.
+  The collection is closed, verified, and exits 3.
+- A memory image, a process dump or a page file is taken only when it would fit
+  uncompressed.
+
+With `0`, a disk that fills up ends the run (exit 1, state `failed`). What was
+finished before stays readable; see below.
+
+### Interrupted runs and cleanup
+
+Ctrl-C, Ctrl-Break, and on Linux SIGTERM, SIGINT and SIGHUP, end a run in order:
+it stops reading, removes its snapshot, its driver and its work folder, and its
+state is `interrupted` (exit 1). A second one ends it at once.
+
+A run that is killed, or that ends with the host, cannot do that. Then:
+
+- `pounce status` says `interrupted`, with the phase it was in. It knows the
+  process by its ID and its start time, so another process that got the same ID
+  does not pass for the run.
+- What it finished is not lost. At the end of every phase the part so far is
+  closed and written to the disk, and the status file lists each with its
+  SHA-256. `pounce verify` checks those and reports `collection.unfinished`
+  (exit 2: it is no whole collection), with how many are intact and up to which
+  byte. Each is a complete zstd or xz stream, so `zstd -dc` or `xz -dc` and
+  `tar` read them up to there.
+- `pounce cleanup` removes what the run left on the host: its snapshot, its
+  memory driver with the service and the file, its work folder. It keeps what
+  was collected and writes what it did to the run's log.
+
+```
+pounce cleanup                                 every run where runs go by default
+pounce cleanup <folder|status file|collection>
+pounce cleanup <status file> --output          delete the collection, manifest, log and status file too
+pounce cleanup --tools                         delete pounce and what was put beside it
+```
+
+It touches only what is known to be the run's own. The run writes down that it
+is about to make a snapshot or load a driver before it does, with the
+snapshots that were there already, and the ID as soon as it has one. If it was
+killed in between, cleanup waits for Windows to finish the snapshot and then
+names the one made at that time, but does not delete it by itself, because
+another program could have made it: `--snapshot <id>` does. `--output` deletes
+a collection that verifies; `--force` deletes one that does not. A run that is
+still going is never touched.
+
+Exit codes: 0 nothing is left, 3 something is (each is named), 5 a run is still
+going, 1 an error, 64 wrong usage.
+
+`--tools`, or `--cleanup` on the run itself once it has succeeded, deletes
+`pounce.toml`, a WinPmem, the `--memory-tool` and `--targets` files when they
+are in pounce's own folder, and pounce. A running program cannot delete itself
+on Windows: there pounce is marked for deletion at the next start of Windows,
+and the log says so. To have it gone at once, delete it by hand.
 
 ### Secrets
 
@@ -102,8 +231,8 @@ Credential Manager, DPAPI and host key targets are in standard and full.
 
 ## How a live run reads the host
 
-1. Checks it is elevated, enables `SeBackupPrivilege`, and puts its collecting
-   thread in background mode (`THREAD_MODE_BACKGROUND_BEGIN`, which in
+1. Checks it is elevated, enables `SeBackupPrivilege`, and, unless it runs with
+   `--priority`, puts its collecting thread in background mode (`THREAD_MODE_BACKGROUND_BEGIN`, which in
    Microsoft's words "lowers the resource scheduling priorities of the
    thread"). It does not use the process-wide
    `PROCESS_MODE_BACKGROUND_BEGIN`, which in a field test capped the
@@ -207,7 +336,7 @@ pounce is tested with (SHA-256
 another one it warns. pounce:
 
 1. checks the tool's SHA-256, that the free space covers the whole memory and
-   1 GiB more, and that no WinPmem driver is loaded already;
+   what `--min-free-space` keeps, and that no WinPmem driver is loaded already;
 2. has the tool load its driver as the service `pounce_pmem_<pid>` from
    `%SystemRoot%`, where only administrators can write;
 3. reads the memory from the driver's device straight into the collection, so
@@ -308,6 +437,7 @@ the commit. Keys:
 | `sidecars` | `hive_logs` (`.LOG`, `.LOG1`, `.LOG2`) or `sqlite` (`-wal`, `-shm`, `-journal`, 512 MiB at most each). |
 | `max_file_bytes`, `cap_bytes`, `listing_dest` | Size limits; a Recycle Bin over `cap_bytes` keeps its `$I` records and a listing instead. |
 | `profiles`, `opt_in`, `unless_included`, `skip_option` | Selection, as above. |
+| `slow` | `true`: left out with `--priority` unless `--include` names its group. |
 | `sensitive` | Holds secrets, which are recorded without their contents unless `--sensitive include` is given (`file` and `dir` targets only). Six targets carry it: `userdata.credentials`, `userdata.dpapi`, `userdata.ssh`, `userdata.cloud_cli_dirs`, `userdata.credential_files`, `persistence.openssh_host_keys`. |
 | `public` | On a sensitive target: globs of file names that hold no secret and are always collected. |
 | `scan_keys` | Look for a private key inside each file; one that holds a key is treated as a secret (Linux). |
@@ -345,8 +475,9 @@ differently:
 - **`reg save` for SOFTWARE and DEFAULT**: the script saves these with
   `reg save` first. pounce copies them from the snapshot with their logs and
   uses `reg save` only when the copy fails.
-- **Free-space check before starting, 7-Zip compression, `pounce.toml`, a
-  cleanup option**: not in phase 1.
+- **7-Zip compression**: not ported; the collection is a compressed tar.
+- **Free-space check**: the script checks before it starts. pounce checks
+  during the run too; see [Free space](#free-space).
 - **Listings**: one set of columns for every listing (`FullName`,
   `Attributes`, `Length`, `CreationTimeUtc`, `LastWriteTimeUtc`,
   `LastAccessTimeUtc`), where the script used different columns for a few.
@@ -391,6 +522,20 @@ whose file is gone, one PowerShell connected to the internet), and their dumps
 must hold what was planted. Windows' own tools must find no trace of the
 driver afterwards. The image is then taken once more with WinPmem as the
 responder's own tool, and a tool with the wrong hash must not be run.
+
+Run control is tested by killing it. `crates/pounce/tests/control.rs` covers
+the settings file, the pace, the reserve, a killed run and cleanup on both
+systems. `tools/linux-collector/run_control.py` kills pounce at every single
+write of its status file, one run each, and after each checks what `status`
+says, that `zstd` reads every part the status file lists, and that cleanup
+leaves no work folder; it also fills a small disk, with a reserve and without,
+asks the kernel for the priority of a running pounce, and checks the clock
+against a time server of its own that is 90 seconds behind or an hour ahead.
+`tools/windows-collector/run_control.py` does the same on a real Windows with
+shadow copies: a run killed in each phase it can catch, the making of the
+snapshot included, after which `vssadmin list shadows` must show what it showed
+before; Ctrl-Break; the clock; and `--cleanup`. `memory.yml` kills a run while
+WinPmem's driver is loaded.
 
 On Windows, the CI workflow `collector.yml` runs on GitHub's Windows Server
 2025 runner: `selftest-vss`, a live `standard` collection with a shadow copy

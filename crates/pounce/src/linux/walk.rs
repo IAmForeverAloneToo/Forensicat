@@ -306,9 +306,13 @@ impl Walked {
     }
 }
 
-/// Walk the source from its root, writing into `work`. `tick` is called with
-/// the number of entries seen so far.
-pub fn walk(src: &LinuxSource, work: &Path, tick: &mut dyn FnMut(u64)) -> io::Result<Walked> {
+/// Walk the source from its root, writing into `work`. `tick` is called
+/// every few thousand entries, and an error from it ends the walk.
+pub fn walk(
+    src: &LinuxSource,
+    work: &Path,
+    tick: &mut dyn FnMut() -> io::Result<()>,
+) -> io::Result<Walked> {
     let mut res = Walked::default();
     let root = src.os_path("");
     let mut pruned: HashSet<PathBuf> = HashSet::new();
@@ -375,7 +379,7 @@ pub fn walk(src: &LinuxSource, work: &Path, tick: &mut dyn FnMut(u64)) -> io::Re
         };
         res.entries += 1;
         if res.entries % 4096 == 0 {
-            tick(res.entries);
+            tick()?;
         }
         // the path on the host: below a --source folder, from its root
         let full = p.as_os_str().as_bytes();

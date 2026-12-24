@@ -105,6 +105,7 @@ targets:
     scope: system
     kind: filesystem_walk
     skip_option: filesystem_walk
+    slow: true
     dest: 01_FileSystem
   - id: filesystem.temp_listings
     description: Listings of /tmp, /var/tmp and /dev/shm

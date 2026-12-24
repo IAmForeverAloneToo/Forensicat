@@ -28,6 +28,20 @@ impl Log {
         })
     }
 
+    /// Go on writing an existing log, or start it.
+    pub fn append(path: &Path) -> std::io::Result<Log> {
+        // not through a link: the file may lie where others can write
+        if std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
+            return Err(std::io::Error::other("not an ordinary file"));
+        }
+        let file = File::options().create(true).append(true).open(path)?;
+        Ok(Log {
+            file: Some(file),
+            text: Vec::new(),
+            warnings: 0,
+        })
+    }
+
     pub fn line(&mut self, level: &str, msg: &str) {
         if level == "WARN" || level == "ERROR" {
             self.warnings += 1;

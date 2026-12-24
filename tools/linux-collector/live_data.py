@@ -381,6 +381,8 @@ def compare(live, before, after, planted, h, a):
     procs, _ = read(live, "processes")
     by = {p["pid"]: p for p in procs}
     own = next(p["pid"] for p in procs if p["name"] == "pounce" and p["parent"]["pid"] == os.getpid())
+    # a process that lived only in between, such as a udev worker, holds its parent's sockets too
+    lasting = lambda pids, x: {i for i in pids if i in x["pids"] or i in b and i in c}
     fails, stable = [], 0
     for pid in b.keys() & c.keys():
         x, y, p = b[pid], c[pid], by.get(pid)
@@ -467,7 +469,7 @@ def compare(live, before, after, planted, h, a):
             fails.append(f"socket {ino} is {r['protocol']}, ss {x['protocol']}")
         if x["protocol"] == "tcp" and x["state"] == t[ino]["state"] and r["state"] != states[x["state"]]:
             fails.append(f"socket {ino} is {r['state']}, ss {x['state']}")
-        if x["pids"] == t[ino]["pids"] and pids != x["pids"]:
+        if x["pids"] == t[ino]["pids"] and lasting(pids, x) != x["pids"]:
             fails.append(f"socket {ino} {x['local']} is held by {pids}, ss {x['pids']}")
         if r["user"]["uid"] != x["uid"]:
             fails.append(f"socket {ino} is of {r['user']}, ss {x['uid']}")
@@ -492,7 +494,7 @@ def compare(live, before, after, planted, h, a):
         if not r:
             fails.append(f"{ino} {x['path']} missing"); continue
         pids = ({r["pid"]} if "pid" in r else set()) | set(r.get("other_pids", []))
-        if r["socket_type"] != kinds[x["type"]] or (r.get("path", "*").split() or [""])[0] != x["path"] or x["pids"] == t[ino]["pids"] and pids != x["pids"]:
+        if r["socket_type"] != kinds[x["type"]] or (r.get("path", "*").split() or [""])[0] != x["path"] or x["pids"] == t[ino]["pids"] and lasting(pids, x) != x["pids"]:
             fails.append(f"{ino}: {r}, ss {x}")
     report("unix_sockets", f"{len(rows)}, {len(s.keys() & t.keys())} compared with ss", fails)
     for path in ("@pounce-abstract", PLANT + "/dgram.sock"):

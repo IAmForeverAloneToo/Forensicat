@@ -105,6 +105,12 @@ pub fn render(r: &ReportInput) -> String {
     );
     let _ = writeln!(
         o,
+        "- Linux log reader: {} (`{}`)",
+        crate::linux::DECODER,
+        crate::linux::DECODER_SOURCE
+    );
+    let _ = writeln!(
+        o,
         "- Output verification: {}",
         if r.problems.is_empty() {
             "passed (timeline.jsonl and errors.jsonl were read back from disk and reconciled with every file's counts)"
@@ -306,8 +312,8 @@ pub fn render(r: &ReportInput) -> String {
     }
 
     let _ = writeln!(o, "## Scope and limits of this release\n");
-    let _ = writeln!(o, "- Windows XML Event Logs (EVTX), collected `$MFT` files, USN change journals (`$J`, recognised by name), registry hives with their transaction logs (one `key_last_write` event per key, plus events from the values of well-known keys: ShimCache, Amcache, BAM/DAM, UserAssist, shellbags, autostarts, services and USB devices), Prefetch files, shortcuts (LNK), jump lists, Recycle Bin `$I` and `INFO2` files, Program Compatibility Assistant databases, SetupAPI logs, the Windows Firewall log, PowerShell transcripts, Defender DetectionHistory files, browser, SRUM, WebCache, Windows Timeline and push notification databases, ETL trace logs, Outlook PST and OST files, scheduled task files, BITS job databases and systemd journals are decoded. Every other file is listed as `unsupported`; nothing in it is in the timeline. `$MFTMirr` is listed as `unsupported` so its records are not duplicated.");
-    let _ = writeln!(o, "- Times are UTC. The evidence's time zone (see above) is applied only to times that SetupAPI logs, the Windows Firewall log, PowerShell transcripts and scheduled task files write in local time; each keeps the time as written, its UTC offset and zone. Without a derived zone such a time stays local (`status` `local`) and is not in the UTC exports. The analysis host's time zone is never used.");
+    let _ = writeln!(o, "- Windows XML Event Logs (EVTX), collected `$MFT` files, USN change journals (`$J`, recognised by name), registry hives with their transaction logs (one `key_last_write` event per key, plus events from the values of well-known keys: ShimCache, Amcache, BAM/DAM, UserAssist, shellbags, autostarts, services and USB devices), Prefetch files, shortcuts (LNK), jump lists, Recycle Bin `$I` and `INFO2` files, Program Compatibility Assistant databases, SetupAPI logs, the Windows Firewall log, PowerShell transcripts, Defender DetectionHistory files, browser, SRUM, WebCache, Windows Timeline and push notification databases, ETL trace logs, Outlook PST and OST files, scheduled task files, BITS job databases, systemd journals, and Linux login records, syslog files, audit logs, shell histories and package manager logs are decoded. Every other file is listed as `unsupported`; nothing in it is in the timeline. `$MFTMirr` is listed as `unsupported` so its records are not duplicated.");
+    let _ = writeln!(o, "- Times are UTC. The evidence's time zone (see above) is applied only to times that SetupAPI logs, the Windows Firewall log, PowerShell transcripts and scheduled task files write in local time; each keeps the time as written, its UTC offset and zone. Without a derived zone such a time stays local (`status` `local`) and is not in the UTC exports. Linux logs in local time use their own system's zone in the same way. The analysis host's time zone is never used.");
     let _ = writeln!(o, "- Registry: transaction logs are replayed in memory only (inputs are never modified). Old-format logs (Windows XP to 8.0) are not replayed. Deleted keys and values are not recovered. Security descriptors and class names are not output.");
     let _ = writeln!(o, "- `time` is the event's `System/TimeCreated/@SystemTime`; `written_time` is the record header's FILETIME. Events whose `time` is missing or invalid are placed after all timed events and keep `status` `missing` or `invalid`.");
     let _ = writeln!(o, "- `$MFT`: one event per distinct time of each `$STANDARD_INFORMATION` and `$FILE_NAME` attribute of every `FILE` record, in use or not, with MACB flags. A zero FILETIME, one above the signed 64-bit range or one past year 9999 has `status` `invalid` and its raw value, never a date. Paths are rebuilt from the `$MFT` alone; one that cannot reach the root says why in `path_status`. `$ATTRIBUTE_LIST` data that is non-resident, `$DATA` runs, `$I30` index entries and `$LogFile` are not read.");

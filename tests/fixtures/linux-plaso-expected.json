@@ -1,0 +1,48 @@
+{
+ "explanations": {
+  "_about": "Categories of tools/linux-eval/plaso_linux.py, which compares Forensicat's Linux events with Plaso 20261027's (log2timeline, psort -a -o json_line) on the samples of tests/fixtures/linux-samples.lock ('samples') and on the logs tools/linux-eval/make_samples.py makes ('made'; Plaso was given each system's time zone with --timezone, Forensicat found it in etc/localtime). Every event of either tool is in exactly one category. Counts are exact; a change fails CI.",
+  "linux_audit: a file Plaso has no events for": "audit logs with what auditd adds when log_format is ENRICHED (after byte 0x1D) or with node= first: Plaso's selinux parser does not recognise them. ausearch reads them, and tools/linux-eval/compare_tools.py compares every record.",
+  "linux_login_records: an all-zero record, an event at 1970 in Plaso": "Forensicat writes no event for a record of zero bytes and warns about it (utmp.zeroed_records).",
+  "linux_syslog: only in Plaso, different": "Lines whose message has no program and colon in front. Plaso takes the first word as the program ('Job `cron.daily' terminated' becomes program 'Job'); Forensicat keeps the message whole and names no program. Also 'kernel[0]' and 'aprocess[101001]', whose process ID Plaso drops or leaves in the message.",
+  "linux_syslog: only in Forensicat": "The same lines as Forensicat has them, and sudo's '(command continued)' lines, which Plaso joins to the command's event and Forensicat keeps as events of their own (sudo_command_continued).",
+  "linux_syslog: same but for the year, which Plaso takes from the file and Forensicat marks unknown": "Plaso gives lines with no year the year of the file's modification time in the folder it reads, which for these downloads is the day they were downloaded, or its own guess. Forensicat takes a year only from evidence and leaves these times without one.",
+  "linux_syslog: values different (parsed.command)": "The sudo command that goes on in a '(command continued)' line, see above.",
+  "package_log: same, the zone marked unknown by Forensicat": "The local time is the same. Plaso writes it as UTC; Forensicat says the samples do not hold the system's time zone.",
+  "package_log: transaction's end, which Plaso does not write": "apt's End-Date lines.",
+  "shell_history: a file Plaso has no events for": "A bash history without times: Plaso needs a time in the first line or two; Forensicat writes its commands with no time. And a zsh history that Plaso does not recognise.",
+  "shell_history: only in Forensicat": "See the next one.",
+  "shell_history: only in Plaso, different": "A command with backslashes: zsh writes a line's last backslash twice and fish writes every one twice. Plaso keeps both; the shells themselves list one, and so does Forensicat (compare_tools.py checks it against zsh and fish).",
+  "linux_login_database: a file Plaso has no events for": "lastlog2.db and wtmpdb's wtmp.db: Plaso 20261027 has no plugin for them.",
+  "linux_login_records: a file Plaso has no events for": "lastlog: Plaso 20261027 has no parser for it.",
+  "linux_syslog: same, in the hour a clock change repeats": "A local time that occurs twice: the log does not say which. Forensicat takes the first and notes it on the event; Plaso takes the other for these."
+ },
+ "samples": {
+  "linux_audit: a file Plaso has no events for": 14,
+  "linux_audit: record same": 53,
+  "linux_login_records: an all-zero record, an event at 1970 in Plaso": 2,
+  "linux_login_records: same": 36,
+  "linux_syslog: only in Forensicat": 12,
+  "linux_syslog: only in Plaso, different": 11,
+  "linux_syslog: same": 87,
+  "linux_syslog: same but for the year, which Plaso takes from the file and Forensicat marks unknown": 135,
+  "linux_syslog: values different (parsed.command)": 1,
+  "package_log: same, the zone marked unknown by Forensicat": 14,
+  "package_log: transaction's end, which Plaso does not write": 10,
+  "shell_history: only in Forensicat": 1,
+  "shell_history: only in Plaso, different": 1,
+  "shell_history: same": 21,
+  "shell_history: same, no time": 1
+ },
+ "made": {
+  "linux_audit: a file Plaso has no events for": 600,
+  "linux_login_database: a file Plaso has no events for": 286,
+  "linux_login_records: a file Plaso has no events for": 2,
+  "linux_login_records: same": 815,
+  "linux_syslog: same": 3298,
+  "linux_syslog: same, in the hour a clock change repeats": 2,
+  "shell_history: a file Plaso has no events for": 9,
+  "shell_history: only in Forensicat": 1,
+  "shell_history: only in Plaso, different": 1,
+  "shell_history: same": 13
+ }
+}

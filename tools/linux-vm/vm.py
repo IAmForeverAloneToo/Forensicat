@@ -336,8 +336,9 @@ def main():
     # -static: the same program runs on every system
     marker = a.results.resolve() / "vm-marker"
     sh("musl-gcc", "-static", "-O2", "-Wall", "-Wextra", "-Werror", "-o", marker, HERE / "marker.c")
-    boots = lambda n: [None] * (a.boot != "secure") + [IMAGES[n]["secure_boot"]["keys"]] * (a.boot != "plain" and "keys" in IMAGES[n]["secure_boot"])
-    todo = [(n, i, secure) for i in range(1, a.repeat + 1) for n in paths for secure in boots(n)]
+    boots = {"plain": lambda keys: [None], "secure": lambda keys: [keys] if keys else [],
+             None: lambda keys: [None, keys] if keys else [None]}[a.boot]
+    todo = [(n, i, secure) for i in range(1, a.repeat + 1) for n in paths for secure in boots(IMAGES[n]["secure_boot"].get("keys"))]
     good = collections.Counter()
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
         runs = {ex.submit(test, n, paths[n], (pounce, marker), forensicat, a.results.resolve() / f"{n}-{i}{'-secure' if secure else ''}",

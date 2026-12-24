@@ -121,6 +121,7 @@ with tarfile.open(fileobj=z.stdout, mode="r|") as t:
             iomem = [l.split(" : ")[0].split("-") for l in (a.planted / "iomem.txt").read_text().splitlines()
                      if l.endswith(" : System RAM") and l[0] != " "]
             iomem, joined = [(int(x, 16), int(y, 16)) for x, y in iomem], []
+            borders = {x // PAGE * PAGE for r in iomem for x in (r[0], r[1] + 1) if x % PAGE}
             for x, y in iomem:
                 if joined and joined[-1][1] + 1 == x:
                     joined[-1] = (joined[-1][0], y)
@@ -130,7 +131,10 @@ with tarfile.open(fileobj=z.stdout, mode="r|") as t:
             ok(seen, "the kernel's own version text is in it")
         elif a.image and e.name == "12_Memory/physical_memory.json":
             about = json.load(t.extractfile(e))
-            ok(about["unreadable_bytes"] == 0 == about["not_in_source_bytes"], "nothing is missing from it, says physical_memory.json")
+            # UEFI firmware can have the kernel list its memory in parts that end inside a page. /proc/kcore has whole ones only
+            gone = {r["start"] + i for r in about["not_in_source"] for i in range(0, r["length"], PAGE)}
+            ok(about["unreadable_bytes"] == 0 and gone <= borders,
+               f"nothing is missing from it but {len(gone)} pages where /proc/iomem has a border inside the page, says physical_memory.json")
             print("          ", {k: about[k] for k in ("source", "refused", "lockdown", "kernel_release", "started_utc", "finished_utc")})
         elif e.name.startswith("12_Memory/processes/") and e.name.endswith(".core") and e.size < 1 << 28:
             dumped[e.name.rsplit("_", 1)[1][:-5]] = (e.name, t.extractfile(e).read())

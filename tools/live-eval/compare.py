@@ -310,11 +310,6 @@ with section("services"):
         first, last = (x.get(low(r["name"])) for x in pids)
         if r["state"] in ("stopped", "stop_pending", "start_pending") and first and last and first != last:
             return "%s was started again between the lists, in process %d and then %d" % (r["name"], first, last)
-        # another process each time: stopped or in one, then the one pounce saw, then stopped or in the
-        # last. pounce's own process list, taken separately, has it with the service's program
-        ran = [x for x in procs if x["pid"] == r.get("pid") and x.get("image_path") and low(x["image_path"]) == low(r.get("image_path"))]
-        if r["state"] == "running" and ran and first is not None and last is not None and r["pid"] not in (first, last) and first != last:
-            return "%s ran between the lists in process %d, which pounce's process list has too, and in %d before and %d after" % (r["name"], r["pid"], first, last)
 
     driver = lambda r: r["service_type"].endswith("_driver")
 

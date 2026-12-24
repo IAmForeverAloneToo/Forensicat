@@ -26,24 +26,25 @@ $r.services = @(@(Get-CimInstance Win32_Service) + @(Get-CimInstance Win32_Syste
     state = $_.State; pid = $_.ProcessId; account = $_.StartName; type = $_.ServiceType; delayed = $_.DelayedAutoStart
     driver = ($_.CimClass.CimClassName -eq 'Win32_SystemDriver') } })
 
+$r.modules = @(Get-Process | ForEach-Object { $p = $_
+    try { $_.Modules | ForEach-Object { [ordered]@{ pid = $p.Id; path = $_.FileName; base = '0x{0:x}' -f $_.BaseAddress.ToInt64(); size = $_.ModuleMemorySize } } } catch {} })
+$r.defender = $null
+try { $s = Get-MpComputerStatus; $m = Get-MpPreference
+    $r.defender = [ordered]@{ status = [ordered]@{}; preference = [ordered]@{} }
+    foreach ($n in 'AMServiceEnabled', 'AMEngineVersion', 'AntivirusEnabled', 'RealTimeProtectionEnabled', 'IsTamperProtected', 'AntivirusSignatureVersion', 'ComputerID') { $r.defender.status[$n] = $s.$n }
+    foreach ($n in 'ExclusionPath', 'ExclusionExtension', 'ExclusionProcess', 'DisableRealtimeMonitoring', 'MAPSReporting', 'SubmitSamplesConsent') { $r.defender.preference[$n] = $m.$n }
+} catch { "Defender: $_" | Out-Host }
+$roots = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+$r.software = @(foreach ($k in $roots) { if (Test-Path $k) { Get-ChildItem $k | ForEach-Object { [ordered]@{ root = $k; key = $_.PSChildName
+    name = $_.GetValue('DisplayName'); version = $_.GetValue('DisplayVersion'); publisher = $_.GetValue('Publisher')
+    date = "$($_.GetValue('InstallDate'))"; uninstall = $_.GetValue('UninstallString', $null, 'DoNotExpandEnvironmentNames') } } } })
+$r.hotfixes = @(Get-CimInstance Win32_QuickFixEngineering | ForEach-Object { [ordered]@{ id = $_.HotFixID; description = $_.Description; by = $_.InstalledBy } })
+
 if ($Full) {
-    $r.modules = @(Get-Process | ForEach-Object { $p = $_
-        try { $_.Modules | ForEach-Object { [ordered]@{ pid = $p.Id; path = $_.FileName; base = '0x{0:x}' -f $_.BaseAddress.ToInt64(); size = $_.ModuleMemorySize } } } catch {} })
     $r.wmi = @(foreach ($n in 'root/subscription', 'root/default') { foreach ($c in '__EventFilter', '__EventConsumer', '__FilterToConsumerBinding') {
         Get-CimInstance -Namespace $n -ClassName $c | ForEach-Object { [ordered]@{ namespace = $n; class = $_.CimSystemProperties.ClassName
             name = $_.Name; query = $_.Query; command = $_.CommandLineTemplate; filter = $_.Filter.Name; consumer = $_.Consumer.Name
             sid = if ($_.CreatorSID) { [Security.Principal.SecurityIdentifier]::new([byte[]]$_.CreatorSID, 0).Value } } } } })
-    $r.defender = $null
-    try { $s = Get-MpComputerStatus; $m = Get-MpPreference
-        $r.defender = [ordered]@{ status = [ordered]@{}; preference = [ordered]@{} }
-        foreach ($n in 'AMServiceEnabled', 'AMEngineVersion', 'AntivirusEnabled', 'RealTimeProtectionEnabled', 'IsTamperProtected', 'AntivirusSignatureVersion', 'ComputerID') { $r.defender.status[$n] = $s.$n }
-        foreach ($n in 'ExclusionPath', 'ExclusionExtension', 'ExclusionProcess', 'DisableRealtimeMonitoring', 'MAPSReporting', 'SubmitSamplesConsent') { $r.defender.preference[$n] = $m.$n }
-    } catch { "Defender: $_" | Out-Host }
-    $roots = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
-    $r.software = @(foreach ($k in $roots) { if (Test-Path $k) { Get-ChildItem $k | ForEach-Object { [ordered]@{ root = $k; key = $_.PSChildName
-        name = $_.GetValue('DisplayName'); version = $_.GetValue('DisplayVersion'); publisher = $_.GetValue('Publisher')
-        date = "$($_.GetValue('InstallDate'))"; uninstall = $_.GetValue('UninstallString', $null, 'DoNotExpandEnvironmentNames') } } } })
-    $r.hotfixes = @(Get-CimInstance Win32_QuickFixEngineering | ForEach-Object { [ordered]@{ id = $_.HotFixID; description = $_.Description; by = $_.InstalledBy } })
     $paths = @($r.processes.path) + @($r.modules.path) | Where-Object { $_ } | Sort-Object -Unique
     # a 32-bit process names files in system32 that are in SysWOW64
     $gone = @($paths | Where-Object { -not (Test-Path -LiteralPath $_) })

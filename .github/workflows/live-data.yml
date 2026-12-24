@@ -8,11 +8,19 @@ name: live-data
 on:
   pull_request:
     paths:
-      - "crates/**"
-      - "tools/live-eval/**"
-      - "docs/live-data-format.md"
-      - ".github/workflows/live-data.yml"
-      - "Cargo.*"
+      # as in etl.yml: only what these checks do not read is taken away
+      - '**'
+      - '!src/**'
+      - '!tests/**'
+      - '!scripts/**'
+      - '!tools/**'
+      - tools/live-eval/**
+      - '!docs/**'
+      - docs/live-data-format.md
+      - '!README.md'
+      - '!eval/**'
+      - '!.github/workflows/**'
+      - .github/workflows/live-data.yml
   push:
     branches: [main]
   workflow_dispatch:
@@ -22,7 +30,7 @@ permissions:
 
 # A newer commit on a pull request replaces the run of the older one (as in ci.yml).
 concurrency:
-  group: live-data-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: live-data-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

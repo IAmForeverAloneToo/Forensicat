@@ -71,6 +71,11 @@ def low(s):
     return s.lower() if s else None
 
 
+def plain(p):
+    r"""A path without the \\?\ that a program can be started with; pounce leaves it out too."""
+    return p[4:] if re.match(r"\\\\\?\\[a-zA-Z]:\\", p or "") else p
+
+
 def second(t):  # PowerShell gives a socket's time in whole seconds
     return t[:19] if t else None
 
@@ -111,6 +116,15 @@ def compare(name, key, ours, first, last, fields, explained=lambda r: None, chan
         fails.append("nothing was compared")
     report(name, fails)
     return o
+
+
+def image_size(path):
+    """How much memory a program file takes when it is loaded, from its header."""
+    try:
+        with pefile.PE(path, fast_load=True) as pe:
+            return pe.OPTIONAL_HEADER.SizeOfImage
+    except (OSError, pefile.PEFormatError):
+        return None
 
 
 VERSION = {"company": "CompanyName", "description": "FileDescription", "product": "ProductName",
@@ -164,31 +178,39 @@ with section("processes"):
             },
             lambda r: "began after the first PowerShell list and was over before the second" if short(r) else None)
     by = {born(r["pid"], r.get("start_utc")): r for r in procs}
+    stayed = {born(p["pid"], p["start"]) for p in before["processes"]} & {born(p["pid"], p["start"]) for p in after["processes"]}
+
+    def gone(r, why):
+        return why.startswith("the process ended") and born(r["pid"], r.get("start_utc")) not in stayed
+
     fails, more = [], collections.Counter()
     for p in before["processes"]:  # only this one has the owners
         r = by.get(born(p["pid"], p["start"]))
         if not r:
             continue
-        for f, mine, his in (("image_path", low(r.get("image_path")), low(p["path"]) and ntpath.normpath(low(p["path"]))),
+        for f, mine, his in (("image_path", low(r.get("image_path")), low(p["path"]) and ntpath.normpath(low(plain(p["path"])))),
                              ("command_line", (r.get("command_line") or "").strip(), (p["command_line"] or "").strip()),
                              ("user", (r.get("user") or {}).get("sid"), p["sid"])):
             if same(mine, his):
                 more[f + " equal"] += 1
+                if f == "image_path" and plain(p["path"]) != p["path"]:
+                    more["image_path that PowerShell gives with \\\\?\\"] += 1
             elif not his:
                 more[f + " only pounce has"] += 1
             elif f in r.get("unread", {}):
-                fails.append("%s %s: could not be read (%s), PowerShell has it" % (p["name"], f, r["unread"][f]))
+                if gone(r, r["unread"][f]):
+                    more[f + " of a process that ended while pounce read it"] += 1
+                else:
+                    fails.append("%s %s: could not be read (%s), PowerShell has it" % (p["name"], f, r["unread"][f]))
             elif f == "command_line" and mine.split("\0")[0].strip() == his:
                 more["command_line that PowerShell cuts at a zero"] += 1
             else:
                 fails.append("%s %s: %r, PowerShell %r" % (p["name"], f, mine, his))
     print(" ", dict(more))
-    stayed = {born(p["pid"], p["start"]) for p in before["processes"]} & {born(p["pid"], p["start"]) for p in after["processes"]}
     for r in procs:  # everything that is not read has one of these reasons
         for f, why in r.get("unread", {}).items():
             token = f in ("user", "logon_id", "integrity", "elevated")
-            ended = why.startswith("the process ended") and born(r["pid"], r.get("start_utc")) not in stayed
-            if not ended and not (r["pid"] == 4 and token) and not (f == "command_line" and why.startswith("an isolated process")):
+            if not gone(r, why) and not (r["pid"] == 4 and token) and not (f == "command_line" and why.startswith("an isolated process")):
                 fails.append("%s %s could not be read: %s" % (r["name"], f, why))
     report("processes", fails)
 
@@ -238,6 +260,7 @@ with section("sockets"):
         return tcp_key(r["la"], r["lp"], None if listening(r) else r["ra"], None if listening(r) else r["rp"])
 
 
+    began = max(p["start"] or "" for p in before["processes"])
     # a connection is not stable for long, so only the listeners of both must be there
     netstat, netstat2 = ({(r["la"], r["lp"], r["pid"]) for r in x["netstat"]} for x in (before, after))
     stable = [r for r in ps_tcp(before["tcp"]) if listening(r)]
@@ -249,8 +272,10 @@ with section("sockets"):
     }
     compare("tcp listeners", (lambda r: tcp_key(r["local_address"], r["local_port"], None, None), ps_key),
             [r for r in tcp if r["state"] == "listen"], stable, stable2, fields,
-            lambda r: "netstat has it, and PowerShell only its IPv6 half" if (r["local_address"], r["local_port"], r["pid"]) in netstat
-            and ("::", r["local_port"]) in {(s["la"], s["lp"]) for s in stable} else None)
+            lambda r: "netstat has it, and PowerShell only its IPv6 half" if any(
+                (r["local_address"], r["local_port"], r["pid"]) in n and ("::", r["local_port"]) in {(s["la"], s["lp"]) for s in t}
+                for n, t in ((netstat, stable), (netstat2, stable2)))
+            else "opened after the first PowerShell list and closed before the second" if (r.get("created_utc") or "") > began else None)
     ours = {(r["local_address"], r["local_port"], r["pid"]) for r in tcp if r["state"] == "listen"}
     print("  netstat's IPv4 listeners:", len(netstat))
     report("netstat", ["netstat has %s twice, pounce does not" % (x,) for x in sorted((netstat & netstat2) - ours)])
@@ -300,16 +325,29 @@ with section("services"):
     # the process lists are from other moments than pounce's list of services. Only
     # the later ones count: a number the first one has can be given to a new process
     seen_pids = {p["pid"] for p in after["processes"] + procs}
-    pids = [{low(r["name"]): r["pid"] for r in x["services"]} for x in (before, after)]
+    hosts = {r["pid"]: r for r in procs}
+    sides = [{low(r["name"]): r for r in x["services"]} for x in (before, after)]
 
     def briefly(r, f, p, q):
+        """Why a service that started or stopped between the lists differs from both, or None."""
         if f not in ("state", "pid"):
-            return None
-        if r.get("pid") and r["pid"] not in seen_pids and p == q and p in ("stopped", 0):
-            return "%s ran for a moment between the lists, in process %d, which no later process list has" % (r["name"], r["pid"])
-        first, last = (x.get(low(r["name"])) for x in pids)
-        if r["state"] in ("stopped", "stop_pending", "start_pending") and first and last and first != last:
-            return "%s was started again between the lists, in process %d and then %d" % (r["name"], first, last)
+            return
+        p, q = (x[low(r["name"])] for x in sides)
+        if p["pid"] == q["pid"] and p["pid"]:
+            return  # it ran in one process all the time, so there is one right answer
+        pid, host = r.get("pid") or 0, hosts.get(r.get("pid"))
+        if not pid:
+            if p["pid"] and q["pid"]:
+                return "%s stopped and started again between the lists: PowerShell has process %d, then %d" % (r["name"], p["pid"], q["pid"])
+        elif pid in (p["pid"], q["pid"]):
+            if r["state"] in ("start_pending", "stop_pending"):
+                return "%s was starting or stopping in process %d, which one PowerShell list has" % (r["name"], pid)
+        elif pid not in seen_pids:
+            return "%s ran for a moment between the lists, in process %d, which no later process list has" % (r["name"], pid)
+        # the program is the one PowerShell has for the service; a shared process can be older than the service's run
+        elif host and host.get("image_path") and drv(p["command"]).lstrip('"').startswith(low(host["image_path"])) \
+                and (short(host) or p["type"] == "Share Process"):
+            return "%s ran between the lists in process %d, which has its program and began %s" % (r["name"], pid, host["start_utc"])
 
     driver = lambda r: r["service_type"].endswith("_driver")
 
@@ -338,6 +376,10 @@ with section("services"):
             # bit 0x40 is a per-user service, 0x80 one user's copy of it
             lambda r: "a per-user service, by its registry key" if keys.get(low(r["name"]), {}).get("type", 0) & 0xc0 == 0x40 else None,
             briefly)
+    moved = [r["name"] for r in svcs if r["state"] != "not_listed" and r.get("pid")
+             and all(low(r["name"]) in x and x[low(r["name"])]["pid"] != r["pid"] for x in sides)]
+    if len(moved) > 5:  # a few services do this in a minute, not many
+        fail("services: the process differs from both PowerShell lists for %s" % moved)
     have = {low(r["name"]) for r in svcs}
     print("  registry keys of services:", len(keys))
     report("services", ["the registry has %s, pounce does not" % k for k in sorted(keys.keys() & {low(k["name"]) for k in after["service_keys"]} - have)])
@@ -373,25 +415,50 @@ with section("kernel, modules"):
     report("modules", ["%s: %s" % (p["about"], p["message"]) for p in problems if not p["message"].startswith(known)])
     _, files, _ = read(folder, "files")
     hashes = {low(f["path"]): f.get("sha256") for f in files}
-    theirs = {low(f["path"]): f["sha256"] for f in before["files"]}
-    fails, n, only, links = [], 0, 0, 0
+    theirs = {low(plain(f["path"])): f["sha256"] for f in before["files"]}
+    base = lambda p: ntpath.basename(low(p))
+    names = [collections.defaultdict(set) for _ in range(2)]  # process -> its modules, for pounce and for PowerShell
+    for d, rows in zip(names, (mods, before["modules"] + after["modules"])):
+        for m in rows:
+            d[m["pid"]].add(base(m["path"]))
+
+    def reused(o, m):
+        """One module was unloaded and another loaded at its address: each is only in its own list,
+        and the size pounce gives is the size of the file it names."""
+        return (base(o["path"]) not in names[1][o["pid"]] and base(m["path"]) not in names[0][o["pid"]]
+                and image_size(o["path"]) == o["size_bytes"])
+
+    last = {(m["pid"], m["base"]): m for m in after["modules"]}
+    wmi_hosts = {p["pid"] for p in before["processes"] if low(p["name"]) == "wmiprvse.exe"}
+    fails, n, links, notes = [], 0, 0, collections.Counter()
     for m in before["modules"]:
         if m["pid"] not in alive:
             continue
-        o = ours.get((m["pid"], m["base"]))
+        o, again = ours.get((m["pid"], m["base"])), last.get((m["pid"], m["base"]))
         if not o:
             if m["pid"] in unreadable:
                 fails.append("PowerShell reads the modules of %s and pounce does not" % m["pid"])
-            only += 1
+            if not again or base(again["path"]) != base(m["path"]):
+                notes["unloaded after the first PowerShell list"] += 1
+            elif m["pid"] in wmi_hosts:
+                notes["loaded by WMI for each PowerShell list, to answer it"] += 1
+            else:
+                notes["in both PowerShell lists"] += 1
             continue
         n += 1
-        if o["size_bytes"] == m["size"] and hashes.get(low(o["path"])) and hashes[low(o["path"])] == theirs.get(low(m["path"])):
-            links += low(o["path"]) != low(m["path"])  # one file, two names
-        elif o["size_bytes"] != m["size"] or os.path.basename(low(o["path"]).replace("\\", "/")) != os.path.basename(low(m["path"]).replace("\\", "/")):
-            fails.append("%s, PowerShell %s" % (o, m))
-    print("  modules equal: %d; of these under another name of the same content: %d; unloaded between the two: %d" % (n, links, only))
-    if only > n // 50 or not n:
-        fail("modules: %d of PowerShell's are missing" % only)
+        if again and base(o["path"]) == base(again["path"]) != base(m["path"]):
+            m = again
+        if o["size_bytes"] == m["size"] and hashes.get(low(o["path"])) and hashes[low(o["path"])] == theirs.get(low(plain(m["path"]))):
+            links += low(o["path"]) != low(plain(m["path"]))  # one file, two names
+        elif o["size_bytes"] != m["size"] or base(o["path"]) != base(m["path"]):
+            if (m["pid"] in wmi_hosts or not again or base(again["path"]) != base(m["path"])) and reused(o, m):
+                notes["another module at its address by then"] += 1
+            else:
+                fails.append("%s, PowerShell %s" % (o, m))
+    print("  modules equal: %d; of these under another name of the same content: %d; not in pounce's list: %s" % (n, links, dict(notes)))
+    # a module can be unloaded and come back at the same address, but not many do
+    if notes["in both PowerShell lists"] > n // 250 or not n:
+        fail("modules: %d that both PowerShell lists have are missing" % notes["in both PowerShell lists"])
     report("modules", fails)
     if planted:
         assert any(m["pid"] == planted["pid"] and low(m["path"]).endswith("\\ntdll.dll") for m in mods)
@@ -431,7 +498,7 @@ with section("Defender"):
             r = [x for x in defs if x["class"] == cls][0]["properties"]
             for k, v in d[part].items():
                 n += 1
-                if not same(r.get(k), v):
+                if not same(r.get(k), v) and not (after["defender"] and same(r.get(k), after["defender"][part][k])):
                     fails.append("%s: %r, PowerShell %r" % (k, r.get(k), v))
         print("  Defender values compared:", n)
         report("defender", fails)
@@ -453,7 +520,7 @@ with section("software and hotfixes"):
 
 
     mine = [r for r in soft if r["scope"] == "machine" or low(r["user"]["sid"]) == low(sid)]
-    compare("software", (lambda r: low(r["key"]), lambda r: root(r["root"]) + "\\" + low(r["key"])), mine, before["software"], before["software"], {
+    compare("software", (lambda r: low(r["key"]), lambda r: root(r["root"]) + "\\" + low(r["key"])), mine, before["software"], after["software"], {
         "name": (lambda r: r.get("name"), lambda r: r["name"]),
         "version": (lambda r: r.get("version"), lambda r: str(r["version"]) if r["version"] else None),
         "publisher": (lambda r: r.get("publisher"), lambda r: r["publisher"]),
@@ -464,7 +531,7 @@ with section("software and hotfixes"):
         s = [r for r in soft if r["key"].endswith("fcat-planted")][0]
         assert s["name"] == "Forensicat planted caf\u00e9" and s["hidden"] is True and s["scope"] == "user", s
     _, hot, _ = read(folder, "hotfixes")
-    compare("hotfixes", (lambda r: r["id"], lambda r: r["id"]), hot, before["hotfixes"], before["hotfixes"], {
+    compare("hotfixes", (lambda r: r["id"], lambda r: r["id"]), hot, before["hotfixes"], after["hotfixes"], {
         "description": (lambda r: r.get("description"), lambda r: r["description"]),
         "installed_by": (lambda r: r.get("installed_by"), lambda r: r["by"])})
     _, shadows, _ = read(folder, "shadow_copies")
@@ -475,7 +542,7 @@ with section("files"):
     mine = {low(f["path"]): f for f in files}
     fails, n, gone = [], 0, 0
     for p in before["files"]:
-        f = mine.get(low(p["path"]))
+        f = mine.get(low(plain(p["path"])))
         if not f:
             gone += 1
             continue

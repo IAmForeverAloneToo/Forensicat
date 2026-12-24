@@ -253,7 +253,7 @@ collection or is explained below.
 | No `journalctl` text | The journals are collected |
 | No `getent` output | It asks directory services over the network. `/etc/passwd` and `/etc/group` are collected |
 | No `sudo -l`, `service --status-all` and `dumpe2fs` output | The first writes to the log it asks about, the second runs every init script, the third reads the raw disk |
-| No `hostnamectl`, `free` and `crontab -l` output | `/etc`, `/proc/meminfo` and `/var/spool/cron` have what they show |
+| No `hostnamectl`, `free` and `crontab -l` output | What they show is in `/etc/hostname`, `/etc/os-release`, `uname.txt`, `dmidecode.txt`, `/proc/meminfo` and `/var/spool/cron` |
 | Secrets have no contents | The rule above. The SHA-256 is the same as that of the script's copy |
 | Files under `/etc` and `/var/log` are there once | The script has each in an archive, and many again as a copy |
 | Links are in the manifest, not in the archive | The format stores regular files only |

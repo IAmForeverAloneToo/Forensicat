@@ -126,16 +126,21 @@ jobs:
         run: |
           sudo mkdir /var/lib/pounce-ci
           sudo useradd --create-home --shell /bin/bash pod
+          code=0
           sudo python3 tools/linux-collector/live_data.py "target/$TARGET/release/pounce" /var/lib/pounce-ci/lists \
               --containers --podman-user pod \
-              --require "ipv6,bpf,kernel_modules,services,software,docker,podman,rootless podman,containerd"
+              --require "ipv6,bpf,kernel_modules,services,software,docker,podman,rootless podman,containerd" || code=$?
           # the next step has its own made-up containers and users
-          sudo runuser -u pod -- env -u XDG_RUNTIME_DIR -C / podman system reset --force
+          sudo runuser -u pod -- env -i -C / HOME=/home/pod USER=pod PATH="$PATH" podman system reset --force
           sudo userdel --remove pod
+          exit $code
 
       - name: The runner itself, with made-up evidence planted
+        # also when the lists differ, so that one run tells everything
+        if: ${{ !cancelled() }}
         run: |
           # not under /home/runner, which other users cannot enter
+          sudo mkdir -p /var/lib/pounce-ci
           sudo sh tools/linux-collector/live.sh "target/$TARGET/release/pounce" target/debug/forensicat /var/lib/pounce-ci
 
       - uses: actions/upload-artifact@v4

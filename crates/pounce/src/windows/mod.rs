@@ -5,6 +5,7 @@
 
 pub mod api;
 pub mod live;
+pub mod memory;
 pub mod ntfs;
 #[cfg(windows)]
 pub mod selftest;
@@ -38,6 +39,10 @@ pub struct Host {
     pub hku_sids: Vec<String>,
     /// Where the programs are (`C:\Windows\System32`), live runs only.
     pub system32: Option<PathBuf>,
+    /// Where Windows writes its memory when it crashes, relative to the
+    /// volume root: the large file, and the folder of the small ones.
+    pub crash_dump: String,
+    pub minidump_dir: String,
 }
 
 #[cfg(windows)]
@@ -265,17 +270,27 @@ pub fn open_given(path: &Path, volume: &str, log: &mut Log) -> io::Result<Opened
     Ok(o)
 }
 
-/// Open a volume device for raw NTFS reads (metadata only).
-fn open_raw(device: &str, volume: &str, origin: &'static str) -> io::Result<NtfsSource> {
+/// A volume device as something to read at any offset, and its size.
+fn open_disk(device: &str) -> io::Result<(ntfs::Disk, u64)> {
     let mut f = open_for_backup(Path::new(device))?;
     let mut head = vec![0u8; 4096];
     f.seek(SeekFrom::Start(0))?;
     f.read_exact(&mut head)?;
     let len =
         ntfs::ntfs_size_from_boot(&head).ok_or_else(|| io::Error::other("no NTFS boot sector"))?;
-    let disk = Aligned::new(f, 4096, 1 << 20, len);
+    Ok((Box::new(Aligned::new(f, 4096, 1 << 20, len)), len))
+}
+
+/// The live volume `drive` (`C:`).
+fn live_disk(drive: &str) -> io::Result<ntfs::Disk> {
+    open_disk(&format!(r"\\.\{drive}")).map(|d| d.0)
+}
+
+/// Open a volume device for raw NTFS reads (metadata only).
+fn open_raw(device: &str, volume: &str, origin: &'static str) -> io::Result<NtfsSource> {
+    let (disk, len) = open_disk(device)?;
     NtfsSource::open_volume(
-        Box::new(disk),
+        disk,
         0,
         len,
         volume,
@@ -337,6 +352,68 @@ fn folder_users(src: &dyn Source, dir: &str) -> Vec<User> {
         .collect()
 }
 
+/// Where CrashControl has Windows write its dumps, relative to the volume
+/// root, or the defaults Microsoft documents
+/// (learn.microsoft.com/en-us/troubleshoot/windows-server/performance/memory-dump-file-options).
+fn crash_paths(live: bool, volume: &str, windir: &str, log: &mut Log) -> (String, String) {
+    let set: [Option<String>; 2] = if live {
+        #[cfg(windows)]
+        let v = api::crash_paths();
+        #[cfg(not(windows))]
+        let v = [None, None];
+        v
+    } else {
+        [None, None]
+    };
+    let mut at = [format!("{windir}/MEMORY.DMP"), format!("{windir}/Minidump")];
+    for (p, d) in set.into_iter().zip(&mut at) {
+        let Some(p) = p.filter(|p| !p.is_empty()) else {
+            continue;
+        };
+        match p.get(..3) {
+            Some(r) if r.eq_ignore_ascii_case(&format!("{volume}\\")) => {
+                *d = p[3..].trim_end_matches('\\').replace('\\', "/")
+            }
+            _ => log.warn(&format!(
+                "Windows writes crash dumps to {p}, which is not on {volume}; not collected from there"
+            )),
+        }
+    }
+    at.into()
+}
+
+/// The host as far as it is known before anything on its disk is read:
+/// enough for what is taken from the running system.
+pub fn host_before(volume: &str) -> HostCtx {
+    let windir = live_windir(volume);
+    HostCtx {
+        live: true,
+        volume: volume.into(),
+        users: Vec::new(),
+        windows: Host {
+            system32: Some(system32(volume, &windir)),
+            windir,
+            ..Default::default()
+        },
+    }
+}
+
+fn system32(volume: &str, windir: &str) -> PathBuf {
+    PathBuf::from(format!("{volume}\\{}\\System32", windir.replace('/', "\\")))
+}
+
+fn live_windir(volume: &str) -> String {
+    std::env::var("SystemRoot")
+        .ok()
+        .and_then(|r| {
+            let v = format!("{}\\", volume.to_ascii_uppercase());
+            r.to_ascii_uppercase()
+                .starts_with(&v)
+                .then(|| r[v.len()..].replace('\\', "/"))
+        })
+        .unwrap_or_else(|| "Windows".into())
+}
+
 pub fn host_ctx(src: &dyn Source, live: bool, volume: &str, log: &mut Log) -> HostCtx {
     let root = core_targets::Lister::list(src, "").unwrap_or_default();
     let find = |n: &str| {
@@ -345,15 +422,7 @@ pub fn host_ctx(src: &dyn Source, live: bool, volume: &str, log: &mut Log) -> Ho
             .map(|e| e.name.clone())
     };
     let windir = if live {
-        std::env::var("SystemRoot")
-            .ok()
-            .and_then(|r| {
-                let v = format!("{}\\", volume.to_ascii_uppercase());
-                r.to_ascii_uppercase()
-                    .starts_with(&v)
-                    .then(|| r[v.len()..].replace('\\', "/"))
-            })
-            .unwrap_or_else(|| "Windows".into())
+        live_windir(volume)
     } else {
         find("Windows").unwrap_or_else(|| "Windows".into())
     };
@@ -432,8 +501,8 @@ pub fn host_ctx(src: &dyn Source, live: bool, volume: &str, log: &mut Log) -> Ho
     let hku_sids = if live { api::hku_sids() } else { Vec::new() };
     #[cfg(not(windows))]
     let hku_sids = Vec::new();
-    let system32 =
-        live.then(|| PathBuf::from(format!("{volume}\\{}\\System32", windir.replace('/', "\\"))));
+    let system32 = live.then(|| system32(volume, &windir));
+    let (crash_dump, minidump_dir) = crash_paths(live, volume, &windir, log);
     HostCtx {
         live,
         volume: volume.into(),
@@ -443,6 +512,8 @@ pub fn host_ctx(src: &dyn Source, live: bool, volume: &str, log: &mut Log) -> Ho
             old_users,
             hku_sids,
             system32,
+            crash_dump,
+            minidump_dir,
         },
     }
 }

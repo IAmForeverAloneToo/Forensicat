@@ -190,8 +190,9 @@ def check(work, folder, timeline):
     text = {}
     with tarfile.open(fileobj=z.stdout, mode="r|") as tar:
         for e in tar:
-            if e.name.startswith("11_OtherVolumes/") and e.name.endswith((".csv", ".txt")) and e.size < 1 << 26:
-                text[e.name] = tar.extractfile(e).read()
+            if e.name.endswith((".csv", ".txt")) and e.size < 1 << 26:
+                # a link when an earlier file has the same content
+                text[e.name] = text.get(e.linkname, b"") if e.islnk() else tar.extractfile(e).read()
     z.wait()
     read = {k: v.decode("utf-8-sig", "replace") for k, v in text.items()}
     for letter, fs in (("N", "NTFS"), ("R", "ReFS"), ("X", "exFAT")):

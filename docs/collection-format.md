@@ -2,7 +2,11 @@
 
 pounce (the collector, `crates/pounce`) writes it; forensicat (the parser) and
 `pounce verify` read it. The code is in `crates/forensicat-core`, which both
-binaries link. Format name `forensicat.collection`, version 1.
+binaries link. Format name `forensicat.collection`, version 2.
+
+Version 2 (December 2026) added [identical files stored once](#identical-files),
+[parts](#parts) and [encryption](#encryption). Version 1 is still read; a
+program that knows only version 1 refuses a version 2 collection by its number.
 
 ## Files
 
@@ -15,6 +19,17 @@ output folder:
 | `<name>.manifest.json` | A copy of the manifest stored inside the collection |
 | `<name>.status.json` | The run's status file, rewritten as it goes (`forensicat.status/1`) |
 | `<name>.log` | The chain-of-custody log, appended line by line as it happens |
+
+That is the default. With `--part-size` the collection is several files, and
+with `--encrypt-to` it and the manifest are encrypted:
+
+| | One file | In parts |
+|---|---|---|
+| Plain | `<name>.tar.zst` | `<name>.tar.zst.0001`, `<name>.tar.zst.0002` and so on |
+| Encrypted | `<name>.tar.zst.age` | `<name>.tar.zst.0001.age`, `<name>.tar.zst.0002.age` and so on |
+
+with `<name>.manifest.json`, or `<name>.manifest.json.age` when encrypted.
+Every command that takes a collection takes any one of its parts.
 
 The collection, the manifest beside it and the manifest's SHA-256 (printed by
 pounce, kept in the status file and at the end of the log) are what to keep.
@@ -52,7 +67,8 @@ Tar entries use GNU headers: a name over 100 bytes gets a GNU long-name
 (`L`) entry before it, and a size of 8 GiB or more is written in base-256
 (the size field's first byte `0x80`, then the size big-endian). The test
 `gnu_tar_reads_base256_size_and_long_names` has GNU tar list such a header.
-Only regular files are stored: no directories, links or devices.
+Only regular files and the hard links described next are stored: no
+directories, symbolic links or devices.
 
 A file that could not be read to its end is stored at its declared size,
 padded with zeros, and recorded as `partial` with the reason and the number
@@ -75,6 +91,87 @@ offset is a physical address, with `physical_memory.json`
 ranges, and the ranges that could not be read and are zeros in the image);
 `processes/` and `lsass/` with minidumps; and `files/` with page, swap,
 hibernation and crash files.
+
+### Identical files
+
+A file whose content is stored already is stored as a hard link to the first
+one: a GNU tar entry of type `1` that names it (`K` entries carry a target of
+over 100 bytes). `tar` makes both names when it extracts; to print one with
+`tar -xO`, ask for the first name, since a link has no content of its own. The manifest has a
+full record for each path, with its own source, times and SHA-256; `same_as`
+in the record of the second names the first.
+
+Only the content decides, compared by size and SHA-256 at the moment of
+reading: a file up to 1 MiB is held in memory until its hash is known, and a
+larger one that starts like a stored one of the same size is read once to be
+hashed and, if it turns out to be different after all, a second time to be
+stored. Never links: an empty file, one that could not be read whole, and
+anything under `12_Memory/`.
+
+After extraction the two names share one file on the disk, as hard links do, so
+changing one changes the other; `cp -r` makes a copy in which they are separate.
+
+## Parts
+
+`--part-size` cuts the compressed file into numbered parts of at most that
+size. Joined in order they are, byte for byte, one file as described above:
+
+```
+cat pounce_HOST_20261214T101500Z.tar.zst.* | zstd -dc | tar -xf -
+```
+
+On Windows, `copy /b a.0001+a.0002 whole.tar.zst` joins them, and 7-Zip
+(checked with 25.01) opens the `.0001` file and finds the rest.
+
+Segments are not cut where that can be helped. A part is closed when the next
+segment would not fit, and segments are kept to a quarter of the part size, so
+most parts hold whole segments and open on their own with `zstd -dc`. Only a
+file larger than a part makes a segment that runs through several.
+
+The manifest's `parts` say for each part its `index`, `file_name`, the `offset`
+in the joined file at which it starts, its `length` there, and the `size` and
+`sha256` of the file itself. Each segment has an offset and a length, and each
+file its segment, which together say what each part holds. The last part contains
+the manifest, so its length, size and hash are only in the status file and the log.
+
+**A missing or damaged part** costs the files in it and no others. verify names
+the part, checks everything that is still there, and lists under
+`files_affected` exactly the files that did not come out whole, including those
+that are links to one of them.
+
+## Encryption
+
+`--encrypt-to <public key>` encrypts the collection and the manifest in the
+[age format](https://age-encryption.org/v1) while they are written; no
+unencrypted copy touches the disk. The key is the public half of a pair made
+with [age](https://github.com/FiloSottile/age)'s `age-keygen`, either kind:
+`age1...` (X25519) or `age1pq1...` (post-quantum). The option can be given
+more than once, and any one of the private keys then opens the collection. The
+private key is never needed on the host, and nothing on the host can open the
+collection again.
+
+Each part is an age file of its own, around the compressed bytes, so the
+standard tools open them without Forensicat:
+
+```
+age -d -i key.txt pounce_HOST_20261214T101500Z.manifest.json.age
+age -d -i key.txt pounce_HOST_20261214T101500Z.tar.zst.age | zstd -dc | tar -xf -
+
+for p in pounce_HOST_20261214T101500Z.tar.zst.*.age; do age -d -i key.txt "$p"; done |
+  zstd -dc | tar -xf -
+```
+
+Files decrypted that way, manifest included, verify like a collection that was
+never encrypted.
+
+age encrypts in chunks of 64 KiB. To get every finished segment onto the disk,
+each is filled up to the end of a chunk with bytes the decompressors skip: a
+zstd skippable frame (RFC 8878 section 3.1.2), or xz stream padding.
+
+**What stays readable**: the status file and the log, because the host has to
+show how the run went. They hold the host's name, the case, the targets, counts,
+hashes, the path of the file being read at the moment, and the path of files
+that gave an error. The name of the collection holds the host's name.
 
 ## Compression
 
@@ -104,6 +201,9 @@ from `liblzma` (built from its bundled source, statically).
   `asked_utc`, `offset_ms` (the server's time minus the host's: add it to a time
   the host recorded to get the server's), `round_trip_ms` (the offset can be
   wrong by half of it), `stratum`, or the `error`;
+- `parts` ([Parts](#parts)) and `encryption` (the `format` and the public keys
+  under `recipients`), when there are any. `file_name` is the name without part
+  number and `.age`;
 - `compression`, `file_name`, `segments` (index, byte offset, compressed
   length, SHA-256 of the compressed bytes, entries, tar bytes) and
   `final_segment_offset`;
@@ -113,7 +213,7 @@ from `liblzma` (built from its bundled source, statically).
   `minidump`), `origin` (`snapshot`,
   `live`, `directory`, `image`), the target, `status` (`complete`,
   `partial`, `failed`), size, bytes read, SHA-256 of the stored bytes, its
-  segment, the error, and the source's created, modified and accessed times
+  segment, `same_as` ([Identical files](#identical-files)), the error, and the source's created, modified and accessed times
   and MFT record number where known;
 - `sensitive_files`: one record per private key, token or credential file a
   sensitive target matched: its host path, target, `origin`, `stored_as` (its
@@ -146,7 +246,10 @@ inside with the copy beside, and with a hash you give it.
 `pounce verify <collection>` and `forensicat verify <collection>` run the same
 check (`forensicat_core::verify`), and pounce runs it at the end of every
 collection. `--manifest-sha256 <hex>` also checks the manifest against the
-hash recorded at collection time.
+hash recorded at collection time. `--identity <key file>` opens an encrypted
+collection. Without it, verify compares the files with the hashes in the status
+file, says that the contents were not checked, and exits 4. That is what pounce
+does at the end of an encrypted run, since the host has no private key.
 
 It reads the manifest beside the collection and then, segment by segment:
 checks each segment's offset, length and SHA-256; decompresses it; reads its
@@ -158,7 +261,13 @@ end-of-archive marker.
 
 Exit status: **0** intact and every file and target complete; **3** intact,
 but the collector recorded partial or failed files or targets (listed under
-`recorded_problems`); **2** not intact; **64** usage.
+`recorded_problems`); **2** not intact; **4** encrypted, no private key given:
+every file is as it was written, and nothing more is known; **64** usage.
+
+`parts` has the state of each part (`good`, `as_written`, `damaged`, `missing`), and
+`files_affected` the files that are listed as stored and were not found whole.
+A damaged segment is decompressed as far as it goes, and a file in it whose
+hash is right is not affected.
 
 Problem codes (any of them means not intact): `collection.unreadable`,
 `collection.not_a_collection`, `collection.unfinished`, `manifest.missing`, `manifest.unreadable`,
@@ -166,7 +275,10 @@ Problem codes (any of them means not intact): `collection.unreadable`,
 `manifest.codec_mismatch`, `manifest.hash_mismatch`, `manifest.inconsistent`,
 `manifest.duplicate_path`, `manifest.copy_mismatch`, `segment.order`,
 `segment.gap`, `segment.missing`, `segment.hash_mismatch`,
-`segment.undecodable`, `segment.early_end`, `segment.entry_count`,
+`segment.undecodable`, `segment.unreadable`, `segment.early_end`,
+`segment.entry_count`, `part.missing`, `part.size_mismatch`,
+`part.hash_mismatch`, `part.unreadable`, `part.unexpected`,
+`manifest.undecryptable`, `manifest.file_hash_mismatch`, `link.mismatch`,
 `file.hash_mismatch`, `file.unlisted`, `file.missing`, `final.undecodable`,
 `final.unexpected_entries`, `final.no_end_marker`, `final.trailing_data`,
 `visit.failed`. Recorded (not a fault of the file): `file.partial`,
@@ -180,10 +292,17 @@ which byte (`finished_segments_intact`). The exit status is still 2.
 The damage tests in `crates/forensicat-core/tests/roundtrip.rs` flip a byte,
 truncate inside a data segment and inside the final segment, edit a hash in
 the manifest and remove the manifest, and check each is caught.
+`crates/forensicat-core/tests/output.rs` does it for parts and encryption: with
+both codecs the real `age`, `zstd`, `xz` and `tar` give back every file, and
+with each part removed and damaged in turn `files_affected` is exactly what did
+not come out whole. `tools/collection/parts.py` works the same out on a real
+collection without any Forensicat code, from what `age`, a zstd library and Python's
+`tarfile` still give back, and compares.
 
 ## Reading a collection with forensicat
 
-`forensicat timeline <name>.tar.zst --out <dir>` verifies the collection while it
+`forensicat timeline <name>.tar.zst --out <dir>` (any part will do, with
+`--identity <key file>` when it is encrypted) verifies the collection while it
 unpacks it into the output's work folder (`.forensicat-work/collection`), then
 reads the unpacked folder as it would any collection folder, and removes it
 at the end. Only entries verify has just hashed are written, in the same
@@ -199,11 +318,14 @@ sources and exits 3. Files the collector recorded as
 partial or failed become `collection.file_partial` and
 `collection.file_failed` warnings. The report gets a Collection section and
 `manifest.json` an `input` entry of kind `forensicat_collection` with the
-file's SHA-256, the manifest's SHA-256 and the verify result.
+file's SHA-256 (or `parts`, with each one's), the manifest's SHA-256 and the
+verify result. An encrypted collection without its key is refused before
+anything is written (exit 64).
 
 Every output is the same as for the folder the collection unpacks to, apart
 from the manifest's `input` entry and the report's Collection section.
-`tests/collection.rs` checks that for a zstd and an xz collection, and checks
+`tests/collection.rs` checks that for a zstd and an xz collection, for one in
+parts, encrypted, and both, with identical files among them, and checks
 the recorded partial and failed files, a flipped byte and a missing manifest.
 
 ## The status file
@@ -214,7 +336,7 @@ seconds or so while it works, and at the end. It holds the state
 (`starting`, `running`, `complete`, `complete_with_problems`, `failed`,
 `interrupted`), the collector's process ID and when that process started
 (`pid_start`: the system's own count, only good for comparing), the current phase and target, the file being read
-during a long read, counts, the segments
+during a long read, counts, the segments and `parts`
 closed so far (so the part written before an interruption can still be
 checked), and at the end the manifest's
 SHA-256, the verify result and the exit code. `pounce status` reports a run

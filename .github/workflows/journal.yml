@@ -18,6 +18,7 @@ on:
       - '!tools/applog-eval/**'
       - '!tools/disk-image/**'
       - '!tools/etl-eval/**'
+      - '!tools/collection/**'
       - '!tools/linux-collector/**'
       - '!tools/linux-eval/**'
       - '!tools/linux-vm/**'

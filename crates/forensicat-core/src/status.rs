@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::manifest::Segment;
+use crate::manifest::{Part, Segment};
 
 pub const STATUS_FORMAT: &str = "forensicat.status/1";
 
@@ -107,6 +107,10 @@ pub struct Status {
     pub manifest_file: String,
     pub log_file: String,
     pub manifest_sha256: Option<String>,
+    /// SHA-256 of the manifest file as it was written, when it is encrypted.
+    /// `manifest_sha256` is of what it holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_file_sha256: Option<String>,
     /// The collector's own verify of the finished collection.
     pub verify: Option<String>,
     pub exit_code: Option<i32>,
@@ -114,6 +118,11 @@ pub struct Status {
     /// Data segments closed so far, so the part of an interrupted run that
     /// was written can still be checked.
     pub segments: Vec<Segment>,
+    /// The files written so far, each with its SHA-256 once it is finished:
+    /// what a copy of an encrypted collection can be checked against
+    /// without the private key.
+    #[serde(default)]
+    pub parts: Vec<Part>,
     #[serde(default)]
     pub made: Vec<Made>,
     pub notes: Vec<String>,
@@ -144,11 +153,9 @@ impl Status {
     }
 }
 
-/// The status file beside a collection (`<name>.tar.zst` or `.tar.xz`).
+/// The status file beside a collection, given any file of it.
 pub fn status_path(collection: &Path) -> Option<PathBuf> {
-    let m = crate::verify::manifest_path(collection)?;
-    let n = m.file_name()?.to_str()?.strip_suffix(".manifest.json")?;
-    Some(m.with_file_name(format!("{n}.status.json")))
+    Some(crate::layout::Layout::of(collection)?.status())
 }
 
 /// Where a status file is written before it takes the place of `path`.

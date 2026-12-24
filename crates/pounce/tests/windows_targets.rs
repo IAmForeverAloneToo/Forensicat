@@ -64,13 +64,17 @@ fn content(out: &Path, path: &str) -> String {
         .map(|e| e.path())
         .find(|p| p.to_string_lossy().ends_with(".tar.zst"))
         .unwrap();
-    let mut find = Find(path, None);
-    verify::verify_visit(&coll, None, &mut find);
+    let mut find = Find(path, None, None);
+    verify::verify_visit(&coll, None, None, &mut find);
+    if let Some(first) = find.2 {
+        // stored once, under an earlier name
+        return content(out, &first);
+    }
     find.1
         .unwrap_or_else(|| panic!("{path} is not in the collection"))
 }
 
-struct Find<'a>(&'a str, Option<String>);
+struct Find<'a>(&'a str, Option<String>, Option<String>);
 
 impl verify::Visit for Find<'_> {
     fn file(&mut self, name: &str, _: u64, data: &mut dyn Read) -> io::Result<()> {
@@ -78,6 +82,12 @@ impl verify::Visit for Find<'_> {
             let mut s = String::new();
             data.read_to_string(&mut s)?;
             self.1 = Some(s);
+        }
+        Ok(())
+    }
+    fn link(&mut self, name: &str, target: &str) -> io::Result<()> {
+        if name == self.0 {
+            self.2 = Some(target.into());
         }
         Ok(())
     }

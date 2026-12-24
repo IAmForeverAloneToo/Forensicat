@@ -3,15 +3,15 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io;
 use std::time::Duration;
 
 use forensicat_core::manifest::{FileRecord, FileStatus};
-use forensicat_core::targets::{self, fill, glob_match, tree, Match, Meta, Scope, Target};
+use forensicat_core::targets::{self, fill, glob_match, tree, Match, Scope, Target};
 
 use super::ntfs::NTFS_METADATA;
 use crate::command::{self, Outcome};
-use crate::engine::{csv, failed_record, row, Acc, Engine, Fatal, Progress, LISTING_HEADER};
+use crate::engine::{csv, failed_record, row, Acc, Engine, Fatal, LISTING_HEADER};
 use crate::source::{Consume, Source};
 
 /// One command job: its placeholders, its runs, its runs per loaded SID.
@@ -194,40 +194,7 @@ impl Engine<'_> {
             return Ok(true);
         }
         let dest_u = self.unique(dest, acc);
-        let mut fatal = None;
-        let mut out = None;
-        let w = &mut self.w;
-        let status = &mut self.status;
-        let last_status = &mut self.last_status;
-        let reserve = &mut self.reserve;
-        let read_before = self.bytes_read;
-        let res = read(&mut |r: &mut dyn Read, size: u64, meta: &Meta| match w.add(
-            &dest_u,
-            size,
-            meta.mtime_unix.unwrap_or(0).max(0) as u64,
-            &mut Progress {
-                inner: r,
-                n: 0,
-                base: read_before,
-                file: &dest_u,
-                status: &mut *status,
-                last: &mut *last_status,
-                reserve: &mut *reserve,
-            },
-        ) {
-            Ok((s, _)) => {
-                out = Some((s, meta.clone()));
-                Ok(())
-            }
-            Err(e) => {
-                let msg = e.to_string();
-                fatal = Some(e);
-                Err(io::Error::other(msg))
-            }
-        });
-        if let Some(e) = fatal {
-            return Err(Fatal(e));
-        }
+        let (res, out) = self.read_in(&dest_u, read)?;
         let failed = |why: &str| failed_record(&dest_u, host, "raw_ntfs", origin, target, why);
         let rec = match (res, out) {
             (_, Some((s, meta))) => FileRecord {
@@ -245,6 +212,7 @@ impl Engine<'_> {
                 bytes_read: Some(s.bytes_read),
                 sha256: Some(s.sha256),
                 segment: Some(s.segment),
+                same_as: s.same_as,
                 error: s.source_error,
                 created_utc: meta.created_utc,
                 modified_utc: meta.modified_utc,

@@ -5,7 +5,7 @@ use forensicat::run::{self, Options, EXIT_USAGE};
 
 const USAGE: &str = "\
 usage: forensicat timeline <input-directory | collection.zip | disk-image | pounce collection> --out <output-directory> [options]
-       forensicat verify <collection.tar.zst | collection.tar.xz> [--manifest-sha256 <hex>]
+       forensicat verify <pounce collection> [--manifest-sha256 <hex>] [--identity <key-file>]
 
 Reads already-collected Windows artifacts under <input-directory> (recursively),
 or inside a ZIP of a collection, read in place: each member gets the path it
@@ -19,8 +19,12 @@ not exist yet or be empty.
 A pounce collection (<name>.tar.zst or .tar.xz with <name>.manifest.json beside
 it) is verified against its manifest while it is unpacked into the output's
 work folder, and read like the folder it unpacks to; one that does not verify
-is not read. forensicat verify runs the same check on its own (exit 0 intact, 3 intact
-but the collector recorded partial or failed files, 2 not intact).
+is not read. One in parts (<name>.tar.zst.0001 and so on) is named by any of
+them; an encrypted one (.age) needs --identity. forensicat verify runs the same
+check on its own (exit 0 intact, 3 intact but the collector recorded partial or
+failed files, 2 not intact, 4 encrypted and no key given, so that its files were
+only compared with the hashes in the status file). When something is damaged it
+names every file that is affected.
 timeline.jsonl is authoritative; the l2tcsv and body file exports hold whole
 seconds in UTC and keep the full time in a text column.
 
@@ -36,6 +40,8 @@ options:
   --image-files <artifacts|all>  from a disk image, read only the files Forensicat
                                decodes, chosen by path (default), or every
                                allocated file
+  --identity <key-file>        the private key that opens an encrypted pounce
+                               collection, as age-keygen wrote it (repeatable)
   --no-vss                     from a disk image, do not read shadow copies
   --sigma <file-or-directory>  run the Sigma rules there over the event log
                                records (repeatable; *.yml and *.yaml, read
@@ -87,6 +93,7 @@ fn real_main(args: Vec<String>) -> i32 {
     let mut exports = forensicat::export::Options::default();
     let mut image = forensicat::image::Options::default();
     let mut sigma = Vec::new();
+    let mut identity = Vec::new();
     let mut it = args[1..].iter();
     while let Some(a) = it.next() {
         let mut val = |name: &str| -> Result<String, i32> {
@@ -132,6 +139,10 @@ fn real_main(args: Vec<String>) -> i32 {
                 }
                 Err(c) => return c,
             },
+            "--identity" => match val("--identity") {
+                Ok(v) => identity.push(PathBuf::from(v)),
+                Err(c) => return c,
+            },
             "--no-l2tcsv" => exports.l2tcsv = false,
             "--no-vss" => image.shadow_copies = false,
             "--image-files" => match val("--image-files").as_deref() {
@@ -172,13 +183,15 @@ fn real_main(args: Vec<String>) -> i32 {
         exports,
         image,
         sigma,
+        identity,
     })
 }
 
-/// `forensicat verify <collection> [--manifest-sha256 <hex>]`.
+/// `forensicat verify <collection> [--manifest-sha256 <hex>] [--identity <file>]`.
 fn verify_cmd(args: &[String]) -> i32 {
     let mut path = None;
     let mut expected = None;
+    let mut identity = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -186,6 +199,13 @@ fn verify_cmd(args: &[String]) -> i32 {
                 Some(v) => expected = Some(v.clone()),
                 None => {
                     eprintln!("forensicat: --manifest-sha256 needs a value");
+                    return EXIT_USAGE;
+                }
+            },
+            "--identity" => match it.next() {
+                Some(v) => identity.push(PathBuf::from(v)),
+                None => {
+                    eprintln!("forensicat: --identity needs a value");
                     return EXIT_USAGE;
                 }
             },
@@ -204,7 +224,14 @@ fn verify_cmd(args: &[String]) -> i32 {
         eprintln!("forensicat: verify needs a collection (<name>.tar.zst or .tar.xz)");
         return EXIT_USAGE;
     };
-    let rep = forensicat_core::verify::verify(&path, expected.as_deref());
+    let ids = match forensicat_core::crypt::Identities::read_all(&identity) {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("forensicat: --identity {e}");
+            return EXIT_USAGE;
+        }
+    };
+    let rep = forensicat_core::verify::verify_with(&path, expected.as_deref(), ids.as_ref());
     println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_default());
     if rep.intact() {
         eprintln!(
@@ -216,11 +243,14 @@ fn verify_cmd(args: &[String]) -> i32 {
             rep.files_partial,
             rep.files_failed
         );
+    } else if !rep.contents_checked {
+        eprintln!("forensicat: {}: {}", path.display(), rep.unchecked_note());
     } else {
         eprintln!(
-            "forensicat: {} is NOT intact ({} problem(s))",
+            "forensicat: {} is NOT intact ({} problem(s), {} collected file(s) affected: see files_affected)",
             path.display(),
-            rep.problems.len()
+            rep.problems.len(),
+            rep.files_affected.len()
         );
     }
     rep.exit_code()

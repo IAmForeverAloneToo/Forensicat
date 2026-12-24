@@ -21,6 +21,15 @@ struct Unpack {
     root: PathBuf,
     failures: Vec<(String, String)>,
     count: u64,
+    /// Verified, not written: name and size.
+    memory: Vec<(String, u64)>,
+}
+
+/// Memory images, process dumps and the files Windows keeps memory in.
+/// Nothing here reads them, and unpacking one would take as much disk as the
+/// host has memory.
+fn is_memory(name: &str) -> bool {
+    name.starts_with("12_Memory/") && !name.ends_with(".json") && !name.ends_with(".txt")
 }
 
 /// `a/b/c` as a path under `root`, or why it cannot be one.
@@ -39,7 +48,11 @@ fn safe_join(root: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 impl Visit for Unpack {
-    fn file(&mut self, name: &str, _size: u64, data: &mut dyn Read) -> io::Result<()> {
+    fn file(&mut self, name: &str, size: u64, data: &mut dyn Read) -> io::Result<()> {
+        if is_memory(name) {
+            self.memory.push((name.to_string(), size));
+            return Ok(());
+        }
         // A local failure (disk full, a name the OS refuses) is the reader's
         // problem, not the collection's: it is recorded here and the rest of
         // the entry is left for verify to hash.
@@ -137,6 +150,7 @@ pub fn open(input: &Path, dest: &Path) -> (Value, Vec<Discovered>, Vec<DiscoverE
         root: dest.to_path_buf(),
         failures: Vec::new(),
         count: 0,
+        memory: Vec::new(),
     };
     let rep = verify::verify_visit(input, None, &mut un);
     meta["verify"] = json!({
@@ -198,6 +212,13 @@ pub fn open(input: &Path, dest: &Path) -> (Value, Vec<Discovered>, Vec<DiscoverE
         ));
     }
     meta["unpacked_files"] = json!(un.count);
+    if !un.memory.is_empty() {
+        meta["memory_not_read"] = json!(un
+            .memory
+            .iter()
+            .map(|(p, n)| json!({"path": p, "size": n}))
+            .collect::<Vec<_>>());
+    }
     let (found, walk_errors) = discover::walk(dest);
     errors.extend(walk_errors);
     (meta, found, errors)
@@ -239,6 +260,13 @@ pub fn report_section(input: &Value) -> String {
                 "- Private keys, tokens and other secrets found on the host: {all}, {without} of them recorded without their contents (`sensitive_files` in the collection's manifest lists each with its owner, times and SHA-256)\n"
             ));
         }
+    }
+    if let Some(m) = input["memory_not_read"].as_array() {
+        let bytes: u64 = m.iter().filter_map(|f| f["size"].as_u64()).sum();
+        out.push_str(&format!(
+            "- Memory images, process dumps and page files: {} file(s), {bytes} bytes, verified but not read: Forensicat does not analyse memory, a tool such as Volatility does (`input.memory_not_read` in `manifest.json` lists them)\n",
+            m.len()
+        ));
     }
     out.push_str(&format!(
         "- Verify: {}; {} segment(s), {} entries, {} bytes checked; the collector recorded {} partial and {} failed file(s)\n",

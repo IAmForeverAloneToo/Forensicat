@@ -84,6 +84,12 @@ There is one row per `timeline.jsonl` event, in the same order.
 | `linux_audit` | `LOG` | `Audit Log` | `Content Modification Time` (`M...`) | `selinux:line`. One row for an event, where Plaso writes one for each of its records |
 | `shell_history` | `LOG` | `Bash History`, `zsh history`, ... | `Content Modification Time` (`M...`); `Not a time` (`....`) for a command the shell wrote without one | `bash:history:entry`, `shell:zsh:history`, `fish:history:entry` |
 | `package_log` | `LOG` | `APT History Log`, `dpkg log file`, else `<manager> log` | `Start Time` (`.A..`) and `End Time` (`....`) for a transaction; `Added Time` (`...B`) for the others | `linux:apt_history_log:entry`, `linux:dpkg_log:entry` |
+| `defender_log` (see [app-logs.md](app-logs.md)) | `LOG` | `Microsoft Defender support log` | `Recorded Time` (`....`) | none: Plaso has no parser for it. `short` is the kind with the threat, process or path; `desc` is the line |
+| `anydesk_log` | `LOG` | `AnyDesk log` | `Start Time` (`.A..`) for a session or a transfer's start, `End Time` (`....`) for a transfer's end, else `Recorded Time` (`....`) | none |
+| `teamviewer_log` | `LOG` | `TeamViewer application log`, `TeamViewer incoming connections log`, `TeamViewer outgoing connections log` | `Recorded Time` (`....`); `Start Time` (`.A..`) and `End Time` (`....`) for a connection | `teamviewer:application_log:entry`, `teamviewer:connections_incoming:entry`, `teamviewer:connections_outgoing:entry` |
+| `screenconnect_config`, `screenconnect_database` | `LOG` | `ScreenConnect` | `Added Time` (`...B`) for an account's or a session's creation, `Content Modification Time` (`M...`) for a changed password, `Start Time` (`.A..`) and `End Time` (`....`) for a connection, else `Recorded Time` (`....`) | none |
+| `powershell_history` | `LOG` | `PowerShell command history` | `Not a time` (`....`) | none |
+| `cmtrace_log` | `LOG` | `SCCM Log` | `Content Modification Time` (`M...`) | `sccm_log:entry` |
 | anything newer | `Forensicat` | the artifact name | from the event | none. Written generically so every event is still exported and the counts still reconcile |
 
 ## Body file

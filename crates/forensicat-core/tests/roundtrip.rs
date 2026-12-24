@@ -99,7 +99,36 @@ fn build(dir: &Path, codec: Codec) -> PathBuf {
             ..FileRecord::default()
         });
     };
+    // the level may change part way, the method may not
+    let (faster, other) = match codec {
+        Codec::Zstd { .. } => (
+            Codec::Zstd { level: 1 },
+            Codec::Xz {
+                preset: 1,
+                extreme: false,
+            },
+        ),
+        Codec::Xz { .. } => (
+            Codec::Xz {
+                preset: 1,
+                extreme: false,
+            },
+            Codec::Zstd { level: 1 },
+        ),
+    };
     for i in 0..20u32 {
+        if i == 5 {
+            assert!(w.set_codec(other).is_err());
+            assert!(w.codec() == codec);
+            w.set_codec(faster).unwrap();
+        }
+        if i == 10 {
+            w.sync().unwrap();
+            let on_disk = std::fs::metadata(&path).unwrap().len();
+            assert_eq!(on_disk, w.bytes_written(), "all of it is in the file");
+            w.sync().unwrap();
+            w.set_codec(codec).unwrap();
+        }
         let data = vec![(i % 251) as u8; 1000 + i as usize * 37];
         add(
             &mut w,

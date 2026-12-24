@@ -1,0 +1,48 @@
+--------------------------------------------------------------------------------
+Microsoft Defender Antivirus (77BDAF73-B396-481F-9042-AD358843EC24) Service Log
+Started On 07-01-2024 08:00:00
+************************************************************
+Current time: 07/01/2024 06:00:00.123456700 UTC (22593 ms since boot)
+2024-07-01T06:00:01.000Z [WPP] Trace session started - made-up.bin
+2024-07-01T06:01:00.500Z ProcessImageName: tool.exe, Pid: 4100, TotalTime: 120, Count: 8, MaxTime: 60, MaxTimeFile: \Device\HarddiskVolume3\Users\ana\Downloads\tool.exe, EstimatedImpact: 12%
+2024-07-01T06:01:01.000Z [Mini-filter] Blocked file: \Device\HarddiskVolume3\Users\ana\Downloads\tool.exe. Process: \Device\HarddiskVolume3\Windows\explorer.exe, Status: 0xc0000022, State: 0, ScanRequest #77, FileId: 0x1000000000abc, Reason: OnOpen, IoStatusBlockForNewFile: 0x1, DesiredAccess:0x120089, FileAttributes:0x20, ScanAttributes:0x10, AccessStateFlags:0x1, BackingFileInfo: 0x0, 0x0, 0x0:0\0x0:0
+2024-07-01T06:01:01.250Z DETECTIONEVENT MPSOURCE_REALTIME HackTool:Win32/MadeUp file:C:\Users\ana\Downloads\tool.exe;
+2024-07-01T06:01:01.300Z DETECTION_ADD#1 HackTool:Win32/MadeUp file:C:\Users\ana\Downloads\tool.exe PropBag [length: 0, data: (null)]
+Begin Resource Scan
+Scan ID:{00000000-1111-2222-3333-444444444444}
+Scan Source:3
+Start Time:07-01-2024 08:01:02
+End Time:07-01-2024 08:01:04
+Explicit resource to scan
+Resource Schema:file
+Resource Path:C:\Users\ana\Downloads\tool.exe
+Result Count:1
+Threat Name:HackTool:Win32/MadeUp
+ID:2147700000
+Severity:4
+Number of Resources:1
+Resource Schema:file
+Resource Path:C:\Users\ana\Downloads\tool.exe
+Extended Info - SigSeq:0000000000000001
+Extended Info - SigSha:0123456789abcdef0123456789abcdef01234567
+End Scan
+************************************************************
+
+Beginning threat actions
+Start time:07-01-2024 08:01:05
+Threat Name:HackTool:Win32/MadeUp
+Threat ID:2147700000
+Action:quarantine
+Resource action complete:Quarantine
+Schema:file
+Path:\\?\C:\Users\ana\Downloads\tool.exe
+Threat ID:2147700000
+Resource refcount:1
+Result:0
+Finished threat actions
+End time:07-01-2024 08:01:06
+Result:0
+2024-02-30T06:01:07.000Z a line whose date does not exist
+Microsoft Defender Antivirus (77BDAF73-B396-481F-9042-AD358843EC24) Log
+Stopped On 07-01-2024 09:00:00 (Exit Code = 0x0)
+************************************************************

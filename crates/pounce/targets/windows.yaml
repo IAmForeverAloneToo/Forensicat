@@ -12,7 +12,8 @@
 # {item} from items, {name} the matched file's name, {1}.. what each wildcard
 # component matched, {userfolder:Desktop} a user's Desktop wherever OneDrive
 # Known Folder Move put it, {userfolder_label} "" or "/<parent>_<folder>"
-# when more than one such folder exists.
+# when more than one such folder exists, {crash_dump} and {minidump_dir} where
+# Windows is set to write its crash dumps.
 
 targets:
 
@@ -1285,6 +1286,135 @@ targets:
     skip_option: windows_old
     path: Windows/System32/sru
     dest: 10_WindowsOld/SRUM
+
+  # ------------------------------------------------------------ memory
+  # Which of these run depends on the memory level (--memory), not on the
+  # profile. They run before the snapshot, after the first four live lists.
+  - id: memory.image
+    description: The physical memory, through WinPmem's driver or the tool --memory-tool names
+    upstream: none, new here (docs/pounce.md, "Memory")
+    phase: memory
+    scope: host
+    kind: memory_image
+    dest: 12_Memory
+  - id: memory.process_deleted_image
+    description: Processes whose program file is gone
+    upstream: none, new here (docs/pounce.md, "Memory")
+    phase: memory
+    scope: host
+    kind: process_dump
+    select: image_deleted
+    max_count: 10
+    max_file_bytes: 2GiB
+    cap_bytes: 8GiB
+    dest: 12_Memory/processes
+  - id: memory.process_unsigned
+    description: Processes running an unsigned program from a folder users can write to
+    upstream: none, new here (docs/pounce.md, "Memory")
+    phase: memory
+    scope: host
+    kind: process_dump
+    select: unsigned
+    items: ["?:/Users", "?:/ProgramData", "?:/Windows/Temp", "?:/Windows/Tasks", "?:/Windows/Tracing", "?:/Temp", "?:/PerfLogs", "?:/$Recycle.Bin"]
+    max_count: 10
+    max_file_bytes: 2GiB
+    cap_bytes: 8GiB
+    dest: 12_Memory/processes
+  - id: memory.process_outside_connection
+    description: Script hosts and Windows programs that attackers borrow, connected to a public address
+    upstream: none, new here (docs/pounce.md, "Memory")
+    phase: memory
+    scope: host
+    kind: process_dump
+    select: outside_connection
+    items: [powershell.exe, powershell_ise.exe, pwsh.exe, cmd.exe, wscript.exe, cscript.exe, mshta.exe, rundll32.exe, regsvr32.exe, msbuild.exe, installutil.exe, regasm.exe, regsvcs.exe, certutil.exe, bitsadmin.exe, msiexec.exe, wmic.exe]
+    max_count: 10
+    max_file_bytes: 2GiB
+    cap_bytes: 8GiB
+    dest: 12_Memory/processes
+  - id: memory.lsass
+    description: lsass.exe, which holds the credentials of whoever is signed in; only with --lsass
+    upstream: none, new here (docs/pounce.md, "Memory")
+    phase: memory
+    scope: host
+    kind: process_dump
+    select: lsass
+    max_file_bytes: 4GiB
+    dest: 12_Memory/lsass
+
+  # The files Windows writes memory to. As large as memory, so the full
+  # profile takes them, or --include with the group's name.
+  - id: memory_files.pagefile
+    description: Page files, on every volume that has one
+    upstream: KapeFiles 38c09d3 Targets/Windows/MemoryFiles.tkape
+    phase: memory_files
+    scope: system
+    kind: memory_file
+    opt_in: pagefile
+    select: page_files
+    path: pagefile.sys
+    max_file_bytes: 128GiB
+    dest: "12_Memory/files/{volume_letter}/{name}"
+  - id: memory_files.swapfile
+    description: The swap file of store apps
+    upstream: KapeFiles 38c09d3 Targets/Windows/MemoryFiles.tkape
+    phase: memory_files
+    scope: system
+    kind: memory_file
+    opt_in: swapfile
+    select: swap_files
+    path: swapfile.sys
+    max_file_bytes: 128GiB
+    dest: "12_Memory/files/{volume_letter}/{name}"
+  - id: memory_files.hiberfil
+    description: The hibernation file, which fast startup writes too
+    upstream: KapeFiles 38c09d3 Targets/Windows/MemoryFiles.tkape
+    phase: memory_files
+    scope: system
+    kind: memory_file
+    opt_in: hiberfil
+    path: hiberfil.sys
+    max_file_bytes: 128GiB
+    dest: "12_Memory/files/{volume_letter}/{name}"
+  - id: memory_files.crash_dump
+    description: The dump Windows wrote when it last crashed
+    upstream: none, new here (docs/pounce.md, "Memory")
+    phase: memory_files
+    scope: system
+    kind: file
+    opt_in: crash_dumps
+    path: "{crash_dump}"
+    max_file_bytes: 128GiB
+    dest: "12_Memory/files/crash/{name}"
+  - id: memory_files.minidumps
+    description: Small dumps of earlier crashes
+    upstream: KapeFiles 38c09d3 Targets/Windows/MemoryFiles.tkape
+    phase: memory_files
+    scope: system
+    kind: file
+    opt_in: crash_dumps
+    path: "{minidump_dir}/*.dmp"
+    dest: "12_Memory/files/crash/Minidump/{name}"
+  - id: memory_files.live_kernel_reports
+    description: Kernel dumps written without a crash
+    upstream: none, new here (docs/pounce.md, "Memory")
+    phase: memory_files
+    scope: system
+    kind: file
+    opt_in: crash_dumps
+    path: "{windir}/LiveKernelReports/**/*.dmp"
+    max_file_bytes: 128GiB
+    dest: "12_Memory/files/crash/LiveKernelReports/{name}"
+  - id: memory_files.user_crash_dumps
+    description: Dumps of crashed programs, kept where Windows Error Reporting is told to
+    upstream: none, new here (docs/pounce.md, "Memory")
+    phase: memory_files
+    scope: user
+    kind: file
+    opt_in: crash_dumps
+    path: AppData/Local/CrashDumps/*.dmp
+    max_file_bytes: 8GiB
+    dest: "12_Memory/files/crash/{user}/{name}"
 
   # ------------------------------------------------------------ last: credential hives
   - id: credential_hives.system

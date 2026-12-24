@@ -21,6 +21,7 @@ on:
       - '!tools/journal-eval/**'
       - '!tools/linux-collector/**'
       - '!tools/live-eval/**'
+      - '!tools/memory-eval/**'
       - '!tools/task-bits-eval/**'
       - '!scripts/ci/scope*.py'
       - '!.github/workflows/**'

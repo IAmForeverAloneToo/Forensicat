@@ -37,7 +37,7 @@ pub const PIVOT_NAMES: [&str; 6] = [
     "network",
 ];
 
-const ARTIFACTS: [&str; 24] = [
+const ARTIFACTS: [&str; 30] = [
     "evtx",
     "mft",
     "usn",
@@ -61,6 +61,12 @@ const ARTIFACTS: [&str; 24] = [
     crate::linux::AUDIT,
     crate::linux::SHELL_HISTORY,
     crate::journal::ARTIFACT,
+    crate::applogs::DEFENDER_LOG,
+    crate::applogs::ANYDESK,
+    crate::applogs::TEAMVIEWER,
+    crate::applogs::SCREENCONNECT,
+    crate::applogs::SCREENCONNECT_DATABASE,
+    crate::applogs::POWERSHELL_HISTORY,
     crate::live::ARTIFACT,
 ];
 

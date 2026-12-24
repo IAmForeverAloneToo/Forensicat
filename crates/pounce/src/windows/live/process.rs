@@ -189,9 +189,14 @@ fn created(h: &Handle) -> Option<u64> {
 
 /// Open the process of `e`, making sure it is still that one.
 fn open_same(e: &Entry, access: u32) -> Result<Handle, String> {
-    let h = open(e.pid, access)?;
+    open_created(e.pid, e.created, access)
+}
+
+/// Open process `pid`, if it is still the one that started at `start`.
+pub fn open_created(pid: u32, start: u64, access: u32) -> Result<Handle, String> {
+    let h = open(pid, access)?;
     match created(&h) {
-        Some(c) if c != e.created && e.pid != 4 => Err(REUSED.into()),
+        Some(c) if c != start && pid != 4 => Err(REUSED.into()),
         _ => Ok(h),
     }
 }
@@ -344,6 +349,22 @@ fn is_isolated(h: &Handle) -> bool {
 /// IsWow64Process2, looked up at run time: the first release of Windows
 /// Server 2016 does not have it.
 fn architecture(h: &Handle) -> Result<String, String> {
+    const ARM64: u16 = 0xaa64;
+    let (own, native) = machines(h)?;
+    Ok(match (own, native) {
+        // it answers the same for x64 and Arm64 programs there
+        (0, ARM64) => return Err("x64 and Arm64 programs look the same to this call".into()),
+        (0, 0x8664) | (0x8664, _) => "x64".into(),
+        (0x014c, _) => "x86".into(),
+        (0x01c0 | 0x01c4, _) => "arm".into(),
+        (ARM64, _) => "arm64".into(),
+        (o, n) => format!("0x{:04x}", if o == 0 { n } else { o }),
+    })
+}
+
+/// The machine a program was made for (0: this one's own) and this one's,
+/// as IMAGE_FILE_MACHINE_* numbers.
+pub fn machines(h: &Handle) -> Result<(u16, u16), String> {
     type F = unsafe extern "system" fn(HANDLE, *mut u16, *mut u16) -> i32;
     let f: Option<F> = unsafe {
         let k = GetModuleHandleW(windows_sys::w!("kernel32.dll"));
@@ -357,16 +378,7 @@ fn architecture(h: &Handle) -> Result<String, String> {
     if unsafe { f(h.0, &mut own, &mut native) } == 0 {
         return Err(error_text(last_error()));
     }
-    const ARM64: u16 = 0xaa64;
-    Ok(match (own, native) {
-        // it answers the same for x64 and Arm64 programs there
-        (0, ARM64) => return Err("x64 and Arm64 programs look the same to this call".into()),
-        (0, 0x8664) | (0x8664, _) => "x64".into(),
-        (0x014c, _) => "x86".into(),
-        (0x01c0 | 0x01c4, _) => "arm".into(),
-        (ARM64, _) => "arm64".into(),
-        (o, n) => format!("0x{:04x}", if o == 0 { n } else { o }),
-    })
+    Ok((own, native))
 }
 
 fn protection(h: &Handle) -> Result<Option<String>, String> {

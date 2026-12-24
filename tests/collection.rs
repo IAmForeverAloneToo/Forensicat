@@ -69,11 +69,20 @@ fn record(path: &str, status: FileStatus) -> FileRecord {
 /// record when `recorded_problems`. Returns the collection's path and the
 /// manifest's bytes.
 fn build(dir: &Path, codec: Codec, recorded_problems: bool) -> (PathBuf, Vec<u8>) {
+    build_from(files(), dir, codec, recorded_problems)
+}
+
+fn build_from(
+    files: Vec<(String, Vec<u8>)>,
+    dir: &Path,
+    codec: Codec,
+    recorded_problems: bool,
+) -> (PathBuf, Vec<u8>) {
     let path = dir.join(format!("{NAME}{}", codec.extension()));
     // a small segment target, so the files span several segments
     let mut w = CollectionWriter::create(&path, codec, 2048).unwrap();
     let mut recs = Vec::new();
-    for (rel, b) in files() {
+    for (rel, b) in files {
         let (s, _) = w
             .add(&rel, b.len() as u64, 1_765_000_000, &mut &b[..])
             .unwrap();
@@ -263,6 +272,45 @@ fn collection_and_its_unpacked_directory_give_the_same_outputs() {
         // nothing is left behind in the output's work area
         assert!(!out.join(".forensicat-work").exists());
     }
+}
+
+/// Memory is verified with the rest and never unpacked: an image is as large
+/// as the host's memory, and nothing here reads it.
+#[test]
+fn memory_is_verified_but_not_unpacked() {
+    let base = tmp("collection-memory");
+    let mut all = files();
+    for (n, len) in [
+        ("physical_memory.raw", 9000),
+        ("processes/a.exe_12.dmp", 500),
+        ("files/C/pagefile.sys", 4096),
+        ("physical_memory.json", 20),
+    ] {
+        all.push((format!("12_Memory/{n}"), vec![b'm'; len]));
+    }
+    let (coll, _) = build_from(all, &base, Codec::Zstd { level: 3 }, false);
+    let out = base.join("out");
+    let o = run(&coll, &out, &[]);
+    let c = code(&o);
+    assert!(c == 0 || c == 3, "{}", String::from_utf8_lossy(&o.stderr));
+    let m = manifest(&out);
+    assert_eq!(m["input"]["verify"]["intact"], true);
+    assert_eq!(
+        m["input"]["memory_not_read"],
+        serde_json::json!([
+            {"path": "12_Memory/physical_memory.raw", "size": 9000},
+            {"path": "12_Memory/processes/a.exe_12.dmp", "size": 500},
+            {"path": "12_Memory/files/C/pagefile.sys", "size": 4096},
+        ])
+    );
+    let report = fs::read_to_string(out.join("report.md")).unwrap();
+    assert!(
+        report.contains("page files: 3 file(s), 13596 bytes, verified but not read"),
+        "{report}"
+    );
+    let listed = m["files"].to_string();
+    assert!(listed.contains("12_Memory/physical_memory.json"));
+    assert!(!listed.contains("physical_memory.raw"));
 }
 
 #[test]

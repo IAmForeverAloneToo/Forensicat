@@ -132,7 +132,7 @@ fn utf16(b: &[u8], unit: fn([u8; 2]) -> u16) -> (String, u64) {
 
 /// A file's text, the encoding's name, and how many characters were not
 /// valid in it.
-fn decode_text(data: &[u8]) -> (String, &'static str, u64) {
+pub(crate) fn decode_text(data: &[u8]) -> (String, &'static str, u64) {
     match data {
         [0xFF, 0xFE, rest @ ..] => {
             let (s, bad) = utf16(rest, u16::from_le_bytes);
@@ -162,19 +162,19 @@ fn decode_text(data: &[u8]) -> (String, &'static str, u64) {
 
 /// An XML element. Names are without their namespace prefix.
 #[derive(Debug, Default, Clone)]
-struct Node {
-    name: String,
-    attrs: Vec<(String, String)>,
-    text: String,
-    children: Vec<Node>,
+pub(crate) struct Node {
+    pub(crate) name: String,
+    pub(crate) attrs: Vec<(String, String)>,
+    pub(crate) text: String,
+    pub(crate) children: Vec<Node>,
 }
 
 impl Node {
-    fn child(&self, name: &str) -> Option<&Node> {
+    pub(crate) fn child(&self, name: &str) -> Option<&Node> {
         self.children.iter().find(|c| c.name == name)
     }
 
-    fn attr(&self, name: &str) -> Option<&str> {
+    pub(crate) fn attr(&self, name: &str) -> Option<&str> {
         self.attrs
             .iter()
             .find(|(k, _)| k == name)
@@ -182,7 +182,7 @@ impl Node {
     }
 
     /// The text of a child element, when it has any.
-    fn value(&self, name: &str) -> Option<String> {
+    pub(crate) fn value(&self, name: &str) -> Option<String> {
         self.child(name)
             .map(|c| c.text.clone())
             .filter(|t| !t.is_empty())
@@ -200,7 +200,7 @@ impl Node {
     /// The element as JSON: its text when it holds only text, otherwise an
     /// object of its attributes (`@name`) and children, a repeated child as
     /// an array.
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         if self.children.is_empty() && self.attrs.is_empty() {
             return json!(self.text);
         }
@@ -251,7 +251,7 @@ fn line_ends(s: &str) -> String {
 
 /// The document's tree as far as it could be read, and why it stopped
 /// before the end, if it did.
-fn parse_xml(xml: &str) -> (Option<Node>, Option<String>, Vec<String>) {
+pub(crate) fn parse_xml(xml: &str) -> (Option<Node>, Option<String>, Vec<String>) {
     use quick_xml::events::{BytesStart, Event};
     let mut r = quick_xml::Reader::from_str(xml);
     let mut stack: Vec<Node> = Vec::new();

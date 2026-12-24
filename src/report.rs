@@ -105,6 +105,12 @@ pub fn render(r: &ReportInput) -> String {
     );
     let _ = writeln!(
         o,
+        "- Windows application log readers: {} (`{}`)",
+        crate::applogs::DECODER,
+        crate::applogs::DECODER_SOURCE
+    );
+    let _ = writeln!(
+        o,
         "- Live data reader: {} (`{}`)",
         crate::live::DECODER,
         crate::live::DECODER_SOURCE

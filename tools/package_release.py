@@ -9,7 +9,7 @@
 build writes dist/forensicat-<version>-windows-x64.zip and a .sha256 file beside it
 (`<hash>  <zip name>`, the format of sha256sum and of Get-FileHash's hash). The
 zip holds one folder, forensicat-<version>-windows-x64/, with forensicat.exe, README.md,
-docs/*.md, THIRD-PARTY-LICENSES.txt, BUILD-INFO.txt and SHA256SUMS.txt (the
+LICENSE, docs/*.md, THIRD-PARTY-LICENSES.txt, BUILD-INFO.txt and SHA256SUMS.txt (the
 SHA-256 of every other file in the folder). Entries are sorted and carry the
 commit's time, so the same inputs give the same zip bytes.
 
@@ -27,7 +27,7 @@ import re
 import sys
 import zipfile
 
-DOCS = ["README.md"]  # plus every docs/*.md
+DOCS = ["README.md", "LICENSE"]  # plus every docs/*.md
 SUMS = "SHA256SUMS.txt"
 
 
@@ -98,7 +98,7 @@ def check_layout(folder, names):
     m = re.fullmatch(r"forensicat-(\d+\.\d+\.\d+)-windows-x64", folder)
     if not m:
         raise SystemExit(f"package_release: unexpected top folder {folder!r}")
-    want = {"forensicat.exe", "README.md", "THIRD-PARTY-LICENSES.txt", "BUILD-INFO.txt"}
+    want = {"forensicat.exe", "README.md", "LICENSE", "THIRD-PARTY-LICENSES.txt", "BUILD-INFO.txt"}
     got = set(names)
     if not want <= got:
         raise SystemExit(f"package_release: missing {sorted(want - got)}")

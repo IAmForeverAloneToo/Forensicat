@@ -128,6 +128,12 @@ impl Engine<'_> {
                 w.remote.join(", ")
             ));
         }
+        if !w.on_demand.is_empty() {
+            acc.notes.push(format!(
+                "not walked, because nothing is mounted there until it is used and going in would mount it: {}",
+                w.on_demand.join(", ")
+            ));
+        }
         Ok(())
     }
 
@@ -206,7 +212,7 @@ impl Engine<'_> {
                     Ok(Outcome::TimedOut(s)) => format!("stopped after the {s}-second timeout"),
                     Ok(Outcome::TooMuch(n)) => format!("stopped at {n} bytes of output"),
                     Ok(Outcome::Stopped) => "stopped with the run".into(),
-                    Err(e) => format!("could not start: {e}"),
+                    Err(e) => format!("failed: {e}"),
                 };
                 let sha = self.program_sha256(&exe);
                 self.log

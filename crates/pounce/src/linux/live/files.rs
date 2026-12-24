@@ -10,7 +10,6 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use forensicat_core::live::{utf8_text, Account, FileFacts, Group, List};
-use rustix::fs::{FileType, Mode, OFlags};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
@@ -193,7 +192,7 @@ fn refused(why: &str) -> FileFacts {
 fn read(ways: &[PathBuf], ids: &Ids) -> (FileFacts, Option<&'static str>) {
     let mut first = None;
     for w in ways {
-        match open(w) {
+        match source::open_followed(w) {
             Ok(file) => return facts(file, ids),
             Err(e) => {
                 first.get_or_insert_with(|| match e.raw_os_error() {
@@ -212,20 +211,6 @@ fn read(ways: &[PathBuf], ids: &Ids) -> (FileFacts, Option<&'static str>) {
         refused(&first.unwrap_or_else(|| "no way to reach it".into())),
         None,
     )
-}
-
-/// Follows the last link: `/proc/<pid>/exe` is one.
-fn open(p: &PathBuf) -> std::io::Result<File> {
-    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
-    // a device or pipe must not even be opened; stat does not open it
-    let st = rustix::fs::stat(p)?;
-    if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
-        return Err(std::io::Error::other("not an ordinary file"));
-    }
-    match rustix::fs::open(p, flags | OFlags::NOATIME, Mode::empty()) {
-        Err(rustix::io::Errno::PERM) => Ok(rustix::fs::open(p, flags, Mode::empty())?.into()),
-        r => Ok(r?.into()),
-    }
 }
 
 fn facts(mut file: File, ids: &Ids) -> (FileFacts, Option<&'static str>) {

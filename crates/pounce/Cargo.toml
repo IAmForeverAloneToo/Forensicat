@@ -32,7 +32,7 @@ age = { version = "=0.13.0", default-features = false }
 # System calls std has no call for: statx (birth times), O_NOATIME, SEEK_DATA,
 # xattrs, statvfs, setsid, the clocks. On Linux it makes the calls itself, with no libc.
 # Already in the lock file through notatin. Exact version.
-rustix = { version = "=1.1.6", features = ["fs", "param", "process", "system", "time"] }
+rustix = { version = "=1.1.6", features = ["event", "fs", "param", "process", "system", "time"] }
 # The bpf system call, ioprio_set, adjtimex and signal handlers, which rustix
 # does not have. std links the same crate.
 libc = "=0.2.191"

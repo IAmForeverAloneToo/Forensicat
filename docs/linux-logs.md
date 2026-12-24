@@ -81,12 +81,14 @@ number, and `file_offset`, or `decompressed_offset` in a compressed file.
 
 For these programs `parsed` holds an `action` and its fields. Each pattern follows the program's own
 source, or its output in the samples: sshd ([auth.c](https://github.com/openssh/openssh-portable/blob/V_10_0_P1/auth.c)),
-sudo ([sudoers(5)](https://github.com/sudo-project/sudo/blob/SUDO_1_9_16p2/docs/sudoers.man.in)), su,
+sudo ([sudoers(5)](https://github.com/sudo-project/sudo/blob/SUDO_1_9_16p2/docs/sudoers.man.in)), pkexec
+([pkexec.c](https://github.com/polkit-org/polkit/blob/d19a62d5f94add1beb325fe29e5fba4fb5e9f126/src/programs/pkexec.c)), su,
 PAM sessions ([pam_unix](https://github.com/linux-pam/linux-pam/blob/v1.7.0/modules/pam_unix/pam_unix_sess.c)),
 systemd-logind, cron ([cronie](https://github.com/cronie-crond/cronie/blob/cronie-1.7.2/src/do_command.c)),
 the account tools ([useradd](https://github.com/shadow-maint/shadow/blob/4.17.4/src/useradd.c),
 [usermod](https://github.com/shadow-maint/shadow/blob/4.17.4/src/usermod.c)), and the kernel's
-firewall, USB and boot lines. Any other message is kept whole with no `parsed`.
+firewall, USB and boot lines. Any other message is kept whole with no `parsed`. The messages in
+systemd journals are read by the same code ([journal.md](journal.md)).
 
 The user name in an sshd line is whatever the other side sent, so it can hold text such as
 ` from 10.0.0.1 port 22`. The address and port are taken from the end of the message, which sshd

@@ -75,7 +75,7 @@ impl Parsed {
 }
 
 /// Every action [`parse`] gives.
-pub const ACTIONS: [&str; 48] = [
+pub const ACTIONS: [&str; 50] = [
     "ssh_login_accepted",
     "ssh_login_failed",
     "ssh_invalid_user",
@@ -90,6 +90,8 @@ pub const ACTIONS: [&str; 48] = [
     "sudo_command",
     "sudo_denied",
     "sudo_command_continued",
+    "pkexec_command",
+    "pkexec_denied",
     "su_success",
     "su_failed",
     "login_session_new",
@@ -157,6 +159,7 @@ pub fn parse(program: &str, message: &str) -> Option<Parsed> {
     match p.as_str() {
         "sshd" | "sshd-session" | "sshd-auth" | "dropbear" => sshd(m),
         "sudo" => sudo(m),
+        "pkexec" => pkexec(m),
         "su" => su(m),
         "systemd-logind" => logind(m),
         "cron" | "crond" | "crontab" | "anacron" => cron(m),
@@ -403,6 +406,32 @@ fn sudo(m: &str) -> Option<Parsed> {
         p = p.with(key.0, key.1);
     }
     known.then(|| p.with("command", command))
+}
+
+re!(
+    PKEXEC,
+    r"^(?P<user>\S+): (?P<what>.+?) \[USER=(?P<to>[^\]]*)\] \[TTY=(?P<tty>[^\]]*)\] \[CWD=(?P<cwd>.*?)\] \[COMMAND=(?P<cmd>.*)\]$"
+);
+
+/// polkit's pkexec: every line has the same fields; anything but "Executing
+/// command" says why the command was not run.
+fn pkexec(m: &str) -> Option<Parsed> {
+    let c = PKEXEC.captures(m)?;
+    let what = g(&c, "what");
+    let (action, reason) = match what {
+        "Executing command" => ("pkexec_command", ""),
+        _ => ("pkexec_denied", what),
+    };
+    let tty = Some(g(&c, "tty")).filter(|t| *t != "unknown");
+    Some(
+        Parsed::new(action)
+            .with("user", g(&c, "user"))
+            .with("reason", reason)
+            .with("terminal", tty.unwrap_or(""))
+            .with("cwd", g(&c, "cwd"))
+            .with("target_user", g(&c, "to"))
+            .with("command", g(&c, "cmd")),
+    )
 }
 
 re!(
@@ -876,6 +905,15 @@ mod tests {
             "sudo_command_continued user=al command=more words"
         );
         assert_eq!(show("sudo", "unable to resolve host x : no"), "-");
+        assert_eq!(
+            show("pkexec", "al: Executing command [USER=root] [TTY=/dev/pts/6] [CWD=/home/a] b] [COMMAND=/bin/sh -c [x] y]"),
+            "pkexec_command user=al terminal=/dev/pts/6 cwd=/home/a] b target_user=root command=/bin/sh -c [x] y"
+        );
+        assert_eq!(
+            show("pkexec", "al: Error executing command as another user: Not authorized [USER=root] [TTY=unknown] [CWD=/] [COMMAND=/usr/bin/id]"),
+            "pkexec_denied user=al reason=Error executing command as another user: Not authorized cwd=/ target_user=root command=/usr/bin/id"
+        );
+        assert_eq!(show("pkexec", "al: Executing command"), "-");
         assert_eq!(
             show("su", "(to root) al on pts/0"),
             "su_success user=al target_user=root terminal=pts/0"

@@ -1161,6 +1161,7 @@ fn systemd_journal(v: &Value, row: &mut Row) {
     row.source_long = "Systemd journal".into();
     row.descriptions = vec![DESC_MODIFICATION.into()];
     row.host = f("_HOSTNAME");
+    row.user = text_of(&b["parsed"]["user"]);
     let mut desc = String::new();
     if let Some(p) = f("PRIORITY") {
         let names = [

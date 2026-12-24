@@ -168,6 +168,20 @@ def expected_macb(o):
         return {"package_transaction_started": ".A..", "package_transaction_ended": "...."}.get(o[a]["kind"], "...B")
     if a in ("linux_syslog", "linux_audit", "shell_history"):
         return "M..." if o["time"]["status"] == "valid" else "...."  # Content Modification Time / Not a time
+    if a in APPLOG_ARTIFACTS:
+        # docs/app-logs.md: Plaso's TeamViewer plugins give "Recorded Time",
+        # "Start Time" and "End Time", its sccm plugin "Content Modification
+        # Time"; the others are Forensicat's own rows
+        k = o[a]["kind"]
+        if a == "cmtrace_log" or k == "account_password_changed":
+            return "M..."
+        if a in ("anydesk_log", "teamviewer_log"):
+            started = k in ("outgoing_session", "session_started", "transfer_started") or (
+                k == "incoming_session" and "module" not in o[a] and "pid" not in o[a])
+            return ".A.." if started else "...."
+        if k in ("account_created", "session_created"):
+            return "...B"
+        return ".A.." if a == "screenconnect_database" and k == "connected" else "...."
     if a in ("lnk", "jump_list"):
         b = o[a]
         if b["kind"] in ("tracker_created", "destlist_tracker_created"):
@@ -178,6 +192,9 @@ def expected_macb(o):
         return link["macb"]
     return "...."
 
+
+APPLOG_ARTIFACTS = {"defender_log", "anydesk_log", "teamviewer_log", "screenconnect_config",
+                    "screenconnect_database", "powershell_history", "cmtrace_log"}
 
 BROWSER_KIND_MACB_ARTIFACTS = {"chromium_history", "chromium_cookies", "chromium_autofill",
                                "chromium_extension_activity", "firefox_places", "firefox_cookies",

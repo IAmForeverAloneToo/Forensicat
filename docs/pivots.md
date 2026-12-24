@@ -7,7 +7,7 @@
 Every `forensicat timeline` run writes six filtered views of the timeline it has just written:
 `pivots/execution.jsonl`, `pivots/logon.jsonl`, `pivots/persistence.jsonl`, `pivots/lateral_movement.jsonl`, `pivots/powershell.jsonl`, `pivots/network.jsonl`.
 Each row points at one timeline line that a pivot rule matched. Rule set version
-**2026-12-23.3** (91 rules, schema `forensicat.pivot-rules/1`).
+**2026-12-24.1** (99 rules, schema `forensicat.pivot-rules/1`).
 
 A pivot row is a lead for an analyst to read, not a detection: most rules select a kind of
 event (a network logon, a service install), and almost all such events are routine. The rules
@@ -106,7 +106,7 @@ reference is cited.
 
 ### Execution (`pivots/execution.jsonl`)
 
-Programs that ran: process creation events, scheduled task actions, Prefetch files, Program Compatibility Assistant launches, and the BAM and UserAssist registry entries. On Linux: programs the audit log saw start, sudo and cron commands, and shell histories.
+Programs that ran: process creation events, scheduled task actions, Prefetch files, Program Compatibility Assistant launches, and the BAM and UserAssist registry entries. Also programs Defender's support logs name, and commands run through ScreenConnect. On Linux: programs the audit log saw start, sudo and cron commands, and shell histories.
 
 | Rule | Matches | Fields shown | Sources | Evidence |
 |---|---|---|---|---|
@@ -125,7 +125,9 @@ Programs that ran: process creation events, scheduled task actions, Prefetch fil
 | `execution.linux_journal_sudo_command`<br>Command run or refused with sudo or pkexec (systemd journal) | systemd journal entry; `/systemd_journal/parsed/action` equals `sudo_command` or `sudo_denied` or `pkexec_command` or `pkexec_denied` | `/systemd_journal/parsed/action`, `/systemd_journal/parsed/user`, `/systemd_journal/parsed/target_user`, `/systemd_journal/parsed/command`, `/systemd_journal/parsed/cwd`, `/systemd_journal/parsed/terminal`, `/systemd_journal/parsed/reason`, `/systemd_journal/fields/_HOSTNAME`, `/systemd_journal/fields/SYSLOG_IDENTIFIER`, `/systemd_journal/fields/_COMM`, `/systemd_journal/fields/_EXE`, `/systemd_journal/fields/_UID` | [sudoers-log](#ref-sudoers-log), [polkit-pkexec](#ref-polkit-pkexec), [systemd-journal-fields](#ref-systemd-journal-fields) | 2 cases, 1 look-alike<br>no labelled public sample |
 | `execution.linux_cron_command`<br>Command started by cron (syslog) | syslog line; `/linux_syslog/parsed/action` equals `cron_command` | `/linux_syslog/parsed/user`, `/linux_syslog/parsed/command`, `/linux_syslog/host` | [cronie-command](#ref-cronie-command) | 1 case, 1 look-alike<br>no labelled public sample |
 | `execution.linux_journal_cron_command`<br>Command started by cron (systemd journal) | systemd journal entry; `/systemd_journal/parsed/action` equals `cron_command` | `/systemd_journal/parsed/user`, `/systemd_journal/parsed/command`, `/systemd_journal/fields/_HOSTNAME`, `/systemd_journal/fields/SYSLOG_IDENTIFIER`, `/systemd_journal/fields/_COMM`, `/systemd_journal/fields/_EXE`, `/systemd_journal/fields/_UID` | [cronie-command](#ref-cronie-command), [systemd-journal-fields](#ref-systemd-journal-fields) | 1 case, 1 look-alike<br>no labelled public sample |
-| `execution.shell_history`<br>Command in a shell's history | shell history command; `/shell_history/kind` equals `command` | `/shell_history/user`, `/shell_history/shell`, `/shell_history/command`, `/shell_history/number` | [bash-history](#ref-bash-history) | 1 case, 1 look-alike<br>no labelled public sample |
+| `execution.shell_history`<br>Command in a shell's history | shell history command; `/shell_history/kind` equals `command` | `/shell_history/user`, `/shell_history/shell`, `/shell_history/command`, `/shell_history/number` | [bash-history](#ref-bash-history) | 2 cases, 2 look-alikes<br>no labelled public sample |
+| `execution.defender_scan_record`<br>Program named in a Defender support log (scan time, behavior telemetry, reported command line) | Defender log event; `/defender_log/kind` equals `scan_time` or `behavior_telemetry` or `command_line_lowfi` or `command_line_threat` | `/defender_log/kind`, `/defender_log/process`, `/defender_log/image_path`, `/defender_log/pid`, `/defender_log/command_line`, `/defender_log/max_time_file`, `/defender_log/process_creation_time`, `/defender_log/target_file_name` | [crowdstrike-mplog](#ref-crowdstrike-mplog) | 2 cases, 1 look-alike<br>no labelled public sample |
+| `execution.screenconnect_command`<br>Command, tool or file run through ScreenConnect | ScreenConnect session database event; `/screenconnect_database/kind` equals `command_queued` or `command_run` or `tool_queued` or `files_run` | `/screenconnect_database/kind`, `/screenconnect_database/event_type_name`, `/screenconnect_database/session_name`, `/screenconnect_database/Host`, `/screenconnect_database/participant`, `/screenconnect_database/Data` | [python-screenconnect](#ref-python-screenconnect) | 1 case, 2 look-alikes<br>no labelled public sample |
 
 Notes:
 
@@ -144,10 +146,12 @@ Notes:
 - `execution.linux_cron_command`: Cron logs that it started the command, not how it ended.
 - `execution.linux_journal_cron_command`: Cron logs that it started the command, not how it ended. Any user can write an entry under any SYSLOG_IDENTIFIER; _UID and _EXE are what journald saw itself.
 - `execution.shell_history`: A command typed, not proof that it ran. bash writes times only when HISTTIMEFORMAT is set; a command without one has no time here. History is easy to edit, switch off or lose.
+- `execution.defender_scan_record`: Defender counts the time it spent on the files a running process opened, so the process ran; it writes the line some time later, not when the process started. Only processes that cost Defender time are listed.
+- `execution.screenconnect_command`: From the server's session database. RanCommand holds what the command printed, QueuedCommand the command. Built from published names only: no public database was found to test with.
 
 ### Logon and authentication (`pivots/logon.jsonl`)
 
-Logons, failed logons, logoffs, explicit-credential use, privileged logons, Kerberos and NTLM validation, and session reconnects. On Linux: login records and the logins, sessions and failures in the auth and audit logs.
+Logons, failed logons, logoffs, explicit-credential use, privileged logons, Kerberos and NTLM validation, and session reconnects. Also ScreenConnect's accounts. On Linux: login records and the logins, sessions and failures in the auth and audit logs.
 
 | Rule | Matches | Fields shown | Sources | Evidence |
 |---|---|---|---|---|
@@ -165,6 +169,7 @@ Logons, failed logons, logoffs, explicit-credential use, privileged logons, Kerb
 | `logon.linux_auth_log`<br>Login, session, su or failed authentication (syslog) | syslog line; `/linux_syslog/parsed/action` equals `ssh_login_accepted` or `ssh_login_failed` or `ssh_invalid_user` or `ssh_max_auth_attempts` or `authentication_failure` or `session_opened` or `session_closed` or `su_success` or `su_failed` or `login_accepted` or `login_failed` or `login_session_new` or `login_session_logged_out` or `login_session_removed` | `/linux_syslog/parsed/action`, `/linux_syslog/parsed/user`, `/linux_syslog/parsed/by_user`, `/linux_syslog/parsed/target_user`, `/linux_syslog/parsed/source_ip`, `/linux_syslog/parsed/source_port`, `/linux_syslog/parsed/source_host`, `/linux_syslog/parsed/method`, `/linux_syslog/parsed/key_fingerprint`, `/linux_syslog/parsed/service`, `/linux_syslog/parsed/terminal`, `/linux_syslog/host` | [openssh-auth](#ref-openssh-auth), [linux-pam-unix-session](#ref-linux-pam-unix-session) | 2 cases, 1 look-alike<br>no labelled public sample |
 | `logon.linux_journal_auth`<br>Login, session, su or failed authentication (systemd journal) | systemd journal entry; `/systemd_journal/parsed/action` equals `ssh_login_accepted` or `ssh_login_failed` or `ssh_invalid_user` or `ssh_max_auth_attempts` or `authentication_failure` or `session_opened` or `session_closed` or `su_success` or `su_failed` or `login_accepted` or `login_failed` or `login_session_new` or `login_session_logged_out` or `login_session_removed` | `/systemd_journal/parsed/action`, `/systemd_journal/parsed/user`, `/systemd_journal/parsed/by_user`, `/systemd_journal/parsed/target_user`, `/systemd_journal/parsed/source_ip`, `/systemd_journal/parsed/source_port`, `/systemd_journal/parsed/source_host`, `/systemd_journal/parsed/method`, `/systemd_journal/parsed/key_fingerprint`, `/systemd_journal/parsed/service`, `/systemd_journal/parsed/terminal`, `/systemd_journal/fields/_HOSTNAME`, `/systemd_journal/fields/SYSLOG_IDENTIFIER`, `/systemd_journal/fields/_COMM`, `/systemd_journal/fields/_EXE`, `/systemd_journal/fields/_UID` | [openssh-auth](#ref-openssh-auth), [linux-pam-unix-session](#ref-linux-pam-unix-session), [systemd-journal-fields](#ref-systemd-journal-fields) | 2 cases, 1 look-alike<br>no labelled public sample |
 | `logon.linux_audit`<br>Login, authentication or session (audit) | Linux audit event; `/linux_audit/kind` equals `login` or `logout` or `authentication` or `session_started` or `session_ended` or `login_session` | `/linux_audit/kind`, `/linux_audit/account`, `/linux_audit/operation`, `/linux_audit/result`, `/linux_audit/address`, `/linux_audit/host`, `/linux_audit/terminal`, `/linux_audit/exe`, `/linux_audit/user`, `/linux_audit/login_user`, `/linux_audit/session`, `/linux_audit/node` | [linux-audit-messages](#ref-linux-audit-messages) | 1 case, 1 look-alike<br>no labelled public sample |
+| `logon.screenconnect_account`<br>ScreenConnect account: last login, lockout or password change | ScreenConnect User.xml or user.config event; `/screenconnect_config/kind` equals `account_last_login` or `account_locked_out` or `account_password_changed` | `/screenconnect_config/kind`, `/screenconnect_config/user`, `/screenconnect_config/email` | [kape-screenconnect](#ref-kape-screenconnect) | 1 case, 1 look-alike<br>no labelled public sample |
 
 Notes:
 
@@ -175,6 +180,7 @@ Notes:
 - `logon.linux_auth_log`: Cron and sudo open sessions too; service says which program did. One SSH login gives several of these.
 - `logon.linux_journal_auth`: Cron and sudo open sessions too; service says which program did. One SSH login gives several of these. Any user can write an entry under any SYSLOG_IDENTIFIER; _UID and _EXE are what journald saw itself.
 - `logon.linux_audit`: result is what the program reported: a failed login is one of these events with result failed.
+- `logon.screenconnect_account`: From the server's User.xml, which keeps only the last of each. Built from published descriptions only: no public file was found to test with.
 
 ### Persistence (`pivots/persistence.jsonl`)
 
@@ -227,7 +233,7 @@ Notes:
 
 ### Lateral movement (`pivots/lateral_movement.jsonl`)
 
-Traces of remote logons, RDP, admin-share and PsExec use, remote services and tasks, WMI and WinRM/WinRS execution. On Linux: accepted SSH logins.
+Traces of remote logons, RDP, admin-share and PsExec use, remote services and tasks, WMI and WinRM/WinRS execution. Also AnyDesk, TeamViewer and ScreenConnect sessions. On Linux: accepted SSH logins.
 
 | Rule | Matches | Fields shown | Sources | Evidence |
 |---|---|---|---|---|
@@ -248,6 +254,9 @@ Traces of remote logons, RDP, admin-share and PsExec use, remote services and ta
 | `lateral_movement.winrm_log`<br>WinRM / PowerShell remoting activity (WinRM Operational log) | provider `Microsoft-Windows-WinRM`; log `Microsoft-Windows-WinRM/Operational`; any event ID | `username`, `authenticationMechanism`, `#1`, `#2` | [mandiant-ps-logging](#ref-mandiant-ps-logging), [jpcert-winrm](#ref-jpcert-winrm), [jpcert-winrs](#ref-jpcert-winrs) | 2 cases, 2 look-alikes<br>EVTX-ATTACK-SAMPLES: RemotePowerShell_MS_Windows-Remote_Management_EventID_169.evtx (6); LM_winrm_target_wrmlogs_91_wsmanShellStarted_poorLog.evtx (1) |
 | `lateral_movement.linux_ssh_login`<br>SSH login accepted from an address (syslog) | syslog line; `/linux_syslog/parsed/action` equals `ssh_login_accepted` | `/linux_syslog/parsed/user`, `/linux_syslog/parsed/source_ip`, `/linux_syslog/parsed/source_port`, `/linux_syslog/parsed/source_host`, `/linux_syslog/parsed/method`, `/linux_syslog/parsed/key_type`, `/linux_syslog/parsed/key_fingerprint`, `/linux_syslog/host` | [openssh-auth](#ref-openssh-auth) | 1 case, 2 look-alikes<br>no labelled public sample |
 | `lateral_movement.linux_journal_ssh_login`<br>SSH login accepted from an address (systemd journal) | systemd journal entry; `/systemd_journal/parsed/action` equals `ssh_login_accepted` | `/systemd_journal/parsed/user`, `/systemd_journal/parsed/source_ip`, `/systemd_journal/parsed/source_port`, `/systemd_journal/parsed/source_host`, `/systemd_journal/parsed/method`, `/systemd_journal/parsed/key_type`, `/systemd_journal/parsed/key_fingerprint`, `/systemd_journal/fields/_HOSTNAME`, `/systemd_journal/fields/SYSLOG_IDENTIFIER`, `/systemd_journal/fields/_COMM`, `/systemd_journal/fields/_EXE`, `/systemd_journal/fields/_UID` | [openssh-auth](#ref-openssh-auth), [systemd-journal-fields](#ref-systemd-journal-fields) | 1 case, 2 look-alikes<br>no labelled public sample |
+| `lateral_movement.anydesk_session`<br>AnyDesk session: request, acceptance, address of the other side | AnyDesk log event; `/anydesk_log/kind` equals `incoming_session` or `outgoing_session` or `session_rejected` or `session_request` or `session_accepted` or `remote_address` or `remote_client` or `outgoing_connection` or `session_stopped` | `/anydesk_log/kind`, `/anydesk_log/remote_id`, `/anydesk_log/remote_alias`, `/anydesk_log/remote_name`, `/anydesk_log/remote_address`, `/anydesk_log/remote_port`, `/anydesk_log/accepted_by`, `/anydesk_log/user` | [inversecos-anydesk](#ref-inversecos-anydesk), [ncc-anydesk](#ref-ncc-anydesk) | 2 cases, 3 look-alikes<br>no labelled public sample |
+| `lateral_movement.teamviewer_session`<br>TeamViewer session: connection lists, authentication and participants | TeamViewer log event; `/teamviewer_log/kind` equals `session_started` or `session_ended` or `incoming_session` or `authentication` or `partner_connected` or `participant_added` | `/teamviewer_log/kind`, `/teamviewer_log/direction`, `/teamviewer_log/partner_id`, `/teamviewer_log/partner_name`, `/teamviewer_log/participant`, `/teamviewer_log/participant_id`, `/teamviewer_log/method`, `/teamviewer_log/result`, `/teamviewer_log/user`, `/teamviewer_log/connection_type`, `/teamviewer_log/connection_id` | [benleeyr-teamviewer](#ref-benleeyr-teamviewer) | 1 case, 1 look-alike<br>no labelled public sample |
+| `lateral_movement.screenconnect_session`<br>ScreenConnect connection or file copy | ScreenConnect session database event; `/screenconnect_database/kind` equals `connected` or `disconnected` or `files_copied` | `/screenconnect_database/kind`, `/screenconnect_database/session_name`, `/screenconnect_database/participant`, `/screenconnect_database/ParticipantName`, `/screenconnect_database/process_type_name`, `/screenconnect_database/NetworkAddress`, `/screenconnect_database/Host`, `/screenconnect_database/Data` | [python-screenconnect](#ref-python-screenconnect) | 1 case, 2 look-alikes<br>no labelled public sample |
 
 Notes:
 
@@ -265,10 +274,13 @@ Notes:
 - `lateral_movement.winrm_log`: Every event of the log: the references describe the log, not specific event IDs. It holds both inbound and outbound connections.
 - `lateral_movement.linux_ssh_login`: The address can be anywhere: whether it is another machine of the same network is for the analyst.
 - `lateral_movement.linux_journal_ssh_login`: The address can be anywhere: whether it is another machine of the same network is for the analyst. Any user can write an entry under any SYSLOG_IDENTIFIER; _UID and _EXE are what journald saw itself.
+- `lateral_movement.anydesk_session`: remote_address is the other computer's; own_address ('External address') is this one's and is not listed here. connection_trace.txt has whole minutes only.
+- `lateral_movement.teamviewer_session`: The connection lists are in UTC, the application log in local time with the offset its Start line gives. participant_added also names this computer's own account.
+- `lateral_movement.screenconnect_session`: From the server's session database: process_type_name says whether the host (the operator) or the guest (the controlled computer) connected. Built from published names only: no public database was found to test with.
 
 ### PowerShell (`pivots/powershell.jsonl`)
 
-PowerShell script block and module logging, the Windows PowerShell log, PowerShell process creation and PowerShell transcripts.
+PowerShell script block and module logging, the Windows PowerShell log, PowerShell process creation, PowerShell transcripts and the command history.
 
 | Rule | Matches | Fields shown | Sources | Evidence |
 |---|---|---|---|---|
@@ -278,6 +290,7 @@ PowerShell script block and module logging, the Windows PowerShell log, PowerShe
 | `powershell.process_created_security`<br>PowerShell process created (Security 4688) | provider `Microsoft-Windows-Security-Auditing`; log `Security`; event ID 4688; `NewProcessName` path ends with `\powershell.exe` or `\pwsh.exe` or `\powershell_ise.exe` | `NewProcessName`, `CommandLine`, `ParentProcessName`, `SubjectUserName`, `SubjectDomainName` | [ms-4688](#ref-ms-4688), [attack-t1059-001](#ref-attack-t1059-001) | 2 cases, 4 look-alikes<br>no labelled public sample |
 | `powershell.process_created_sysmon`<br>PowerShell process created (Sysmon 1) | provider `Microsoft-Windows-Sysmon`; log `Microsoft-Windows-Sysmon/Operational`; event ID 1; `Image` path ends with `\powershell.exe` or `\pwsh.exe` or `\powershell_ise.exe` | `Image`, `CommandLine`, `ParentImage`, `ParentCommandLine`, `User`, `OriginalFileName` | [ms-sysmon](#ref-ms-sysmon), [attack-t1059-001](#ref-attack-t1059-001) | 1 case, 2 look-alikes<br>EVTX-ATTACK-SAMPLES: babyshark_mimikatz_powershell.evtx (1) |
 | `powershell.transcript_command`<br>PowerShell transcript: session start or command start, with the prompt lines typed | PowerShell transcript event; `/powershell_transcript/kind` equals `transcript_start` or `command_start` | `/powershell_transcript/kind`, `/powershell_transcript/runas_user`, `/powershell_transcript/host_application`, `/powershell_transcript/process_id`, `/powershell_transcript/output/prompt_lines` | [ms-start-transcript](#ref-ms-start-transcript), [ps-source-transcript](#ref-ps-source-transcript) | 2 cases, 2 look-alikes<br>Plaso transcript samples (English and German): their 2 session starts and 2 command starts, no other |
+| `powershell.command_history`<br>Command in PowerShell's history (PSReadLine) | PowerShell history command; `/powershell_history/kind` equals `command` | `/powershell_history/user`, `/powershell_history/host`, `/powershell_history/number`, `/powershell_history/command` | [psreadline-history](#ref-psreadline-history) | 1 case, 1 look-alike<br>no labelled public sample |
 
 Notes:
 
@@ -287,10 +300,11 @@ Notes:
 - `powershell.process_created_security`: A renamed copy of PowerShell does not match.
 - `powershell.process_created_sysmon`: Matches by image path; a renamed copy of PowerShell does not match.
 - `powershell.transcript_command`: Command start times are written only with an invocation header (-IncludeInvocationHeader); without one the whole session is a single transcript_start row. prompt_lines are the block's lines that begin with a PS prompt, at most 200 per block. Transcript times are local and are converted with the collection's own time zone.
+- `powershell.command_history`: A command typed at a prompt, not proof that it ran; scripts and -Command arguments are not in it. The file has no times: number gives the order. Lines that look like passwords are left out by PSReadLine itself.
 
 ### Network (`pivots/network.jsonl`)
 
-Network connections and DNS queries recorded by the Windows Filtering Platform, Sysmon and the Windows Firewall log, BITS transfers and the jobs of the BITS queue, files downloaded by Chromium-family browsers and Firefox, and the per-application network use and network connections that SRUM records. On Linux: packets the kernel's firewall logged.
+Network connections and DNS queries recorded by the Windows Filtering Platform, Sysmon and the Windows Firewall log, BITS transfers and the jobs of the BITS queue, files downloaded by Chromium-family browsers and Firefox, and the per-application network use and network connections that SRUM records. Also files copied through AnyDesk. On Linux: packets the kernel's firewall logged.
 
 | Rule | Matches | Fields shown | Sources | Evidence |
 |---|---|---|---|---|
@@ -308,6 +322,7 @@ Network connections and DNS queries recorded by the Windows Filtering Platform, 
 | `network.srum_network_connectivity`<br>Network connection recorded by SRUM (network connectivity table) | SRUM record; `/srum/kind` equals `network_connectivity`; `/srum/event` equals `ConnectStartTime` | `/srum/columns/ConnectStartTime_utc`, `/srum/columns/ConnectedTime`, `/srum/interface_type`, `/srum/columns/InterfaceLuid`, `/srum/columns/L2ProfileId`, `/srum/columns/L2ProfileFlags` | [plaso-srum](#ref-plaso-srum), [magnet-srum](#ref-magnet-srum) | 1 case, 2 look-alikes<br>Plaso and DFIR Artifact Museum SRUDB.dat samples: every one of their 390 connection starts, no other |
 | `network.linux_firewall_packet`<br>Packet logged by the Linux firewall (kernel log) | syslog line; `/linux_syslog/parsed/action` equals `firewall_packet` | `/linux_syslog/parsed/source_ip`, `/linux_syslog/parsed/source_port`, `/linux_syslog/parsed/dest_ip`, `/linux_syslog/parsed/dest_port`, `/linux_syslog/parsed/protocol`, `/linux_syslog/parsed/interface_in`, `/linux_syslog/parsed/interface_out`, `/linux_syslog/parsed/rule`, `/linux_syslog/host` | [iptables-log](#ref-iptables-log) | 1 case, 1 look-alike<br>no labelled public sample |
 | `network.linux_journal_firewall_packet`<br>Packet logged by the Linux firewall (systemd journal) | systemd journal entry; `/systemd_journal/parsed/action` equals `firewall_packet` | `/systemd_journal/parsed/source_ip`, `/systemd_journal/parsed/source_port`, `/systemd_journal/parsed/dest_ip`, `/systemd_journal/parsed/dest_port`, `/systemd_journal/parsed/protocol`, `/systemd_journal/parsed/interface_in`, `/systemd_journal/parsed/interface_out`, `/systemd_journal/parsed/rule`, `/systemd_journal/fields/_HOSTNAME`, `/systemd_journal/fields/SYSLOG_IDENTIFIER`, `/systemd_journal/fields/_TRANSPORT`, `/systemd_journal/fields/_EXE`, `/systemd_journal/fields/_UID` | [iptables-log](#ref-iptables-log), [systemd-journal-fields](#ref-systemd-journal-fields) | 1 case, 1 look-alike<br>no labelled public sample |
+| `network.anydesk_file_transfer`<br>File copied through AnyDesk | AnyDesk log event; `/anydesk_log/kind` equals `transfer_started` or `transfer_finished` or `transfer` or `files_prepared` or `download_started` or `download_finished` | `/anydesk_log/kind`, `/anydesk_log/direction`, `/anydesk_log/file`, `/anydesk_log/folder`, `/anydesk_log/progress`, `/anydesk_log/method`, `/anydesk_log/user` | [ncc-anydesk](#ref-ncc-anydesk) | 1 case, 1 look-alike<br>no labelled public sample |
 
 Notes:
 
@@ -322,6 +337,7 @@ Notes:
 - `network.srum_network_connectivity`: One row per network connectivity record, at its ConnectStartTime (Plaso: the last time the connection was established). ConnectedTime is the connection's duration as SRUM recorded it, in units no cited source states. Forensicat does not resolve L2ProfileId to a wireless network name.
 - `network.linux_firewall_packet`: Only packets a LOG rule matched. The rule's own prefix, when it sets one, is the only sign of whether it was dropped (ufw writes [UFW BLOCK]).
 - `network.linux_journal_firewall_packet`: Only packets a LOG rule matched. Any user can write an entry under the name kernel; _TRANSPORT is what journald saw itself, and is kernel for a real one.
+- `network.anydesk_file_transfer`: file_transfer_trace.txt names files; the trace names only the folder and how many. Whole minutes only in the former.
 
 ## Verification
 
@@ -329,7 +345,7 @@ Every check below runs on Linux and, in CI, natively on Windows x64 (except the 
 failure, which uses a Unix shell file-size limit).
 
 - **Synthetic cases** (`tests/fixtures/pivots/cases.jsonl`, generated by `make_cases.py`
-  beside it): 263 timeline events, each naming exactly the rules it must match (often none).
+  beside it): 280 timeline events, each naming exactly the rules it must match (often none).
   Every rule has at least one true match and at least one look-alike: the same event ID from
   another provider or log (several taken from real records in the pinned benign samples), a
   neighbouring event ID, a near-miss path or value. `tests/pivots.rs` evaluates every case
@@ -364,7 +380,7 @@ failure, which uses a Unix shell file-size limit).
   and of the Linux and Windows runs.
 
 Rules with no labelled public sample, which rest on the synthetic cases and the cited
-documentation (some of them still produce rows in the sample runs, recomputed by the checker): `execution.scheduled_task_action`, `execution.prefetch_file_usn`, `execution.bam_registry`, `execution.userassist_registry`, `logon.special_privileges`, `logon.session_reconnect_disconnect`, `persistence.service_installed_security`, `persistence.scheduled_task_registered`, `persistence.wmi_subscription_wmi_activity`, `persistence.autostart_registry_value`, `persistence.service_registry`, `persistence.startup_folder_lnk`, `lateral_movement.rdp_session`, `lateral_movement.psexec_pipe`, `lateral_movement.scheduled_task_registered`, `lateral_movement.winrs_process_security`, `powershell.module_logging`, `powershell.process_created_security`, `network.wfp_connection_blocked`, `execution.linux_audit_program`, `execution.linux_audit_sudo`, `execution.linux_sudo_command`, `execution.linux_journal_sudo_command`, `execution.linux_cron_command`, `execution.linux_journal_cron_command`, `execution.shell_history`, `logon.linux_login_record`, `logon.linux_login_database`, `logon.linux_auth_log`, `logon.linux_journal_auth`, `logon.linux_audit`, `persistence.linux_account_change`, `persistence.linux_journal_account_change`, `persistence.linux_account_change_audit`, `persistence.linux_crontab_change`, `persistence.linux_journal_crontab_change`, `lateral_movement.linux_ssh_login`, `lateral_movement.linux_journal_ssh_login`, `network.linux_firewall_packet`, `network.linux_journal_firewall_packet`.
+documentation (some of them still produce rows in the sample runs, recomputed by the checker): `execution.scheduled_task_action`, `execution.prefetch_file_usn`, `execution.bam_registry`, `execution.userassist_registry`, `logon.special_privileges`, `logon.session_reconnect_disconnect`, `persistence.service_installed_security`, `persistence.scheduled_task_registered`, `persistence.wmi_subscription_wmi_activity`, `persistence.autostart_registry_value`, `persistence.service_registry`, `persistence.startup_folder_lnk`, `lateral_movement.rdp_session`, `lateral_movement.psexec_pipe`, `lateral_movement.scheduled_task_registered`, `lateral_movement.winrs_process_security`, `powershell.module_logging`, `powershell.process_created_security`, `network.wfp_connection_blocked`, `execution.linux_audit_program`, `execution.linux_audit_sudo`, `execution.linux_sudo_command`, `execution.linux_journal_sudo_command`, `execution.linux_cron_command`, `execution.linux_journal_cron_command`, `execution.shell_history`, `logon.linux_login_record`, `logon.linux_login_database`, `logon.linux_auth_log`, `logon.linux_journal_auth`, `logon.linux_audit`, `persistence.linux_account_change`, `persistence.linux_journal_account_change`, `persistence.linux_account_change_audit`, `persistence.linux_crontab_change`, `persistence.linux_journal_crontab_change`, `lateral_movement.linux_ssh_login`, `lateral_movement.linux_journal_ssh_login`, `network.linux_firewall_packet`, `network.linux_journal_firewall_packet`, `execution.defender_scan_record`, `execution.screenconnect_command`, `logon.screenconnect_account`, `lateral_movement.anydesk_session`, `lateral_movement.teamviewer_session`, `lateral_movement.screenconnect_session`, `powershell.command_history`, `network.anydesk_file_transfer`.
 
 ## Known gaps
 
@@ -725,6 +741,34 @@ Cited by: `persistence.linux_account_change`, `persistence.linux_journal_account
 <a id="ref-iptables-log"></a>**iptables-log**: [iptables-extensions(8), LOG target](https://man7.org/linux/man-pages/man8/iptables-extensions.8.html)  
 Used for: That the kernel logs the packets a LOG rule matches.  
 Cited by: `network.linux_firewall_packet`, `network.linux_journal_firewall_packet`
+
+<a id="ref-crowdstrike-mplog"></a>**crowdstrike-mplog**: [CrowdStrike: Mind the MPLog, Leveraging Microsoft Protection Logging for Forensic Investigations](https://www.crowdstrike.com/en-us/blog/how-to-use-microsoft-protection-logging-for-forensic-investigations/)  
+Used for: That Defender's estimated impact lines 'can show evidence of execution, file access and count of file access'.  
+Cited by: `execution.defender_scan_record`
+
+<a id="ref-inversecos-anydesk"></a>**inversecos-anydesk**: [Lina Lau: Forensic Analysis of AnyDesk Logs](https://www.inversecos.com/2021/02/forensic-analysis-of-anydesk-logs.html)  
+Used for: What ad_svc.trace, ad.trace and connection_trace.txt say of incoming connections; a reader's correction that 'External address' is this computer's own.  
+Cited by: `lateral_movement.anydesk_session`
+
+<a id="ref-ncc-anydesk"></a>**ncc-anydesk**: [NCC Group: The Dark Side, How Threat Actors Leverage AnyDesk for Malicious Activities](https://nccgroup.com/us/research-blog/the-dark-side-how-threat-actors-leverage-anydesk-for-malicious-activities)  
+Used for: The 'Logged in from' line, the lines of a file transfer, and what connection_trace.txt holds.  
+Cited by: `lateral_movement.anydesk_session`, `network.anydesk_file_transfer`
+
+<a id="ref-benleeyr-teamviewer"></a>**benleeyr-teamviewer**: [Ben's IR Notes: Teamviewer Forensics (tested on v15)](https://benleeyr.wordpress.com/2020/05/19/teamviewer-forensics-tested-on-v15/)  
+Used for: Which TeamViewer file holds incoming connections, and the messages of a session in the application log.  
+Cited by: `lateral_movement.teamviewer_session`
+
+<a id="ref-python-screenconnect"></a>**python-screenconnect**: [python-screenconnect: enumerations.py](https://github.com/jacobeturpin/python-screenconnect/blob/master/screenconnect/enumerations.py)  
+Used for: The numbers of ScreenConnect's session event types.  
+Cited by: `execution.screenconnect_command`, `lateral_movement.screenconnect_session`
+
+<a id="ref-kape-screenconnect"></a>**kape-screenconnect**: [KapeFiles: ScreenConnect.tkape](https://github.com/EricZimmerman/KapeFiles/blob/master/Targets/Apps/ScreenConnect.tkape)  
+Used for: That the server's User.xml has each user's last authenticated time, and Session.db the session information.  
+Cited by: `logon.screenconnect_account`
+
+<a id="ref-psreadline-history"></a>**psreadline-history**: [PSReadLine source: History.cs](https://github.com/PowerShell/PSReadLine/blob/master/PSReadLine/History.cs)  
+Used for: That the history file holds commands only, one per line, without times.  
+Cited by: `powershell.command_history`
 
 ## Changing the rules
 

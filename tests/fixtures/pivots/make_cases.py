@@ -796,6 +796,51 @@ case("journal: firewall packet", journal("firewall_packet", "kernel", "[UFW BLOC
 case("journal: kernel network message", journal("promiscuous_mode", "kernel", "device eth0 entered promiscuous mode", transport="kernel",
      interface="eth0"), [], ["network.linux_journal_firewall_packet"], "an interface listening to all traffic; no packet is named")
 
+def applog(artifact, kind, rel, **body):
+    """An event of a Windows application log (docs/app-logs.md)."""
+    e = linux(artifact, kind, rel, **body)
+    e["source"]["source_id"] = "forensicat-src-app"
+    return e
+
+
+MPLOG = "ProgramData/Microsoft/Windows Defender/Support/MPLog-20240701-080000.log"
+case("Defender scan time of a process", applog("defender_log", "scan_time", MPLOG, process="rclone.exe", pid=5244, total_time_ms=120, count=9),
+     ["execution.defender_scan_record"])
+case("Defender command line reported", applog("defender_log", "command_line_lowfi", MPLOG, command_line="reg.exe add HKLM\\X"),
+     ["execution.defender_scan_record"])
+case("Defender detection in a file", applog("defender_log", "detection", MPLOG, threat="HackTool:Win32/MadeUp",
+     resources=[{"type": "file", "path": "C:\\t.exe"}]), [], ["execution.defender_scan_record"], "a file that was found; it need not have run")
+SC = "ScreenConnect/App_Data/"
+case("ScreenConnect command run", applog("screenconnect_database", "command_run", SC + "Session.db", session_name="WS", Data="whoami"),
+     ["execution.screenconnect_command"], ["lateral_movement.screenconnect_session"])
+case("ScreenConnect connection", applog("screenconnect_database", "connected", SC + "Session.db", session_name="WS", NetworkAddress="198.51.100.7"),
+     ["lateral_movement.screenconnect_session"], ["execution.screenconnect_command"])
+case("ScreenConnect session renamed", applog("screenconnect_database", "session_event", SC + "Session.db", session_name="WS",
+     event_type_name="ModifiedName"), [], ["lateral_movement.screenconnect_session", "execution.screenconnect_command"], "nobody connected and nothing ran")
+case("ScreenConnect account login", applog("screenconnect_config", "account_last_login", SC + "User.xml", user="admin"), ["logon.screenconnect_account"])
+case("ScreenConnect account created", applog("screenconnect_config", "account_created", SC + "User.xml", user="admin"), [],
+     ["logon.screenconnect_account"], "nobody logged in")
+AD = "ProgramData/AnyDesk/"
+case("AnyDesk session accepted by a user", applog("anydesk_log", "incoming_session", AD + "connection_trace.txt", accepted_by="User", remote_id="111222333"),
+     ["lateral_movement.anydesk_session"])
+case("AnyDesk address of the other side", applog("anydesk_log", "remote_address", AD + "ad_svc.trace", remote_address="198.51.100.7", remote_port=41314),
+     ["lateral_movement.anydesk_session"])
+case("AnyDesk own address", applog("anydesk_log", "own_address", AD + "ad_svc.trace", own_address="192.0.2.10"), [],
+     ["lateral_movement.anydesk_session"], "this computer's own address, not the other side's")
+case("AnyDesk file transfer", applog("anydesk_log", "transfer_finished", AD + "file_transfer_trace.txt", direction="download", file="tool.zip"),
+     ["network.anydesk_file_transfer"], ["lateral_movement.anydesk_session"])
+case("AnyDesk started", applog("anydesk_log", "program_started", AD + "ad_svc.trace", command_line="--service"), [],
+     ["network.anydesk_file_transfer", "lateral_movement.anydesk_session"], "the program starting, without a session or a transfer")
+TV = "Program Files/TeamViewer/"
+case("TeamViewer incoming connection", applog("teamviewer_log", "session_started", TV + "Connections_incoming.txt", direction="incoming",
+     partner_id="666555444"), ["lateral_movement.teamviewer_session"])
+case("TeamViewer log started", applog("teamviewer_log", "log_started", TV + "TeamViewer15_Logfile.log", message="Logger started."), [],
+     ["lateral_movement.teamviewer_session"], "the program starting, without a session")
+case("PowerShell history command", applog("powershell_history", "command", "Users/ana/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
+     user="ana", number=3, command="whoami /all"), ["powershell.command_history"], ["execution.shell_history"])
+case("bash history command that starts PowerShell", linux("shell_history", "command", "home/ana/.bash_history", user="ana", shell="bash", number=1,
+     command="pwsh"), ["execution.shell_history"], ["powershell.command_history"], "typed in bash, not in PowerShell")
+
 if __name__ == "__main__":
     # bytes, so the output is UTF-8 with \n line ends on every platform
     import sys

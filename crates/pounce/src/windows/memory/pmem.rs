@@ -352,7 +352,10 @@ impl Device {
 
 impl Physical for Device {
     fn read_at(&mut self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
-        let _pinned = Pinned::to(&self.processor)?;
+        let _pinned = match std::env::var_os("POUNCE_DIAG_UNPINNED") {
+            Some(_) => None,
+            None => Some(Pinned::to(&self.processor)?),
+        };
         self.file.seek(SeekFrom::Start(at))?;
         self.file.read(buf)
     }

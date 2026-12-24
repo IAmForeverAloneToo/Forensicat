@@ -82,4 +82,4 @@ jobs:
       - name: Numbered pages
         run: |
           python -m pip install -q --require-hashes -r tools/memory-eval/requirements.txt
-          PYTHONIOENCODING=utf-8 python tools/memory-eval/diag.py 12
+          PYTHONIOENCODING=utf-8 python tools/memory-eval/diag.py 18

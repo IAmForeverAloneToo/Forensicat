@@ -1362,7 +1362,17 @@ def check_journal_event(h, o, counts):
         h.seek(at + (72 if compact else 64))
         data = h.read(size - (72 if compact else 64))
         if flags == 1:
-            data = lzma.decompress(data)
+            # one stream, as systemd writes it; a damaged size can put bytes of
+            # the next object after it
+            xz = lzma.LZMADecompressor(lzma.FORMAT_XZ)
+            try:
+                data = xz.decompress(data)
+            except lzma.LZMAError as e:
+                probs.append("the event shows the field at %d, but its XZ data is broken: %s" % (at, e))
+                continue
+            if not xz.eof:
+                probs.append("the event shows the field at %d, but its XZ data has no end" % at)
+                continue
         elif flags:
             counts["fields_zstd_or_lz4_not_read"] += 1
             continue

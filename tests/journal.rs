@@ -700,3 +700,83 @@ fn output_does_not_depend_on_the_worker_count() {
     }
     assert!(outs[0] == outs[1]);
 }
+
+/// Messages are read as in the syslog files, and the login and command pivots
+/// show them with what journald itself recorded about the sender.
+#[test]
+fn logins_and_commands_in_messages() {
+    let mut b = Builder::new(FORMATS[4]);
+    let login =
+        b"MESSAGE=Accepted publickey for al from 198.51.100.7 port 4022 ssh2: ED25519 SHA256:x";
+    b.entry(
+        0,
+        &[
+            login,
+            b"SYSLOG_IDENTIFIER=sshd",
+            b"_COMM=sshd",
+            b"_UID=0",
+            b"_HOSTNAME=web1",
+        ],
+    );
+    // anyone can call themselves sshd
+    b.entry(
+        1,
+        &[
+            login,
+            b"SYSLOG_IDENTIFIER=sshd",
+            b"_COMM=logger",
+            b"_UID=1000",
+            b"_HOSTNAME=web1",
+        ],
+    );
+    // no identifier: journald's own name for the program; and a field given twice
+    b.entry(
+        2,
+        &[
+            b"MESSAGE=al : TTY=pts/0 ; PWD=/home/al ; USER=root ; COMMAND=/usr/bin/id",
+            b"MESSAGE=another",
+            b"_COMM=sudo",
+        ],
+    );
+    b.entry(3, &[login, b"SYSLOG_IDENTIFIER=backup"]);
+    b.entry(4, &[b"SYSLOG_IDENTIFIER=sshd"]);
+    let base = tmp("journal-parsed");
+    let (input, out) = (base.join("in"), base.join("out"));
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("system.journal"), b.finish()).unwrap();
+    assert_eq!(code(&run(&input, &out, &[])), 0);
+
+    let lines = |name: &str| -> Vec<Value> {
+        fs::read_to_string(out.join(name))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    };
+    let events = lines("timeline.jsonl");
+    let parsed: Vec<_> = events
+        .iter()
+        .map(|e| &e["systemd_journal"]["parsed"])
+        .collect();
+    assert_eq!(parsed[0]["action"], "ssh_login_accepted");
+    assert_eq!(parsed[0]["user"], "al");
+    assert_eq!(parsed[0]["source_ip"], "198.51.100.7");
+    assert_eq!(parsed[1], parsed[0]);
+    assert_eq!(parsed[2]["action"], "sudo_command");
+    assert_eq!(parsed[2]["command"], "/usr/bin/id");
+    assert!(parsed[3].is_null() && parsed[4].is_null());
+
+    let logons = lines("pivots/lateral_movement.jsonl");
+    let who: Vec<_> = logons
+        .iter()
+        .map(|r| (&r["fields"]["_COMM"], &r["fields"]["_UID"]))
+        .collect();
+    assert_eq!(
+        who,
+        [
+            (&json!("sshd"), &json!("0")),
+            (&json!("logger"), &json!("1000"))
+        ]
+    );
+    assert_eq!(lines("pivots/execution.jsonl").len(), 1);
+}

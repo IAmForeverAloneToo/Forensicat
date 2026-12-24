@@ -14,6 +14,7 @@ pub mod export;
 pub mod guard;
 pub mod image;
 pub mod journal;
+pub mod linux;
 pub mod localtime;
 pub mod mft_source;
 pub mod model;

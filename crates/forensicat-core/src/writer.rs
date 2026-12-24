@@ -74,11 +74,14 @@ enum Enc {
 }
 
 impl Enc {
-    fn new(codec: Codec, sink: Sink) -> io::Result<Enc> {
+    fn new(codec: Codec, threads: u32, sink: Sink) -> io::Result<Enc> {
         Ok(match codec {
             Codec::Zstd { level } => {
                 let mut e = zstd::stream::write::Encoder::new(sink, level)?;
                 e.include_checksum(true)?;
+                if threads > 1 {
+                    e.multithread(threads)?;
+                }
                 Enc::Zstd(Box::new(e))
             }
             Codec::Xz { preset, extreme } => {
@@ -141,8 +144,34 @@ pub struct Stored {
     pub source_error: Option<String>,
 }
 
+/// The whole run is to stop, not just this file.
+#[derive(Debug)]
+struct Stopped(String);
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Stopped {}
+
+/// The error a source gives when the run was asked to stop. A small file is
+/// then filled up with zeros and reported partial, as after any read error;
+/// a large one, whose zeros would take long to write, is given up with the
+/// segment it is in, and [`CollectionWriter::add`] returns this error.
+pub fn stopped(why: String) -> io::Error {
+    io::Error::other(Stopped(why))
+}
+
+pub fn is_stopped(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|x| x.is::<Stopped>())
+}
+
+/// More zeros than this are not worth waiting for.
+const FILL_WHEN_STOPPED: u64 = 256 << 20;
+
 pub struct CollectionWriter {
     codec: Codec,
+    threads: u32,
     segment_target: u64,
     sink: Option<Sink>,
     open: Option<Open>,
@@ -156,6 +185,7 @@ impl CollectionWriter {
         let f = File::options().write(true).create_new(true).open(path)?;
         Ok(CollectionWriter {
             codec,
+            threads: 1,
             segment_target: segment_target.max(1),
             sink: Some(Sink {
                 f: BufWriter::with_capacity(1 << 20, f),
@@ -193,7 +223,7 @@ impl CollectionWriter {
                 .expect("sink present when no segment is open");
             sink.hasher = Sha256::new();
             let offset = sink.pos;
-            let enc = Enc::new(self.codec, sink)?;
+            let enc = Enc::new(self.codec, self.threads, sink)?;
             self.open = Some(Open {
                 enc,
                 index: self.next_index,
@@ -225,6 +255,19 @@ impl CollectionWriter {
         self.sink = Some(sink);
         self.segments.push(seg.clone());
         Ok(Some(seg))
+    }
+
+    /// Compress with this many threads from the next segment on. xz always
+    /// uses one. The result is the same format either way.
+    pub fn set_threads(&mut self, n: u32) {
+        self.threads = match self.codec {
+            Codec::Zstd { .. } => n.max(1),
+            Codec::Xz { .. } => 1,
+        };
+    }
+
+    pub fn threads(&self) -> u32 {
+        self.threads
     }
 
     pub fn codec(&self) -> Codec {
@@ -293,6 +336,10 @@ impl CollectionWriter {
                     read += n as u64;
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if is_stopped(&e) && size - read > FILL_WHEN_STOPPED => {
+                    self.open = None;
+                    return Err(e);
+                }
                 Err(e) => {
                     source_error = Some(format!("read failed after {read} of {size} bytes: {e}"));
                     break;

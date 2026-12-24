@@ -232,6 +232,18 @@ pub struct Target {
     pub select: Option<Select>,
     /// Process dump: how many processes at most.
     pub max_count: Option<u64>,
+    /// Takes long for what it gives: left out in priority mode, unless
+    /// `--include` names its group.
+    pub slow: bool,
+}
+
+impl Target {
+    /// The group `--include` or `--skip` knows it by: with several, the last,
+    /// which is the narrowest.
+    pub fn group(&self) -> Option<&str> {
+        let skip = self.skip_option.last().map(String::as_str);
+        self.opt_in.as_deref().or(skip)
+    }
 }
 
 /// A rule of a list's `secrets`: files whose contents are secret whichever
@@ -340,6 +352,7 @@ const KEYS: &[&str] = &[
     "live",
     "select",
     "max_count",
+    "slow",
 ];
 
 fn err(id: &str, msg: impl std::fmt::Display) -> TargetError {
@@ -612,6 +625,7 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         },
         cap_bytes: size("cap_bytes")?,
         listing_dest: get("listing_dest"),
+        slow: flag("slow")?,
         scan_keys: flag("scan_keys")?,
         ignore_case: flag("ignore_case")?,
         live: match get("live") {

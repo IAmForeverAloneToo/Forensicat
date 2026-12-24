@@ -128,6 +128,7 @@ pub fn open(input: &Path, dest: &Path) -> (Value, Vec<Discovered>, Vec<DiscoverE
             "started_utc": m.started_utc,
             "finished_utc": m.finished_utc,
             "compression": m.compression.method,
+            "clock": m.clock,
             "sensitive_files": m.sensitive_files.len(),
             "sensitive_files_without_contents":
                 m.sensitive_files.iter().filter(|f| f.stored_as.is_none()).count(),
@@ -224,6 +225,41 @@ pub fn open(input: &Path, dest: &Path) -> (Value, Vec<Discovered>, Vec<DiscoverE
     (meta, found, errors)
 }
 
+/// What the collector found out about the host's clock. Times in the outputs
+/// are as the host recorded them, so this says how far to trust them.
+fn clock_line(c: &Value) -> Option<String> {
+    let host = c["host_utc"].as_str()?;
+    let zone = match c["utc_offset_minutes"].as_i64() {
+        Some(m) => format!(
+            "UTC{}{:02}:{:02}",
+            if m < 0 { '-' } else { '+' },
+            m.abs() / 60,
+            m.abs() % 60
+        ),
+        None => "at an unknown offset from UTC".into(),
+    };
+    let name = match c["time_zone"].as_str() {
+        Some(z) => format!(" ({z})"),
+        None => String::new(),
+    };
+    let k = &c["check"];
+    let server = k["server"].as_str().unwrap_or("-");
+    let check = match (k["offset_ms"].as_i64(), k["error"].as_str()) {
+        (Some(0), _) => format!("it agreed with {server} to the millisecond"),
+        (Some(o), _) => format!(
+            "it was {}.{:03} s {} {server} (`input.collection.clock` in `manifest.json`); no time in the outputs is changed for that",
+            o.abs() / 1000,
+            o.abs() % 1000,
+            if o > 0 { "behind" } else { "ahead of" }
+        ),
+        (None, Some(e)) => format!("checking it against {server} failed: {e}"),
+        (None, None) => "not checked against a time server".into(),
+    };
+    Some(format!(
+        "- Host's clock: {host} at the start, local time {zone}{name}; {check}\n"
+    ))
+}
+
 /// The report's paragraph on the collection, when the input was one.
 pub fn report_section(input: &Value) -> String {
     if input["kind"] != "forensicat_collection" {
@@ -251,6 +287,9 @@ pub fn report_section(input: &Value) -> String {
             s(&c["case"]),
             s(&c["operator"])
         ));
+        if let Some(l) = clock_line(&c["clock"]) {
+            out.push_str(&l);
+        }
         let (all, without) = (
             c["sensitive_files"].as_u64().unwrap_or(0),
             c["sensitive_files_without_contents"].as_u64().unwrap_or(0),
@@ -278,4 +317,28 @@ pub fn report_section(input: &Value) -> String {
         v["files_failed"].as_u64().unwrap_or(0),
     ));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clock_in_the_report() {
+        let line = |check: Value| {
+            clock_line(&json!({
+                "host_utc": "2026-12-24T01:00:00.0000000Z", "utc_offset_minutes": -210,
+                "time_zone": "Newfoundland Standard Time", "check": check,
+            }))
+            .unwrap()
+        };
+        let l = line(json!({"server": "ntp", "offset_ms": -61_005, "error": null}));
+        assert!(l.contains("UTC-03:30 (Newfoundland") && l.contains("61.005 s ahead of ntp"));
+        let l = line(json!({"server": "ntp", "offset_ms": 90, "error": null}));
+        assert!(l.contains("0.090 s behind ntp"), "{l}");
+        assert!(line(Value::Null).contains("not checked"));
+        assert!(line(json!({"server": "ntp", "error": "no answer"})).contains("failed: no answer"));
+        // a collection from before the clock was noted
+        assert_eq!(clock_line(&Value::Null), None);
+    }
 }

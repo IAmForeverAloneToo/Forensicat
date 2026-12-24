@@ -1208,6 +1208,7 @@ targets:
     scope: windows_old
     kind: file
     skip_option: windows_old
+    slow: true
     path: "Windows/System32/config/{SYSTEM,SOFTWARE,SAM,SECURITY,DEFAULT}"
     sidecars: hive_logs
     dest: "10_WindowsOld/Registry/{name}"
@@ -1217,6 +1218,7 @@ targets:
     scope: windows_old
     kind: file
     skip_option: windows_old
+    slow: true
     path: Windows/AppCompat/Programs/Amcache.hve
     sidecars: hive_logs
     dest: 10_WindowsOld/Registry/Amcache.hve
@@ -1226,6 +1228,7 @@ targets:
     scope: windows_old_user
     kind: file
     skip_option: windows_old
+    slow: true
     path: "{item}"
     items: [NTUSER.DAT, AppData/Local/Microsoft/Windows/UsrClass.dat]
     sidecars: hive_logs
@@ -1236,6 +1239,7 @@ targets:
     scope: windows_old
     kind: dir
     skip_option: windows_old
+    slow: true
     path: Windows/Prefetch
     dest: 10_WindowsOld/Prefetch
   - id: windows_old.eventlogs
@@ -1244,6 +1248,7 @@ targets:
     scope: windows_old
     kind: dir
     skip_option: windows_old
+    slow: true
     path: Windows/System32/winevt/Logs
     dest: 10_WindowsOld/EventLogs
   - id: windows_old.tasks
@@ -1252,6 +1257,7 @@ targets:
     scope: windows_old
     kind: dir
     skip_option: windows_old
+    slow: true
     path: Windows/System32/Tasks
     dest: 10_WindowsOld/ScheduledTasks/System32
   - id: windows_old.tasks_legacy
@@ -1260,6 +1266,7 @@ targets:
     scope: windows_old
     kind: dir
     skip_option: windows_old
+    slow: true
     path: Windows/Tasks
     dest: 10_WindowsOld/ScheduledTasks/Legacy_Job
   - id: windows_old.schedlgu
@@ -1268,6 +1275,7 @@ targets:
     scope: windows_old
     kind: file
     skip_option: windows_old
+    slow: true
     path: Windows/SchedLgU.txt
     dest: 10_WindowsOld/ScheduledTasks/SchedLgU.txt
   - id: windows_old.wmi_repository
@@ -1276,6 +1284,7 @@ targets:
     scope: windows_old
     kind: dir
     skip_option: windows_old
+    slow: true
     path: Windows/System32/wbem/Repository
     dest: 10_WindowsOld/WBEM_Repository
   - id: windows_old.srum
@@ -1284,6 +1293,7 @@ targets:
     scope: windows_old
     kind: dir
     skip_option: windows_old
+    slow: true
     path: Windows/System32/sru
     dest: 10_WindowsOld/SRUM
 

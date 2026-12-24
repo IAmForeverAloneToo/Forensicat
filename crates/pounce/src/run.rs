@@ -2,27 +2,29 @@
 //! engine, the manifest and the final verify.
 
 use std::collections::BTreeMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use forensicat_core::manifest::{
-    Collector, Compression, FileStatus, FreeSpace, Host, Manifest, Setting, TargetStatus, FORMAT,
-    FORMAT_VERSION,
+    Clock, Collector, Compression, FileStatus, FreeSpace, Host, Manifest, Setting, TargetStatus,
+    FORMAT, FORMAT_VERSION,
 };
 use forensicat_core::status::{State, Status, STATUS_FORMAT};
 use forensicat_core::targets::List;
 use forensicat_core::writer::{
-    sha256_bytes, sha256_file, Codec, CollectionWriter, DEFAULT_SEGMENT_TARGET,
+    is_stopped, sha256_bytes, sha256_file, Codec, CollectionWriter, DEFAULT_SEGMENT_TARGET,
 };
 use serde_json::json;
 
 use crate::engine::{before_snapshot, sensitive_selected, write_status, Engine, Fatal, Selection};
 use crate::log::{now_utc, Log};
 use crate::memory::Level;
-use crate::os;
+use crate::reserve::{self, Reserve};
 use crate::source::{NoFiles, Source};
 use crate::windows::{self, Opened};
-use crate::{exe_dir, load_targets, os_of, parse_opts, selection, usage_err, Opts, Os, VERSION};
+use crate::{cleanup, clock, config, os, stop};
+use crate::{exe_dir, os_of, pace_name, selection, settle, usage_err, Opts, Os, VERSION};
 
 fn sanitise(s: &str) -> String {
     let t: String = s
@@ -73,17 +75,13 @@ fn codec_of(o: &Opts) -> Codec {
 }
 
 pub fn cmd_collect(args: &[String]) -> i32 {
-    let o = match parse_opts(args) {
-        Ok(o) => o,
+    let (o, (list, target_notes, targets_sha)) = match settle(args) {
+        Ok(x) => x,
         Err(e) => return usage_err(&e),
     };
     if let Some(p) = o.positional.first() {
         return usage_err(&format!("unexpected argument {p:?}"));
     }
-    let (list, target_notes, targets_sha) = match load_targets(&o) {
-        Ok(x) => x,
-        Err(e) => return usage_err(&e),
-    };
     let sel = match selection(&o, &list.targets) {
         Ok(s) => s,
         Err(e) => return usage_err(&e),
@@ -116,6 +114,11 @@ pub fn cmd_collect(args: &[String]) -> i32 {
             );
         }
     } else if let Some(s) = &o.source {
+        if o.time_server.is_some() {
+            return usage_err(
+                "--time-server checks the clock of the host it runs on; it says nothing about --source",
+            );
+        }
         if !s.exists() {
             return usage_err(&format!("--source {}: not found", s.display()));
         }
@@ -135,6 +138,7 @@ pub fn cmd_collect(args: &[String]) -> i32 {
     #[cfg(target_os = "linux")]
     crate::linux::private_output();
     let out = o.out.clone().unwrap_or_else(exe_dir);
+    let new_dir = !out.exists();
     if let Err(e) = std::fs::create_dir_all(&out) {
         eprintln!("pounce: cannot create {}: {e}", out.display());
         return 1;
@@ -175,6 +179,13 @@ pub fn cmd_collect(args: &[String]) -> i32 {
                 return 1;
             }
         }
+        if let Err(e) = Reserve::new(&out, keep_of(&o)).check() {
+            eprintln!("pounce: {}: {e}; nothing was collected", out.display());
+            if new_dir {
+                let _ = std::fs::remove_dir(&out);
+            }
+            return 1;
+        }
     }
     if o.foreground || child {
         return collect(
@@ -192,6 +203,10 @@ pub fn cmd_collect(args: &[String]) -> i32 {
     launch(args, &name, &p)
 }
 
+fn keep_of(o: &Opts) -> u64 {
+    o.min_free_space.unwrap_or(reserve::DEFAULT)
+}
+
 #[cfg(target_os = "linux")]
 fn live_host_name() -> String {
     crate::linux::host_name()
@@ -207,28 +222,12 @@ fn new_status(name: &str, p: &Paths, state: State) -> Status {
         format: STATUS_FORMAT.into(),
         collection: name.into(),
         state,
-        pid: None,
-        phase: None,
-        target: None,
         started_utc: now.clone(),
         updated_utc: now,
-        finished_utc: None,
-        file: None,
-        files_stored: 0,
-        files_partial: 0,
-        files_failed: 0,
-        bytes_read: 0,
-        bytes_written: 0,
-        warnings: 0,
         collection_file: p.collection.to_string_lossy().into_owned(),
         manifest_file: p.manifest.to_string_lossy().into_owned(),
         log_file: p.log.to_string_lossy().into_owned(),
-        manifest_sha256: None,
-        verify: None,
-        exit_code: None,
-        error: None,
-        segments: Vec::new(),
-        notes: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -348,12 +347,14 @@ fn collect(
     host_name: &str,
 ) -> i32 {
     let started = now_utc();
+    stop::watch();
     let linux = os_of(o) == Os::Linux;
     #[cfg(target_os = "linux")]
     let session = o.run_id.is_some().then(crate::linux::leave_session);
     let mut st = Status::read(&p.status).unwrap_or_else(|_| new_status(name, p, State::Running));
     st.state = State::Running;
     st.pid = Some(std::process::id());
+    st.pid_start = os::pid_start(std::process::id());
     st.started_utc = started.clone();
     if o.run_id.is_some() {
         if let Some(n) = std::env::var_os(DETACH_NOTE_ENV) {
@@ -390,6 +391,17 @@ fn collect(
         log.warn(&format!(
             "still in the launcher's session ({e}): this run may end with it"
         ));
+    }
+    if let Some(u) = &o.used {
+        log.info(&format!(
+            "settings from {} sha256 {}: {}",
+            u.path.display(),
+            u.sha256,
+            o.from_file.iter().copied().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    for n in &o.notes {
+        log.info(n);
     }
     let sens = sensitive_selected(&list.targets, sel);
     if !sens.is_empty() {
@@ -430,7 +442,20 @@ fn collect(
         "host {host_name}{}",
         os.as_ref().map(|s| format!(", {s}")).unwrap_or_default()
     ));
-    let free_before = os::free_space(p.collection.parent().unwrap_or(Path::new(".")));
+    let mut clock = live.then(os::clock);
+    if let Some(c) = &clock {
+        log.info(&clock_line(c));
+    }
+    let out_dir = p.collection.parent().unwrap_or(Path::new("."));
+    let free_before = os::free_space(out_dir);
+    let keep = keep_of(o);
+    if let (Some(f), true) = (free_before, keep > 0) {
+        log.info(&format!(
+            "{} free where the collection goes; {} of it stays free",
+            reserve::size(f),
+            reserve::size(keep)
+        ));
+    }
 
     let mut warnings: Vec<String> = Vec::new();
     let volume = if linux {
@@ -442,9 +467,9 @@ fn collect(
     };
     if live {
         #[cfg(target_os = "linux")]
-        crate::linux::prepare_live(&mut log);
+        crate::linux::prepare_live(sel.priority, &mut log);
         if !linux {
-            windows::prepare_live(&mut log);
+            windows::prepare_live(sel.priority, &mut log);
         }
     }
     if live && linux && !os::is_elevated() {
@@ -472,6 +497,8 @@ fn collect(
             &mut log,
         )
     });
+    // asked now, so that the answer is there when the rest is
+    let asking = o.time_server.as_deref().map(clock::start);
     #[cfg(target_os = "linux")]
     let mut live_data = (live && linux).then(|| {
         crate::linux::live::Live::capture(
@@ -491,7 +518,7 @@ fn collect(
     // ---------------------------------------------------------- the engine
     let codec = codec_of(o);
     let seg_target = o.segment_target.unwrap_or(DEFAULT_SEGMENT_TARGET);
-    let writer = match CollectionWriter::create(&p.collection, codec, seg_target) {
+    let mut writer = match CollectionWriter::create(&p.collection, codec, seg_target) {
         Ok(w) => w,
         Err(e) => {
             return fail_early(
@@ -501,8 +528,15 @@ fn collect(
             );
         }
     };
+    if sel.priority {
+        let n = std::thread::available_parallelism().map_or(1, |n| n.get());
+        writer.set_threads(n.min(MOST_THREADS) as u32);
+    }
+    let threads = writer.threads();
     let before = windows::host_before(&volume);
-    let mut engine = Engine::new(&NoFiles, &before, writer, p.work.clone(), &mut log);
+    let keeping = Reserve::new(out_dir, keep);
+    let mut engine = Engine::new(&NoFiles, &before, writer, p.work.clone(), keeping, &mut log);
+    engine.priority = sel.priority;
     engine.secrets = list.clone();
     #[cfg(windows)]
     if let Some(mut l) = live_data {
@@ -517,12 +551,10 @@ fn collect(
     }
     if with_memory {
         engine.status = Some((st, p.status.clone()));
-        let r = engine.run_some(&list.targets, sel, &before_snapshot);
+        let r = whole(|| engine.run_some(&list.targets, sel, &before_snapshot));
         st = engine.status.take().map(|(s, _)| s).expect("status kept");
-        if let Err(Fatal(e)) = r {
-            let msg = format!("writing the collection failed: {e}");
-            engine.log.error(&msg);
-            return fail_early(&mut st, p, &msg);
+        if let Err(f) = r {
+            return broken(&mut st, p, engine.log, &mut engine.w, &f);
         }
     }
 
@@ -620,9 +652,9 @@ fn collect(
     if let Some(l) = &mut engine.live {
         l.own_shadow(shadow_id.as_deref());
     }
-    let result = engine.run_all(&list.targets, sel);
+    let result = whole(|| engine.run_all(&list.targets, sel));
     let Engine {
-        w,
+        mut w,
         files,
         sensitive_files,
         links,
@@ -634,115 +666,145 @@ fn collect(
     } = engine;
     warnings.extend(more);
     let mut st = status.map(|(s, _)| s).expect("status kept");
-    windows::remove_snapshot(&mut shadow_id, &mut snapshots, &mut log);
-    if let Err(fatal) = result {
-        log.error(&format!("writing the collection failed: {}", fatal.0));
-        st.state = State::Failed;
-        st.error = Some(format!("writing the collection failed: {}", fatal.0));
-        st.finished_utc = Some(now_utc());
-        st.exit_code = Some(1);
-        let _ = write_status(&st, &p.status);
-        let _ = std::fs::remove_dir_all(&p.work);
-        return 1;
+    windows::remove_snapshot(&mut shadow_id, &mut snapshots, &mut st, &mut log);
+    let _ = write_status(&st, &p.status);
+    if let Err(f) = result {
+        return broken(&mut st, p, &mut log, &mut w, &f);
     }
-    let free_after = os::free_space(p.collection.parent().unwrap_or(Path::new(".")));
+    if let (Some(a), Some(c)) = (asking, &mut clock) {
+        let got = a.finish(CLOCK_WAIT);
+        let told = clock::told(&got);
+        if got.error.is_some() {
+            log.warn(&told);
+            warnings.push(told);
+        } else {
+            log.info(&told);
+        }
+        c.check = Some(got);
+    }
+    let free_after = os::free_space(out_dir);
 
     // ---------------------------------------------------------- manifest
     let finished = now_utc();
     let mut settings = BTreeMap::new();
-    let set = |m: &mut BTreeMap<String, Setting>, k: &str, v: serde_json::Value, given: bool| {
-        m.insert(
-            k.into(),
+    // `key` is the option that decides it; `other` says where the value came
+    // from when no option did
+    let mut set = |name: &str, value: serde_json::Value, key: &str, other: &str| {
+        let source = if o.given.contains(key) {
+            "flag"
+        } else if o.from_file.contains(key) {
+            config::NAME
+        } else {
+            other
+        };
+        settings.insert(
+            name.to_string(),
             Setting {
-                value: v,
-                source: if given { "flag" } else { "default" }.into(),
+                value,
+                source: source.into(),
             },
         );
     };
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    let file =
+        |p: Option<&PathBuf>, sha: Option<&str>| json!({"file": p.map(|p| text(p)), "sha256": sha});
+    set("profile", json!(sel.profile), "profile", "default");
     set(
-        &mut settings,
-        "profile",
-        json!(sel.profile),
-        o.profile.is_some(),
+        "pace",
+        json!(pace_name(sel.priority)),
+        "pace",
+        if sel.priority { "profile" } else { "default" },
     );
     set(
-        &mut settings,
         "compression",
         json!(codec.method()),
-        o.compression.is_some(),
+        "compression",
+        "default",
     );
     set(
-        &mut settings,
         "sensitive",
         json!(if sel.sensitive { "include" } else { "exclude" }),
-        o.sensitive.is_some(),
+        "sensitive",
+        "default",
     );
-    set(
-        &mut settings,
-        "include",
-        json!(o.includes),
-        !o.includes.is_empty(),
-    );
+    set("include", json!(o.includes), "include", "default");
+    set("skip", json!(o.skips), "skip", "default");
     if live && !linux {
-        settings.insert(
-            "memory".into(),
-            Setting {
-                value: json!(sel.memory.level.name()),
-                source: sel.memory.source.into(),
-            },
+        set(
+            "memory",
+            json!(sel.memory.level.name()),
+            "",
+            sel.memory.source,
         );
         let tool = sel.memory.tool.as_ref();
-        settings.insert(
-            "memory_tool".into(),
-            Setting {
-                value: json!(tool.map(|t| t.path().to_string_lossy().into_owned())),
-                source: match (tool.is_some(), o.memory.tool.is_some()) {
-                    (_, true) => "flag",
-                    (true, false) => "detected",
-                    (false, false) => "default",
-                }
-                .into(),
+        set(
+            "memory_tool",
+            json!(tool.map(|t| text(t.path()))),
+            "memory_tool",
+            if tool.is_some() {
+                "detected"
+            } else {
+                "default"
             },
         );
-        set(&mut settings, "lsass", json!(sel.lsass), sel.lsass);
+        set("lsass", json!(sel.lsass), "lsass", "default");
     }
-    set(&mut settings, "skip", json!(o.skips), !o.skips.is_empty());
     set(
-        &mut settings,
         "out",
-        json!(p
-            .collection
-            .parent()
-            .map(|x| x.to_string_lossy().into_owned())),
-        o.out.is_some(),
+        json!(p.collection.parent().map(text)),
+        "out",
+        "default",
     );
     if !linux {
-        set(&mut settings, "vss", json!(!o.no_vss && live), o.no_vss);
+        set("vss", json!(!o.no_vss && live), "no_vss", "default");
     }
-    set(&mut settings, "os", json!(os_of(o).name()), o.os.is_some());
+    set("os", json!(os_of(o).name()), "os", "default");
     set(
-        &mut settings,
         "source",
-        json!(o.source.as_ref().map(|s| s.to_string_lossy().into_owned())),
-        o.source.is_some(),
+        json!(o.source.as_deref().map(text)),
+        "source",
+        "default",
     );
     set(
-        &mut settings,
         "targets",
-        json!({"file": o.targets.as_ref().map(|s| s.to_string_lossy().into_owned()), "sha256": targets_sha}),
-        o.targets.is_some(),
+        file(o.targets.as_ref(), targets_sha.as_deref()),
+        "targets",
+        "default",
     );
     set(
-        &mut settings,
+        "config",
+        file(
+            o.used.as_ref().map(|u| &u.path),
+            o.used.as_ref().map(|u| u.sha256.as_str()),
+        ),
+        "config",
+        if o.used.is_some() {
+            "detected"
+        } else {
+            "default"
+        },
+    );
+    set("min_free_space", json!(keep), "min_free_space", "default");
+    if live {
+        set(
+            "time_server",
+            json!(o.time_server),
+            "time_server",
+            "default",
+        );
+    }
+    set("cleanup", json!(o.cleanup), "cleanup", "default");
+    set(
         "segment_target_bytes",
         json!(seg_target),
-        o.segment_target.is_some(),
+        "segment_target",
+        "default",
     );
     set(
-        &mut settings,
         "detached",
         json!(o.run_id.is_some()),
-        o.foreground,
+        "foreground",
+        "default",
     );
     if live && on_collected_volume(&p.collection, &volume) {
         warnings.push(format!(
@@ -806,7 +868,7 @@ fn collect(
                 Codec::Xz { preset, .. } => preset as i32,
             },
             extreme: matches!(codec, Codec::Xz { extreme: true, .. }),
-            threads: 1,
+            threads,
             segment_target_bytes: seg_target,
         },
         file_name: p
@@ -832,8 +894,10 @@ fn collect(
             before_bytes: free_before,
             after_bytes: free_after,
         },
+        clock,
         warnings,
     };
+    set_phase(&mut st, p, "finishing");
     let log_text = log.text.clone();
     let mbytes = match w.finish(&log_text, |segs, fin| {
         let mut m = manifest.clone();
@@ -848,6 +912,7 @@ fn collect(
             st.error = Some(format!("finishing the collection failed: {e}"));
             st.exit_code = Some(1);
             st.finished_utc = Some(now_utc());
+            st.updated_utc = now_utc();
             let _ = write_status(&st, &p.status);
             let _ = std::fs::remove_dir_all(&p.work);
             return 1;
@@ -867,6 +932,11 @@ fn collect(
             p.collection.display()
         ),
     );
+    st.manifest_sha256 = Some(msha.clone());
+    if let Ok(m) = serde_json::from_slice::<Manifest>(&mbytes) {
+        st.segments = m.segments;
+    }
+    set_phase(&mut st, p, "verify");
     let rep = forensicat_core::verify::verify(&p.collection, Some(&msha));
     let code = rep.exit_code();
     let verdict = if rep.intact() {
@@ -896,7 +966,6 @@ fn collect(
     };
     st.phase = None;
     st.target = None;
-    st.manifest_sha256 = Some(msha.clone());
     st.verify = Some(verdict.clone());
     st.exit_code = Some(code);
     st.finished_utc = Some(now_utc());
@@ -905,9 +974,6 @@ fn collect(
         .map(|m| m.len())
         .unwrap_or(0);
     st.warnings = log.warnings;
-    if let Ok(m) = serde_json::from_slice::<Manifest>(&mbytes) {
-        st.segments = m.segments;
-    }
     let _ = write_status(&st, &p.status);
     if o.foreground {
         println!("collection  {}", p.collection.display());
@@ -915,7 +981,105 @@ fn collect(
         println!("files       {complete} complete, {partial} partial, {failed} failed");
         println!("verify      {verdict}");
     }
+    if o.cleanup {
+        if matches!(code, 0 | 3) {
+            if !cleanup::tools(o, Some(log)) {
+                st.notes
+                    .push("--cleanup did not remove everything it should: see the log".into());
+                let _ = write_status(&st, &p.status);
+            }
+        } else {
+            log.after_seal(
+                "WARN",
+                "--cleanup: pounce is kept, because the run did not succeed",
+            );
+        }
+    }
     code
+}
+
+/// The most cores a priority run compresses with: more would mostly wait
+/// for the disk.
+const MOST_THREADS: usize = 8;
+
+/// How long the run waits at its end for a time server that has not
+/// answered yet.
+const CLOCK_WAIT: Duration = Duration::from_secs(5);
+
+fn clock_line(c: &Clock) -> String {
+    let mut l = match c.utc_offset_minutes {
+        Some(m) => format!(
+            "clock: local time is UTC{}{:02}:{:02}",
+            if m < 0 { '-' } else { '+' },
+            m.abs() / 60,
+            m.abs() % 60
+        ),
+        None => "clock: the offset of local time is not known".into(),
+    };
+    if let Some(z) = &c.time_zone {
+        l.push_str(&format!(" ({z})"));
+    }
+    if let Some(b) = &c.boot_utc {
+        l.push_str(&format!(", started {b}"));
+    }
+    if !c.sources.is_empty() {
+        l.push_str(&format!("; {}", c.sources.join("; ")));
+    }
+    l
+}
+
+fn set_phase(st: &mut Status, p: &Paths, phase: &str) {
+    st.phase = Some(phase.into());
+    st.target = None;
+    st.file = None;
+    st.updated_utc = now_utc();
+    let _ = write_status(st, &p.status);
+}
+
+/// Run a part of the collection so that a fault in it still ends the run in
+/// order: with its snapshot removed and its status saying what happened.
+fn whole(f: impl FnOnce() -> Result<(), Fatal>) -> Result<(), Fatal> {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| {
+        Err(Fatal(std::io::Error::other(
+            "a fault in pounce (see standard error, with --foreground)",
+        )))
+    })
+}
+
+/// End a run that cannot go on: it was stopped, or its collection cannot be
+/// written. What it finished stays, listed in the status file.
+fn broken(st: &mut Status, p: &Paths, log: &mut Log, w: &mut CollectionWriter, f: &Fatal) -> i32 {
+    let _ = w.sync();
+    st.segments = w.segments().to_vec();
+    let (state, msg) = if is_stopped(&f.0) {
+        (State::Interrupted, f.0.to_string())
+    } else {
+        (
+            State::Failed,
+            format!("writing the collection failed: {}", f.0),
+        )
+    };
+    log.error(&msg);
+    log.info(&format!(
+        "the run ends here, unfinished: {} segment(s) are whole and listed in the status file",
+        st.segments.len()
+    ));
+    st.warnings = log.warnings;
+    // the disk may be full of the segment that was not finished, and then
+    // not even this can be written: that segment is of no use, so it goes
+    if write_status(st, &p.status).is_err() {
+        let end = st.segments.last().map_or(0, |s| s.offset + s.length);
+        let cut = std::fs::File::options()
+            .write(true)
+            .open(&p.collection)
+            .and_then(|f| f.set_len(end));
+        if cut.is_ok() {
+            log.warn(&format!(
+                "the unfinished end of the collection was cut off at {end} bytes to make room for this and the status"
+            ));
+        }
+    }
+    end_early(st, p, state, &msg)
 }
 
 /// Whether the collection sits on the volume it was taken from.
@@ -934,12 +1098,18 @@ fn on_collected_volume(collection: &Path, volume: &str) -> bool {
 }
 
 fn fail_early(st: &mut Status, p: &Paths, msg: &str) -> i32 {
+    end_early(st, p, State::Failed, msg)
+}
+
+fn end_early(st: &mut Status, p: &Paths, state: State, msg: &str) -> i32 {
     eprintln!("pounce: {msg}");
-    st.state = State::Failed;
+    st.state = state;
     st.error = Some(msg.into());
     st.exit_code = Some(1);
-    st.finished_utc = Some(now_utc());
-    let _ = write_status(st, &p.status);
+    st.updated_utc = now_utc();
+    st.finished_utc = Some(st.updated_utc.clone());
+    // first, so that the status can be written when the disk was full
     let _ = std::fs::remove_dir_all(&p.work);
+    let _ = write_status(st, &p.status);
     1
 }

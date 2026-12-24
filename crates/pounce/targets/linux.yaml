@@ -272,6 +272,7 @@ targets:
     scope: system
     kind: filesystem_walk
     skip_option: filesystem_walk
+    slow: true
     dest: 01_FileSystem
   - id: filesystem.temp_listings
     description: Listings of /tmp, /var/tmp and /dev/shm
@@ -1089,6 +1090,7 @@ targets:
     scope: host
     kind: command
     skip_option: [commands, package_checks]
+    slow: true
     timeout_secs: 1800
     dest: 04_Execution/package_checks
     runs:

@@ -3,6 +3,7 @@
 //! Linux-only target kinds. The target list is `targets/linux.yaml`.
 
 pub mod command;
+pub mod host;
 pub mod live;
 pub mod names;
 pub mod source;
@@ -355,10 +356,11 @@ pub fn leave_session() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-pub fn prepare_live(log: &mut Log) {
-    match rustix::process::nice(10) {
-        Ok(_) => log.info("CPU priority lowered (nice 10)"),
-        Err(e) => log.warn(&format!("CPU priority not lowered: {e}")),
+pub fn prepare_live(priority: bool, log: &mut Log) {
+    if priority {
+        log.info("normal CPU and disk priority");
+    } else {
+        host::low_impact(log);
     }
 }
 

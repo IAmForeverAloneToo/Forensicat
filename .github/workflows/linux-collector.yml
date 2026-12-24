@@ -96,6 +96,7 @@ jobs:
           # static: no interpreter and no needed library
           ! readelf -lW "$P" | grep -q INTERP
           ! readelf -dW "$P" | grep -q NEEDED
+          bash scripts/ci/build-info.sh "$P" "cargo build --locked --release -p pounce --target $TARGET"
 
       - name: Collector tests
         run: FCAT_REQUIRE_CLI=1 FCAT_REQUIRE_AGE=1 cargo test --locked -p forensicat-core -p pounce
@@ -182,7 +183,14 @@ jobs:
           mkdir "$RUNNER_TEMP/rc"
           sudo python3 -I tools/linux-collector/run_control.py "target/$TARGET/release/pounce" "$RUNNER_TEMP/rc"
 
+      - name: The program tested above is the one BUILD-INFO.txt describes
+        run: |
+          grep -xF "pounce sha256: $(sha256sum "target/$TARGET/release/pounce" | cut -d' ' -f1)" "target/$TARGET/release/BUILD-INFO.txt"
+
+      # What release.yml packages.
       - uses: actions/upload-artifact@v4
         with:
           name: pounce-linux-${{ matrix.arch }}
-          path: target/${{ env.TARGET }}/release/pounce
+          path: |
+            target/${{ env.TARGET }}/release/pounce
+            target/${{ env.TARGET }}/release/BUILD-INFO.txt

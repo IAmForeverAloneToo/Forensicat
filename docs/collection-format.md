@@ -190,7 +190,8 @@ from `liblzma` (built from its bundled source, statically).
 
 - `collection`, `collector` (name, version, the SHA-256 of the collector
   binary as read at start, its path), `case`, `operator`;
-- `host` (the computer name as reported and as used in file names, the OS,
+- `host` (the computer name as reported and as used in file names, the OS
+  (Windows 11 by its build number, because its registry says Windows 10),
   `source`: `live`, `directory` or `ntfs_image`, the system volume);
 - `started_utc`, `finished_utc`, every `setting` in effect and where it came
   from: `flag`, `pounce.toml`, `profile`, `detected` (found beside pounce) or

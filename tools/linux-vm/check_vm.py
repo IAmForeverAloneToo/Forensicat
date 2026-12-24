@@ -107,7 +107,7 @@ r = subprocess.run([a.forensicat, "timeline", col, "--out", out / "timeline"], c
 print("  ", r.stderr.strip()[-1500:])
 errors = [json.loads(l) for l in (out / "timeline" / "errors.jsonl").read_text().splitlines()] if r.returncode in (0, 3) else None
 # plant.sh writes one file that only calls itself a journal
-other = [e for e in errors or [] if e["source"]["relative_path"] != "rootfs/run/log/journal/0123/system.journal"]
+other = [e for e in errors or [] if (e["source"] or {}).get("relative_path") != "rootfs/run/log/journal/0123/system.journal"]
 
 
 def changing(e):
@@ -120,7 +120,7 @@ def changing(e):
         return "the process list" in e["message"] and e["message"].endswith(": ended before it was read")
     if e["code"] not in ("journal.entry_count", "journal.entries_recovered"):
         return False
-    path = e["source"]["relative_path"]
+    path = (e["source"] or {}).get("relative_path", "")
     if not path.endswith(f"/{facts['machine_id']}/system.journal"):
         return False
     [f] = [f for f in run["files"] if f["relative_path"] == path]
@@ -131,8 +131,8 @@ def changing(e):
 if other:
     run = json.loads((out / "timeline" / "manifest.json").read_text())
     for e in filter(changing, other):
-        print(f"--         changed during the collection: {e['source']['relative_path']}: {e['message']}")
-    other = [(e["code"], e["source"]["relative_path"], e["message"]) for e in other if not changing(e)]
+        print(f"--         changed during the collection: {(e['source'] or {}).get('relative_path')}: {e['message']}")
+    other = [(e["code"], (e["source"] or {}).get("relative_path"), e["message"]) for e in other if not changing(e)]
 ok(errors is not None and not other, f"forensicat timeline: exit {r.returncode}, errors in files that are not made up: {other[:5]}")
 seen = collections.Counter()
 if errors is not None:

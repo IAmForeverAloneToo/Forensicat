@@ -86,7 +86,7 @@ def main():
             rows.append(f"| {flow['name']} | {name} | {f'runs ({hits[0]})' if hits else '**skipped, not run**'} |")
     print(f"{len(changed)} changed files, {len(rows)} checks, {len(skipped)} of them skipped. A skipped check has not passed: it")
     print("did not run, because it reads nothing this change touches. Every check runs on `main`")
-    print("after the merge, and ci again before a release.\n")
+    print("after the merge, and a release waits for all of them.\n")
     print("| Workflow | Check | This change |\n|---|---|---|")
     print("\n".join(rows))
     if len(sys.argv) > 2:

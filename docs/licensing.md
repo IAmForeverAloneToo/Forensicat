@@ -9,7 +9,7 @@ The full text is in [LICENSE](../LICENSE).
 Copyright (C) 2026 IAmForeverAloneToo
 
 The source is at <https://github.com/IAmForeverAloneToo/Forensicat>. For a release, `BUILD-INFO.txt`
-in the zip names the commit it was built from.
+in each package names the commit it was built from.
 
 Version 0.1.0 was published before the repository had a license. This license applies from the
 commit that added it.
@@ -21,7 +21,7 @@ own terms:
 
 | Part | Where | License |
 |---|---|---|
-| Crates from crates.io and GitHub | not in the repository; `Cargo.lock` pins them | each crate's own; the release zip reproduces them in `THIRD-PARTY-LICENSES.txt` |
+| Crates from crates.io and GitHub | not in the repository; `Cargo.lock` pins them | each crate's own; each release package reproduces those of its program in `THIRD-PARTY-LICENSES.txt` |
 | notatin, with one change | `vendor/notatin` | Apache-2.0, `vendor/notatin/LICENSE` |
 | outlook-pst-ost, with one change | `vendor/outlook-pst-ost` | MIT, `vendor/outlook-pst-ost/LICENSE` |
 | sootmark-shell, with one change | `vendor/sootmark-shell` | MIT OR Apache-2.0, `vendor/sootmark-shell/LICENSE-MIT` and `LICENSE-APACHE` |
@@ -31,8 +31,9 @@ own terms:
 | System call names and numbers, listed with `ausyscall` from [audit](https://github.com/linux-audit/audit-userspace) by Red Hat and Steve Grubb | `src/linux/syscalls.tsv` | the tables are published under LGPL-2.1-or-later; used here under GPL-3.0-only, as section 3 of LGPL-2.1 allows, [LICENSES/GPL-3.0-only.txt](../LICENSES/GPL-3.0-only.txt) |
 | Some collection paths, from [KapeFiles](https://github.com/EricZimmerman/KapeFiles) by Eric Zimmerman and contributors | the targets in `crates/pounce/targets/windows.yaml` whose `upstream` names KapeFiles | MIT, [LICENSES/MIT-KapeFiles.txt](../LICENSES/MIT-KapeFiles.txt) |
 | Some collection paths, from [UAC](https://github.com/tclahr/uac) (Unix-like Artifacts Collector) by Thiago Canozzo Lahr and contributors | the targets in `crates/pounce/targets/linux.yaml` whose `upstream` names UAC | Apache-2.0, [LICENSES/Apache-2.0.txt](../LICENSES/Apache-2.0.txt) |
+| The C library [musl](https://musl.libc.org) 1.2.5 by Rich Felker and contributors | not in the repository; Rust's musl targets link it into `pounce` for Linux | MIT, [LICENSES/MIT-musl.txt](../LICENSES/MIT-musl.txt) |
 
-The release zip holds the texts that apply to `forensicat.exe` in `THIRD-PARTY-LICENSES.txt`; the
+Each release package holds the texts that apply to its program in `THIRD-PARTY-LICENSES.txt`; the
 `LICENSES` folder is in the repository only.
 
 Public sample files are not in the repository. The tests fetch them, and
@@ -54,7 +55,7 @@ included. The Free Software Foundation's
 
 Where a crate offers a choice of licenses, one of the permissive ones is taken. `r-efi`, which
 offers LGPL-2.1-or-later as a third choice, is in `Cargo.lock` but in no build for Windows or Linux.
-The Microsoft C runtime that `forensicat.exe` links is part of the compiler that builds it, which
+The Microsoft C runtime that `forensicat.exe` and `pounce.exe` link is part of the compiler that builds it, which
 section 1 of the AGPL counts among the System Libraries.
 
 The programs in `tools/` and `eval/` run other tools for comparison (Plaso, dissect, Zircolite and
@@ -68,4 +69,4 @@ others). Those are installed when a check runs. None is copied here or shipped.
   purpose. A crate under GPL-2.0-only cannot be used.
 - Code, tables or text copied or translated from another project get a row in the table above, a
   note in the file that holds them, and the license text in `LICENSES/`. If they end up in
-  `forensicat.exe`, add them to `MATERIAL` in `tools/third_party_licenses.py` as well.
+  a released program, add them to `MATERIAL` in `tools/third_party_licenses.py` as well.

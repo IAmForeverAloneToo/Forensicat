@@ -55,10 +55,12 @@ jobs:
               --jq '"\(.conclusion): \(.name)"'
           done < "$RUNNER_TEMP/skipped.txt"
 
-      # The release zip holds README.md and every docs/*.md: a change of documents alone skips
+      # The release packages hold README.md and every docs/*.md: a change of documents alone skips
       # the packaging, so check here that they can be packaged (with a stand-in program).
-      - name: The documents fit the release package
+      - name: The documents fit the release packages
         run: |
           cd "$RUNNER_TEMP" && printf 'MZ' > stand-in.exe && echo none > none.txt
-          python3 -I "$GITHUB_WORKSPACE/tools/package_release.py" build --repo "$GITHUB_WORKSPACE" --exe stand-in.exe \
-            --licenses none.txt --build-info none.txt --timestamp 2026-01-01T00:00:00Z --out-dir stand-in | tail -1
+          for p in forensicat-windows-x64 pounce-windows-x64 pounce-linux-x86_64 pounce-linux-aarch64; do
+            python3 -I "$GITHUB_WORKSPACE/tools/package_release.py" build --repo "$GITHUB_WORKSPACE" --package "$p" --exe stand-in.exe --stand-in \
+              --licenses none.txt --build-info none.txt --timestamp 2026-01-01T00:00:00Z --out-dir stand-in
+          done

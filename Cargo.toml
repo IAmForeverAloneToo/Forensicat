@@ -80,6 +80,11 @@ yaml-rust2 = { version = "=0.13.2", default-features = false }
 # Regular expressions for Sigma's `re` modifier and wildcard patterns (already
 # in the dependency tree through other crates).
 regex = "1"
+# Decompression of systemd journal fields (see docs/journal.md). Both are
+# already in the tree with these features through forensicat-core; LZ4, which
+# is a few dozen lines, is read by src/journal/payload.rs itself.
+zstd = { version = "=0.14.5", default-features = false }
+liblzma = { version = "=0.4.9", default-features = false, features = ["static"] }
 # The Forensicat collection format (pounce's output): manifest, verify, and
 # reading a collection back. crates/forensicat-core, docs/collection-format.md.
 forensicat-core = { path = "crates/forensicat-core" }
@@ -95,6 +100,9 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Syst
 [dev-dependencies]
 winlogs = { package = "sootmark-winlogs", version = "=0.4.1" }
 defender = { package = "sootmark-defender", version = "=0.2.0" }
+# Test-only second reference for systemd journals (tests/journal_samples.rs);
+# the library name is `journal`.
+journal = { package = "sootmark-journal", version = "=0.1.0" }
 
 [profile.release]
 opt-level = 3

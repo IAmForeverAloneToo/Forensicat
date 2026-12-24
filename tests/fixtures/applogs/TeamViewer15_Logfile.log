@@ -1,0 +1,10 @@
+2024/07/01 07:59:59.000  2136       3688  0   Logger started.
+2024/07/01 08:00:00.000  2136       5868 S0   
+Start:              2024/07/01 08:00:00.000 (UTC+2:00)
+Version:            15.50.5 (64-bit)
+ID:                 777888999
+OS:                 Win_10.0.19045_W (64-bit)
+
+2024/07/01 08:20:00.100  2216       2492 S0   CommandHandlerRouting[2]::CreatePassiveSession(): incoming session via router.example, protocol Tcp
+2024/07/01 08:20:01.200  1084       3644 D1   AuthenticationPasswordLogin_Passive::RunAuthenticationMethod: authentication using dynamic password was successful
+2024/07/01 08:20:02.300  2216       2492 S0   CParticipantManagerBase participant BO-LAPTOP (ID [666555444,12345]) was added with the role 6

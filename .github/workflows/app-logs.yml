@@ -1,0 +1,147 @@
+# Application logs: Defender support logs, AnyDesk, TeamViewer, ScreenConnect, PowerShell history
+# and Intune logs (src/applogs, docs/app-logs.md).
+#   linux:   format, lint, tests, the pinned public samples and the made-up files, and every event
+#            against Plaso and dissect.target (tools/applog-eval/run.sh).
+#   windows: the same tests and samples with the Windows program.
+# Kept out of ci.yml so other threads' CI changes do not collide.
+name: app-logs
+
+on:
+  pull_request:
+    # Everything but what these checks do not read; the last pattern that matches decides. The
+    # scope workflow lists what a change skips. On main everything runs.
+    paths:
+      - '**'
+      - '!crates/pounce/**'
+      - '!docs/**'
+      - '!README.md'
+      - '!eval/**'
+      - '!.github/workflows/**'
+      - .github/workflows/app-logs.yml
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer commit on a pull request replaces the run of the older one; every commit on main
+# is run in full (as in ci.yml).
+concurrency:
+  group: app-logs-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  linux:
+    name: Application logs, compared with Plaso and dissect.target
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # actions/checkout initialises a SHA-1 repository and cannot fetch from this
+      # SHA-256 repository, so check out with plain git instead.
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Format and lint
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --release -p forensicat --all-targets -- -D warnings
+
+      - name: Unit tests and synthetic tests
+        run: |
+          cargo build --locked --release
+          cargo test --locked --release --lib applogs::
+          cargo test --locked --release --test applogs
+
+      - name: Public samples (exact counts, inputs unchanged)
+        run: |
+          bash scripts/fetch-samples.sh .samples-applog tests/fixtures/applog-samples.lock
+          FORENSICAT_APPLOG_SAMPLES="$PWD/.samples-applog" cargo test --locked --release --test applogs_samples -- --include-ignored
+
+      - uses: actions/setup-python@v5
+        id: py313
+        with:
+          python-version: "3.13"
+
+      - name: Install Plaso 20261027 and dissect.target 3.25.1 with their pinned dependencies (test references only)
+        run: |
+          for v in plaso:tools/export-eval/requirements-plaso.txt dissect:tools/applog-eval/requirements-dissect.txt; do
+            "${{ steps.py313.outputs.python-path }}" -m venv "$RUNNER_TEMP/${v%%:*}-venv"
+            "$RUNNER_TEMP/${v%%:*}-venv/bin/python" -m pip install -q -r "${v#*:}"
+          done
+
+      - name: Compare every event with Plaso and dissect.target
+        run: tools/applog-eval/run.sh target/release/forensicat .samples-applog "$RUNNER_TEMP/applog-eval" "$RUNNER_TEMP/plaso-venv" "$RUNNER_TEMP/dissect-venv"
+
+      - name: Read every line again, and check the exports
+        run: |
+          python3 -I tools/applog-eval/make_synthetic.py "$RUNNER_TEMP/made"
+          rc=0; target/release/forensicat timeline "$RUNNER_TEMP/made" --out "$RUNNER_TEMP/out-made" --bodyfile || rc=$?
+          test "$rc" = 3 # damaged files among them
+          for x in "$RUNNER_TEMP/out-made $RUNNER_TEMP/made" "$RUNNER_TEMP/applog-eval/out .samples-applog"; do
+            set -- $x
+            python3 -I tools/verify_output.py "$1" "$2"
+            python3 -I tools/verify_exports.py "$1" --require l2tcsv,bodyfile
+          done
+
+  windows:
+    name: Application logs read on Windows
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Lint, unit tests and synthetic tests (native Windows)
+        run: |
+          cargo clippy --locked --release -p forensicat --all-targets -- -D warnings
+          cargo build --locked --release
+          cargo test --locked --release --lib applogs::
+          cargo test --locked --release --test applogs
+
+      - name: Public samples (exact counts, inputs unchanged), read again independently
+        run: |
+          bash scripts/fetch-samples.sh .samples-applog tests/fixtures/applog-samples.lock
+          export FORENSICAT_APPLOG_SAMPLES="$(cygpath -w "$PWD/.samples-applog")"
+          cargo test --locked --release --test applogs_samples -- --include-ignored
+          rc=0; ./target/release/forensicat.exe timeline .samples-applog --out "$RUNNER_TEMP/out-applogs" --bodyfile || rc=$?
+          test "$rc" = 3 # damaged samples among them
+          python -I tools/verify_output.py "$RUNNER_TEMP/out-applogs" .samples-applog
+          python -I tools/verify_exports.py "$RUNNER_TEMP/out-applogs" --require l2tcsv,bodyfile
+
+      - name: Made-up files, read again independently
+        run: |
+          python -I tools/applog-eval/make_synthetic.py "$RUNNER_TEMP/made"
+          rc=0; ./target/release/forensicat.exe timeline "$RUNNER_TEMP/made" --out "$RUNNER_TEMP/out-made" --bodyfile || rc=$?
+          test "$rc" = 3 # damaged files among them
+          python -I tools/verify_output.py "$RUNNER_TEMP/out-made" "$RUNNER_TEMP/made"
+          python -I tools/verify_exports.py "$RUNNER_TEMP/out-made" --require l2tcsv,bodyfile

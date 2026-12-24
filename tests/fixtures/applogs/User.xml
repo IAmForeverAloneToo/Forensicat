@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<Users xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <User>
+    <Name>admin</Name>
+    <PasswordHash>MADE-UP-HASH</PasswordHash>
+    <PasswordSalt>MADE-UP-SALT</PasswordSalt>
+    <Email>admin@example.com</Email>
+    <CreationDate>2024-01-02T03:04:05.1234567Z</CreationDate>
+    <LastLoginDate>2024-07-01T06:15:00Z</LastLoginDate>
+    <LastLockoutDate>0001-01-01T00:00:00</LastLockoutDate>
+    <Roles>
+      <string>Administrator</string>
+    </Roles>
+  </User>
+  <User>
+    <Name>nodate</Name>
+  </User>
+</Users>

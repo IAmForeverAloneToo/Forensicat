@@ -48,6 +48,10 @@ Outlook PST and OST files (ANSI and Unicode PSTs, OSTs with 4 KiB pages): every 
 appointment, contact and other item with its folder, sender, recipients, attachment names and its
 submit, delivery, creation, modification and appointment times, never bodies or attachment data
 ([docs/pst.md](docs/pst.md)).
+It also reads Microsoft Defender's support logs (`MPLog`, `MPDetection`, `MpCmdRun.log`), the logs of
+AnyDesk and TeamViewer, a ScreenConnect server's accounts and sessions, PowerShell's command history and
+Intune's logs: remote sessions with the other side's address, files copied, programs Defender scanned and
+what it found ([docs/app-logs.md](docs/app-logs.md)).
 From a Linux host it reads login records (`wtmp`, `btmp`, `utmp`, `lastlog` and the databases that
 replace them), syslog files, the audit log, shell histories and package manager logs, compressed ones
 included, each with its own system's time zone; a log that writes no year or no zone gets one only
@@ -299,6 +303,8 @@ scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
 FORENSICAT_ETL_SAMPLES=.samples-etl cargo test --test etl_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-linux tests/fixtures/linux-samples.lock
 FORENSICAT_LINUX_SAMPLES=.samples-linux cargo test --test linux_samples -- --include-ignored
+scripts/fetch-samples.sh .samples-applog tests/fixtures/applog-samples.lock
+FORENSICAT_APPLOG_SAMPLES=.samples-applog cargo test --test applogs_samples -- --include-ignored
 sudo tools/linux-eval/run.sh target/release/forensicat .samples-linux /tmp/linux-eval   # last, ausearch, bash, ... (Linux)
 scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock   # needs zstd
 FORENSICAT_JOURNAL_SAMPLES=.samples-journal cargo test --test journal_samples -- --include-ignored
@@ -335,6 +341,7 @@ FORENSICAT_SMALL_VOLUME=/mnt/forensicat-small FORENSICAT_PIVOT_SAMPLES=.samples-
 - [docs/shell-artifacts.md](docs/shell-artifacts.md): Prefetch, LNK, jump lists and the Recycle Bin: detection, events, the decoder fixes, and their verification against Plaso and Eric Zimmerman's tools.
 - [docs/shell-decoder-evaluation.md](docs/shell-decoder-evaluation.md): why those decoders are the `sootmark-*` crates.
 - [docs/text-logs.md](docs/text-logs.md): PCA, SetupAPI, the Windows Firewall log, PowerShell transcripts and Defender detection history: why Forensicat reads them itself, local time conversion, and their verification against Plaso and a second reference.
+- [docs/app-logs.md](docs/app-logs.md): Defender support logs, AnyDesk, TeamViewer, ScreenConnect, PowerShell history and Intune logs: whose clock each time is, what is read and left out, and the verification against Plaso and dissect.target.
 - [docs/browser.md](docs/browser.md): Chromium-family and Firefox databases: what is read, time encodings, write-ahead logs and hot journals, and their verification against Plaso and Hindsight.
 - [docs/srum.md](docs/srum.md): the SRUM database: why the ESE reader is `sootmark-ese`, what is read, times, names from the SOFTWARE hive, ESE logs, and the verification against Plaso, dissect.esedb and SrumECmd.
 - [docs/linux-logs.md](docs/linux-logs.md): Linux login records, syslog, audit logs, shell histories and package logs: whose time zone, which year, what is read, damage, and the verification against `last`, `ausearch`, the shells and Plaso.

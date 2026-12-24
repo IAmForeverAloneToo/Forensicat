@@ -129,7 +129,7 @@ fetch a public sample; everything after it can run with the network off.
    ```
    Expected: `forensicat: complete: 1 file(s), 2261 event(s), 0 error line(s), ...`, exit status `0`,
    timeline.jsonl `c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb`, and report.md
-   `43e10249569cadff3a393bf8ee3e987565b226b99184d8c95d05a6d419d1b3b0`.
+   `bbf3be5883a14d9ab6ea26c3c3ffa3e58e033885253f941a5916a6f83b10625e`.
 
    Builds from before the rename to Forensicat (`wlp.exe`) give timeline.jsonl
    `7d243d8fb73e3aa476479f8313aaff2a47be621eba1a93f9ca2017f015999844`, the same events under the
@@ -147,6 +147,7 @@ fetch a public sample; everything after it can run with the network off.
    | the first builds named `forensicat`, before the scheduled task and BITS readers | `f188c7279d628139eb3dc8a74a54e850d118a7c9802c175b6fca62eb74b453fc` |
    | with the scheduled task and BITS readers, before the systemd journal reader | `0601a806f98a094b428b01b962a7345a09d3502a4ccefe1bfce92cf183ad622f` |
    | with the systemd journal reader, before the Linux logins and text logs | `2d10d6ed8ee02c8cbcee684a82bfc5c7c545422832a2b26d4ce00f1bb0e091aa` |
+   | with the Linux logins and text logs, before the Defender, remote access and Intune logs | `43e10249569cadff3a393bf8ee3e987565b226b99184d8c95d05a6d419d1b3b0` |
 6. Send back the Windows edition, version and architecture from the last command, the exit
    status and the two hashes. Matching hashes mean the PC produced byte-for-byte the output that
    Linux and the CI Windows runners produce. Delete `$HOME\forensicat-check` afterwards.

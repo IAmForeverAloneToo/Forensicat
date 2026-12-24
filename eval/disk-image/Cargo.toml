@@ -2,6 +2,7 @@
 name = "disk-image-eval"
 version = "0.0.0"
 edition = "2021"
+license = "AGPL-3.0-only"
 publish = false
 description = "Evaluation only: reads disk images, NTFS volumes and shadow copies with each candidate library and prints hashes to compare with libyal and The Sleuth Kit"
 

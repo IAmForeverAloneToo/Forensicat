@@ -8,6 +8,8 @@
 #             ps, ss, lsof, systemctl, dpkg and the engines' own answers.
 #   minimal:  a container that holds nothing but pounce.
 #   control:  pounce killed at every write of its status file, and out of disk space.
+#   parts:    the runner collected in parts, and in encrypted parts; what each part costs when
+#             it is missing or damaged, worked out with age, zstd and tarfile, against verify.
 #   distros:  the same checks in a container of each distribution in scope.
 # The comparison with the old shell script cannot run here: that script is in a
 # private repository. docs/pounce-linux.md has its result.
@@ -81,6 +83,7 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup target add "$TARGET"
           bash scripts/ci/apt.sh musl-tools zstd xz-utils libcap2-bin strace bindfs lsof podman uidmap slirp4netns
+          bash scripts/ci/age.sh
 
       - name: Build the static pounce, and forensicat
         run: |
@@ -93,7 +96,7 @@ jobs:
           ! readelf -dW "$P" | grep -q NEEDED
 
       - name: Collector tests
-        run: FCAT_REQUIRE_CLI=1 cargo test --locked -p forensicat-core -p pounce
+        run: FCAT_REQUIRE_CLI=1 FCAT_REQUIRE_AGE=1 cargo test --locked -p forensicat-core -p pounce
 
       - name: Nothing but pounce in the container
         run: |
@@ -151,6 +154,25 @@ jobs:
           # not under /home/runner, which other users cannot enter
           sudo mkdir -p /var/lib/pounce-ci
           sudo sh tools/linux-collector/live.sh "target/$TARGET/release/pounce" target/debug/forensicat /var/lib/pounce-ci
+
+      - name: In parts and encrypted, with each part missing and damaged in turn
+        if: "!cancelled()"
+        run: |
+          python3 -m venv "$RUNNER_TEMP/parts-venv"
+          "$RUNNER_TEMP/parts-venv/bin/python" -m pip install -q --require-hashes -r tools/collection/requirements.txt
+          mkdir "$RUNNER_TEMP/parts"
+          P="$PWD/target/$TARGET/release/pounce"
+          K="$RUNNER_TEMP/parts/key.txt"
+          age-keygen -o "$K"
+          check() {
+              d="$RUNNER_TEMP/parts/$1"; shift
+              sudo "$P" --foreground --profile quick --out "$d" "$@" || test $? -eq 3
+              any=$(sudo find "$d" -name '*.tar.zst.0001*')
+              case "$any" in *.age) set -- "$K";; *) set --;; esac
+              sudo "$RUNNER_TEMP/parts-venv/bin/python" -I tools/collection/parts.py "$P" "$any" "$@"
+          }
+          check plain --part-size 1MiB
+          check locked --part-size 1MiB --encrypt-to "$(age-keygen -y "$K")"
 
       - name: Killed at every write of its status, a full disk, the priority and the clock
         if: "!cancelled()"

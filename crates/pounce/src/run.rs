@@ -1087,8 +1087,13 @@ fn collect(
     st.warnings = log.warnings;
     let _ = write_status(&st, &p.status);
     if o.foreground {
-        for f in p.files() {
-            println!("collection  {}", f.display());
+        let files = p.files();
+        print!("collection  {}", files[0].display());
+        match files.last().and_then(|f| f.file_name()) {
+            Some(last) if files.len() > 1 => {
+                println!(" to {} ({} files)", last.to_string_lossy(), files.len())
+            }
+            _ => println!(),
         }
         println!("manifest    {} (sha256 {msha})", p.manifest.display());
         println!("files       {complete} complete, {partial} partial, {failed} failed");

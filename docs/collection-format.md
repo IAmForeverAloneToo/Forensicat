@@ -90,7 +90,12 @@ offset is a physical address, with `physical_memory.json`
 (`forensicat.memory-image/1`: the tool and its SHA-256, the times, the memory
 ranges, and the ranges that could not be read and are zeros in the image);
 `processes/` and `lsass/` with minidumps; and `files/` with page, swap,
-hibernation and crash files.
+hibernation and crash files. Of a Linux host's memory
+([pounce-linux.md](pounce-linux.md#memory)) it holds `physical_memory.lime`,
+in the LiME format, with a `physical_memory.json` of the same format name that
+also has the `source`, what was `refused`, and the ranges `not_in_source`;
+`kernel/` with the kernel's types and symbols; and `processes/` with ELF core
+files and memory maps.
 
 ### Identical files
 
@@ -211,7 +216,7 @@ from `liblzma` (built from its bundled source, statically).
 - `files`: one record per stored or failed file: its path in the
   collection, its source (host path or command line), `method` (`api`,
   `raw_ntfs`, `command`, `reg_save`, `generated`, `winpmem`, `memory_tool`,
-  `minidump`), `origin` (`snapshot`,
+  `minidump`, `avml`, `proc_mem`), `origin` (`snapshot`,
   `live`, `directory`, `image`), the target, `status` (`complete`,
   `partial`, `failed`), size, bytes read, SHA-256 of the stored bytes, its
   segment, `same_as` ([Identical files](#identical-files)), the error, and the source's created, modified and accessed times

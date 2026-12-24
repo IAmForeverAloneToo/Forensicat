@@ -8,6 +8,9 @@
       "root_fs": "xfs",
       "selinux": "Enforcing",
       "homes": "btrfs"
+    },
+    "secure_boot": {
+      "no": "the image has no EFI system partition"
     }
   },
   "amzn2": {
@@ -23,6 +26,9 @@
     "when_gone": {
       "sums": "https://cdn.amazonlinux.com/os-images/latest/kvm/SHA256SUMS",
       "file": "amzn2-kvm-.*-x86_64\\.xfs\\.gpt\\.qcow2"
+    },
+    "secure_boot": {
+      "no": "the image has no EFI system partition"
     }
   },
   "rocky8": {
@@ -38,6 +44,9 @@
     "when_gone": {
       "sums": "https://dl.rockylinux.org/pub/rocky/8/images/x86_64/Rocky-8-GenericCloud-Base.latest.x86_64.qcow2.CHECKSUM",
       "file": "Rocky-8-GenericCloud-Base.*\\.qcow2"
+    },
+    "secure_boot": {
+      "keys": "microsoft"
     }
   },
   "rocky9-lvm": {
@@ -54,6 +63,9 @@
     "when_gone": {
       "sums": "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-LVM.latest.x86_64.qcow2.CHECKSUM",
       "file": "Rocky-9-GenericCloud-LVM.*\\.qcow2"
+    },
+    "secure_boot": {
+      "keys": "microsoft"
     }
   },
   "debian12": {
@@ -69,6 +81,9 @@
     "when_gone": {
       "sums": "https://cloud.debian.org/images/cloud/bookworm/latest/SHA512SUMS",
       "file": "debian-12-genericcloud-amd64\\.qcow2"
+    },
+    "secure_boot": {
+      "keys": "microsoft"
     }
   },
   "ubuntu2404": {
@@ -84,6 +99,9 @@
     "when_gone": {
       "sums": "https://cloud-images.ubuntu.com/releases/noble/release/SHA256SUMS",
       "file": "ubuntu-24\\.04-server-cloudimg-amd64\\.img"
+    },
+    "secure_boot": {
+      "keys": "microsoft"
     }
   },
   "al2023": {
@@ -99,6 +117,9 @@
     "when_gone": {
       "sums": "https://cdn.amazonlinux.com/al2023/os-images/latest/kvm/SHA256SUMS",
       "file": "al2023-kvm-.*-kernel-6\\.1-x86_64\\.xfs\\.gpt\\.qcow2"
+    },
+    "secure_boot": {
+      "keys": "amazon-linux-sb --yes enroll"
     }
   },
   "leap156": {
@@ -114,6 +135,9 @@
     "when_gone": {
       "sums": "https://download.opensuse.org/distribution/leap/15.6/appliances/openSUSE-Leap-15.6-Minimal-VM.x86_64-Cloud.qcow2.sha256",
       "file": "openSUSE-Leap-15\\.6-Minimal-VM\\.x86_64-.*\\.qcow2"
+    },
+    "secure_boot": {
+      "keys": "microsoft"
     }
   },
   "leap161": {
@@ -129,6 +153,9 @@
     "when_gone": {
       "sums": "https://download.opensuse.org/distribution/leap/16.1/appliances/Leap-16.1-Minimal-VM.x86_64-Cloud.qcow2.sha256",
       "file": "Leap-16\\.1-Minimal-VM\\.x86_64-.*\\.qcow2"
+    },
+    "secure_boot": {
+      "keys": "microsoft"
     }
   },
   "fedora45": {
@@ -140,6 +167,9 @@
       "root_fs": "btrfs",
       "selinux": "Enforcing",
       "homes": "btrfs"
+    },
+    "secure_boot": {
+      "keys": "microsoft"
     }
   }
 }

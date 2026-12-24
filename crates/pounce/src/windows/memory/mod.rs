@@ -18,12 +18,8 @@ use forensicat_core::targets::{expand, fill, Select, Target};
 use crate::engine::{Acc, Engine, Fatal};
 use crate::source::Source as _;
 
-const NOT_LIVE: &str = "memory is taken from the running host only (this run reads --source)";
-
-#[cfg_attr(not(windows), allow(dead_code))]
-fn mib(n: u64) -> String {
-    format!("{} MiB", n.div_ceil(1 << 20))
-}
+pub(crate) const NOT_LIVE: &str =
+    "memory is taken from the running host only (this run reads --source)";
 
 #[cfg_attr(not(windows), allow(dead_code))]
 /// The page and swap files the registry lists, as (drive, path below it).
@@ -170,7 +166,7 @@ impl Engine<'_> {
         true
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     pub(crate) fn t_memory_image(
         &mut self,
         _: &Target,
@@ -178,7 +174,7 @@ impl Engine<'_> {
     ) -> Result<Option<String>, Fatal> {
         Ok(Some(NOT_LIVE.into()))
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     pub(crate) fn t_process_dump(
         &mut self,
         _: &Target,
@@ -201,12 +197,12 @@ mod imp {
     use std::ffi::CStr;
     use std::fs::File;
     use std::path::{Path, PathBuf};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use forensicat_core::manifest::FileStatus;
     use forensicat_core::status::{Made, MadeKind, MadeState};
-    use forensicat_core::targets::{Select, Target};
-    use forensicat_core::writer::{sha256_file, Codec};
+    use forensicat_core::targets::Target;
+    use forensicat_core::writer::sha256_file;
     use serde_json::json;
     use windows_sys::Win32::Foundation::HMODULE;
     use windows_sys::Win32::System::LibraryLoader::{
@@ -217,12 +213,12 @@ mod imp {
 
     use super::pmem::{device_present, Device, Driver, DEVICE};
     use super::trust::Programs;
-    use super::{mib, stored, NOT_LIVE};
+    use super::{stored, NOT_LIVE};
     use crate::command::{self, show_arg, Outcome};
     use crate::engine::{Acc, Engine, Fatal};
     use crate::log::now_utc;
-    use crate::memory::{pick, Image, Tool};
-    use crate::windows::api::{background_mode, foreground_mode};
+    use crate::memory::take::{dump_source, listed, mib, safe_name};
+    use crate::memory::{Image, Tool};
     use crate::windows::live::process::machines;
     use crate::windows::live::sys::{error_text, last_error, wide, Handle};
 
@@ -285,18 +281,6 @@ mod imp {
         }
     }
 
-    fn safe_name(s: &str) -> String {
-        s.chars()
-            .map(|c| {
-                if c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | ' ') {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect()
-    }
-
     impl Engine<'_> {
         pub(crate) fn t_memory_image(
             &mut self,
@@ -346,51 +330,10 @@ mod imp {
                 )));
             }
             let ram = physical_memory();
-            if let Err(e) = self.reserve.room(ram) {
-                return Ok(Err(format!("no memory image: {e}")));
-            }
-            // whatever happens next, what is written so far is whole
-            self.w.sync().map_err(Fatal)?;
-            // xz at its best would take hours, while memory changes
-            let before = self.w.codec();
-            if matches!(before, Codec::Xz { .. }) {
-                self.w
-                    .set_codec(Codec::Xz {
-                        preset: 0,
-                        extreme: false,
-                    })
-                    .map_err(Fatal)?;
-                acc.notes
-                    .push("compressed at xz's fastest setting, to be done sooner".into());
-            }
-            let back = !self.priority
-                && match foreground_mode() {
-                    Ok(()) => true,
-                    Err(e) => {
-                        self.log
-                            .warn(&format!("the image is read at background priority: {e}"));
-                        false
-                    }
-                };
-            let started = Instant::now();
-            let r = match tool {
-                Tool::WinPmem(p) => self.winpmem(t, p, &sha, acc),
-                Tool::Own(p, args) => self.own_tool(t, p, args, &sha, ram, acc),
-            };
-            self.log.info(&format!(
-                "memory image: finished after {:.0} s",
-                started.elapsed().as_secs_f64()
-            ));
-            if back {
-                if let Err(e) = background_mode() {
-                    self.log
-                        .warn(&format!("background priority not set again: {e}"));
-                }
-            }
-            let r = r?;
-            self.w.set_codec(before).map_err(Fatal)?;
-            self.w.sync().map_err(Fatal)?;
-            Ok(r)
+            self.imaging(ram, acc, &mut |e, acc| match tool {
+                Tool::WinPmem(p) => e.winpmem(t, p, &sha, acc),
+                Tool::Own(p, args) => e.own_tool(t, p, args, &sha, ram, acc),
+            })
         }
 
         fn winpmem(
@@ -535,12 +478,6 @@ mod imp {
             let dest = format!("{}/physical_memory.raw", t.dest);
             self.store_reader(&mut image, len, &dest, DEVICE, &t.id, "winpmem", acc)?;
             let lost = image.unreadable_bytes();
-            let ranges = |v: &[(u64, u64)]| {
-                v.iter()
-                    .map(|r| json!({"start": r.0, "length": r.1}))
-                    .collect::<Vec<_>>()
-            };
-            const LISTED: usize = 20_000;
             let about = json!({
                 "format": "forensicat.memory-image/1",
                 "image": dest,
@@ -550,13 +487,13 @@ mod imp {
                 "finished_utc": now_utc(),
                 "size": len,
                 "memory_bytes": memory,
-                "ranges": ranges(&info.ranges),
+                "ranges": listed(&info.ranges),
                 "cr3": format!("0x{:x}", info.cr3),
                 "kernel_base": format!("0x{:x}", info.kernel_base),
                 "nt_build": info.build & 0xffff,
                 "unreadable_bytes": lost,
                 "unreadable_ranges": image.unreadable.len(),
-                "unreadable": ranges(&image.unreadable[..image.unreadable.len().min(LISTED)]),
+                "unreadable": listed(&image.unreadable),
             });
             let mut text = serde_json::to_vec_pretty(&about).unwrap_or_default();
             text.push(b'\n');
@@ -681,17 +618,6 @@ mod imp {
             let Some(mut run) = self.memory.take().filter(|_| self.host.live) else {
                 return Ok(Some(NOT_LIVE.into()));
             };
-            let r = self.dumps(t, &mut run, acc);
-            self.memory = Some(run);
-            r.map(|()| None)
-        }
-
-        fn dumps(
-            &mut self,
-            t: &Target,
-            run: &mut crate::memory::Run,
-            acc: &mut Acc,
-        ) -> Result<(), Fatal> {
             let lsass = self
                 .host
                 .windows
@@ -699,50 +625,16 @@ mod imp {
                 .as_ref()
                 .map(|s| s.join("lsass.exe").to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let procs = std::mem::take(&mut run.procs);
-            let (chosen, notes) = pick(t, &procs, &lsass, &Programs::new());
-            acc.notes.extend(notes);
-            if chosen.is_empty() && acc.notes.is_empty() {
-                acc.notes.push("no process matches".into());
-            }
-            if t.select == Some(Select::Lsass) && !chosen.is_empty() {
-                let w = "--lsass: dumping lsass.exe, which holds passwords' hashes, tickets and keys of whoever is signed in; keep the collection accordingly";
-                self.log.warn(w);
-                self.warnings.push(w.into());
-            }
-            let mut count = 0;
-            let mut left = t.cap_bytes.unwrap_or(u64::MAX);
-            for (p, why) in chosen {
-                acc.matched += 1;
-                let who = format!("{} ({})", p.name, p.pid);
-                if let Some(by) = run.dumped.get(&(p.pid, p.created)) {
-                    acc.notes.push(format!("{who}: {why}; dumped by {by}"));
-                    continue;
-                }
-                if t.max_count.is_some_and(|m| count >= m) || left == 0 {
-                    acc.partial += 1;
-                    acc.notes.push(format!(
-                        "{who}: {why}; NOT dumped, this target's limit is reached"
-                    ));
-                    continue;
-                }
-                count += 1;
-                let max = t.max_file_bytes.unwrap_or(u64::MAX).min(left);
-                self.log.info(&format!("dumping {who}: {why}"));
-                match self.dump(t, p, &lsass, max, acc)? {
-                    Ok(n) => {
-                        left = left.saturating_sub(n);
-                        run.dumped.insert((p.pid, p.created), t.id.clone());
-                        acc.notes.push(format!("{who}: {why}"));
-                    }
-                    Err(e) => {
-                        acc.failed += 1;
-                        acc.notes.push(format!("{who}: {why}; NOT dumped: {e}"));
-                    }
-                }
-            }
-            run.procs = procs;
-            Ok(())
+            let r = self.dumps(
+                t,
+                &mut run,
+                &lsass,
+                &Programs::new(),
+                acc,
+                &mut |e, p, max, acc| e.dump(t, p, &lsass, max, acc),
+            );
+            self.memory = Some(run);
+            r.map(|()| None)
         }
 
         /// Dump one process to the work folder and store it. Returns the
@@ -807,17 +699,11 @@ mod imp {
                     } else {
                         format!("{}/{}_{}.dmp", t.dest, safe_name(&p.name), p.pid)
                     };
-                    let source = format!(
-                        "process {} {}, started {}",
-                        p.pid,
-                        p.path.as_deref().unwrap_or(&p.name),
-                        p.start_utc.as_deref().unwrap_or("at an unknown time")
-                    );
                     if how.contains("held meanwhile") {
                         self.log.warn(&format!("{}: {how}", p.name));
                     }
                     let st: FileStatus =
-                        self.store_local(&file, &dest, &source, &t.id, "minidump", acc)?;
+                        self.store_local(&file, &dest, &dump_source(p), &t.id, "minidump", acc)?;
                     if stored(st) {
                         Ok(n)
                     } else {

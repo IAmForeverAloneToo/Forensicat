@@ -31,7 +31,7 @@ const KEYS: &[(&str, Shape, For)] = &[
     ("profile", Shape::Text, For::Any),
     ("out", Shape::Path, For::Any),
     ("pace", Shape::Text, For::Any),
-    ("memory", Shape::Text, For::LiveWindows),
+    ("memory", Shape::Text, For::Live),
     ("memory_tool", Shape::Path, For::LiveWindows),
     ("memory_tool_args", Shape::Text, For::LiveWindows),
     ("memory_tool_sha256", Shape::Text, For::LiveWindows),
@@ -323,10 +323,10 @@ mod tests {
 
     #[test]
     fn keys_for_another_kind_of_run_are_left_out_and_said() {
-        let f = "memory = \"full\"\ntime_server = \"x\"\nprofile = \"quick\"";
+        let f = "memory = \"full\"\nlsass = true\ntime_server = \"x\"\nprofile = \"quick\"";
         let o = with(f, &["--os", "linux"]).unwrap();
-        assert!(o.memory.level.is_none() && o.time_server.is_some());
-        assert!(o.notes[0].contains("memory"), "{:?}", o.notes);
+        assert!(o.memory.level.is_some() && !o.memory.lsass && o.time_server.is_some());
+        assert!(o.notes[0].contains("lsass"), "{:?}", o.notes);
         let o = with(f, &["--source", "/nowhere"]).unwrap();
         assert!(o.memory.level.is_none() && o.time_server.is_none());
         assert_eq!(o.profile.as_deref(), Some("quick"));

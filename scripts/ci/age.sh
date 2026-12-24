@@ -16,7 +16,7 @@ curl -sSfL --retry 5 --retry-all-errors --max-time 120 -o "$d/$f" \
   "https://github.com/FiloSottile/age/releases/download/$V/$f"
 echo "$sum  $d/$f" | sha256sum -c -
 case "$f" in
-  *.zip) unzip -q "$d/$f" -d "$d"; mkdir -p "$to"; cp "$d"/age/age*.exe "$to" ;;
+  *.zip) python -I -m zipfile -e "$(cygpath -w "$d/$f")" "$(cygpath -w "$d")"; mkdir -p "$to"; cp "$d"/age/age*.exe "$to" ;;
   *) tar -xzf "$d/$f" -C "$d"; sudo install -t "$to" "$d/age/age" "$d/age/age-keygen" ;;
 esac
 rm -r "$d"

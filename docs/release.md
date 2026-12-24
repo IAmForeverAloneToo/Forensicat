@@ -1,54 +1,87 @@
-# Portable Windows x64 release
+# Releases
 
-Forensicat ships as one zip, `forensicat-<version>-windows-x64.zip`, with a SHA-256 file beside it. Unzip it
-anywhere and run `forensicat.exe`: there is no installer, no admin rights are needed, and nothing else
-has to be installed (no Visual C++ redistributable, Python, .NET, Docker or WSL). It never uses
-the network.
+A release has four packages. Each holds one program that needs no installer and nothing else on the
+machine (no Visual C++ redistributable, Python, .NET, Docker, WSL or Linux library). Unpack it
+anywhere and run the program.
 
-The zip holds one folder, `forensicat-<version>-windows-x64\`:
+| Package | Program |
+|---|---|
+| `forensicat-<version>-windows-x64.zip` | `forensicat.exe`, the parser. It needs no admin rights and never uses the network |
+| `pounce-<version>-windows-x64.zip` | `pounce.exe`, the collector for Windows ([pounce.md](pounce.md)) |
+| `pounce-<version>-linux-x86_64.tar.gz` | `pounce`, the collector for Linux on x86_64 ([pounce-linux.md](pounce-linux.md)) |
+| `pounce-<version>-linux-aarch64.tar.gz` | the same for Linux on arm64 |
+
+Beside each is its SHA-256 in `<package>.sha256`, in the `sha256sum` format. The two Windows programs
+also run on Windows 11 on ARM64, under its x64 emulation. There is no Linux package of the parser:
+`forensicat.exe` reads Linux collections on Windows.
+
+A package holds one folder, named like the package:
 
 | File | What it is |
 |---|---|
-| `forensicat.exe` | the program; the only executable in the zip |
-| `README.md`, `docs\*.md` | usage, output formats, verification and limits (this file is `docs\release.md`) |
-| `LICENSE` | Forensicat's own license, AGPL-3.0-only (see `docs\licensing.md`) |
-| `THIRD-PARTY-LICENSES.txt` | license expression and license, notice and copyright files of every Rust crate linked into `forensicat.exe`, the notice of the C code one of them compiles in (SQLite, public domain), and the notices of tables taken from other projects |
-| `BUILD-INFO.txt` | commit, workflow run, runner image, `rustc -vV`, and the SHA-256 of `forensicat.exe` |
+| `forensicat.exe`, `pounce.exe` or `pounce` | the program; the only executable in the package |
+| `README.md`, `docs/*.md` | usage, output formats, verification and limits of both programs (this file is `docs/release.md`) |
+| `LICENSE` | Forensicat's own license, AGPL-3.0-only (see [licensing.md](licensing.md)) |
+| `THIRD-PARTY-LICENSES.txt` | license expression and license, notice and copyright files of every Rust crate linked into this program, the notices of the C code in it (SQLite, public domain, in `forensicat.exe`; musl, MIT, in `pounce` for Linux), and those of tables and paths taken from other projects |
+| `BUILD-INFO.txt` | commit, workflow run, runner image, `rustc -vV`, and the SHA-256 of the program |
 | `SHA256SUMS.txt` | SHA-256 of every other file in the folder |
 
-The zip's own SHA-256 is in `forensicat-<version>-windows-x64.zip.sha256`, in the `sha256sum` format.
+## Where they come from
 
-## Where it comes from
+GitHub Actions builds them; nothing is built by hand, and nothing is built for the release: it ships the
+programs that the checks of its commit built and tested.
 
-Every CI run of `.github/workflows/ci.yml` builds it; nothing is built by hand.
+1. **The programs.** Each is built once per run, tested, and kept with its `BUILD-INFO.txt` as a
+   workflow artifact, only when every test in its job has passed:
+   - `forensicat.exe` by the `windows-build` job of `ci.yml`, natively on GitHub's `windows-2025` image
+     (`cargo build --locked --release`, target `x86_64-pc-windows-msvc`, C runtime linked statically by
+     `.cargo/config.toml`). Its import table must list only Windows system DLLs and no networking DLL
+     (`tools/check_pe_imports.py --no-network`).
+   - `pounce.exe` by `collector.yml`, the same way.
+   - `pounce` for Linux by `linux-collector.yml`, on an x86_64 and an arm64 machine, linked statically.
+2. **The packages.** `tools/third_party_licenses.py` writes `THIRD-PARTY-LICENSES.txt` from
+   `cargo metadata` for the program and its platform; it fails on any license outside a permissive set,
+   and on a crate with no license text. `tools/package_release.py` builds the package. Entries are
+   sorted and carry the commit's time, so the same inputs give the same bytes; every package is built
+   twice and compared. `ci.yml` packages the parser on every run, as the workflow artifact
+   **`forensicat-windows-x64-release`** (90 days); `release.yml` packages `pounce`.
+3. **The release.** `.github/workflows/release.yml` publishes a GitHub pre-release of `main`'s latest
+   commit. Start it by merging a release request, `release/<tag>.json`, to `main`, or from the Actions
+   tab ("Run workflow" on `main`, with the tag). In this order, it
+   - checks that the tag matches the version of every crate, that `release/<tag>.md` has the notes, and
+     that neither the tag nor the release exists yet;
+   - waits until **every** workflow that runs on `main` has finished on that commit, and stops unless
+     every job of every one passed (`scripts/ci/release_gate.py` reads the list from
+     `.github/workflows`, so a new check counts from the day it is added; a skipped or cancelled job is
+     not a pass);
+   - packages the programs those runs built, and compares the tree and the SHA-256 in each
+     `BUILD-INFO.txt` with what is being released;
+   - runs the packages on clean machines (below);
+   - creates the tag and the pre-release, with the notes, the SHA-256 of every package and program and
+     the table of checks, then downloads the files again and compares them.
 
-1. The **windows** job builds `forensicat.exe` natively on GitHub's `windows-2025` image
-   (`cargo build --locked --release`, target `x86_64-pc-windows-msvc`, C runtime linked
-   statically by `.cargo/config.toml`), runs every native test on it, and checks that its import
-   table lists only Windows system DLLs and no networking DLL (`tools/check_pe_imports.py
-   --no-network`).
-2. The **package** job takes that same `forensicat.exe` (the job artifact, not a rebuild), writes
-   `THIRD-PARTY-LICENSES.txt` from `cargo metadata` (`tools/third_party_licenses.py`; it fails on
-   any license outside a permissive set, or on a crate with no license text), and builds the zip
-   with `tools/package_release.py`. Zip entries are sorted and carry the commit's time, so the
-   same inputs give the same zip bytes; the job builds it twice and compares.
-3. The zip is kept as the workflow artifact **`forensicat-windows-x64-release`** (90 days).
-4. **Releases.** `.github/workflows/release.yml` publishes a GitHub pre-release. Start it from the
-   Actions tab ("Run workflow" on `main`, with the tag), or merge a release request,
-   `release/<tag>.json`, to `main`. It runs the whole of CI above on `main`'s latest commit,
-   checks that the tag matches the version in `Cargo.toml` and that neither the tag nor the
-   release exists yet, takes that run's zip, checks it again with `tools/package_release.py`,
-   and creates the tag on that commit and the pre-release with the zip and its `.sha256`. The
-   notes are `release/<tag>.md` (if present) followed by the commit, the CI run and both SHA-256
-   values. It then downloads the assets again and compares their hashes. A by-hand check on a PC
+   On another branch, or with `trial` ticked, it does all of this but publish. A by-hand check on a PC
    is not required before a pre-release.
 
 ## How the release is checked
 
-The **release-smoke** job runs on three GitHub-hosted images: `windows-2025` and `windows-2022`
-(Windows Server, x64) and `windows-11-arm` (Windows 11 on ARM64, where the x64 `forensicat.exe` runs
-under Windows' built-in x64 emulation). It checks out only the test scripts; it builds nothing,
-and no Rust toolchain is used. On each:
+`release.yml` runs the packages as they will be published, on machines that built nothing. Each package
+is checked against its `.sha256` file, unpacked by the system's own program (`tar`, `Expand-Archive`)
+and every file compared with `SHA256SUMS.txt`. Then `tools/release_smoke.py` has the programs do a
+whole job:
+
+| Machine | What runs there |
+|---|---|
+| Ubuntu 24.04, x86_64 and arm64 | `pounce` collects the machine as root, and a new Debian 13 container, and verifies both |
+| Windows Server 2025 and 2022 (x64), Windows 11 (ARM64) | `pounce.exe` collects the machine through a snapshot and verifies it; `forensicat.exe` verifies that collection and the two of the Debian containers, and makes the timeline of each |
+
+The collections use the quick profile. Each must be intact for both programs, name the very program
+that ran (by SHA-256) and hold what every such machine has; the snapshot must be gone; the timeline must
+have live processes and records from files, as many events as its manifest says.
+
+The parser's zip is also checked by the **release-smoke** job of every `ci.yml` run, on the same three
+Windows images. It checks out only the test scripts; it builds nothing, and no Rust toolchain is used.
+On each:
 
 - The zip matches its `.sha256` file (with Python and with `Get-FileHash`), holds exactly the
   layout above, and every file matches `SHA256SUMS.txt`, before and after Windows' own
@@ -71,9 +104,9 @@ and no Rust toolchain is used. On each:
 
 - **Windows 11 on x64.** GitHub has no Windows 10 or Windows 11 x64 runner image for this
   repository (its x64 Windows images are Windows Server; the Windows 11 Desktop image exists only
-  for paid larger runners of organizations). Windows 11 is covered only on ARM64, with `forensicat.exe`
+  for paid larger runners of organizations). Windows 11 is covered only on ARM64, with both programs
   emulated. Windows 10 was checked by hand once (below); later builds are not re-checked there.
-- **Code signing.** `forensicat.exe` is not signed. Windows SmartScreen may warn when it is started from
+- **Code signing.** The programs are not signed. Windows SmartScreen may warn when one is started from
   Explorer after a download; running it from a PowerShell or Command Prompt window is the
   expected use.
 
@@ -96,21 +129,22 @@ Windows runners for that input. Pre-releases built later were not re-checked on 
 About five minutes, in PowerShell (no admin window needed). Step 4 needs the internet once, to
 fetch a public sample; everything after it can run with the network off.
 
-1. Open the latest green CI run on `main` in the repository's **Actions** tab, and under
-   **Artifacts** download **forensicat-windows-x64-release** (GitHub needs you signed in). Unzip that
-   download; it holds `forensicat-0.1.0-windows-x64.zip` and `forensicat-0.1.0-windows-x64.zip.sha256`.
+1. Download `forensicat-0.2.0-windows-x64.zip` and `forensicat-0.2.0-windows-x64.zip.sha256` from the
+   [v0.2.0 release](https://github.com/IAmForeverAloneToo/Forensicat/releases/tag/v0.2.0). For a newer
+   build, open a green CI run on `main` in the **Actions** tab and download
+   **forensicat-windows-x64-release** under **Artifacts** (GitHub needs you signed in).
 2. In PowerShell, in that folder, check the zip:
    ```powershell
-   (Get-FileHash .\forensicat-0.1.0-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
-   Get-Content .\forensicat-0.1.0-windows-x64.zip.sha256
+   (Get-FileHash .\forensicat-0.2.0-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+   Get-Content .\forensicat-0.2.0-windows-x64.zip.sha256
    ```
    The two hashes must be the same.
 3. Unpack it and ask for the version:
    ```powershell
-   Expand-Archive .\forensicat-0.1.0-windows-x64.zip -DestinationPath $HOME\forensicat-check
-   & $HOME\forensicat-check\forensicat-0.1.0-windows-x64\forensicat.exe --version
+   Expand-Archive .\forensicat-0.2.0-windows-x64.zip -DestinationPath $HOME\forensicat-check
+   & $HOME\forensicat-check\forensicat-0.2.0-windows-x64\forensicat.exe --version
    ```
-   It prints a line that starts with `forensicat 0.1.0`.
+   It prints a line that starts with `forensicat 0.2.0`.
 4. Fetch one public sample log (pinned, the same file the tests use) and check it:
    ```powershell
    New-Item -ItemType Directory $HOME\forensicat-check\in | Out-Null
@@ -120,7 +154,7 @@ fetch a public sample; everything after it can run with the network off.
    Expected: `5f29a03cf8c1b4bfbd82c4074ccc81ecfe85d7ee15375afc352ed5025c9a4d8d`.
 5. Optionally turn the network off now. Then run Forensicat and look at the result:
    ```powershell
-   & $HOME\forensicat-check\forensicat-0.1.0-windows-x64\forensicat.exe timeline $HOME\forensicat-check\in --out $HOME\forensicat-check\out --evidence-instance pc-check
+   & $HOME\forensicat-check\forensicat-0.2.0-windows-x64\forensicat.exe timeline $HOME\forensicat-check\in --out $HOME\forensicat-check\out --evidence-instance pc-check
    "exit status: $LASTEXITCODE"
    (Get-FileHash $HOME\forensicat-check\out\timeline.jsonl).Hash.ToLower()
    (Get-FileHash $HOME\forensicat-check\out\report.md).Hash.ToLower()
@@ -128,12 +162,12 @@ fetch a public sample; everything after it can run with the network off.
    ```
    Expected: `forensicat: complete: 1 file(s), 2261 event(s), 0 error line(s), ...`, exit status `0`,
    timeline.jsonl `c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb`, and report.md
-   `62e2c1b807b5bb086f18a4eec93af8cc9aa5a0d88682e6fe1cb034bdfe4576d3`.
+   `91a8ee0030c4c3fa01bfdce4e0f591eb40abaaa9f4edee0efb03c3e29cb3d614`.
 
    Builds from before the rename to Forensicat (`wlp.exe`) give timeline.jsonl
    `7d243d8fb73e3aa476479f8313aaff2a47be621eba1a93f9ca2017f015999844`, the same events under the
    old schema name and source ID prefix. The report.md differs by build, because the report names
-   the decoders and pivot rules of the build that wrote it:
+   the version, decoders and pivot rules of the build that wrote it:
 
    | Build | report.md |
    |---|---|
@@ -149,6 +183,7 @@ fetch a public sample; everything after it can run with the network off.
    | with the Linux logins and text logs, before journal messages were decoded | `43e10249569cadff3a393bf8ee3e987565b226b99184d8c95d05a6d419d1b3b0` |
    | with journal messages decoded, before the Defender, remote access and Intune logs | `a06285ec0d848ee9b002f9d98469b821a7bab98aad42298a75af103727a361c9` |
    | with the Defender, remote access and Intune logs, before live data | `37dae297804446fa754fd1c58b314e0db83e36b4dc51d3410789ead4ba489678` |
+   | with live data, before version 0.2.0 | `62e2c1b807b5bb086f18a4eec93af8cc9aa5a0d88682e6fe1cb034bdfe4576d3` |
 6. Send back the Windows edition, version and architecture from the last command, the exit
    status and the two hashes. Matching hashes mean the PC produced byte-for-byte the output that
    Linux and the CI Windows runners produce. Delete `$HOME\forensicat-check` afterwards.

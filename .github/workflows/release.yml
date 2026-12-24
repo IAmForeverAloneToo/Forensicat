@@ -1,14 +1,29 @@
 name: release
 
-# Publishes a GitHub pre-release of main's latest commit: the whole of CI runs on that commit,
-# and its zip is published. Start it from the Actions tab (Run workflow on main, with the tag),
-# or merge a release request, release/<tag>.json, to main.
+# Publishes a GitHub pre-release of both programs from one commit on main. Nothing is built for
+# it: the programs are the ones that commit's own checks built and tested.
+#
+#   request         the tag matches the version of all three crates, and is new
+#   checks          waits until every workflow that runs on main has passed on this commit
+#   package         takes the programs those runs built, adds licenses, docs and hashes
+#   smoke-linux     the packages on clean Linux machines: collect and verify
+#   smoke-windows   the packages on clean Windows machines: collect, verify and parse, and
+#                   parse what the Linux machines collected
+#   publish         the tag, the pre-release, and the files read back
+#
+# Start it by merging a release request, release/<tag>.json, to main, or from the Actions tab
+# (Run workflow on main, with the tag). On another branch, or with "trial", it does everything
+# but publish.
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to create on main's latest commit, e.g. v0.1.0 (must match Cargo.toml)"
+        description: "Tag to create on main's latest commit, e.g. v0.2.0 (must match Cargo.toml)"
         required: true
+      trial:
+        description: "Do everything but publish"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['release/*.json']
@@ -30,6 +45,8 @@ jobs:
     outputs:
       tag: ${{ steps.req.outputs.tag }}
       notes: ${{ steps.req.outputs.notes }}
+      version: ${{ steps.req.outputs.version }}
+      trial: ${{ steps.req.outputs.trial }}
     steps:
       # actions/checkout cannot fetch from this SHA-256 repository; check out with plain git.
       - name: Check out (SHA-256 object format)
@@ -47,9 +64,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TRIAL: ${{ inputs.trial }}
         run: |
+          trial=false
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            test "$GITHUB_REF" = refs/heads/main || { echo "::error::run this workflow on main"; exit 1; }
+            if [ "$GITHUB_REF" != refs/heads/main ] || [ "$INPUT_TRIAL" = true ]; then
+              trial=true
+              echo "::notice::a trial: nothing will be published"
+            fi
             tag="$INPUT_TAG"; notes="release/$tag.md"
           else
             req=$(git diff --name-only --diff-filter=AM HEAD~1 HEAD -- 'release/*.json' | head -n1)
@@ -63,27 +85,278 @@ jobs:
             notes=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("notes", ""))' "$req")
           fi
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
+          for c in crates/*/Cargo.toml; do
+            grep -qxF "version = \"$version\"" "$c" || { echo "::error::$c is not at version $version"; exit 1; }
+          done
           echo "tag $tag, Cargo.toml version $version, commit $GITHUB_SHA"
           test "$tag" = "v$version" || { echo "::error::tag $tag does not match Cargo.toml version $version"; exit 1; }
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then echo "::error::tag $tag already exists"; exit 1; fi
             if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" >/dev/null 2>&1; then echo "::error::release $tag already exists"; exit 1; fi
           fi
+          test -f "$notes" || { echo "::error::no release notes ($notes)"; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "trial=$trial" >> "$GITHUB_OUTPUT"
           echo "notes=$notes" >> "$GITHUB_OUTPUT"
 
-  ci:
-    name: CI on the commit to release
+  checks:
+    name: Every check on this commit has passed
     needs: request
-    # A pull request already runs CI through ci.yml; only a real release builds again here.
+    # A pull request checks the request only.
     if: github.event_name != 'pull_request'
-    uses: ./.github/workflows/ci.yml
+    runs-on: ubuntu-24.04
+    # The checks take under an hour when machines are free, and wait for hours when they are not.
+    timeout-minutes: 350
     permissions:
       contents: read
+      actions: read
+    outputs:
+      ci: ${{ steps.gate.outputs.ci }}
+      collector: ${{ steps.gate.outputs.collector }}
+      linux_collector: ${{ steps.gate.outputs.linux_collector }}
+      total: ${{ steps.gate.outputs.total }}
+    steps:
+      - name: Check out (SHA-256 object format)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Wait for them, and count them
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIAL: ${{ needs.request.outputs.trial == 'true' && '--trial' || '' }}
+        run: |
+          python3 -I scripts/ci/release_gate.py "$GITHUB_SHA" "$RUNNER_TEMP/checks.md" $TRIAL
+          cat "$RUNNER_TEMP/checks.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-checks
+          path: ${{ runner.temp }}/checks.md
+
+  package:
+    name: Package the programs those checks built
+    needs: [request, checks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    env:
+      VERSION: ${{ needs.request.outputs.version }}
+      TRIAL: ${{ needs.request.outputs.trial }}
+    steps:
+      - name: Check out (SHA-256 object format)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install the pinned Rust toolchain (for cargo metadata only)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Fetch the parser's package and the three pounce programs from their runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          get() { gh run download "$1" --repo "$GITHUB_REPOSITORY" --name "$2" --dir "$3"; }
+          get "${{ needs.checks.outputs.ci }}" forensicat-windows-x64-release dist
+          get "${{ needs.checks.outputs.collector }}" pounce-windows-x64-release built/windows-x64
+          get "${{ needs.checks.outputs.linux_collector }}" pounce-linux-x86_64 built/linux-x86_64
+          get "${{ needs.checks.outputs.linux_collector }}" pounce-linux-aarch64 built/linux-aarch64
+          find dist built -type f -exec ls -l {} +
+
+      - name: Build pounce's packages (reproducible from the same inputs)
+        run: |
+          ts=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)
+          pack() {
+            cargo metadata --format-version 1 --locked --filter-platform "$2" --manifest-path crates/pounce/Cargo.toml > "$RUNNER_TEMP/metadata.json"
+            python3 -I tools/third_party_licenses.py "$RUNNER_TEMP/metadata.json" "$2" "$RUNNER_TEMP/licenses.txt"
+            for d in dist "$RUNNER_TEMP/again"; do
+              python3 -I tools/package_release.py build --package "pounce-$1" --exe "built/$1/$3" \
+                --licenses "$RUNNER_TEMP/licenses.txt" --build-info "built/$1/BUILD-INFO.txt" --timestamp "$ts" --out-dir "$d"
+            done
+          }
+          pack windows-x64 x86_64-pc-windows-msvc pounce.exe
+          pack linux-x86_64 x86_64-unknown-linux-musl pounce
+          pack linux-aarch64 aarch64-unknown-linux-musl pounce
+          for f in "$RUNNER_TEMP"/again/*; do cmp "$f" "dist/$(basename "$f")"; done
+
+      - name: Check all four, and that each program was built from what is released
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          for p in "forensicat-$VERSION-windows-x64.zip" "pounce-$VERSION-windows-x64.zip" \
+              "pounce-$VERSION-linux-x86_64.tar.gz" "pounce-$VERSION-linux-aarch64.tar.gz"; do
+            python3 -I tools/package_release.py check "dist/$p" --extract "$RUNNER_TEMP/x"
+            dir="$RUNNER_TEMP/x/${p%.zip}"; dir="${dir%.tar.gz}"
+            info="$dir/BUILD-INFO.txt"
+            exe=$(find "$dir" -maxdepth 1 \( -name '*.exe' -o -name pounce \))
+            grep -qx "$(basename "$exe") sha256: $(sha256sum "$exe" | cut -d' ' -f1)" "$info" || { echo "::error::$p: BUILD-INFO.txt is of another program"; exit 1; }
+            grep -qx "tree: $tree" "$info" || { echo "::error::$p was not built from the tree $tree"; exit 1; }
+            # a pull request's checks build its merge commit, which has the same tree and another name
+            [ "$TRIAL" = true ] || grep -qx "commit: $GITHUB_SHA" "$info" || { echo "::error::$p was not built from $GITHUB_SHA"; exit 1; }
+            echo "- \`$p\`: SHA-256 \`$(cut -d' ' -f1 "dist/$p.sha256")\`; \`$(basename "$exe")\` in it: \`$(sha256sum "$exe" | cut -d' ' -f1)\`" >> dist/files.md
+          done
+          test "$(ls dist | wc -l)" = 9
+          cat dist/files.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-packages
+          path: dist/
+
+  smoke-linux:
+    name: Collect and verify with the package on ${{ matrix.os }}
+    needs: [request, package]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.request.outputs.version }}
+      NAME: pounce-${{ needs.request.outputs.version }}-linux-${{ matrix.arch }}
+    steps:
+      - name: Check out (SHA-256 object format)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-packages
+          path: dist
+
+      - name: Unpack it as a user does
+        run: |
+          (cd dist && sha256sum -c "$NAME.tar.gz.sha256")
+          python3 -I tools/package_release.py check "dist/$NAME.tar.gz"
+          mkdir "$RUNNER_TEMP/app"
+          tar -xzf "dist/$NAME.tar.gz" -C "$RUNNER_TEMP/app"
+          (cd "$RUNNER_TEMP/app/$NAME" && sha256sum -c --quiet SHA256SUMS.txt)
+          python3 -I tools/package_release.py check-dir "$RUNNER_TEMP/app/$NAME"
+
+      - name: Collect this machine as root, and verify
+        run: sudo python3 -I tools/release_smoke.py collect "$RUNNER_TEMP/app/$NAME/pounce" "$VERSION" "$RUNNER_TEMP/machine"
+
+      # What the machine's own collection holds stays here, as in collector.yml. The one that the
+      # Windows machines read is of a container, which holds nothing of the runner.
+      - name: Collect a new container, and verify
+        run: |
+          sudo python3 -I tools/release_smoke.py collect "$RUNNER_TEMP/app/$NAME/pounce" "$VERSION" "$RUNNER_TEMP/container" \
+            --container debian:13
+          sudo chown -R "$(id -u)" "$RUNNER_TEMP/container"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collection-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/container
+          retention-days: 7
+
+  smoke-windows:
+    name: Collect, verify and parse with the packages on ${{ matrix.os }}
+    needs: [request, package, smoke-linux]
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-11-arm: Windows 11 on ARM64, where both x64 programs run under emulation
+        os: [windows-2025, windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VERSION: ${{ needs.request.outputs.version }}
+    steps:
+      - name: Check out (SHA-256 object format)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-packages
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: collection-linux-*
+          path: linux
+
+      - name: Unpack both as a user does
+        run: |
+          foreach ($p in 'forensicat', 'pounce') {
+            $zip = "dist\$p-$env:VERSION-windows-x64.zip"
+            $want = (Get-Content "$zip.sha256").Split(' ')[0]
+            if ((Get-FileHash $zip).Hash.ToLower() -ne $want) { throw "$zip is not what its .sha256 file says" }
+            Expand-Archive $zip -DestinationPath C:\release-check\app
+            python -I tools/package_release.py check-dir "C:\release-check\app\$p-$env:VERSION-windows-x64"
+            if ($LASTEXITCODE -ne 0) { throw "$p: unpacked folder check failed" }
+          }
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version, OSArchitecture
+
+      - name: Collect this machine, verify, and make its timeline
+        run: |
+          $app = 'C:\release-check\app'
+          python -I tools/release_smoke.py collect "$app\pounce-$env:VERSION-windows-x64\pounce.exe" $env:VERSION C:\release-check\machine
+          if ($LASTEXITCODE -ne 0) { throw "collect failed" }
+          $c = (Get-ChildItem C:\release-check\machine\pounce_*.tar.zst).FullName
+          python -I tools/release_smoke.py parse "$app\forensicat-$env:VERSION-windows-x64\forensicat.exe" $env:VERSION $c C:\release-check\out-machine
+          if ($LASTEXITCODE -ne 0) { throw "parse failed" }
+
+      - name: Verify what the Linux machines collected, and make the timelines
+        run: |
+          foreach ($arch in 'x86_64', 'aarch64') {
+            $c = (Get-ChildItem "linux\collection-linux-$arch\pounce_*.tar.zst").FullName
+            python -I tools/release_smoke.py parse "C:\release-check\app\forensicat-$env:VERSION-windows-x64\forensicat.exe" $env:VERSION $c "C:\release-check\out-$arch"
+            if ($LASTEXITCODE -ne 0) { throw "parse failed for $arch" }
+          }
 
   publish:
     name: Publish the pre-release
-    needs: [request, ci]
+    needs: [request, checks, package, smoke-linux, smoke-windows]
+    if: needs.request.outputs.trial == 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -91,53 +364,51 @@ jobs:
     env:
       TAG: ${{ needs.request.outputs.tag }}
       NOTES: ${{ needs.request.outputs.notes }}
+      TOTAL: ${{ needs.checks.outputs.total }}
     steps:
       - name: Check out (SHA-256 object format)
+        shell: bash
         env:
           TOKEN: ${{ github.token }}
         run: |
+          git config --global core.autocrlf false
           git init -q --object-format=sha256 .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
-      # The zip that the CI run above built from this commit and smoke-tested on Windows.
+      # The very files the machines above unpacked and ran.
       - uses: actions/download-artifact@v4
         with:
-          name: forensicat-windows-x64-release
+          name: release-packages
           path: dist
 
-      - name: Check the zip
-        run: |
-          ZIP="forensicat-${TAG#v}-windows-x64.zip"
-          test -f "dist/$ZIP" && test -f "dist/$ZIP.sha256"
-          (cd dist && sha256sum -c "$ZIP.sha256")
-          python3 -I tools/package_release.py check "dist/$ZIP" --extract "$RUNNER_TEMP/x"
-          dir="$RUNNER_TEMP/x/${ZIP%.zip}"
-          built=$(sed -n 's/^commit: //p' "$dir/BUILD-INFO.txt")
-          test "$built" = "$GITHUB_SHA" || { echo "::error::zip was built from $built, not $GITHUB_SHA"; exit 1; }
-          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
-          echo "ZIP_SHA=$(cut -d' ' -f1 "dist/$ZIP.sha256")" >> "$GITHUB_ENV"
-          echo "EXE_SHA=$(sha256sum "$dir/forensicat.exe" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-checks
+          path: checks
 
-      - name: Create the tag and the pre-release, then read the assets back
+      - name: Create the tag and the pre-release, then read the files back
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          mv dist/files.md "$RUNNER_TEMP/files.md"
+          for s in dist/*.sha256; do (cd dist && sha256sum -c "$(basename "$s")"); done
+          test "$(ls dist | wc -l)" = 8
           {
-            if [ -n "$NOTES" ] && [ -f "$NOTES" ]; then cat "$NOTES"; echo; fi
-            echo "**Build**"
-            echo "- Commit \`$GITHUB_SHA\`, built and tested in CI run [$GITHUB_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
-            echo "- \`$ZIP\`: SHA-256 \`$ZIP_SHA\`"
-            echo "- \`forensicat.exe\` (inside): SHA-256 \`$EXE_SHA\`"
+            cat "$NOTES"; echo
+            echo "## Build"; echo
+            echo "Built from commit \`$GITHUB_SHA\`. All $TOTAL checks of that commit passed before it was published, and [this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) then collected, verified and parsed with these files."; echo
+            cat "$RUNNER_TEMP/files.md"; echo
+            cat checks/checks.md
           } > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" "dist/$ZIP" "dist/$ZIP.sha256" --repo "$GITHUB_REPOSITORY" \
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease --title "Forensicat ${TAG#v} (pre-release)" --notes-file "$RUNNER_TEMP/notes.md"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
-          mkdir -p "$RUNNER_TEMP/back" && cd "$RUNNER_TEMP/back"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY"
-          echo "$ZIP_SHA  $ZIP" | sha256sum -c -
-          cmp "$ZIP.sha256" "$GITHUB_WORKSPACE/dist/$ZIP.sha256"
+          mkdir -p "$RUNNER_TEMP/back"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/back"
+          diff -r dist "$RUNNER_TEMP/back"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,tagName,isPrerelease,assets --jq '{url, tagName, isPrerelease, assets: [.assets[].name]}'

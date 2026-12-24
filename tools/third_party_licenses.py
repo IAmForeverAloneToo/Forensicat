@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Write THIRD-PARTY-LICENSES.txt for the Windows x64 release of forensicat.exe.
+"""Write THIRD-PARTY-LICENSES.txt for a release of forensicat or pounce.
 
-Usage: python3 -I tools/third_party_licenses.py <cargo-metadata.json> <out.txt>
+Usage: python3 -I tools/third_party_licenses.py <cargo-metadata.json> <target triple> <out.txt>
 
-The metadata is `cargo metadata --format-version 1 --locked
---filter-platform x86_64-pc-windows-msvc`. Every crate reachable from forensicat by
+The metadata is `cargo metadata --format-version 1 --locked --filter-platform <target triple>`,
+for pounce with `--manifest-path crates/pounce/Cargo.toml`: the package it was made for is the
+program. Every crate reachable from the program by
 normal (non-dev, non-build) dependencies is listed with its version, source,
 license expression and the license, copying, notice and copyright files it
 ships, verbatim. A crate from a git checkout that ships none in its own
@@ -15,15 +16,16 @@ at the end, taken verbatim from another crate in the list; the run fails if
 no such text is available, or if any crate's license expression names a
 license outside the permissive set below.
 
-Tables in Forensicat's own source that come from other projects follow the
-crates (MATERIAL below, from docs/licensing.md), with the texts in LICENSES/.
+Tables in Forensicat's own source that come from other projects, and the C library a static
+Linux program links, follow the crates (MATERIAL below, from docs/licensing.md), with the
+texts in LICENSES/.
 """
 import json
 import os
 import re
 import sys
 
-# Crates that compile C source they bundle into forensicat.exe: the C code's own notice,
+# Crates that compile C source they bundle into the program: the C code's own notice,
 # copied verbatim from the source file (the crate's license file covers only the
 # Rust crate). SQLite is in the public domain (https://www.sqlite.org/copyright.html);
 # its amalgamation carries the author's disclaimer in place of a license.
@@ -34,20 +36,28 @@ BUNDLED_C = {"libsqlite3-sys": "sqlite3/sqlite3.c"}
 # declares the BSD side).
 BUNDLED_C_FILES = {"liblzma-sys": ["xz/COPYING", "xz/COPYING.0BSD"], "zstd-sys": ["zstd/LICENSE"]}
 
-# Tables in src/ that come from other projects: what, from where, terms, text in LICENSES/.
+# What is no crate: in which program (or for which target), what, from where, terms, text in LICENSES/.
 # docs/licensing.md lists the same parts and why they fit AGPL-3.0-only.
 MATERIAL = [
-    ("Shell folder and known folder names (src/registry/artifacts/folders.rs)",
+    ("forensicat", "Shell folder and known folder names (src/registry/artifacts/folders.rs)",
      "winshl-kb by Joachim Metz, https://github.com/libyal/winshl-kb", "Apache-2.0", "Apache-2.0.txt"),
-    ("Source names, time descriptions and message forms (src/export/row.rs)",
+    ("forensicat", "Source names, time descriptions and message forms (src/export/row.rs)",
      "Plaso by the Plaso authors, https://github.com/log2timeline/plaso", "Apache-2.0", "Apache-2.0.txt"),
-    ("Sigma log source, event ID and field name tables (src/sigma/logsource.rs, src/sigma/rule.rs)",
+    ("forensicat", "Sigma log source, event ID and field name tables (src/sigma/logsource.rs, src/sigma/rule.rs)",
      "pySigma, pySigma-pipeline-windows and pySigma-pipeline-sysmon by Thomas Patzke, frack113 and\n"
      "        contributors, https://github.com/SigmaHQ",
      "GPL-3.0-only (published under LGPL-2.1-only; section 3 of that license allows this)", "GPL-3.0-only.txt"),
-    ("System call names and numbers (src/linux/syscalls.tsv)",
+    ("forensicat", "System call names and numbers (src/linux/syscalls.tsv)",
      "audit by Red Hat and Steve Grubb, https://github.com/linux-audit/audit-userspace",
      "GPL-3.0-only (published under LGPL-2.1-or-later; section 3 of LGPL-2.1 allows this)", "GPL-3.0-only.txt"),
+    ("pounce", "Some collection paths (the targets in crates/pounce/targets/windows.yaml whose upstream names KapeFiles)",
+     "KapeFiles by Eric Zimmerman and contributors, https://github.com/EricZimmerman/KapeFiles",
+     "MIT", "MIT-KapeFiles.txt"),
+    ("pounce", "Some collection paths (the targets in crates/pounce/targets/linux.yaml whose upstream names UAC)",
+     "UAC (Unix-like Artifacts Collector) by Thiago Canozzo Lahr and contributors, https://github.com/tclahr/uac",
+     "Apache-2.0", "Apache-2.0.txt"),
+    ("linux-musl", "The C library, linked statically (musl 1.2.5, as Rust ships it for this target)",
+     "musl by Rich Felker and contributors, https://musl.libc.org", "MIT", "MIT-musl.txt"),
 ]
 
 # LICENSE*, COPYING*, ... and also <name>-LICENSE (yaml-rust2 ships MIT-LICENSE and Apache-LICENSE)
@@ -93,7 +103,7 @@ def bundled_notice(path, problems, p):
     ver = re.search(r"version (\d+\.\d+\.\d+)", " ".join(lines[head:head + 3]))
     rel = os.path.relpath(path, os.path.dirname(os.path.dirname(path)))
     return (f"\n----- bundled C source {rel}: SQLite {ver.group(1) if ver else '(version not found)'}, "
-            "compiled into forensicat.exe; its notice, verbatim -----\n\n" + "\n".join(lines[start - 2:end]).rstrip() + "\n")
+            "compiled into the program; its notice, verbatim -----\n\n" + "\n".join(lines[start - 2:end]).rstrip() + "\n")
 
 
 def ids(expr):
@@ -112,6 +122,10 @@ def main():
     pk = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
     root = meta["resolve"]["root"]
+    triple = sys.argv[2]
+    crate = pk[root]["name"]
+    program = crate + (".exe" if "windows" in triple else "")
+    material_here = [m[1:] for m in MATERIAL if m[0] == crate or triple.endswith(m[0])]
     seen, stack = set(), [root]
     while stack:
         i = stack.pop()
@@ -122,7 +136,7 @@ def main():
             if any(k["kind"] is None for k in d["dep_kinds"]):
                 stack.append(d["pkg"])
     seen.discard(root)
-    # the workspace's own crates (forensicat-core) are part of forensicat, not third-party
+    # the workspace's own crates (forensicat-core) are Forensicat's own, not third-party
     seen -= set(meta.get("workspace_members", []))
     crates = sorted((pk[i] for i in seen), key=lambda p: (p["name"], p["version"]))
 
@@ -173,7 +187,7 @@ def main():
             except OSError as e:
                 problems.append(f"{p['name']} {p['version']}: cannot read bundled license {rel}: {e}")
                 continue
-            body += f"\n----- bundled C source license {rel}, compiled into forensicat.exe; verbatim -----\n\n{text}\n"
+            body += f"\n----- bundled C source license {rel}, compiled into the program; verbatim -----\n\n{text}\n"
         if p["name"] in BUNDLED_C:
             body += bundled_notice(os.path.join(d, BUNDLED_C[p["name"]]), problems, p)
         sections.append(head + body)
@@ -189,10 +203,10 @@ def main():
         std.append(f"===== {lid} (verbatim from {src_p['name']} {src_p['version']}, {os.path.basename(f)}) =====\n\n"
                    + open(f, encoding="utf-8", errors="replace").read().rstrip() + "\n")
 
-    material = "MATERIAL IN forensicat.exe FROM OTHER PROJECTS THAT IS NOT A CRATE\n"
-    for what, source, terms, _ in MATERIAL:
+    material = f"MATERIAL IN {program} FROM OTHER PROJECTS THAT IS NOT A CRATE\n"
+    for what, source, terms, _ in material_here:
         material += f"\n{what}\n  source: {source}\n  license: {terms}\n"
-    for name in sorted({m[3] for m in MATERIAL}):
+    for name in sorted({m[3] for m in material_here}):
         f = os.path.join(meta["workspace_root"], "LICENSES", name)
         try:
             material += f"\n===== {name[:-4]} =====\n\n" + open(f, encoding="utf-8").read().rstrip() + "\n"
@@ -205,20 +219,20 @@ def main():
         sys.exit(1)
 
     rule = "\n" + "=" * 78 + "\n\n"
-    out = ("THIRD-PARTY SOFTWARE IN forensicat.exe (Windows x64)\n\n"
-           f"forensicat.exe statically links the {len(crates)} Rust crates below (every crate reachable from forensicat\n"
-           "by normal dependencies for x86_64-pc-windows-msvc, from Cargo.lock), and the Rust standard\n"
+    out = (f"THIRD-PARTY SOFTWARE IN {program} ({triple})\n\n"
+           f"{program} statically links the {len(crates)} Rust crates below (every crate reachable from {crate}\n"
+           f"by normal dependencies for {triple}, from Cargo.lock), and the Rust standard\n"
            "library (MIT OR Apache-2.0, https://github.com/rust-lang/rust). Each entry gives the crate's\n"
            "license expression and the license, notice and copyright files it ships, verbatim.\n"
-           "Tables taken from other projects follow the crates. Forensicat itself is AGPL-3.0-only: see LICENSE.\n"
+           "What was taken from other projects follows the crates. Forensicat itself is AGPL-3.0-only: see LICENSE.\n"
            "Generated by tools/third_party_licenses.py.\n"
            + rule + rule.join(sections + [material])
            + (rule + "STANDARD LICENSE TEXTS\n\n" + "\n".join(std) if std else ""))
-    with open(sys.argv[2], "w", encoding="utf-8", newline="\n") as fh:
+    with open(sys.argv[3], "w", encoding="utf-8", newline="\n") as fh:
         fh.write(out)
     print(f"third_party_licenses: {len(crates)} crates, {len(missing)} without a license file "
           f"({', '.join(p['name'] + ' ' + p['version'] for p in missing) or 'none'}), "
-          f"{len(MATERIAL)} parts from other projects, {len(out)} bytes")
+          f"{len(material_here)} parts from other projects, {len(out)} bytes")
 
 
 if __name__ == "__main__":

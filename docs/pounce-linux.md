@@ -24,7 +24,8 @@ status file, and exits. `--foreground` waits for the end. `pounce status`,
 `pounce verify` and `pounce targets` work as on Windows.
 
 The output files can be read by the user who ran it only, and the run lowers
-its own CPU priority (nice 10).
+its own CPU and disk priority (nice 19 and the idle class), unless it is given
+`--priority` or runs the quick profile.
 
 **Without root** it still runs, takes what that user can read, warns in the
 log and the manifest, and names every file and target it was refused. Such a
@@ -35,13 +36,14 @@ run normally ends with exit code 3, since some targets are partial or failed.
 | 0 | Every target was collected, absent, recorded or left out, and every file is complete |
 | 3 | The collection is intact, but some files or targets are partial or failed; the manifest names each with its reason |
 | 2 | The collection does not verify |
-| 1 | The run stopped on an error |
+| 1 | The run stopped on an error, or was stopped |
 | 64 | Wrong usage |
 
 | Option | On Linux |
 |---|---|
 | `--profile quick\|standard\|full` | quick runs 58 targets, standard and full 84. Quick leaves out the walk of the whole disk, the package checks, browsers, web content and the containers' output, and takes the main text logs in place of all of `/var/log`. |
 | `--skip <group>` | `filesystem_walk`, `web_content`, `containers`, `live_data` (the lists in [Live data](#live-data)), `commands` ([Commands](#commands), package checks included), `package_checks` |
+| `--priority`, `--low-impact` | [Pace](pounce.md#pace); priority leaves out the walk of the whole disk and the package checks, unless `--include filesystem_walk` or `--include package_checks` is given |
 | `--sensitive include\|exclude` | see [Secrets](#secrets) |
 | `--source <dir> --os linux` | Read a copied tree, or a mounted disk, as a Linux system. Without `--os` pounce works out which system the folder holds. |
 | `--no-vss`, `--volume` | Windows only |
@@ -141,7 +143,8 @@ the folder of its subject. Where a program is missing the next one is asked:
   One that an account other than root owns, or that everyone can change, is
   not run.
 - They are started without a shell, with an environment of pounce's own and no
-  input, and stopped at a time limit with all they started.
+  input, and stopped at a time limit with all they started. When pounce is
+  stopped or killed they end too.
 - A service is asked only when it runs, so that asking does not start it.
 - Every run is in the log, with its exit code, its duration and the SHA-256 of
   the program. An exit code other than 0 is in the manifest's notes.
@@ -286,6 +289,10 @@ runs them on GitHub's x64 and arm64 Ubuntu runners:
 - A live run on the runner itself: `getcap -r` against the capability list,
   a detached run, a run without statx (as on kernels before 4.11), a run next
   to a mount that refuses root, and `forensicat` on the result.
+- `run_control.py`: pounce killed at every write of its status file, a disk
+  that fills up, the priority, the clock check, and a stop and a kill while a
+  program of the host runs, which must end with pounce
+  ([Checks](pounce.md#checks)).
 - `live_data.py` plants processes (made-up arguments and environment, a
   deleted, a replaced and an in-memory program, a deleted library, a debugged
   process, one in another network namespace, one with memory it can write and

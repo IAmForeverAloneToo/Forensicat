@@ -15,10 +15,11 @@ use crate::manifest::Segment;
 
 pub const STATUS_FORMAT: &str = "forensicat.status/1";
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     /// The launcher wrote it; the detached collector has not started yet.
+    #[default]
     Starting,
     Running,
     /// Done, every target collected or absent.
@@ -28,15 +29,65 @@ pub enum State {
     /// The collector stopped on an error it could not continue past (see
     /// `error`); the collection is not usable as a whole.
     Failed,
+    /// The collector was stopped or killed before it was done. A killed
+    /// collector cannot write this itself: `pounce status` says it, and
+    /// `pounce cleanup` writes it.
+    Interrupted,
 }
 
+/// Something on the host that a run makes and has to take away again.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MadeKind {
+    /// A volume shadow copy.
+    Snapshot,
+    /// A memory driver, with its service and its file.
+    Driver,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MadeState {
+    /// Asked for; whether it is there is not known yet.
+    Making,
+    Present,
+    Removed,
+}
+
+/// One such thing. Written before it is made and after every change, so
+/// that `pounce cleanup` knows what a killed run left.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Made {
+    pub kind: MadeKind,
+    pub state: MadeState,
+    /// When the run asked for it.
+    pub since_utc: String,
+    /// A snapshot's ID, once it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<String>,
+    /// A driver's service and file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The snapshots that were there already, which are not this run's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Status {
     pub format: String,
     pub collection: String,
     pub state: State,
     /// Process ID of the collector doing the work.
     pub pid: Option<u32>,
+    /// When that process started, as the system counts it: with the ID,
+    /// which process it is, since IDs are used again.
+    #[serde(default)]
+    pub pid_start: Option<String>,
     pub phase: Option<String>,
     pub target: Option<String>,
     /// The file being read now, by its path in the collection, while a
@@ -63,6 +114,8 @@ pub struct Status {
     /// Data segments closed so far, so the part of an interrupted run that
     /// was written can still be checked.
     pub segments: Vec<Segment>,
+    #[serde(default)]
+    pub made: Vec<Made>,
     pub notes: Vec<String>,
 }
 
@@ -70,14 +123,19 @@ impl Status {
     /// Write atomically: a temporary file beside it, then a rename over it.
     pub fn write(&self, path: &Path) -> io::Result<()> {
         let tmp = tmp_path(path);
-        {
-            let mut f = fs::File::create(&tmp)?;
-            let mut v = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
-            v.push(b'\n');
-            f.write_all(&v)?;
-            f.sync_all()?;
+        let mut v = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
+        v.push(b'\n');
+        let r = fs::File::create(&tmp)
+            .and_then(|mut f| {
+                f.write_all(&v)?;
+                f.sync_all()
+            })
+            .and_then(|()| fs::rename(&tmp, path));
+        if r.is_err() {
+            // a full disk leaves the old status in place, and no half file
+            let _ = fs::remove_file(&tmp);
         }
-        fs::rename(&tmp, path)
+        r
     }
 
     pub fn read(path: &Path) -> io::Result<Status> {
@@ -86,7 +144,15 @@ impl Status {
     }
 }
 
-fn tmp_path(path: &Path) -> PathBuf {
+/// The status file beside a collection (`<name>.tar.zst` or `.tar.xz`).
+pub fn status_path(collection: &Path) -> Option<PathBuf> {
+    let m = crate::verify::manifest_path(collection)?;
+    let n = m.file_name()?.to_str()?.strip_suffix(".manifest.json")?;
+    Some(m.with_file_name(format!("{n}.status.json")))
+}
+
+/// Where a status file is written before it takes the place of `path`.
+pub fn tmp_path(path: &Path) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
     s.push(".tmp");
     PathBuf::from(s)

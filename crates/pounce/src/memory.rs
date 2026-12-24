@@ -95,14 +95,14 @@ impl Asked {
 #[derive(Debug, Clone)]
 pub struct Plan {
     pub level: Level,
-    /// `flag`, `detected` or `default`.
+    /// `flag`, `pounce.toml`, `detected` or `default`.
     pub source: &'static str,
     pub tool: Option<Tool>,
     pub sha256: Option<String>,
     pub notes: Vec<String>,
 }
 
-fn is_winpmem(name: &str) -> bool {
+pub fn is_winpmem(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.starts_with("go-winpmem") && n.ends_with(".exe")
 }

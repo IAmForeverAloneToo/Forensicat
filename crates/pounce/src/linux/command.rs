@@ -33,6 +33,8 @@ pub enum Outcome {
     TimedOut(u64),
     /// Stopped: it had written more than this many bytes.
     TooMuch(u64),
+    /// Stopped with the run.
+    Stopped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +76,8 @@ fn find_in(name: &str, folders: &[&str]) -> Result<PathBuf, NotFound> {
     Err(refused.map_or(NotFound::Missing, NotFound::Refused))
 }
 
-/// Run `exe`, with both of its outputs appended to `out`.
+/// Run `exe`, with both of its outputs appended to `out`. It ends with the
+/// run, also when that is killed.
 pub fn run(
     exe: &Path,
     args: &[String],
@@ -93,7 +96,17 @@ fn start(
     timeout: Duration,
     most: u64,
 ) -> io::Result<Outcome> {
-    let mut c = Command::new(exe)
+    let mut c = Command::new(exe);
+    // SAFETY: prctl is a plain system call, which a new process may make
+    unsafe {
+        c.pre_exec(
+            || match libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) {
+                0 => Ok(()),
+                _ => Err(io::Error::last_os_error()),
+            },
+        );
+    }
+    let mut c = c
         .args(args)
         .env_clear()
         .env("PATH", FOLDERS.join(":"))
@@ -124,6 +137,9 @@ fn start(
         }
         if out.metadata().is_ok_and(|m| m.len() > most) {
             break Outcome::TooMuch(most);
+        }
+        if crate::stop::asked().is_some() {
+            break Outcome::Stopped;
         }
         std::thread::sleep(nap);
         nap = (nap * 2).min(Duration::from_millis(50));
@@ -171,6 +187,7 @@ pub fn output(exe: &Path, args: &[&str], timeout: Duration) -> Result<Vec<u8>, S
         Outcome::Signal(n) => Err(format!("{name}: ended by signal {n}")),
         Outcome::TimedOut(s) => Err(format!("{name}: stopped after {s} s")),
         Outcome::TooMuch(n) => Err(format!("{name}: stopped after {n} bytes")),
+        Outcome::Stopped => Err(format!("{name}: stopped with the run")),
     }
 }
 

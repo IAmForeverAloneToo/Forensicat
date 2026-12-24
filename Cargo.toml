@@ -105,6 +105,8 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Syst
 # (tests/logs_samples.rs); Forensicat's own readers are in src/artifacts. Exact
 # versions; the library names are `winlogs` and `defender`.
 [dev-dependencies]
+# Test-only: makes the key pairs the tests encrypt to.
+age = { version = "=0.13.0", default-features = false }
 winlogs = { package = "sootmark-winlogs", version = "=0.4.1" }
 defender = { package = "sootmark-defender", version = "=0.2.0" }
 # Test-only second reference for systemd journals (tests/journal_samples.rs);
@@ -131,3 +133,18 @@ outlook-pst-ost = { path = "vendor/outlook-pst-ost" }
 # is the whole change, and CI checks the copy against the commit.
 [patch."https://github.com/strozfriedberg/notatin"]
 notatin = { path = "vendor/notatin" }
+
+# Hashing, compression and encryption are most of what the tests do, and
+# without optimisation they are twenty times slower.
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.age]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.poly1305]
+opt-level = 3
+[profile.dev.package.liblzma-sys]
+opt-level = 3
+[profile.dev.package.zstd-sys]
+opt-level = 3

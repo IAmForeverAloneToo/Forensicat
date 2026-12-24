@@ -14,13 +14,13 @@ use forensicat_core::status::Status;
 use forensicat_core::targets::{
     self, expand_with, fill, glob_match, tree, Cached, Kind, Match, Meta, Scope, Sidecars, Target,
 };
-use forensicat_core::writer::CollectionWriter;
+use forensicat_core::writer::{CollectionWriter, Stored};
 
 use sha2::{Digest as _, Sha256};
 
 use crate::log::{now_utc, Log};
 use crate::reserve::Reserve;
-use crate::source::Source;
+use crate::source::{Consume, Source};
 use crate::windows::attributes_text;
 use crate::windows::ntfs::NtfsSource;
 use crate::windows::others::Others;
@@ -384,6 +384,7 @@ impl<'a> Engine<'a> {
         let (stored, partial, failed) = self.counts();
         let written = self.w.bytes_written();
         let segs = self.w.segments().to_vec();
+        let parts = self.w.parts();
         let warnings = self.log.warnings;
         let read = self.bytes_read;
         if let Some((st, path)) = &mut self.status {
@@ -400,6 +401,7 @@ impl<'a> Engine<'a> {
             st.bytes_written = written;
             st.warnings = warnings;
             st.segments = segs;
+            st.parts = parts;
             let _ = write_status(st, path);
         }
     }
@@ -474,6 +476,59 @@ impl<'a> Engine<'a> {
         self.files.push(r);
     }
 
+    /// Store at `dest` what `read` reads. It is asked a second time for a
+    /// large file that only starts like one that is stored already.
+    #[allow(clippy::type_complexity)] // how reading went, and what was stored
+    pub(crate) fn read_in(
+        &mut self,
+        dest: &str,
+        read: &dyn Fn(&mut Consume<'_>) -> io::Result<()>,
+    ) -> Result<(io::Result<()>, Option<(Stored, Meta)>), Fatal> {
+        let mut second = false;
+        loop {
+            let (mut fatal, mut out, mut again) = (None, None, false);
+            let w = &mut self.w;
+            let status = &mut self.status;
+            let last_status = &mut self.last_status;
+            let reserve = &mut self.reserve;
+            let base = self.bytes_read;
+            let res = read(&mut |r: &mut dyn Read, size: u64, meta: &Meta| {
+                let mtime = meta.mtime_unix.unwrap_or(0).max(0) as u64;
+                let mut r = Progress {
+                    inner: r,
+                    n: 0,
+                    base,
+                    file: dest,
+                    status: &mut *status,
+                    last: &mut *last_status,
+                    reserve: &mut *reserve,
+                };
+                let got = if second {
+                    w.add(dest, size, mtime, &mut r).map(Some)
+                } else {
+                    w.add_or_again(dest, size, mtime, &mut r)
+                };
+                match got {
+                    Ok(Some((s, _))) => out = Some((s, meta.clone())),
+                    Ok(None) => again = true,
+                    Err(e) => {
+                        let msg = e.to_string();
+                        fatal = Some(e);
+                        return Err(io::Error::other(msg));
+                    }
+                }
+                Ok(())
+            });
+            if let Some(e) = fatal {
+                return Err(Fatal(e));
+            }
+            if !again {
+                return Ok((res, out));
+            }
+            second = true;
+        }
+    }
+
     /// Store `path` from `src` at `dest`.
     pub(crate) fn store(
         &mut self,
@@ -492,43 +547,7 @@ impl<'a> Engine<'a> {
             return Ok(FileStatus::Failed);
         }
         let dest = self.unique(dest, acc);
-        let mut fatal = None;
-        let mut out = None;
-        let w = &mut self.w;
-        let status = &mut self.status;
-        let last_status = &mut self.last_status;
-        let reserve = &mut self.reserve;
-        let read_before = self.bytes_read;
-        let res = src.read(
-            path,
-            &mut |r: &mut dyn Read, size: u64, meta: &Meta| match w.add(
-                &dest,
-                size,
-                meta.mtime_unix.unwrap_or(0).max(0) as u64,
-                &mut Progress {
-                    inner: r,
-                    n: 0,
-                    base: read_before,
-                    file: &dest,
-                    status: &mut *status,
-                    last: &mut *last_status,
-                    reserve: &mut *reserve,
-                },
-            ) {
-                Ok((stored, _)) => {
-                    out = Some((stored, meta.clone()));
-                    Ok(())
-                }
-                Err(e) => {
-                    let msg = e.to_string();
-                    fatal = Some(e);
-                    Err(io::Error::other(msg))
-                }
-            },
-        );
-        if let Some(e) = fatal {
-            return Err(Fatal(e));
-        }
+        let (res, out) = self.read_in(&dest, &|c| src.read(path, c))?;
         let changed = src.changed_while_read();
         let rec = match (res, out) {
             (_, Some((s, meta))) => FileRecord {
@@ -546,6 +565,7 @@ impl<'a> Engine<'a> {
                 bytes_read: Some(s.bytes_read),
                 sha256: Some(s.sha256),
                 segment: Some(s.segment),
+                same_as: s.same_as,
                 error: s.source_error,
                 link_target: shown_link(&meta),
                 changed_while_read: changed.then_some(true),
@@ -648,6 +668,7 @@ impl<'a> Engine<'a> {
             bytes_read: Some(s.bytes_read),
             sha256: Some(s.sha256),
             segment: Some(s.segment),
+            same_as: s.same_as,
             error: s.source_error,
             created_utc: None,
             modified_utc: None,
@@ -698,6 +719,7 @@ impl<'a> Engine<'a> {
             bytes_read: Some(s.bytes_read),
             sha256: Some(s.sha256),
             segment: Some(s.segment),
+            same_as: s.same_as,
             error: None,
             created_utc: None,
             modified_utc: None,

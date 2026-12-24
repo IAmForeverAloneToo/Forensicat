@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+use forensicat_core::crypt::Identities;
+use forensicat_core::manifest::MANIFEST_ENTRY;
+use forensicat_core::verify;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -45,6 +48,8 @@ pub struct Options {
     pub image: crate::image::Options,
     /// Sigma rule files or directories to run over the timeline (see `sigma`).
     pub sigma: Vec<PathBuf>,
+    /// Private key files that open an encrypted pounce collection.
+    pub identity: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -174,9 +179,25 @@ pub fn timeline(opts: &Options) -> i32 {
             }
         }
     };
-    let input = match opts.input.canonicalize() {
+    let ids = match Identities::read_all(&opts.identity) {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("forensicat: --identity {e}");
+            return EXIT_USAGE;
+        }
+    };
+    // a collection in parts can be named as if it were one file
+    let given = if !opts.input.exists() && verify::looks_like_collection(&opts.input) {
+        verify::collection_files(&opts.input)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| opts.input.clone())
+    } else {
+        opts.input.clone()
+    };
+    let input = match given.canonicalize() {
         Ok(p) if p.is_dir() => p,
-        Ok(p) if p.is_file() && forensicat_core::verify::looks_like_collection(&p) => p,
+        Ok(p) if p.is_file() && verify::looks_like_collection(&p) => p,
         Ok(p) if p.is_file() && crate::zip_input::looks_like_zip(&p) => {
             if discover::has_partial_copy_marker(&p.to_string_lossy()) {
                 eprintln!(
@@ -207,7 +228,14 @@ pub fn timeline(opts: &Options) -> i32 {
         eprintln!("forensicat: refusing input {}: {why}", input.display());
         return EXIT_USAGE;
     }
-    let is_collection = input.is_file() && forensicat_core::verify::looks_like_collection(&input);
+    let is_collection = input.is_file() && verify::looks_like_collection(&input);
+    if is_collection && ids.is_none() && verify::is_locked(&input) {
+        eprintln!(
+            "forensicat: {} is encrypted: give the private key that opens it with --identity <key-file>",
+            input.display()
+        );
+        return EXIT_USAGE;
+    }
     if input.is_file() && !is_collection && !crate::zip_input::looks_like_zip(&input) {
         match crate::image::detect(&input) {
             Ok(Some(_)) => {}
@@ -274,12 +302,9 @@ pub fn timeline(opts: &Options) -> i32 {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "input".into());
         if is_collection {
-            // a collection's label is its name: <name>.tar.zst without the extension
-            if let Some(stem) = name
-                .strip_suffix(".tar.zst")
-                .or_else(|| name.strip_suffix(".tar.xz"))
-            {
-                return stem.to_string();
+            // a collection's label is its name, without .tar.zst and what follows
+            if let Some(l) = forensicat_core::layout::Layout::of(&input) {
+                return l.stem().to_string();
             }
         }
         match name.len().checked_sub(4) {
@@ -302,6 +327,7 @@ pub fn timeline(opts: &Options) -> i32 {
         &work,
         &evidence_instance,
         started,
+        ids.as_ref(),
         sigma,
     ) {
         Ok(code) => code,
@@ -508,6 +534,7 @@ struct ZipJob<'s, 'a> {
 /// a directory input, a spool file for a ZIP member.
 type Materialize<'m> = dyn FnMut(&str, &Path) -> Result<PathBuf, crate::zip_input::SpoolError> + 'm;
 
+#[allow(clippy::too_many_arguments)] // called once
 fn run_inner(
     opts: &Options,
     input: &Path,
@@ -515,9 +542,10 @@ fn run_inner(
     work: &Path,
     ev: &str,
     started: jiff::Timestamp,
+    ids: Option<&Identities>,
     mut sigma: Option<crate::sigma::RuleSet>,
 ) -> Result<i32, String> {
-    let is_collection = input.is_file() && forensicat_core::verify::looks_like_collection(input);
+    let is_collection = input.is_file() && verify::looks_like_collection(input);
     let is_zip = !is_collection && input.is_file() && crate::zip_input::looks_like_zip(input);
     let image_format = if input.is_file() && !is_zip && !is_collection {
         crate::image::detect(input).ok().flatten()
@@ -531,7 +559,8 @@ fn run_inner(
     let mut rejected: Vec<crate::zip_input::Rejected> = Vec::new();
     let mut input_meta = serde_json::json!({"kind": "directory"});
     let (found, walk_errors) = if is_collection {
-        let (meta, found, errors) = crate::collection_input::open(input, &work.join("collection"));
+        let (meta, found, errors) =
+            crate::collection_input::open(input, &work.join("collection"), ids);
         input_meta = meta;
         (found, errors)
     } else if is_zip {
@@ -715,8 +744,7 @@ fn run_inner(
     // before any of their logs is read
     let linux = {
         let manifest: Option<Value> = is_collection
-            .then(|| forensicat_core::verify::manifest_path(input))
-            .flatten()
+            .then(|| work.join("collection").join(MANIFEST_ENTRY))
             .and_then(|p| fs::read(p).ok())
             .and_then(|b| serde_json::from_slice(&b).ok());
         crate::linux::Context::build(&found, manifest.as_ref(), &mut |d| {
@@ -1073,14 +1101,14 @@ fn run_inner(
     }
     // the archive is hashed again now every member has been read
     if is_zip || is_collection {
-        let after = discover::sha256_file(input).ok();
-        if after.as_deref() != input_meta["sha256"].as_str() {
-            input_changed.push(
-                input
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-            );
+        // each part on its own, when it is in parts
+        let whole = [input_meta.clone()];
+        for f in input_meta["parts"].as_array().map_or(&whole[..], |p| p) {
+            let name = f["file_name"].as_str().unwrap_or_default();
+            let after = discover::sha256_file(&input.with_file_name(name)).ok();
+            if after.as_deref() != f["sha256"].as_str() {
+                input_changed.push(name.to_string());
+            }
         }
     }
     let run_level_input_errors = walk_errors

@@ -25,10 +25,11 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use forensicat_core::crypt::{Identities, Recipients};
 use forensicat_core::manifest::{FORMAT, FORMAT_VERSION};
 use forensicat_core::status::{State, Status};
 use forensicat_core::targets::{self, Target};
-use forensicat_core::writer::sha256_bytes;
+use forensicat_core::writer::{sha256_bytes, DEFAULT_PART, LEAST_PART};
 
 use engine::{decide, Decision, Selection};
 
@@ -44,7 +45,9 @@ USAGE
   pounce [collect] [options]       collect this host (as administrator, SYSTEM or
                                    root; without root, a Linux run takes what it can)
   pounce status [file-or-folder]   show a run's status file
-  pounce verify <collection>       check a collection against its manifest
+  pounce verify <collection>       check a collection against its manifest (any file of
+                                   it will do; --identity <key file> opens an encrypted
+                                   one, --manifest-sha256 <hex> is what it should be)
   pounce cleanup [run] [options]   remove what a run that was killed left on this host
   pounce targets [options]         list the targets and whether a run would take them
   pounce selftest-vss [--out DIR]  Windows: snapshot, raw NTFS and file API reads agree
@@ -56,6 +59,12 @@ COLLECT OPTIONS
                                    material: exclude (default) records each file's path,
                                    owner, size, times and SHA-256; include takes contents
   --compression zstd|xz            zstd (default, level 3) or xz (preset 9, extreme)
+  --part-size [size]               cut the collection into files of at most this size
+                                   (1GiB when no size is named; at least 1MiB); joined
+                                   in order they are the collection
+  --encrypt-to <public key>        encrypt it with age to this key (age1...; repeat for
+                                   more); only the private key, which stays with you, opens
+                                   it. The log and the status file are not encrypted
   --case <id>, --operator <name>   recorded in the manifest and the custody log
   --include <name>                 add an opt-in target group (Windows: search_index,
                                    browser_cache, recall_images, outlook_mail,
@@ -116,7 +125,8 @@ CLEANUP OPTIONS
 Without --foreground, pounce starts a detached copy of itself, prints the run ID and
 the status file, and exits. Exit codes: 0 complete, 3 complete with partial or failed
 files or targets (named in the manifest), 2 the collection does not verify, 1 the run stopped
-on an error or was stopped, 64 usage. status: 5 still running. cleanup: 0 nothing is
+on an error or was stopped, 64 usage. verify: also 4, encrypted and only compared with the
+hashes in the status file, for want of --identity. status: 5 still running. cleanup: 0 nothing is
 left, 3 something is, 5 a run is still going.";
 
 fn main() -> ExitCode {
@@ -176,6 +186,9 @@ struct Opts {
     out: Option<PathBuf>,
     sensitive: Option<bool>,
     compression: Option<String>,
+    /// Zero: one file.
+    part_size: Option<u64>,
+    encrypt_to: Vec<String>,
     case: Option<String>,
     operator: Option<String>,
     includes: BTreeSet<String>,
@@ -205,6 +218,8 @@ struct Opts {
     force: bool,
     tools: bool,
     snapshot: Option<String>,
+    // of `pounce verify`
+    identity: Vec<PathBuf>,
     /// The options given on the command line, by their settings key.
     given: BTreeSet<String>,
     /// The settings that come from the settings file, and which file.
@@ -229,7 +244,14 @@ impl Opts {
 
 /// The options of `pounce cleanup` and `pounce verify`, which a collection
 /// has no use for.
-const NOT_FOR_A_RUN: &[&str] = &["output", "force", "tools", "snapshot", "manifest_sha256"];
+const NOT_FOR_A_RUN: &[&str] = &[
+    "output",
+    "force",
+    "tools",
+    "snapshot",
+    "manifest_sha256",
+    "identity",
+];
 
 fn parse_opts(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -270,6 +292,31 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
                     return Err(format!("--compression {v}: use zstd or xz"));
                 }
                 o.compression = Some(v);
+            }
+            "--part-size" => {
+                // the size can be left out
+                let n = args.get(i + 1);
+                let n = n.filter(|n| n.starts_with(|c: char| c.is_ascii_digit()));
+                let size = match n {
+                    None => DEFAULT_PART,
+                    Some(v) => {
+                        i += 1;
+                        targets::parse_size(v).ok_or_else(|| {
+                            format!("--part-size {v}: not a size (write 2GiB, 500MiB or bytes)")
+                        })?
+                    }
+                };
+                if size != 0 && size < LEAST_PART {
+                    return Err(format!(
+                        "--part-size {}: a part is at least 1 MiB (0: no parts)",
+                        args[i]
+                    ));
+                }
+                o.part_size = Some(size);
+            }
+            "--encrypt-to" => {
+                o.encrypt_to.push(val(&mut i, a)?);
+                Recipients::parse(&o.encrypt_to).map_err(|e| format!("--encrypt-to: {e}"))?;
             }
             "--case" => o.case = Some(val(&mut i, a)?),
             "--operator" => o.operator = Some(val(&mut i, a)?),
@@ -348,6 +395,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
                         .ok_or_else(|| format!("--segment-size {v}: not a size"))?,
                 );
             }
+            "--identity" => o.identity.push(PathBuf::from(val(&mut i, a)?)),
             "--manifest-sha256" => o.manifest_sha256 = Some(val(&mut i, a)?),
             _ if a.starts_with('-') => return Err(format!("unknown option {a}")),
             _ => o.positional.push(a.to_string()),
@@ -660,16 +708,27 @@ fn cmd_status(args: &[String]) -> i32 {
 }
 
 fn cmd_verify(args: &[String]) -> i32 {
-    let o = match parse_opts(args).and_then(|o| o.only("verify", &["manifest_sha256"]).map(|()| o))
-    {
+    let own = &["manifest_sha256", "identity"];
+    let o = match parse_opts(args).and_then(|o| o.only("verify", own).map(|()| o)) {
         Ok(o) => o,
         Err(e) => return usage_err(&e),
     };
     let Some(c) = o.positional.first() else {
         return usage_err("verify needs the collection file");
     };
-    let rep = forensicat_core::verify::verify(Path::new(c), o.manifest_sha256.as_deref());
+    let ids = match Identities::read_all(&o.identity) {
+        Ok(i) => i,
+        Err(e) => return usage_err(&format!("--identity {e}")),
+    };
+    let rep = forensicat_core::verify::verify_with(
+        Path::new(c),
+        o.manifest_sha256.as_deref(),
+        ids.as_ref(),
+    );
     println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_default());
+    if !rep.contents_checked {
+        eprintln!("{}", rep.unchecked_note());
+    }
     rep.exit_code()
 }
 

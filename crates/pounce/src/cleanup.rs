@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use forensicat_core::layout::Layout;
 use forensicat_core::status::{tmp_path, Made, MadeKind, MadeState, State, Status};
 
 use crate::engine::write_status;
@@ -88,11 +89,14 @@ impl Run {
     fn file(&self, ext: &str) -> PathBuf {
         self.dir.join(format!("{}{ext}", self.name))
     }
-    fn collection(&self) -> Option<PathBuf> {
+    /// The files of its collection: one, or its parts.
+    fn collection(&self) -> Vec<PathBuf> {
         [".tar.zst", ".tar.xz"]
-            .map(|e| self.file(e))
             .into_iter()
-            .find(|p| p.exists())
+            .filter_map(|e| Layout::of(&self.file(e)))
+            .flat_map(|l| l.files())
+            .map(|(_, p)| p)
+            .collect()
     }
 }
 
@@ -408,7 +412,7 @@ fn one(run: &Run, o: &Opts, host: &dyn Host) -> i32 {
     }
     if o.output {
         clean &= output(run, o.force, clean, say);
-    } else if let (State::Interrupted, Some(c)) = (st.state, run.collection()) {
+    } else if let (State::Interrupted, Some(c)) = (st.state, run.collection().first()) {
         say.info(&format!(
             "what was collected is kept: {} ({} finished segment(s); pounce verify checks them)",
             c.display(),
@@ -434,16 +438,20 @@ fn output(run: &Run, force: bool, clean: bool, mut say: Say) -> bool {
     }
     let c = run.collection();
     if !force {
-        let ok = c
-            .as_ref()
-            .is_some_and(|c| forensicat_core::verify::verify(c, None).intact());
+        // an encrypted one cannot be opened here: then it has to be as it was
+        // when it was written
+        let ok = c.first().is_some_and(|c| {
+            let r = forensicat_core::verify::verify(c, None);
+            r.intact() || r.as_written()
+        });
         if !ok {
             say.warn("the collection does not verify, so it is kept (pounce verify says why; --force deletes it all the same)");
             return false;
         }
     }
     let mut gone = true;
-    for p in c.into_iter().chain([run.file(".manifest.json")]) {
+    let manifests = [run.file(".manifest.json"), run.file(".manifest.json.age")];
+    for p in c.into_iter().chain(manifests) {
         gone &= delete(&p, &mut say);
     }
     // the log last but one, and nothing is written to it any more

@@ -59,7 +59,9 @@ listings, live = {}, set()
 with tarfile.open(fileobj=unpack(folder / m["file_name"]), mode="r|") as t:
     for e in t:
         if re.search(r"listing[^/]*\.csv$", e.name):
-            listings[e.name.lower()] = t.extractfile(e).read().decode("utf-8-sig")
+            # a link when an earlier file has the same content
+            listings[e.name.lower()] = (listings[e.linkname.lower()] if e.islnk()
+                                        else t.extractfile(e).read().decode("utf-8-sig"))
         elif e.name.startswith("09_LiveData/live/"):
             live.add(pathlib.PurePosixPath(e.name).stem)
 theirs = {p.relative_to(old).as_posix(): p for p in sorted(old.rglob("*")) if p.is_file()}

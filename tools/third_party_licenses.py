@@ -100,6 +100,13 @@ def ids(expr):
     return set(re.findall(r"[A-Za-z0-9.\-]+", (expr or "").replace("/", " OR "))) - {"OR", "AND", "WITH"}
 
 
+def allowed(expr):
+    """Whether an SPDX expression can be met with permissive licenses alone: of `A OR B` one is enough."""
+    words = re.findall(r"[()]|[A-Za-z0-9.\-]+", (expr or "").replace("/", " OR "))
+    known = {"OR": "or", "AND": "and", "WITH": "and", "(": "(", ")": ")"}
+    return bool(words) and eval(" ".join(known.get(w) or str(w in PERMISSIVE) for w in words), {})
+
+
 def main():
     meta = json.load(open(sys.argv[1], encoding="utf-8"))
     pk = {p["id"]: p for p in meta["packages"]}
@@ -124,7 +131,7 @@ def main():
     for p in crates:
         expr = p["license"] or ""
         bad = ids(expr) - PERMISSIVE
-        if not expr or bad:
+        if not allowed(expr):
             problems.append(f"{p['name']} {p['version']}: license {expr!r} not in the permissive set ({sorted(bad)})")
         d = os.path.dirname(p["manifest_path"])
         files = license_files(d)

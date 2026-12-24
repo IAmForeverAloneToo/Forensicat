@@ -69,6 +69,13 @@ def report(name, m, n, bad, found):
     if bad:
         print("      of those not right, whole elsewhere in the image:", sum(va in found for va, _, _ in bad), "of", len(bad))
         for va, e, how in bad[:12]:
+            page = m[e & 0xFFFFFFFFFF000:(e & 0xFFFFFFFFFF000) + 4096]
+            runs = []
+            for o in range(0, 4096, 16):
+                v = page[o:o + 16]
+                if v[:8] != page[:8] or o == 0 or v != page[o - 16:o]:
+                    runs.append((o, hex(struct.unpack("<Q", v[8:])[0])))
+            print("        from offset, page number:", runs[:4], len(runs))
             print(f"      {va:#x} entry {e:#x}: {how}; elsewhere at {[hex(p) for p in found.get(va, [])]}", flush=True)
 
 
@@ -79,9 +86,9 @@ def main():
     for k in ("marker", "pages"):
         exe[k] = str(T / "planted" / f"fcat-{k}.exe")
         subprocess.run([csc, "/nologo", "/platform:x64", "/out:" + exe[k], str(HERE / f"{k}.cs")], check=True)
-    MB, N, t0 = 1536, 40, time.time()
+    MB, N, t0 = 2560, 5, time.time(); sums = {}
     for r in range(int(sys.argv[1])):
-        if time.time() - t0 > 60 * 38: break
+        if time.time() - t0 > 60 * 42: break
         for d in ("one", "x"): shutil.rmtree(T / d, ignore_errors=True)
         f = T / "planted" / f"p{r}.txt"
         big = subprocess.Popen([exe["pages"], str(f), str(MB)])
@@ -94,7 +101,9 @@ def main():
         for p, f in procs:
             while not f.exists(): time.sleep(.1)
             marks[p.pid] = (f.read_text(), int(Path(str(f) + ".at").read_text()))
-        c = subprocess.run([str(T / "bin" / "pounce.exe"), "--foreground", "--profile", "quick", "--skip", "live_data", "--out", str(T / "one")], capture_output=True)
+        arm = "as before" if r % 3 == 2 else "one processor"
+        env = {**os.environ, **({"POUNCE_DIAG_UNPINNED": "1"} if arm == "as before" else {})}
+        c = subprocess.run([str(T / "bin" / "pounce.exe"), "--foreground", "--profile", "quick", "--skip", "live_data", "--out", str(T / "one")], capture_output=True, env=env)
         alive = big.poll() is None and all(p.poll() is None for p, _ in procs)
         for p, _ in procs: p.kill()
         big.kill()
@@ -105,10 +114,8 @@ def main():
         about = json.loads((x / "12_Memory/physical_memory.json").read_text("utf-8"))
         g = load(x, image, about); dtb = g["cr3"]
         lost = [(u["start"], u["length"]) for u in about["unreadable"]]
-        print(f"##### round {r}: pounce {c.returncode}, all programs alive {alive}, {about['started_utc']} to {about['finished_utc']}, {len(lost)} unreadable ranges, {about['unreadable_bytes']} bytes", flush=True)
+        print(f"##### round {r}, {arm}: pounce {c.returncode}, all programs alive {alive}, {about['started_utc']} to {about['finished_utc']}, {len(lost)} unreadable ranges, {about['unreadable_bytes']} bytes", flush=True)
         ps = {p["PID"]: p for p in g["vol"]("windows.pslist", dtb=dtb)}
-        areas = Counter(a["PID"] for a in g["vol"]("windows.vadinfo", "--pid", *map(str, marks), dtb=dtb))
-        print("   memory areas per marker process:", dict(Counter(areas[p] for p in marks)))
         good = 0
         for pid, (text, where) in marks.items():
             try:
@@ -125,6 +132,8 @@ def main():
                 n, bad = survey(m, top, a, MB << 20, seed, lost)
                 if bad and found is None: found = places(m, seed)
                 report(name, m, n, bad, found)
+                k = sums.setdefault(arm, [set(), 0, 0]); k[0].add(r); k[1] += sum(n.values()); k[2] += len(bad)
+        print("   so far:", {k: f"{len(v[0])} images, {v[1]} pages, {v[2]} wrong" for k, v in sums.items()})
         print(f"   {int(time.time() - t0)} s", flush=True)
 
 

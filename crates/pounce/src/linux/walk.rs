@@ -1,0 +1,513 @@
+//! One walk of every local file system, giving a body file (a line of
+//! metadata for every name) and listings of what stands out: SUID and SGID
+//! files, files anyone may write, files whose owner has no account, files
+//! with capabilities, and programs changed in the last 90 days.
+
+use std::collections::HashSet;
+use std::io::{self, BufWriter, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+
+use forensicat_core::targets::Entry;
+use rustix::fs::FileType;
+
+use super::source::{lstat, LinuxSource, Stat};
+use crate::engine::{csv_line, UNIX_LISTING_HEADER};
+
+/// Kernel file systems and run-time state, left out as `find` in the old
+/// script left them out.
+const PRUNED: [&str; 6] = ["/proc", "/sys", "/dev", "/run", "/var/run", "/var/lock"];
+/// File systems on other machines, or served by a program that can hang.
+const REMOTE: [&str; 21] = [
+    "nfs",
+    "nfs3",
+    "nfs4",
+    "cifs",
+    "smb3",
+    "smbfs",
+    "fuse",
+    "fuse.sshfs",
+    "fuse.gvfsd-fuse",
+    "fuse.portal",
+    "fuse.rclone",
+    "fuse.s3fs",
+    "fuse.glusterfs",
+    "ceph",
+    "glusterfs",
+    "lustre",
+    "gpfs",
+    "afs",
+    "9p",
+    "ncpfs",
+    "autofs",
+];
+const BINARY_DIRS: [&str; 6] = [
+    "usr/bin",
+    "usr/sbin",
+    "bin",
+    "sbin",
+    "usr/local/bin",
+    "usr/local/sbin",
+];
+const RECENT_DAYS: i64 = 90;
+
+/// `/proc/mounts` writes space, tab, newline, `\` and `#` as `\040` and so on.
+fn unescape_mount(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let oct = b
+            .get(i + 1..i + 4)
+            .filter(|d| b[i] == b'\\' && d.iter().all(|c| (b'0'..=b'7').contains(c)));
+        match oct {
+            Some(d) => {
+                let v = d.iter().fold(0u32, |a, c| a * 8 + u32::from(c - b'0'));
+                out.push(v as u8);
+                i += 4;
+            }
+            None => {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Mount points of remote file systems, with their type.
+fn remote_mounts(mounts: &str) -> Vec<(PathBuf, String)> {
+    mounts
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split(' ').skip(1);
+            let (at, kind) = (f.next()?, f.next()?);
+            REMOTE.contains(&kind).then(|| {
+                (
+                    PathBuf::from(std::ffi::OsString::from_vec(unescape_mount(at))),
+                    kind.to_string(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// `drwxr-xr-x`, as `ls` and `find` write it.
+pub fn mode_string(m: u32) -> String {
+    let t = match FileType::from_raw_mode(m) {
+        FileType::Directory => 'd',
+        FileType::Symlink => 'l',
+        FileType::Socket => 's',
+        FileType::Fifo => 'p',
+        FileType::BlockDevice => 'b',
+        FileType::CharacterDevice => 'c',
+        FileType::RegularFile => '-',
+        _ => '?',
+    };
+    let bit = |b: u32, c: char| if m & b != 0 { c } else { '-' };
+    let exec = |x: u32, s: u32, on: char, off: char| match (m & x != 0, m & s != 0) {
+        (true, true) => on,
+        (false, true) => off,
+        (true, false) => 'x',
+        (false, false) => '-',
+    };
+    [
+        t,
+        bit(0o400, 'r'),
+        bit(0o200, 'w'),
+        exec(0o100, 0o4000, 's', 'S'),
+        bit(0o040, 'r'),
+        bit(0o020, 'w'),
+        exec(0o010, 0o2000, 's', 'S'),
+        bit(0o004, 'r'),
+        bit(0o002, 'w'),
+        exec(0o001, 0o1000, 't', 'T'),
+    ]
+    .iter()
+    .collect()
+}
+
+/// A name as a body file field: `|` and control characters would let a file
+/// name forge fields or whole lines, so they are written `\x7C`, `\x0A`.
+fn body_name(b: &[u8], out: &mut Vec<u8>) {
+    for chunk in b.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            if c == '|' || c.is_control() {
+                let mut buf = [0u8; 4];
+                for x in c.encode_utf8(&mut buf).bytes() {
+                    let _ = write!(out, "\\x{x:02X}");
+                }
+            } else {
+                let mut buf = [0u8; 4];
+                out.extend(c.encode_utf8(&mut buf).bytes());
+            }
+        }
+        for x in chunk.invalid() {
+            let _ = write!(out, "\\x{x:02X}");
+        }
+    }
+}
+
+fn body_line(path: &[u8], link: Option<&[u8]>, s: &Stat, out: &mut Vec<u8>) {
+    out.clear();
+    out.extend(b"0|");
+    body_name(path, out);
+    if let Some(l) = link {
+        out.extend(b" -> ");
+        body_name(l, out);
+    }
+    let _ = writeln!(
+        out,
+        "|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        s.ino,
+        mode_string(s.mode),
+        s.uid,
+        s.gid,
+        s.size,
+        s.atime.0,
+        s.mtime.0,
+        s.ctime.0,
+        s.btime.map(|b| b.0).unwrap_or(0)
+    );
+}
+
+const CAPS: [&str; 41] = [
+    "chown",
+    "dac_override",
+    "dac_read_search",
+    "fowner",
+    "fsetid",
+    "kill",
+    "setgid",
+    "setuid",
+    "setpcap",
+    "linux_immutable",
+    "net_bind_service",
+    "net_broadcast",
+    "net_admin",
+    "net_raw",
+    "ipc_lock",
+    "ipc_owner",
+    "sys_module",
+    "sys_rawio",
+    "sys_chroot",
+    "sys_ptrace",
+    "sys_pacct",
+    "sys_admin",
+    "sys_boot",
+    "sys_nice",
+    "sys_resource",
+    "sys_time",
+    "sys_tty_config",
+    "mknod",
+    "lease",
+    "audit_write",
+    "audit_control",
+    "setfcap",
+    "mac_override",
+    "mac_admin",
+    "syslog",
+    "wake_alarm",
+    "block_suspend",
+    "audit_read",
+    "perfmon",
+    "bpf",
+    "checkpoint_restore",
+];
+
+/// The `security.capability` attribute (`struct vfs_cap_data`): permitted,
+/// inheritable, whether they are effective at once, and the user namespace's
+/// root when it names one.
+fn capability(x: &[u8]) -> Option<[String; 4]> {
+    let word = |i: usize| Some(u32::from_le_bytes(x.get(i..i + 4)?.try_into().ok()?));
+    let magic = word(0)?;
+    let rev = magic >> 24;
+    let (mut p, mut i) = (u64::from(word(4)?), u64::from(word(8)?));
+    if rev >= 2 {
+        p |= u64::from(word(12)?) << 32;
+        i |= u64::from(word(16)?) << 32;
+    }
+    let names = |set: u64| {
+        (0..64)
+            .filter(|b| set >> b & 1 == 1)
+            .map(|b| match CAPS.get(b) {
+                Some(n) => format!("cap_{n}"),
+                None => format!("cap_{b}"),
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    Some([
+        names(p),
+        names(i),
+        if magic & 1 == 1 { "yes" } else { "no" }.to_string(),
+        if rev == 3 {
+            word(20)?.to_string()
+        } else {
+            String::new()
+        },
+    ])
+}
+
+fn xattr(p: &Path, name: &str) -> Option<Vec<u8>> {
+    let mut buf = [0u8; 256];
+    let n = rustix::fs::lgetxattr(p, name, &mut buf[..]).ok()?;
+    Some(buf[..n].to_vec())
+}
+
+struct Out {
+    path: PathBuf,
+    w: BufWriter<std::fs::File>,
+    rows: u64,
+}
+
+impl Out {
+    fn create(dir: &Path, name: &str) -> io::Result<Out> {
+        let path = dir.join(name);
+        let f = std::fs::File::options()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        Ok(Out {
+            path,
+            w: BufWriter::with_capacity(1 << 18, f),
+            rows: 0,
+        })
+    }
+    fn row(&mut self, fields: &[String]) -> io::Result<()> {
+        self.rows += 1;
+        self.w.write_all(csv_line(fields).as_bytes())
+    }
+}
+
+/// What the walk wrote and what it could not see.
+#[derive(Default)]
+pub struct Walked {
+    /// Spool file, name in the collection, rows.
+    pub outputs: Vec<(PathBuf, &'static str, u64)>,
+    pub entries: u64,
+    /// Folders that could not be listed or entries not examined.
+    pub failures: u64,
+    pub first_failures: Vec<String>,
+    /// Remote mounts left out.
+    pub remote: Vec<String>,
+}
+
+impl Walked {
+    fn fail(&mut self, p: &Path, e: &io::Error) {
+        if e.kind() == io::ErrorKind::NotFound {
+            return; // gone since its folder was read
+        }
+        self.failures += 1;
+        if self.first_failures.len() < 5 {
+            self.first_failures
+                .push(format!("{}: {e}", p.to_string_lossy()));
+        }
+    }
+}
+
+/// Walk the source from its root, writing into `work`. `tick` is called with
+/// the number of entries seen so far.
+pub fn walk(src: &LinuxSource, work: &Path, tick: &mut dyn FnMut(u64)) -> io::Result<Walked> {
+    let mut res = Walked::default();
+    let root = src.os_path("");
+    let mut pruned: HashSet<PathBuf> = HashSet::new();
+    let mut starts = vec![root.clone()];
+    if src.live {
+        pruned.extend(PRUNED.iter().map(PathBuf::from));
+        let mounts = std::fs::read("/proc/self/mounts")
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
+        for (at, kind) in remote_mounts(&mounts) {
+            res.remote.push(format!("{} ({kind})", at.display()));
+            pruned.insert(at);
+        }
+        // the one part of /dev that holds ordinary files
+        let shm = PathBuf::from("/dev/shm");
+        if !pruned.contains(&shm) && lstat(&shm).is_ok_and(|s| s.file_type() == FileType::Directory)
+        {
+            starts.push(shm);
+        }
+    }
+    let binaries: HashSet<PathBuf> = BINARY_DIRS.iter().map(|d| src.os_path(d)).collect();
+    let now = jiff::Timestamp::now().as_second();
+
+    let mut body = Out::create(work, "bodyfile.txt")?;
+    let header: Vec<String> = UNIX_LISTING_HEADER.iter().map(|s| s.to_string()).collect();
+    let listing = |name: &str, extra: &[&str]| -> io::Result<Out> {
+        let mut o = Out::create(work, name)?;
+        let mut h = header.clone();
+        h.extend(extra.iter().map(|s| s.to_string()));
+        o.w.write_all("\u{feff}".as_bytes())?;
+        o.w.write_all(csv_line(&h).as_bytes())?;
+        Ok(o)
+    };
+    let mut suid = listing("suid_sgid.csv", &[])?;
+    let mut writable = listing("world_writable.csv", &[])?;
+    let mut unowned = listing("owner_not_in_passwd.csv", &[])?;
+    let mut caps = listing(
+        "capabilities.csv",
+        &["Permitted", "Inheritable", "Effective", "RootUid"],
+    )?;
+    let mut recent = listing("recent_binaries.csv", &[])?;
+
+    let mut line = Vec::new();
+    // (path, it is under a folder of programs)
+    let mut stack: Vec<(PathBuf, bool)> = starts.into_iter().rev().map(|p| (p, false)).collect();
+    let root_text = root.as_os_str().as_bytes().to_vec();
+    while let Some((p, in_bin)) = stack.pop() {
+        if pruned.contains(&p) && p != root || src.is_hidden(&p) {
+            continue;
+        }
+        let entry: Entry = match src.entry(&p, String::new()) {
+            Ok(e) => e,
+            Err(e) => {
+                res.fail(&p, &e);
+                continue;
+            }
+        };
+        let st = match lstat(&p) {
+            Ok(s) => s,
+            Err(e) => {
+                res.fail(&p, &e);
+                continue;
+            }
+        };
+        res.entries += 1;
+        if res.entries % 4096 == 0 {
+            tick(res.entries);
+        }
+        // the path on the host: below a --source folder, from its root
+        let full = p.as_os_str().as_bytes();
+        let host: Vec<u8> = if root_text == b"/" {
+            full.to_vec()
+        } else {
+            let rest = full.strip_prefix(&root_text[..]).unwrap_or(full);
+            if rest.starts_with(b"/") {
+                rest.to_vec()
+            } else {
+                [b"/", rest].concat()
+            }
+        };
+        let link = entry.meta.link().map(super::names::to_bytes);
+        body_line(&host, link.as_deref(), &st, &mut line);
+        body.w.write_all(&line)?;
+        body.rows += 1;
+
+        let in_bin = in_bin || binaries.contains(&p);
+        let file = st.file_type() == FileType::RegularFile;
+        let mut fields: Option<Vec<String>> = None;
+        let mut row = || {
+            fields
+                .get_or_insert_with(|| {
+                    crate::engine::unix_row(
+                        &super::names::shown(&super::names::from_bytes(&host)),
+                        entry.is_dir,
+                        entry.size,
+                        &entry.meta,
+                    )
+                })
+                .clone()
+        };
+        if file && st.mode & 0o6000 != 0 {
+            suid.row(&row())?;
+        }
+        if file && st.mode & 0o002 != 0 {
+            writable.row(&row())?;
+        }
+        if !src.ids.users.contains_key(&st.uid) || !src.ids.groups.contains_key(&st.gid) {
+            unowned.row(&row())?;
+        }
+        if file {
+            if let Some(c) = xattr(&p, "security.capability") {
+                let mut r = row();
+                match capability(&c) {
+                    Some(x) => r.extend(x),
+                    None => r.extend([
+                        format!("not understood: {}", forensicat_core::writer::hex(&c)),
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                    ]),
+                }
+                caps.row(&r)?;
+            }
+            if in_bin && (now - st.mtime.0).div_euclid(86_400) < RECENT_DAYS {
+                recent.row(&row())?;
+            }
+        }
+        if st.file_type() == FileType::Directory {
+            match std::fs::read_dir(&p) {
+                Ok(rd) => {
+                    let mut below = Vec::new();
+                    for e in rd {
+                        match e {
+                            Ok(e) => below.push(e.path()),
+                            Err(e) => {
+                                res.fail(&p, &e);
+                                break;
+                            }
+                        }
+                    }
+                    below.sort();
+                    stack.extend(below.into_iter().rev().map(|c| (c, in_bin)));
+                }
+                Err(e) => res.fail(&p, &e),
+            }
+        }
+    }
+    for (mut o, name) in [
+        (body, "bodyfile.txt"),
+        (suid, "suid_sgid.csv"),
+        (writable, "world_writable.csv"),
+        (unowned, "owner_not_in_passwd.csv"),
+        (caps, "capabilities.csv"),
+        (recent, "recent_binaries.csv"),
+    ] {
+        o.w.flush()?;
+        res.outputs.push((o.path, name, o.rows));
+    }
+    Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mounts_and_modes() {
+        let m = "srv:/x /mnt/my\\040share\\134a nfs4 rw 0 0\n/dev/sda1 / ext4 rw 0 0\nx /run/user/1/gvfs fuse.gvfsd-fuse rw 0 0\nd /data fuseblk rw 0 0\n";
+        let r = remote_mounts(m);
+        assert_eq!(r[0].0, PathBuf::from("/mnt/my share\\a"));
+        assert_eq!(r[1].1, "fuse.gvfsd-fuse");
+        assert_eq!(r.len(), 2);
+        assert_eq!(mode_string(0o104755), "-rwsr-xr-x");
+        assert_eq!(mode_string(0o041777), "drwxrwxrwt");
+        assert_eq!(mode_string(0o102644), "-rw-r-Sr--");
+    }
+
+    #[test]
+    fn a_name_cannot_forge_a_line() {
+        let mut v = Vec::new();
+        body_name(b"a|b\n0|/etc/x\xff", &mut v);
+        assert_eq!(v, b"a\\x7Cb\\x0A0\\x7C/etc/x\\xFF");
+    }
+
+    #[test]
+    fn capability_attribute() {
+        // what `setcap cap_net_raw+ep` writes: revision 2, effective
+        let x = [
+            1, 0, 0, 2, 0, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        assert_eq!(
+            capability(&x),
+            Some([
+                "cap_net_raw".into(),
+                String::new(),
+                "yes".into(),
+                String::new()
+            ])
+        );
+        assert_eq!(capability(&x[..10]), None);
+    }
+}

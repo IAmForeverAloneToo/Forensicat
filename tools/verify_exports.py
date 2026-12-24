@@ -126,6 +126,8 @@ def expected_macb(o):
         # M...; "Sent Time", "Scheduled to start/end" and the delivery time
         # have no letter under Plaso's mediator rules
         return {"created": "...B", "modified": "M..."}.get(o["outlook_pst"]["kind"], "....")
+    if a == "systemd_journal":
+        return "M..."  # Plaso's written_time: Content Modification Time
     if a in BROWSER_KIND_MACB_ARTIFACTS:
         # by the time description Plaso's browser plugins give each time
         # (docs/browser.md), under the mediator rules above; "Last Visited
@@ -157,6 +159,15 @@ def expected_macb(o):
         if e == "CreationTime":
             return "...B"
         return "M..." if e == "ModifiedTime" else "...."
+    if a in ("linux_login_records", "linux_login_database"):
+        # docs/linux-logs.md: Plaso's utmp plugin gives "Content Modification
+        # Time"; lastlog and lastlog2 hold a last login, "Last Connection Time"
+        return ".A.." if o[a]["kind"] == "last_login" else "M..."
+    if a == "package_log":
+        # Plaso: apt's "Start Time", dpkg's "Added Time"; Forensicat's "End Time"
+        return {"package_transaction_started": ".A..", "package_transaction_ended": "...."}.get(o[a]["kind"], "...B")
+    if a in ("linux_syslog", "linux_audit", "shell_history"):
+        return "M..." if o["time"]["status"] == "valid" else "...."  # Content Modification Time / Not a time
     if a in ("lnk", "jump_list"):
         b = o[a]
         if b["kind"] in ("tracker_created", "destlist_tracker_created"):

@@ -2,6 +2,7 @@
 name = "usn-decoder-eval"
 version = "0.0.0"
 edition = "2021"
+license = "AGPL-3.0-only"
 publish = false
 description = "Evaluation only: dumps a $J with each candidate USN decoder in one JSONL schema"
 

@@ -358,3 +358,13 @@ FORENSICAT_SMALL_VOLUME=/mnt/forensicat-small FORENSICAT_PIVOT_SAMPLES=.samples-
 - [docs/samples.md](docs/samples.md): sample provenance, hashes and redistribution terms.
 - [docs/verification.md](docs/verification.md): what was checked, how, the results, and what is not verified.
 - [docs/release.md](docs/release.md): the portable Windows x64 release zip: contents, build, checks, and a check to run on your own PC.
+- [docs/licensing.md](docs/licensing.md): the license, the parts that keep their own, and why they fit together.
+
+## License
+
+Copyright (C) 2026 IAmForeverAloneToo
+
+Forensicat (`forensicat`, `pounce` and the crate they share) is free software under the
+[GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`). It comes without any
+warranty. Vendored crates and material from other projects keep their own licenses:
+[docs/licensing.md](docs/licensing.md) lists them.

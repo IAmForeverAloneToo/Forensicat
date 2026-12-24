@@ -20,6 +20,7 @@ on:
       - '!tools/disk-image/**'
       - '!tools/etl-eval/**'
       - '!tools/journal-eval/**'
+      - '!tools/collection/**'
       - '!tools/linux-collector/**'
       - '!tools/linux-vm/**'
       - '!tools/live-eval/**'

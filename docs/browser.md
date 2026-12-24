@@ -35,7 +35,9 @@ identified by its tables and the columns Forensicat's queries need, the way Plas
 A SQLite database that matches none of these (Firefox `formhistory.sqlite` and `permissions.sqlite`,
 Chromium `Login Data`, `Top Sites`, `Favicons` and the others the collector copies) is
 `unsupported`, and the reason lists its tables. A database whose file cannot be opened or whose
-schema cannot be read is `failed` with `sqlite.unreadable`; a query that stops part way (a damaged
+schema cannot be read is `failed` with `sqlite.unreadable`, unless it can with its WAL or journal
+applied: a database that grew can have its newest pages only in the `-wal`, and SQLite refuses the
+file alone. Every record is then the current state's, and the reason says so. A query that stops part way (a damaged
 page) is `sqlite.query_failed`, the rows read before it stay on the timeline and the file is
 `partial`.
 

@@ -89,7 +89,7 @@ how to check it on your own PC: [docs/release.md](docs/release.md).
 ## Usage
 
 ```
-forensicat timeline <input-directory | collection.zip | disk image> --out <output-directory> [options]
+forensicat timeline <input-directory | collection.zip | disk image | pounce collection> --out <output-directory> [options]
 
   --out <dir>                  output directory (required; must not exist yet or be empty)
   --workers <n>                files decoded in parallel (default: CPU count, max 16)
@@ -101,6 +101,7 @@ forensicat timeline <input-directory | collection.zip | disk image> --out <outpu
   --bodyfile                   also write timeline.body (TSK body file, UTC)
   --image-files <artifacts|all> from a disk image, read the files Forensicat decodes (default)
                                or every allocated file
+  --identity <key-file>        the private key that opens an encrypted pounce collection (repeatable)
   --no-vss                     from a disk image, do not read Volume Shadow Copies
   --sigma <file-or-directory>  run the Sigma rules there over the event log records
                                (repeatable); writes sigma/hits.jsonl and sigma/rules.jsonl

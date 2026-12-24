@@ -14,15 +14,16 @@ use forensicat_core::status::Status;
 use forensicat_core::targets::{
     self, expand_with, fill, glob_match, tree, Cached, Kind, Match, Meta, Scope, Sidecars, Target,
 };
-use forensicat_core::writer::CollectionWriter;
+use forensicat_core::writer::{CollectionWriter, Stored};
 
 use sha2::{Digest as _, Sha256};
 
 use crate::log::{now_utc, Log};
 use crate::reserve::Reserve;
-use crate::source::Source;
+use crate::source::{Consume, Source};
 use crate::windows::attributes_text;
 use crate::windows::ntfs::NtfsSource;
+use crate::windows::others::Others;
 
 /// A user profile to collect.
 #[derive(Debug, Clone)]
@@ -165,7 +166,7 @@ pub fn sensitive_selected<'t>(list: &'t [Target], sel: &Selection) -> Vec<&'t Ta
         .collect()
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Acc {
     pub(crate) files: u64,
     pub(crate) bytes: u64,
@@ -183,6 +184,13 @@ pub(crate) struct Acc {
     /// Stored files that changed while they were read.
     changed: u64,
     pub(crate) notes: Vec<String>,
+}
+
+impl Acc {
+    /// Nothing was found, and nothing went wrong.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.files + self.failed + self.matched == 0
+    }
 }
 
 /// What reading a file through, without keeping it, says about it.
@@ -226,6 +234,13 @@ pub struct Engine<'a> {
     /// Why the volume could not be opened for raw reads (a failure).
     pub raw_error: Option<String>,
     pub host: &'a HostCtx,
+    /// The drives besides the system one (Windows).
+    pub others: Option<&'a Others>,
+    /// One of those is being read.
+    pub(crate) on_other: bool,
+    /// What the user targets have so far, while profiles on other drives are
+    /// still to come: and why it was skipped, if it was.
+    pub(crate) waiting: HashMap<String, (Acc, Option<String>)>,
     pub w: CollectionWriter,
     pub files: Vec<FileRecord>,
     pub sensitive_files: Vec<SensitiveFile>,
@@ -320,6 +335,9 @@ impl<'a> Engine<'a> {
             raw_note: None,
             raw_error: None,
             host,
+            others: None,
+            on_other: false,
+            waiting: HashMap::new(),
             w,
             files: Vec::new(),
             sensitive_files: Vec::new(),
@@ -366,6 +384,7 @@ impl<'a> Engine<'a> {
         let (stored, partial, failed) = self.counts();
         let written = self.w.bytes_written();
         let segs = self.w.segments().to_vec();
+        let parts = self.w.parts();
         let warnings = self.log.warnings;
         let read = self.bytes_read;
         if let Some((st, path)) = &mut self.status {
@@ -382,6 +401,7 @@ impl<'a> Engine<'a> {
             st.bytes_written = written;
             st.warnings = warnings;
             st.segments = segs;
+            st.parts = parts;
             let _ = write_status(st, path);
         }
     }
@@ -456,6 +476,59 @@ impl<'a> Engine<'a> {
         self.files.push(r);
     }
 
+    /// Store at `dest` what `read` reads. It is asked a second time for a
+    /// large file that only starts like one that is stored already.
+    #[allow(clippy::type_complexity)] // how reading went, and what was stored
+    pub(crate) fn read_in(
+        &mut self,
+        dest: &str,
+        read: &dyn Fn(&mut Consume<'_>) -> io::Result<()>,
+    ) -> Result<(io::Result<()>, Option<(Stored, Meta)>), Fatal> {
+        let mut second = false;
+        loop {
+            let (mut fatal, mut out, mut again) = (None, None, false);
+            let w = &mut self.w;
+            let status = &mut self.status;
+            let last_status = &mut self.last_status;
+            let reserve = &mut self.reserve;
+            let base = self.bytes_read;
+            let res = read(&mut |r: &mut dyn Read, size: u64, meta: &Meta| {
+                let mtime = meta.mtime_unix.unwrap_or(0).max(0) as u64;
+                let mut r = Progress {
+                    inner: r,
+                    n: 0,
+                    base,
+                    file: dest,
+                    status: &mut *status,
+                    last: &mut *last_status,
+                    reserve: &mut *reserve,
+                };
+                let got = if second {
+                    w.add(dest, size, mtime, &mut r).map(Some)
+                } else {
+                    w.add_or_again(dest, size, mtime, &mut r)
+                };
+                match got {
+                    Ok(Some((s, _))) => out = Some((s, meta.clone())),
+                    Ok(None) => again = true,
+                    Err(e) => {
+                        let msg = e.to_string();
+                        fatal = Some(e);
+                        return Err(io::Error::other(msg));
+                    }
+                }
+                Ok(())
+            });
+            if let Some(e) = fatal {
+                return Err(Fatal(e));
+            }
+            if !again {
+                return Ok((res, out));
+            }
+            second = true;
+        }
+    }
+
     /// Store `path` from `src` at `dest`.
     pub(crate) fn store(
         &mut self,
@@ -474,43 +547,7 @@ impl<'a> Engine<'a> {
             return Ok(FileStatus::Failed);
         }
         let dest = self.unique(dest, acc);
-        let mut fatal = None;
-        let mut out = None;
-        let w = &mut self.w;
-        let status = &mut self.status;
-        let last_status = &mut self.last_status;
-        let reserve = &mut self.reserve;
-        let read_before = self.bytes_read;
-        let res = src.read(
-            path,
-            &mut |r: &mut dyn Read, size: u64, meta: &Meta| match w.add(
-                &dest,
-                size,
-                meta.mtime_unix.unwrap_or(0).max(0) as u64,
-                &mut Progress {
-                    inner: r,
-                    n: 0,
-                    base: read_before,
-                    file: &dest,
-                    status: &mut *status,
-                    last: &mut *last_status,
-                    reserve: &mut *reserve,
-                },
-            ) {
-                Ok((stored, _)) => {
-                    out = Some((stored, meta.clone()));
-                    Ok(())
-                }
-                Err(e) => {
-                    let msg = e.to_string();
-                    fatal = Some(e);
-                    Err(io::Error::other(msg))
-                }
-            },
-        );
-        if let Some(e) = fatal {
-            return Err(Fatal(e));
-        }
+        let (res, out) = self.read_in(&dest, &|c| src.read(path, c))?;
         let changed = src.changed_while_read();
         let rec = match (res, out) {
             (_, Some((s, meta))) => FileRecord {
@@ -528,6 +565,7 @@ impl<'a> Engine<'a> {
                 bytes_read: Some(s.bytes_read),
                 sha256: Some(s.sha256),
                 segment: Some(s.segment),
+                same_as: s.same_as,
                 error: s.source_error,
                 link_target: shown_link(&meta),
                 changed_while_read: changed.then_some(true),
@@ -630,6 +668,7 @@ impl<'a> Engine<'a> {
             bytes_read: Some(s.bytes_read),
             sha256: Some(s.sha256),
             segment: Some(s.segment),
+            same_as: s.same_as,
             error: s.source_error,
             created_utc: None,
             modified_utc: None,
@@ -680,6 +719,7 @@ impl<'a> Engine<'a> {
             bytes_read: Some(s.bytes_read),
             sha256: Some(s.sha256),
             segment: Some(s.segment),
+            same_as: s.same_as,
             error: None,
             created_utc: None,
             modified_utc: None,
@@ -750,21 +790,29 @@ impl<'a> Engine<'a> {
     /// Run every target of `list` that `sel` selects, in phase order, but
     /// for those already run.
     pub fn run_all(&mut self, list: &[Target], sel: &Selection) -> Result<(), Fatal> {
+        let place = |p: &str| targets::PHASES.iter().position(|x| *x == p);
+        let early = |t: &Target| place(&t.phase) < place("other_volumes");
         if sel.priority {
-            // what the quick profile takes first, and the credential hives
+            // what the quick profile takes first; the credential hives stay
             // last, as ever: security software may end the run there
-            let last = |t: &Target| t.phase == "credential_hives";
             self.run_some(list, sel, &|t| {
-                !last(t) && t.profiles.iter().any(|p| p == "quick")
+                early(t) && t.profiles.iter().any(|p| p == "quick")
             })?;
-            self.run_some(list, sel, &|t| !last(t))?;
         }
+        self.run_some(list, sel, &early)?;
+        self.other_volumes(list, sel)?;
         self.run_some(list, sel, &|_| true)
+    }
+
+    pub(crate) fn phase_start(&mut self, name: &str) -> Option<(String, String)> {
+        self.log.info(&format!("Phase {name}"));
+        self.progress(Some(name), None, true);
+        Some((name.to_string(), now_utc()))
     }
 
     /// End a phase: what it stored is whole and on the disk before the
     /// status file says so, and outlives a run that is killed later.
-    fn phase_done(&mut self, p: Option<(String, String)>) -> Result<(), Fatal> {
+    pub(crate) fn phase_end(&mut self, p: Option<(String, String)>) -> Result<(), Fatal> {
         let Some((name, started_utc)) = p else {
             return Ok(());
         };
@@ -788,26 +836,34 @@ impl<'a> Engine<'a> {
         let mut current: Option<(String, String)> = None;
         self.withhold = !sel.sensitive;
         let done: HashSet<String> = self.targets.iter().map(|t| t.id.clone()).collect();
-        for t in list.iter().filter(|t| which(t) && !done.contains(&t.id)) {
+        // the other drives have a turn of their own
+        let mine = |t: &&Target| t.scope != Scope::OtherVolume && which(t);
+        for t in list.iter().filter(mine).filter(|t| !done.contains(&t.id)) {
             if current.as_ref().map(|c| c.0.as_str()) != Some(t.phase.as_str()) {
-                self.phase_done(current.take())?;
-                self.log.info(&format!("Phase {}", t.phase));
-                current = Some((t.phase.clone(), now_utc()));
-                self.progress(Some(&t.phase), None, true);
+                self.phase_end(current.take())?;
+                current = self.phase_start(&t.phase);
             }
             match decide(t, sel) {
-                Decision::Skip(why) => self.targets.push(TargetResult {
-                    id: t.id.clone(),
-                    description: t.description.clone(),
-                    status: TargetStatus::Skipped,
-                    files: 0,
-                    bytes: 0,
-                    notes: vec![why],
-                }),
+                Decision::Skip(why) => {
+                    let mut r = self.blank(t, TargetStatus::Skipped);
+                    r.notes.push(why);
+                    self.targets.push(r);
+                }
                 Decision::Run | Decision::Record => self.run_target(t)?,
             }
         }
-        self.phase_done(current.take())
+        self.phase_end(current.take())
+    }
+
+    pub(crate) fn blank(&self, t: &Target, status: TargetStatus) -> TargetResult {
+        TargetResult {
+            id: t.id.clone(),
+            description: t.description.clone(),
+            status,
+            files: 0,
+            bytes: 0,
+            notes: Vec::new(),
+        }
     }
 
     pub fn run_target(&mut self, t: &Target) -> Result<(), Fatal> {
@@ -817,36 +873,70 @@ impl<'a> Engine<'a> {
         if let Err(e) = self.reserve.check() {
             let note = format!("not taken: {e}");
             self.log.warn(&format!("Failed    {}: {note}", t.id));
-            self.targets.push(TargetResult {
-                id: t.id.clone(),
-                description: t.description.clone(),
-                status: TargetStatus::Failed,
-                files: 0,
-                bytes: 0,
-                notes: vec![note],
-            });
+            let mut r = self.blank(t, TargetStatus::Failed);
+            r.notes.push(note);
+            self.targets.push(r);
             return Ok(());
         }
+        let skipped = self.visit(t, &mut acc)?;
+        // profiles on another drive are added when that drive is read
+        let paths = matches!(t.kind, Kind::File | Kind::Dir | Kind::Listing);
+        if t.scope == Scope::User && paths && !self.host.windows.away.is_empty() {
+            self.waiting
+                .insert(t.id.clone(), (acc.clone(), skipped.clone()));
+        }
+        let r = self.result_of(t, acc, skipped);
+        self.targets.push(r);
+        Ok(())
+    }
+
+    /// Take what the target names from the source as it is now. Some(why)
+    /// when that cannot be tried there.
+    pub(crate) fn visit(&mut self, t: &Target, acc: &mut Acc) -> Result<Option<String>, Fatal> {
         let skipped = match t.kind {
             #[cfg(target_os = "linux")]
-            Kind::Command if self.linux.is_some() => self.t_linux(t, &mut acc)?,
-            Kind::Command => self.t_command(t, &mut acc)?,
-            Kind::NtfsMetadata => self.t_ntfs(t, &mut acc)?,
+            Kind::Command if self.linux.is_some() => self.t_linux(t, acc)?,
+            Kind::Command => self.t_command(t, acc)?,
+            Kind::NtfsMetadata => self.t_ntfs(t, acc)?,
             Kind::FilesystemWalk | Kind::DeletedExe | Kind::ShadowSummary => {
-                self.t_linux(t, &mut acc)?
+                self.t_linux(t, acc)?
             }
-            Kind::Live => self.t_live(t, &mut acc)?,
-            Kind::MemoryImage => self.t_memory_image(t, &mut acc)?,
-            Kind::ProcessDump => self.t_process_dump(t, &mut acc)?,
-            Kind::MemoryFile => self.t_memory_file(t, &mut acc)?,
+            Kind::Live => self.t_live(t, acc)?,
+            Kind::MemoryImage => self.t_memory_image(t, acc)?,
+            Kind::ProcessDump => self.t_process_dump(t, acc)?,
+            Kind::MemoryFile => self.t_memory_file(t, acc)?,
             _ => {
-                self.t_paths(t, &mut acc)?;
+                self.t_paths(t, acc)?;
                 None
             }
         };
         for f in self.cache.take_followed() {
-            self.link(&f.path, &f.meta, &t.id, &mut acc);
+            self.link(&f.path, &f.meta, &t.id, acc);
         }
+        let mut by = self.cache.take_passed_by();
+        by.dedup();
+        let more = by.len().saturating_sub(3);
+        for f in by.iter().take(3) {
+            acc.notes.push(format!(
+                "{} leads to {} and was not followed",
+                self.src.host_path(&f.path),
+                f.meta.link_target.as_deref().unwrap_or_default()
+            ));
+        }
+        if more > 0 {
+            acc.notes
+                .push(format!("and {more} more junctions or links not followed"));
+        }
+        Ok(skipped)
+    }
+
+    /// What became of a target, for the manifest and the log.
+    pub(crate) fn result_of(
+        &mut self,
+        t: &Target,
+        mut acc: Acc,
+        skipped: Option<String>,
+    ) -> TargetResult {
         self.explain(&mut acc);
         if acc.recorded > 0 {
             acc.notes.insert(
@@ -900,15 +990,12 @@ impl<'a> Engine<'a> {
             TargetStatus::Failed | TargetStatus::Partial => self.log.warn(&line),
             _ => self.log.info(&line),
         }
-        self.targets.push(TargetResult {
-            id: t.id.clone(),
-            description: t.description.clone(),
-            status,
+        TargetResult {
             files: acc.files,
             bytes: acc.bytes,
             notes: acc.notes,
-        });
-        Ok(())
+            ..self.blank(t, status)
+        }
     }
 
     /// Notes for what a target met besides the files it stored.
@@ -953,7 +1040,10 @@ impl<'a> Engine<'a> {
             at.push_str(&format!(" and {more} more"));
         }
         match t.scope {
-            Scope::User if self.host.users.is_empty() => "no user profiles".into(),
+            Scope::User if self.host.users.is_empty() && self.host.windows.away.is_empty() => {
+                "no user profiles".into()
+            }
+            Scope::User if at.is_empty() => "nothing there under any user's folder".into(),
             Scope::WebRoot => "no web root on this host".into(),
             Scope::DockerRoot => "no Docker data folder on this host".into(),
             Scope::User => format!("nothing at {at} under any user's folder"),
@@ -1010,7 +1100,7 @@ impl<'a> Engine<'a> {
     /// The scope's base folders, each with its user (if any).
     fn bases(&self, scope: Scope) -> Vec<(String, Option<User>)> {
         match scope {
-            Scope::System | Scope::Host => vec![(String::new(), None)],
+            Scope::System | Scope::OtherVolume | Scope::Host => vec![(String::new(), None)],
             Scope::User => self
                 .host
                 .users
@@ -1104,7 +1194,8 @@ impl<'a> Engine<'a> {
                     );
                 }
                 if !t.items.is_empty() {
-                    v.insert("item", item.clone());
+                    let item = fill(item, &v);
+                    v.insert("item", item);
                 }
                 let p = fill(&path, &v);
                 if let Some(a) = p.find("{userfolder:") {
@@ -1128,6 +1219,7 @@ impl<'a> Engine<'a> {
     fn dest_for(
         &self,
         t: &Target,
+        base: &str,
         v: &BTreeMap<&'static str, String>,
         m: &Match,
     ) -> Result<String, String> {
@@ -1141,23 +1233,19 @@ impl<'a> Engine<'a> {
             m.path.rsplit('/').next().unwrap_or(&m.path).to_string(),
         );
         v.insert("path", m.path.clone());
+        let below = m.path.strip_prefix(base).unwrap_or(&m.path);
+        v.insert("rel", below.trim_start_matches('/').to_string());
         let d = fill(&t.dest, &v);
-        // a Linux name may itself hold a brace, so look at the template only
-        if self.src.unix() {
-            let known: BTreeMap<&str, String> = v.keys().map(|k| (*k, String::new())).collect();
-            return match fill(&t.dest, &known).find('{') {
-                Some(_) => Err(format!(
-                    "dest {:?}: a placeholder has no value here",
-                    t.dest
-                )),
-                None => Ok(d),
-            };
+        // the name of a file may itself hold a brace, so look at the
+        // template only
+        let known: BTreeMap<&str, String> = v.keys().map(|k| (*k, String::new())).collect();
+        match fill(&t.dest, &known).find('{') {
+            Some(_) => Err(format!(
+                "dest {:?}: a placeholder has no value here",
+                t.dest
+            )),
+            None => Ok(d),
         }
-        if let Some(a) = d.find('{') {
-            let end = d[a..].find('}').map(|b| &d[a..=a + b]).unwrap_or(&d[a..]);
-            return Err(format!("dest {:?}: {end} has no value here", t.dest));
-        }
-        Ok(d)
     }
 
     fn t_paths(&mut self, t: &Target, acc: &mut Acc) -> Result<(), Fatal> {
@@ -1181,7 +1269,7 @@ impl<'a> Engine<'a> {
                 }
                 for m in hits {
                     acc.matched += 1;
-                    let dest = match self.dest_for(t, &vars, &m) {
+                    let dest = match self.dest_for(t, &base, &vars, &m) {
                         Ok(d) => d,
                         Err(e) => {
                             acc.failed += 1;
@@ -1192,7 +1280,10 @@ impl<'a> Engine<'a> {
                     match t.kind {
                         Kind::File => self.one_file(t, &m, &dest, user.as_ref(), acc)?,
                         Kind::Dir => self.one_dir(t, &m, &dest, acc)?,
-                        Kind::RecycleBin => self.recycle_bin(t, &m, &dest, acc)?,
+                        Kind::RecycleBin => {
+                            let listing = t.listing_dest.as_ref().map(|l| fill(l, &vars));
+                            self.recycle_bin(t, &m, (&dest, listing), acc)?
+                        }
                         Kind::Listing => {
                             let unix = self.src.unix();
                             let row = |full: &str, is_dir: bool, size: u64, m: &Meta| {
@@ -1212,7 +1303,8 @@ impl<'a> Engine<'a> {
                                 ));
                             }
                             if !t.list_matches {
-                                let (all, fails) = tree(&self.cache, &m.path, &[], t.depth, true);
+                                let (all, fails) =
+                                    tree(&self.cache, &m.path, &t.exclude, t.depth, true);
                                 for f in fails {
                                     acc.failed += 1;
                                     acc.notes.push(format!(
@@ -1222,7 +1314,11 @@ impl<'a> Engine<'a> {
                                     ));
                                 }
                                 for e in all {
-                                    let full = format!("{}/{}", m.path, e.path);
+                                    let full = if m.path.is_empty() {
+                                        e.path.clone()
+                                    } else {
+                                        format!("{}/{}", m.path, e.path)
+                                    };
                                     rows.push(row(
                                         &self.src.host_path(&full),
                                         e.is_dir,
@@ -1240,7 +1336,8 @@ impl<'a> Engine<'a> {
                         | Kind::Live
                         | Kind::MemoryImage
                         | Kind::ProcessDump
-                        | Kind::MemoryFile => unreachable!("not matched by path"),
+                        | Kind::MemoryFile
+                        | Kind::VolumeInfo => unreachable!("not matched by path"),
                     }
                 }
             }
@@ -1307,6 +1404,7 @@ impl<'a> Engine<'a> {
             .host
             .users
             .iter()
+            .chain(self.host.windows.away.iter().map(|(_, u)| u))
             .find(|u| u.sid.as_deref() == Some(sid.as_str()))
             .map(|u| u.name.clone())
             .or_else(|| crate::windows::api::builtin_account(&sid));
@@ -1475,8 +1573,8 @@ impl<'a> Engine<'a> {
         self.taken.insert(path.to_string(), t.id.clone());
         let rule = self
             .secrets
-            .secret(path, &self.homes)
-            .or_else(|| self.secrets.secret(&real, &self.homes))
+            .secret(path, &self.homes, false)
+            .or_else(|| self.secrets.secret(&real, &self.homes, false))
             .map(|s| s.public.clone());
         if let Some(public) = rule {
             return self.sensitive_file(t, &public, path, (size, meta), dest, acc);
@@ -1484,11 +1582,7 @@ impl<'a> Engine<'a> {
         if t.sensitive {
             return self.sensitive_file(t, &t.public, path, (size, meta), dest, acc);
         }
-        if t.scan_keys && self.digest(path).is_ok_and(|d| d.private_key) {
-            acc.notes.push(format!(
-                "{} contains a private key: treated as a secret",
-                self.src.host_path(path)
-            ));
+        if self.holds_key(t, path, acc) {
             return self.sensitive_file(t, &[], path, (size, meta), dest, acc);
         }
         let st = self.store(self.src, path, dest, &t.id, "api", acc)?;
@@ -1509,6 +1603,42 @@ impl<'a> Engine<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Whether a file of a `scan_keys` target has a private key in it.
+    fn holds_key(&mut self, t: &Target, path: &str, acc: &mut Acc) -> bool {
+        let found = t.scan_keys && self.digest(path).is_ok_and(|d| d.private_key);
+        if found {
+            acc.notes.push(format!(
+                "{} contains a private key: treated as a secret",
+                self.src.host_path(path)
+            ));
+        }
+        found
+    }
+
+    /// Store a file of a Windows source under the rules for secrets. None
+    /// when it was one, else how the storing went.
+    fn windows_file(
+        &mut self,
+        t: &Target,
+        path: &str,
+        listed: (u64, &Meta),
+        dest: &str,
+        acc: &mut Acc,
+    ) -> Result<Option<FileStatus>, Fatal> {
+        let rule = self
+            .secrets
+            .secret(path, &self.homes, true)
+            .map(|s| s.public.clone())
+            .or_else(|| t.sensitive.then(|| t.public.clone()))
+            .or_else(|| self.holds_key(t, path, acc).then(Vec::new));
+        if let Some(public) = rule {
+            self.sensitive_file(t, &public, path, listed, dest, acc)?;
+            return Ok(None);
+        }
+        self.store(self.src, path, dest, &t.id, "api", acc)
+            .map(Some)
     }
 
     fn one_file(
@@ -1540,10 +1670,9 @@ impl<'a> Engine<'a> {
                 return Ok(());
             }
         }
-        if t.sensitive {
-            return self.sensitive_file(t, &t.public, &m.path, (m.size, &m.meta), dest, acc);
-        }
-        let st = self.store(self.src, &m.path, dest, &t.id, "api", acc)?;
+        let Some(st) = self.windows_file(t, &m.path, (m.size, &m.meta), dest, acc)? else {
+            return Ok(());
+        };
         if st == FileStatus::Failed && self.host.live && self.reserve.go_on().is_ok() {
             if let Some(key) = &t.fallback_reg_save {
                 let mut v = self.base_vars();
@@ -1602,7 +1731,7 @@ impl<'a> Engine<'a> {
     }
 
     fn one_dir(&mut self, t: &Target, m: &Match, dest: &str, acc: &mut Acc) -> Result<(), Fatal> {
-        let (all, fails) = tree(&self.cache, &m.path, &t.exclude, None, false);
+        let (mut all, fails) = tree(&self.cache, &m.path, &t.exclude, None, false);
         for f in fails {
             acc.failed += 1;
             acc.notes.push(format!(
@@ -1614,6 +1743,12 @@ impl<'a> Engine<'a> {
         if all.is_empty() {
             acc.notes
                 .push(format!("{} is empty", self.src.host_path(&m.path)));
+        }
+        if let Some(cap) = t.cap_bytes {
+            if let Some(note) = newest(&mut all, cap) {
+                acc.notes
+                    .push(format!("{}: {note}", self.src.host_path(&m.path)));
+            }
         }
         for e in all {
             let p = format!("{}/{}", m.path, e.path);
@@ -1638,22 +1773,45 @@ impl<'a> Engine<'a> {
                     continue;
                 }
             }
-            if t.sensitive {
-                let d = format!("{dest}/{}", e.path);
-                self.sensitive_file(t, &t.public, &p, (e.size, &e.meta), &d, acc)?;
-                continue;
-            }
-            self.store(
-                self.src,
-                &p,
-                &format!("{dest}/{}", e.path),
-                &t.id,
-                "api",
-                acc,
-            )?;
+            let d = format!("{dest}/{}", e.path);
+            self.windows_file(t, &p, (e.size, &e.meta), &d, acc)?;
         }
         Ok(())
     }
+}
+
+/// Leave the newest of `files` that fit in `cap` bytes, and say what that
+/// left out. The order stays.
+fn newest(files: &mut Vec<Match>, cap: u64) -> Option<String> {
+    let total: u64 = files.iter().map(|f| f.size).sum();
+    if total <= cap {
+        return None;
+    }
+    let mut by_time: Vec<usize> = (0..files.len()).collect();
+    by_time.sort_by_key(|&i| std::cmp::Reverse(files[i].meta.mtime_unix));
+    let mut left = cap;
+    let mut keep = HashSet::new();
+    let mut out = None;
+    for i in by_time {
+        match left.checked_sub(files[i].size) {
+            Some(l) => {
+                left = l;
+                keep.insert(files[i].path.clone());
+            }
+            None => {
+                out.get_or_insert(i);
+            }
+        }
+    }
+    let when = out
+        .and_then(|i| files[i].meta.modified_utc.clone())
+        .unwrap_or_else(|| "an unknown time".into());
+    let n = files.len();
+    files.retain(|f| keep.contains(&f.path));
+    Some(format!(
+        "{total} bytes, over the {cap}-byte limit: {} of {n} files taken, newest first; the newest left out was last written {when}",
+        files.len()
+    ))
 }
 
 fn src_lister(s: &dyn Source) -> &dyn targets::Lister {
@@ -1722,13 +1880,14 @@ pub fn write_status(st: &Status, path: &Path) -> io::Result<()> {
 
 // ------------------------------------------------------------- listings
 
-pub const LISTING_HEADER: [&str; 6] = [
+pub const LISTING_HEADER: [&str; 7] = [
     "FullName",
     "Attributes",
     "Length",
     "CreationTimeUtc",
     "LastWriteTimeUtc",
     "LastAccessTimeUtc",
+    "LinkTarget",
 ];
 
 pub(crate) fn row(full: &str, is_dir: bool, size: u64, m: &Meta) -> Vec<String> {
@@ -1743,6 +1902,7 @@ pub(crate) fn row(full: &str, is_dir: bool, size: u64, m: &Meta) -> Vec<String> 
         m.created_utc.clone().unwrap_or_default(),
         m.modified_utc.clone().unwrap_or_default(),
         m.accessed_utc.clone().unwrap_or_default(),
+        m.link_target.clone().unwrap_or_default(),
     ]
 }
 
@@ -1768,6 +1928,8 @@ pub const UNIX_LISTING_HEADER: [&str; 15] = [
 
 pub(crate) fn unix_row(full: &str, is_dir: bool, size: u64, m: &Meta) -> Vec<String> {
     let mut r = row(full, is_dir, size, m);
+    // where a link leads is the last column here
+    r.truncate(6);
     let u = m.unix.as_deref().cloned().unwrap_or_default();
     #[cfg(target_os = "linux")]
     {
@@ -1808,6 +1970,15 @@ pub(crate) fn csv_line<S: AsRef<str>>(fields: &[S]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listing_row_fills_the_columns_of_its_header() {
+        let m = Meta::default();
+        assert_eq!(row("x", false, 1, &m).len(), LISTING_HEADER.len());
+        let u = unix_row("x", false, 1, &m);
+        assert_eq!(u.len(), UNIX_LISTING_HEADER.len());
+        assert_eq!(UNIX_LISTING_HEADER[..6], LISTING_HEADER[..6]);
+    }
 
     #[test]
     fn status_moves_during_a_long_read() {

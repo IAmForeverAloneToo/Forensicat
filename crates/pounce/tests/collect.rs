@@ -218,7 +218,9 @@ fn builtin_list_parses_and_every_target_names_its_upstream() {
             "persistence.openssh_host_keys",
             "userdata.ssh",
             "userdata.cloud_cli_dirs",
-            "userdata.credential_files"
+            "userdata.credential_files",
+            "userdata.rclone_system",
+            "execution.tailscale"
         ]
     );
 }

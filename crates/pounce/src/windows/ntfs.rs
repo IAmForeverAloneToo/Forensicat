@@ -158,6 +158,7 @@ fn ts_meta(e: &FileEntry) -> Meta {
         mtime_unix,
         attributes: None,
         mft_record: Some(e.record),
+        link_target: None,
         unix: None,
     }
 }

@@ -25,10 +25,11 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use forensicat_core::crypt::{Identities, Recipients};
 use forensicat_core::manifest::{FORMAT, FORMAT_VERSION};
 use forensicat_core::status::{State, Status};
 use forensicat_core::targets::{self, Target};
-use forensicat_core::writer::sha256_bytes;
+use forensicat_core::writer::{sha256_bytes, DEFAULT_PART, LEAST_PART};
 
 use engine::{decide, Decision, Selection};
 
@@ -44,7 +45,9 @@ USAGE
   pounce [collect] [options]       collect this host (as administrator, SYSTEM or
                                    root; without root, a Linux run takes what it can)
   pounce status [file-or-folder]   show a run's status file
-  pounce verify <collection>       check a collection against its manifest
+  pounce verify <collection>       check a collection against its manifest (any file of
+                                   it will do; --identity <key file> opens an encrypted
+                                   one, --manifest-sha256 <hex> is what it should be)
   pounce cleanup [run] [options]   remove what a run that was killed left on this host
   pounce targets [options]         list the targets and whether a run would take them
   pounce selftest-vss [--out DIR]  Windows: snapshot, raw NTFS and file API reads agree
@@ -56,12 +59,21 @@ COLLECT OPTIONS
                                    material: exclude (default) records each file's path,
                                    owner, size, times and SHA-256; include takes contents
   --compression zstd|xz            zstd (default, level 3) or xz (preset 9, extreme)
+  --part-size [size]               cut the collection into files of at most this size
+                                   (1GiB when no size is named; at least 1MiB); joined
+                                   in order they are the collection
+  --encrypt-to <public key>        encrypt it with age to this key (age1...; repeat for
+                                   more); only the private key, which stays with you, opens
+                                   it. The log and the status file are not encrypted
   --case <id>, --operator <name>   recorded in the manifest and the custody log
   --include <name>                 add an opt-in target group (Windows: search_index,
-                                   browser_cache, recall_images; and pagefile, hiberfil,
-                                   swapfile, crash_dumps, which the full profile takes)
+                                   browser_cache, recall_images, outlook_mail,
+                                   screenshots, defender_quarantine, exchange_logs,
+                                   pagefile, hiberfil, swapfile, crash_dumps); the full
+                                   profile takes them all
   --skip <name>                    leave out a group (Windows: windows_old,
-                                   credential_hives, live_data: process, socket
+                                   credential_hives, other_volumes: the drives
+                                   besides the system one, live_data: process, socket
                                    and other live lists; Linux: filesystem_walk,
                                    web_content, containers, live_data,
                                    commands, package_checks)
@@ -98,6 +110,8 @@ COLLECT OPTIONS
                                    or whose list `pounce targets` shows
   --volume <X:>                    Windows: the drive letter recorded for --source
                                    (default C:)
+  --source-volume <X:=dir|image>   Windows: what stands for another drive of the --source
+                                   host; can be given more than once
 
 CLEANUP OPTIONS
   pounce cleanup with nothing else looks at every run where runs go by default; name a folder, a
@@ -111,7 +125,8 @@ CLEANUP OPTIONS
 Without --foreground, pounce starts a detached copy of itself, prints the run ID and
 the status file, and exits. Exit codes: 0 complete, 3 complete with partial or failed
 files or targets (named in the manifest), 2 the collection does not verify, 1 the run stopped
-on an error or was stopped, 64 usage. status: 5 still running. cleanup: 0 nothing is
+on an error or was stopped, 64 usage. verify: also 4, encrypted and only compared with the
+hashes in the status file, for want of --identity. status: 5 still running. cleanup: 0 nothing is
 left, 3 something is, 5 a run is still going.";
 
 fn main() -> ExitCode {
@@ -171,6 +186,9 @@ struct Opts {
     out: Option<PathBuf>,
     sensitive: Option<bool>,
     compression: Option<String>,
+    /// Zero: one file.
+    part_size: Option<u64>,
+    encrypt_to: Vec<String>,
     case: Option<String>,
     operator: Option<String>,
     includes: BTreeSet<String>,
@@ -180,6 +198,8 @@ struct Opts {
     no_vss: bool,
     source: Option<PathBuf>,
     volume: Option<String>,
+    /// `--source-volume`: a drive letter and the folder or image for it.
+    source_volumes: Vec<(String, PathBuf)>,
     os: Option<Os>,
     run_id: Option<String>,
     segment_target: Option<u64>,
@@ -198,6 +218,8 @@ struct Opts {
     force: bool,
     tools: bool,
     snapshot: Option<String>,
+    // of `pounce verify`
+    identity: Vec<PathBuf>,
     /// The options given on the command line, by their settings key.
     given: BTreeSet<String>,
     /// The settings that come from the settings file, and which file.
@@ -222,7 +244,14 @@ impl Opts {
 
 /// The options of `pounce cleanup` and `pounce verify`, which a collection
 /// has no use for.
-const NOT_FOR_A_RUN: &[&str] = &["output", "force", "tools", "snapshot", "manifest_sha256"];
+const NOT_FOR_A_RUN: &[&str] = &[
+    "output",
+    "force",
+    "tools",
+    "snapshot",
+    "manifest_sha256",
+    "identity",
+];
 
 fn parse_opts(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -263,6 +292,31 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
                     return Err(format!("--compression {v}: use zstd or xz"));
                 }
                 o.compression = Some(v);
+            }
+            "--part-size" => {
+                // the size can be left out
+                let n = args.get(i + 1);
+                let n = n.filter(|n| n.starts_with(|c: char| c.is_ascii_digit()));
+                let size = match n {
+                    None => DEFAULT_PART,
+                    Some(v) => {
+                        i += 1;
+                        targets::parse_size(v).ok_or_else(|| {
+                            format!("--part-size {v}: not a size (write 2GiB, 500MiB or bytes)")
+                        })?
+                    }
+                };
+                if size != 0 && size < LEAST_PART {
+                    return Err(format!(
+                        "--part-size {}: a part is at least 1 MiB (0: no parts)",
+                        args[i]
+                    ));
+                }
+                o.part_size = Some(size);
+            }
+            "--encrypt-to" => {
+                o.encrypt_to.push(val(&mut i, a)?);
+                Recipients::parse(&o.encrypt_to).map_err(|e| format!("--encrypt-to: {e}"))?;
             }
             "--case" => o.case = Some(val(&mut i, a)?),
             "--operator" => o.operator = Some(val(&mut i, a)?),
@@ -312,14 +366,19 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--foreground" => o.foreground = true,
             "--no-vss" => o.no_vss = true,
             "--source" => o.source = Some(PathBuf::from(val(&mut i, a)?)),
-            "--volume" => {
+            "--volume" => o.volume = Some(drive_letter(a, &val(&mut i, a)?)?),
+            "--source-volume" => {
                 let v = val(&mut i, a)?;
-                if v.len() != 2 || !v.ends_with(':') || !v.as_bytes()[0].is_ascii_alphabetic() {
-                    return Err(format!(
-                        "--volume {v}: give a drive letter and colon, like C:"
-                    ));
+                let (letter, path) = v.split_once('=').ok_or_else(|| {
+                    format!(
+                        "--source-volume {v}: give a drive and what stands for it, like D:=folder"
+                    )
+                })?;
+                let letter = drive_letter(a, letter)?;
+                if o.source_volumes.iter().any(|x| x.0 == letter) {
+                    return Err(format!("--source-volume names {letter} twice"));
                 }
-                o.volume = Some(v.to_ascii_uppercase());
+                o.source_volumes.push((letter, PathBuf::from(path)));
             }
             "--os" => {
                 o.os = Some(match val(&mut i, a)?.as_str() {
@@ -336,6 +395,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
                         .ok_or_else(|| format!("--segment-size {v}: not a size"))?,
                 );
             }
+            "--identity" => o.identity.push(PathBuf::from(val(&mut i, a)?)),
             "--manifest-sha256" => o.manifest_sha256 = Some(val(&mut i, a)?),
             _ if a.starts_with('-') => return Err(format!("unknown option {a}")),
             _ => o.positional.push(a.to_string()),
@@ -343,6 +403,15 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         i += 1;
     }
     Ok(o)
+}
+
+fn drive_letter(option: &str, v: &str) -> Result<String, String> {
+    if v.len() != 2 || !v.ends_with(':') || !v.as_bytes()[0].is_ascii_alphabetic() {
+        return Err(format!(
+            "{option} {v}: give a drive letter and colon, like C:"
+        ));
+    }
+    Ok(v.to_ascii_uppercase())
 }
 
 fn pace_name(priority: bool) -> &'static str {
@@ -385,7 +454,10 @@ fn load_targets(o: &Opts) -> Result<Loaded, String> {
     };
     let base = targets::parse_list(text).map_err(|e| format!("built-in target list: {e}"))?;
     let Some(p) = &o.targets else {
-        return Ok((base, Vec::new(), None));
+        // in the order of the phases, wherever a target stands in the list
+        let (targets, _) = targets::merge(base.targets, Vec::new());
+        let list = targets::List { targets, ..base };
+        return Ok((list, Vec::new(), None));
     };
     let text = std::fs::read_to_string(p).map_err(|e| format!("--targets {}: {e}", p.display()))?;
     let extra =
@@ -636,16 +708,27 @@ fn cmd_status(args: &[String]) -> i32 {
 }
 
 fn cmd_verify(args: &[String]) -> i32 {
-    let o = match parse_opts(args).and_then(|o| o.only("verify", &["manifest_sha256"]).map(|()| o))
-    {
+    let own = &["manifest_sha256", "identity"];
+    let o = match parse_opts(args).and_then(|o| o.only("verify", own).map(|()| o)) {
         Ok(o) => o,
         Err(e) => return usage_err(&e),
     };
     let Some(c) = o.positional.first() else {
         return usage_err("verify needs the collection file");
     };
-    let rep = forensicat_core::verify::verify(Path::new(c), o.manifest_sha256.as_deref());
+    let ids = match Identities::read_all(&o.identity) {
+        Ok(i) => i,
+        Err(e) => return usage_err(&format!("--identity {e}")),
+    };
+    let rep = forensicat_core::verify::verify_with(
+        Path::new(c),
+        o.manifest_sha256.as_deref(),
+        ids.as_ref(),
+    );
     println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_default());
+    if !rep.contents_checked {
+        eprintln!("{}", rep.unchecked_note());
+    }
     rep.exit_code()
 }
 

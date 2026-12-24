@@ -487,7 +487,7 @@ fn collection(dir: &Path, files: &[(&str, &[u8], Value)], links: Value) -> PathB
     }
     let name = path.file_name().unwrap().to_str().unwrap();
     let bytes = w
-        .finish(b"2026-12-14T01:01:01Z INFO made here\n", |segs, off| {
+        .finish(b"2026-12-14T01:01:01Z INFO made here\n", |s| {
             let m = json!({"format": FORMAT, "format_version": FORMAT_VERSION,
                 "collection": "pounce_h_20261214T010101Z",
                 "collector": {"name": "pounce", "version": "0.0.0-test"},
@@ -496,12 +496,14 @@ fn collection(dir: &Path, files: &[(&str, &[u8], Value)], links: Value) -> PathB
                 "settings": {},
                 "compression": {"method": Codec::Zstd { level: 3 }.method(), "level": 3, "extreme": false,
                     "threads": 1, "segment_target_bytes": 1 << 20},
-                "file_name": name, "segments": segs, "final_segment_offset": off,
+                "file_name": name, "segments": s.segments, "parts": s.parts,
+                "final_segment_offset": s.final_segment_offset,
                 "files": recs, "targets": [], "phases": [], "snapshots": [], "free_space": {"path": ""},
                 "warnings": [], "links": links});
             serde_json::to_vec(&m).unwrap()
         })
-        .unwrap();
+        .unwrap()
+        .manifest;
     fs::write(verify::manifest_path(&path).unwrap(), bytes).unwrap();
     path
 }

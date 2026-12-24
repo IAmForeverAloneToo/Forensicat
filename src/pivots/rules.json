@@ -1,13 +1,13 @@
 {
   "schema": "forensicat.pivot-rules/1",
-  "version": "2026-12-23.2",
+  "version": "2026-12-24.1",
   "pivots": [
-    {"name": "execution", "title": "Execution", "summary": "Programs that ran: process creation events, scheduled task actions, Prefetch files, Program Compatibility Assistant launches, and the BAM and UserAssist registry entries. On Linux: programs the audit log saw start, sudo and cron commands, and shell histories."},
-    {"name": "logon", "title": "Logon and authentication", "summary": "Logons, failed logons, logoffs, explicit-credential use, privileged logons, Kerberos and NTLM validation, and session reconnects. On Linux: login records and the logins, sessions and failures in the auth and audit logs."},
+    {"name": "execution", "title": "Execution", "summary": "Programs that ran: process creation events, scheduled task actions, Prefetch files, Program Compatibility Assistant launches, and the BAM and UserAssist registry entries. Also programs Defender's support logs name, and commands run through ScreenConnect. On Linux: programs the audit log saw start, sudo and cron commands, and shell histories."},
+    {"name": "logon", "title": "Logon and authentication", "summary": "Logons, failed logons, logoffs, explicit-credential use, privileged logons, Kerberos and NTLM validation, and session reconnects. Also ScreenConnect's accounts. On Linux: login records and the logins, sessions and failures in the auth and audit logs."},
     {"name": "persistence", "title": "Persistence", "summary": "Services, scheduled tasks (events, task XML and .job files), accounts and group membership, WMI event subscriptions, autostart registry keys and values, service keys, Startup folder files, and BITS jobs that run a program. On Linux: account, group, password and crontab changes."},
-    {"name": "lateral_movement", "title": "Lateral movement", "summary": "Traces of remote logons, RDP, admin-share and PsExec use, remote services and tasks, WMI and WinRM/WinRS execution. On Linux: accepted SSH logins."},
-    {"name": "powershell", "title": "PowerShell", "summary": "PowerShell script block and module logging, the Windows PowerShell log, PowerShell process creation and PowerShell transcripts."},
-    {"name": "network", "title": "Network", "summary": "Network connections and DNS queries recorded by the Windows Filtering Platform, Sysmon and the Windows Firewall log, BITS transfers and the jobs of the BITS queue, files downloaded by Chromium-family browsers and Firefox, and the per-application network use and network connections that SRUM records. On Linux: packets the kernel's firewall logged."}
+    {"name": "lateral_movement", "title": "Lateral movement", "summary": "Traces of remote logons, RDP, admin-share and PsExec use, remote services and tasks, WMI and WinRM/WinRS execution. Also AnyDesk, TeamViewer and ScreenConnect sessions. On Linux: accepted SSH logins."},
+    {"name": "powershell", "title": "PowerShell", "summary": "PowerShell script block and module logging, the Windows PowerShell log, PowerShell process creation, PowerShell transcripts and the command history."},
+    {"name": "network", "title": "Network", "summary": "Network connections and DNS queries recorded by the Windows Filtering Platform, Sysmon and the Windows Firewall log, BITS transfers and the jobs of the BITS queue, files downloaded by Chromium-family browsers and Firefox, and the per-application network use and network connections that SRUM records. Also files copied through AnyDesk. On Linux: packets the kernel's firewall logged."}
   ],
   "references": {
     "plaso-srum": {"title": "Plaso source: parsers/esedb_plugins/srum.py (SRUM ESE database plugin)", "url": "https://plaso.readthedocs.io/en/stable/_modules/plaso/parsers/esedb_plugins/srum.html", "used_for": "The network usage table {973F5D5C-1D90-4944-BE8E-24B94231A174}: application, bytes sent and received, interface LUID and user per record; the network connectivity table {DD6636C4-8929-4683-974E-22C046A43763}: ConnectStartTime as the last time the connection was established; TimeStamp as the time the sample was recorded."},
@@ -88,7 +88,14 @@
     "bash-history": {"title": "bash(1), Linux manual page", "url": "https://man7.org/linux/man-pages/man1/bash.1.html", "used_for": "That bash writes times to its history only when HISTTIMEFORMAT is set, and when it saves the file."},
     "shadow-useradd": {"title": "shadow source: useradd.c (4.17.4)", "url": "https://github.com/shadow-maint/shadow/blob/4.17.4/src/useradd.c", "used_for": "useradd's 'new user' and 'new group' messages."},
     "shadow-usermod": {"title": "shadow source: usermod.c (4.17.4)", "url": "https://github.com/shadow-maint/shadow/blob/4.17.4/src/usermod.c", "used_for": "usermod's messages for changed accounts and group members."},
-    "iptables-log": {"title": "iptables-extensions(8), LOG target", "url": "https://man7.org/linux/man-pages/man8/iptables-extensions.8.html", "used_for": "That the kernel logs the packets a LOG rule matches."}
+    "iptables-log": {"title": "iptables-extensions(8), LOG target", "url": "https://man7.org/linux/man-pages/man8/iptables-extensions.8.html", "used_for": "That the kernel logs the packets a LOG rule matches."},
+    "crowdstrike-mplog": {"title": "CrowdStrike: Mind the MPLog, Leveraging Microsoft Protection Logging for Forensic Investigations", "url": "https://www.crowdstrike.com/en-us/blog/how-to-use-microsoft-protection-logging-for-forensic-investigations/", "used_for": "That Defender's estimated impact lines 'can show evidence of execution, file access and count of file access'."},
+    "inversecos-anydesk": {"title": "Lina Lau: Forensic Analysis of AnyDesk Logs", "url": "https://www.inversecos.com/2021/02/forensic-analysis-of-anydesk-logs.html", "used_for": "What ad_svc.trace, ad.trace and connection_trace.txt say of incoming connections; a reader's correction that 'External address' is this computer's own."},
+    "ncc-anydesk": {"title": "NCC Group: The Dark Side, How Threat Actors Leverage AnyDesk for Malicious Activities", "url": "https://nccgroup.com/us/research-blog/the-dark-side-how-threat-actors-leverage-anydesk-for-malicious-activities", "used_for": "The 'Logged in from' line, the lines of a file transfer, and what connection_trace.txt holds."},
+    "benleeyr-teamviewer": {"title": "Ben's IR Notes: Teamviewer Forensics (tested on v15)", "url": "https://benleeyr.wordpress.com/2020/05/19/teamviewer-forensics-tested-on-v15/", "used_for": "Which TeamViewer file holds incoming connections, and the messages of a session in the application log."},
+    "python-screenconnect": {"title": "python-screenconnect: enumerations.py", "url": "https://github.com/jacobeturpin/python-screenconnect/blob/master/screenconnect/enumerations.py", "used_for": "The numbers of ScreenConnect's session event types."},
+    "kape-screenconnect": {"title": "KapeFiles: ScreenConnect.tkape", "url": "https://github.com/EricZimmerman/KapeFiles/blob/master/Targets/Apps/ScreenConnect.tkape", "used_for": "That the server's User.xml has each user's last authenticated time, and Session.db the session information."},
+    "psreadline-history": {"title": "PSReadLine source: History.cs", "url": "https://github.com/PowerShell/PSReadLine/blob/master/PSReadLine/History.cs", "used_for": "That the history file holds commands only, one per line, without times."}
   },
   "rules": [
     {"id": "execution.process_created_security", "pivot": "execution", "title": "Process created (Security 4688)", "artifact": "evtx",
@@ -467,6 +474,38 @@
     {"id": "network.linux_firewall_packet", "pivot": "network", "title": "Packet logged by the Linux firewall (kernel log)", "artifact": "linux_syslog",
      "where": [{"field": "/linux_syslog/parsed/action", "op": "equals", "values": ["firewall_packet"]}],
      "fields": ["/linux_syslog/parsed/source_ip", "/linux_syslog/parsed/source_port", "/linux_syslog/parsed/dest_ip", "/linux_syslog/parsed/dest_port", "/linux_syslog/parsed/protocol", "/linux_syslog/parsed/interface_in", "/linux_syslog/parsed/interface_out", "/linux_syslog/parsed/rule", "/linux_syslog/host"],
-     "refs": ["iptables-log"], "note": "Only packets a LOG rule matched. The rule's own prefix, when it sets one, is the only sign of whether it was dropped (ufw writes [UFW BLOCK])."}
+     "refs": ["iptables-log"], "note": "Only packets a LOG rule matched. The rule's own prefix, when it sets one, is the only sign of whether it was dropped (ufw writes [UFW BLOCK])."},
+    {"id": "execution.defender_scan_record", "pivot": "execution", "title": "Program named in a Defender support log (scan time, behavior telemetry, reported command line)", "artifact": "defender_log",
+     "where": [{"field": "/defender_log/kind", "op": "equals", "values": ["scan_time", "behavior_telemetry", "command_line_lowfi", "command_line_threat"]}],
+     "fields": ["/defender_log/kind", "/defender_log/process", "/defender_log/image_path", "/defender_log/pid", "/defender_log/command_line", "/defender_log/max_time_file", "/defender_log/process_creation_time", "/defender_log/target_file_name"],
+     "refs": ["crowdstrike-mplog"], "note": "Defender counts the time it spent on the files a running process opened, so the process ran; it writes the line some time later, not when the process started. Only processes that cost Defender time are listed."},
+    {"id": "execution.screenconnect_command", "pivot": "execution", "title": "Command, tool or file run through ScreenConnect", "artifact": "screenconnect_database",
+     "where": [{"field": "/screenconnect_database/kind", "op": "equals", "values": ["command_queued", "command_run", "tool_queued", "files_run"]}],
+     "fields": ["/screenconnect_database/kind", "/screenconnect_database/event_type_name", "/screenconnect_database/session_name", "/screenconnect_database/Host", "/screenconnect_database/participant", "/screenconnect_database/Data"],
+     "refs": ["python-screenconnect"], "note": "From the server's session database. RanCommand holds what the command printed, QueuedCommand the command. Built from published names only: no public database was found to test with."},
+    {"id": "logon.screenconnect_account", "pivot": "logon", "title": "ScreenConnect account: last login, lockout or password change", "artifact": "screenconnect_config",
+     "where": [{"field": "/screenconnect_config/kind", "op": "equals", "values": ["account_last_login", "account_locked_out", "account_password_changed"]}],
+     "fields": ["/screenconnect_config/kind", "/screenconnect_config/user", "/screenconnect_config/email"],
+     "refs": ["kape-screenconnect"], "note": "From the server's User.xml, which keeps only the last of each. Built from published descriptions only: no public file was found to test with."},
+    {"id": "lateral_movement.anydesk_session", "pivot": "lateral_movement", "title": "AnyDesk session: request, acceptance, address of the other side", "artifact": "anydesk_log",
+     "where": [{"field": "/anydesk_log/kind", "op": "equals", "values": ["incoming_session", "outgoing_session", "session_rejected", "session_request", "session_accepted", "remote_address", "remote_client", "outgoing_connection", "session_stopped"]}],
+     "fields": ["/anydesk_log/kind", "/anydesk_log/remote_id", "/anydesk_log/remote_alias", "/anydesk_log/remote_name", "/anydesk_log/remote_address", "/anydesk_log/remote_port", "/anydesk_log/accepted_by", "/anydesk_log/user"],
+     "refs": ["inversecos-anydesk", "ncc-anydesk"], "note": "remote_address is the other computer's; own_address ('External address') is this one's and is not listed here. connection_trace.txt has whole minutes only."},
+    {"id": "lateral_movement.teamviewer_session", "pivot": "lateral_movement", "title": "TeamViewer session: connection lists, authentication and participants", "artifact": "teamviewer_log",
+     "where": [{"field": "/teamviewer_log/kind", "op": "equals", "values": ["session_started", "session_ended", "incoming_session", "authentication", "partner_connected", "participant_added"]}],
+     "fields": ["/teamviewer_log/kind", "/teamviewer_log/direction", "/teamviewer_log/partner_id", "/teamviewer_log/partner_name", "/teamviewer_log/participant", "/teamviewer_log/participant_id", "/teamviewer_log/method", "/teamviewer_log/result", "/teamviewer_log/user", "/teamviewer_log/connection_type", "/teamviewer_log/connection_id"],
+     "refs": ["benleeyr-teamviewer"], "note": "The connection lists are in UTC, the application log in local time with the offset its Start line gives. participant_added also names this computer's own account."},
+    {"id": "lateral_movement.screenconnect_session", "pivot": "lateral_movement", "title": "ScreenConnect connection or file copy", "artifact": "screenconnect_database",
+     "where": [{"field": "/screenconnect_database/kind", "op": "equals", "values": ["connected", "disconnected", "files_copied"]}],
+     "fields": ["/screenconnect_database/kind", "/screenconnect_database/session_name", "/screenconnect_database/participant", "/screenconnect_database/ParticipantName", "/screenconnect_database/process_type_name", "/screenconnect_database/NetworkAddress", "/screenconnect_database/Host", "/screenconnect_database/Data"],
+     "refs": ["python-screenconnect"], "note": "From the server's session database: process_type_name says whether the host (the operator) or the guest (the controlled computer) connected. Built from published names only: no public database was found to test with."},
+    {"id": "powershell.command_history", "pivot": "powershell", "title": "Command in PowerShell's history (PSReadLine)", "artifact": "powershell_history",
+     "where": [{"field": "/powershell_history/kind", "op": "equals", "values": ["command"]}],
+     "fields": ["/powershell_history/user", "/powershell_history/host", "/powershell_history/number", "/powershell_history/command"],
+     "refs": ["psreadline-history"], "note": "A command typed at a prompt, not proof that it ran; scripts and -Command arguments are not in it. The file has no times: number gives the order. Lines that look like passwords are left out by PSReadLine itself."},
+    {"id": "network.anydesk_file_transfer", "pivot": "network", "title": "File copied through AnyDesk", "artifact": "anydesk_log",
+     "where": [{"field": "/anydesk_log/kind", "op": "equals", "values": ["transfer_started", "transfer_finished", "transfer", "files_prepared", "download_started", "download_finished"]}],
+     "fields": ["/anydesk_log/kind", "/anydesk_log/direction", "/anydesk_log/file", "/anydesk_log/folder", "/anydesk_log/progress", "/anydesk_log/method", "/anydesk_log/user"],
+     "refs": ["ncc-anydesk"], "note": "file_transfer_trace.txt names files; the trace names only the folder and how many. Whole minutes only in the former."}
   ]
 }

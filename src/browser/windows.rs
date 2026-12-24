@@ -123,7 +123,7 @@ const FIELDS: [&str; 23] = [
 
 /// Every column of `table` (as the schema lists them), selected under its
 /// own name, with GUID columns in hex and text-in-BLOB columns as text.
-fn all_columns(mut q: Q, s: &Schema, table: &str) -> Q {
+pub(crate) fn all_columns(mut q: Q, s: &Schema, table: &str) -> Q {
     for c in s.get(table).map(Vec::as_slice).unwrap_or_default() {
         let e = format!("{table}.\"{}\"", c.replace('"', "\"\""));
         q = q.c(&e, c);

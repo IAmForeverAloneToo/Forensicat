@@ -23,3 +23,4 @@ image_export-*.log.gz
 .samples-srum/
 .samples-linux/
 .samples-task-bits/
+.samples-applog/

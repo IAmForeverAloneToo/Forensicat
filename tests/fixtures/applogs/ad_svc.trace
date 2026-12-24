@@ -1,0 +1,9 @@
+   * * * * * * * * * * * * * * * * * *
+   info 2024-07-01 06:10:00.001       gsvc   4000   4004                                  main - * AnyDesk Windows Startup *
+   info 2024-07-01 06:10:00.002       gsvc   4000   4004                                  main - * Version 8.0.10 (made up)
+   info 2024-07-01 06:10:01.000       gsvc   4000   4004    3                anynet.relay_conn - External address: 192.0.2.10:46798.
+   info 2024-07-01 06:10:02.000       gsvc   4000   4004   23                anynet.any_socket - Client-ID: 111222333 (FPR: 0123456789ab).
+   info 2024-07-01 06:10:02.000       gsvc   4000   4004   23                anynet.any_socket - Logged in from 198.51.100.7:41314 on relay 0badc0de.
+   info 2024-07-01 06:10:05.000       back   4000   4100                    app.backend_session - Incoming session request: bo (111222333)
+   info 2024-07-01 06:40:00.000       back   4000   4100                    app.session - Session stopped.
+a line in no form this log has

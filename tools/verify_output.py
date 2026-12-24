@@ -1066,6 +1066,138 @@ def check_linux_event(h, o, f):
     return probs
 
 
+# --- Application logs (src/applogs): each entry read again at its locator ----
+
+APPLOG_ARTIFACTS = ("defender_log", "anydesk_log", "teamviewer_log", "screenconnect_config", "powershell_history", "cmtrace_log")
+# values Forensicat works out instead of copying: what they come from is in the event too
+APPLOG_WORKED_OUT = {"kind", "direction", "severity", "host", "user", "client", "left_out", "settings", "date_element", "process_creation_time",
+                     "end_time", "protection_start", "last_counters", "first_scan", "os_install_time", "signatures_updated_on", "section"}
+APPLOG_SECRETS = re.compile(r"password|hash|salt|secret|token|privatekey|encryptionkey", re.I)
+_MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
+
+
+def _bare(s):
+    return re.sub(r"\s+", "", s)
+
+
+def _strings(v, skip=APPLOG_WORKED_OUT):
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, list):
+        for x in v:
+            yield from _strings(x, skip)
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            if k not in skip:
+                yield from _strings(x, skip)
+
+
+def _applog_wall(raw, artifact, field, wall):
+    """The time as written, in ticks; ValueError when there is no such time."""
+    clock = re.search(r"(\d\d):(\d\d)(?::(\d\d))?", raw)
+    if int(clock[1]) > 23 or int(clock[2]) > 59 or int(clock[3] or 0) > 59:
+        raise ValueError(raw)
+    return _applog_ticks(raw, artifact, field, wall)
+
+
+def _applog_ticks(raw, artifact, field, wall):
+    """Each log has its own order of day and
+    month; a TeamViewer time without a year takes the event's."""
+    n = re.findall(r"\d+", raw)
+    if field.startswith("mpcmdrun."):
+        w = raw.split()
+        mo = _MONTHS.get(w[1].lower()) or int(w[1])
+        return _civil_filetime(int(w[3]), mo, int(w[2]), *map(int, w[4].split(":")), 0)
+    if artifact == "defender_log" and re.match(r"\d\d[-/]", raw) or artifact == "cmtrace_log":
+        n[:3] = [n[2], n[0], n[1]]                 # month, day, year
+    elif artifact == "teamviewer_log" and field.startswith("teamviewer.connection"):
+        n[:3] = [n[2], n[1], n[0]]                 # day, month, year
+    elif artifact == "teamviewer_log" and re.match(r"\d\d/\d\d ", raw):
+        n = [wall[:4]] + n
+    if artifact == "cmtrace_log" or field == "screenconnect.user_date":
+        # what follows the seconds' fraction is an offset, not digits of it
+        n = n[:7] if re.search(r":\d\d\.\d", raw) else n[:6]
+    if len(n[0]) == 2:
+        n[0] = "20" + n[0]
+    if len(n) == 5:
+        n.append("0")
+    frac = (n[6] if len(n) > 6 else "") + "0" * 7
+    if field == "mplog.current_time":   # nanoseconds without their leading zeros
+        frac = n[6].zfill(9)
+    return _civil_filetime(*map(int, n[:6]), int(frac[:7]))
+
+
+def check_applog_event(h, o, f):
+    a, loc, t = o["source"]["artifact"], o["locator"], o["time"]
+    b = o[a]
+    cached = _linux_data(h, o["source"]["source_id"])
+    if cached[1] is None:
+        cached[1] = _decode_lines(cached[0])
+    probs = []
+    if a == "screenconnect_config":
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(cached[0])
+        if b["kind"] == "settings":
+            element, want = root, {**b["settings"]}
+        else:
+            element = root.findall(loc["element"])[loc["index"]]
+            want = b["record"]
+        held = {x.strip() for e in element.iter() for x in [e.text or "", *e.attrib.values()] if x.strip()}
+        probs += ["%r is not in the element" % v for v in _strings(want, set()) if v and v not in held]
+        for e in element.iter():
+            for name, v in [(e.tag, (e.text or "").strip()), (e.get("name") or "", (e.findtext("value") or "").strip())]:
+                if v and APPLOG_SECRETS.search(name) and v in json.dumps(o):
+                    probs.append("the value of %s is in the event" % name)
+        span = "".join(held)
+    else:
+        n, count = loc["line"], loc.get("lines", 1)
+        if n + count - 1 > len(cached[1]):
+            return ["lines %d to %d are not in the file" % (n, n + count - 1)]
+        if cached[1][n - 1][0] != loc["file_offset"]:
+            probs.append("line %d starts at byte %d, locator says %d" % (n, cached[1][n - 1][0], loc["file_offset"]))
+        span = "\n".join(x for _, x in cached[1][n - 1:n - 1 + count])
+        # the backtick that carries a command on is not part of it; marks around a localised date are left out
+        said = _bare(re.sub("[`\u200e\u200f]", "", span))
+        for k, v in ((k, v) for k in b for v in _strings({k: b[k]})):
+            if k == "command_line" and b["kind"] == "mpcmdrun_ended":   # the run's first line says it
+                said = _bare("".join(x for _, x in cached[1][:n]))
+            if _bare(re.sub("[`\u200e\u200f]", "", v)) not in said:
+                probs.append("%r is not on lines %d to %d" % (v[:120], n, n + count - 1))
+    if t["status"] == "missing":
+        return probs
+    raw, field, local = t.get("raw"), t["field"], t.get("local")
+    if field == "mplog.time_above":
+        # the nearest line above that begins with a UTC time
+        for _, x in reversed(cached[1][:loc["line"] - 1]):
+            m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)Z", x)
+            m2 = m or re.match(r"Current time: (\d\d)/(\d\d)/(\d{4}) (\d\d:\d\d:\d\d\.\d+) UTC", x)
+            if m2:
+                raw = m.group(1) if m else "%s-%s-%sT%s" % (m2[3], m2[1], m2[2], m2[4])
+                break
+        else:
+            return probs + ["no line above has a time"]
+    elif raw is None or not all(p in re.sub("[\u200e\u200f]", "", span) for p in (raw.split(" ") if a == "cmtrace_log" else [raw])):
+        return probs + ["time as written %r is not in the entry" % raw]
+    if t["status"] == "invalid":
+        try:
+            _applog_wall(raw, a, field, "")
+        except (ValueError, IndexError):
+            return probs
+        return probs + ["time %r is called invalid but can be read" % raw]
+    want = _applog_wall(raw, a, field, local["wall_clock"] if local else t["value"])
+    if local:
+        if _wall(local["wall_clock"]) != want:
+            probs.append("wall clock %s is not %r" % (local["wall_clock"], raw))
+        if t["status"] == "valid":
+            m = re.fullmatch(r"([+-])(\d\d):(\d\d)", local["utc_offset"])
+            minutes = (int(m[2]) * 60 + int(m[3])) * (1 if m[1] == "+" else -1)
+            if want - minutes * 60 * 10**7 != t["filetime"]:
+                probs.append("local %s %s is not FILETIME %d" % (local["wall_clock"], local["utc_offset"], t["filetime"]))
+    elif want != t["filetime"]:
+        probs.append("time as written %r is not FILETIME %d" % (raw, t["filetime"]))
+    return probs
+
+
 SRUM_OLE_EPOCH = 109205 * 864000000000   # 1899-12-30 as FILETIME ticks
 SRUM_FILETIME_EVENTS = {
     "network_connectivity": ("ConnectStartTime",),
@@ -1289,13 +1421,14 @@ def check_pst_event(h, o, f):
 
 BROWSER_ARTIFACTS = ("chromium_history", "chromium_cookies", "chromium_autofill", "chromium_extension_activity", "linux_login_database",
                      "firefox_places", "firefox_cookies", "firefox_downloads",
-                     "windows_timeline", "windows_push_notifications")
+                     "windows_timeline", "windows_push_notifications", "screenconnect_database")
 # Windows' own SQLite databases name the time column in the event's field
 # ("Timeline Activity StartTime"): the Timeline keeps Unix seconds, the
 # notification table FILETIMEs and the handler table SQLite UTC text
 # (CURRENT_TIMESTAMP, "YYYY-MM-DD HH:MM:SS"). The values are compared with
 # Plaso and dissect (tools/winact-eval).
 LINUX_SQLITE = ("linux_login_database",)
+NET_SQLITE = ("screenconnect_database",)   # ScreenConnect keeps .NET ticks: 100 ns since the year 1
 WINDOWS_SQLITE = ("windows_timeline", "windows_push_notifications")
 WEBKIT_DIFF = 11644473600 * 10**7   # 1601 to 1970 in FILETIME ticks
 # (artifact, kind) -> the column the time is in. The encoding is the browser's:
@@ -1415,6 +1548,11 @@ def check_browser_event(o, f, inp, dbs, tmp):
         if table != loc["table"] or not isinstance(row.get(col), int):
             return probs + ["%s row has no %s" % (loc["table"], t["field"])]
         want = row[col] * (10**7 if table == "Lastlog2" else 10) + WEBKIT_DIFF
+    elif a in NET_SQLITE:
+        col = t["field"].split()[-1]
+        want = row[col] - 584388 * 864000000000 if isinstance(row.get(col), int) else None
+        probs += ["body %s %r differs from the row's %r" % (k, b.get(k), v) for k, v in row.items()
+                  if b.get(k) != (v.hex() if isinstance(v, bytes) else v)]
     elif a in WINDOWS_SQLITE:
         if col not in row:
             return probs + ["%s row has no column %s" % (loc["table"], col)]
@@ -1480,6 +1618,7 @@ def main(out, inp):
     shell_counts = collections.Counter()
     log_counts = collections.Counter()
     linux_counts = collections.Counter()
+    applog_counts = collections.Counter()
     srum_counts = collections.Counter()
     etl_counts = collections.Counter()
     etl_cache = EtlCache()
@@ -1535,6 +1674,9 @@ def main(out, inp):
             elif s.get("artifact") in LINUX_ARTIFACTS:
                 problems.extend("event line %d: %s" % (n, p) for p in check_linux_event(h, o, f))
                 linux_counts[s["artifact"]] += 1
+            elif s.get("artifact") in APPLOG_ARTIFACTS:
+                problems.extend("event line %d: %s" % (n, p) for p in check_applog_event(h, o, f))
+                applog_counts[s["artifact"]] += 1
             elif s.get("artifact") == "srum":
                 problems.extend("event line %d: %s" % (n, p) for p in check_srum_event(h, o, f))
                 srum_counts[o["srum"]["kind"]] += 1
@@ -1574,7 +1716,7 @@ def main(out, inp):
                     if ft != o["written_time"].get("filetime") and o["written_time"]["status"] == "valid":
                         problems.append("event line %d: header FILETIME %d, event says %s" % (n, ft, o["written_time"].get("filetime")))
             for tk in ("time", "written_time"):
-                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits") + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS:
+                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits") + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS:
                     continue
                 t = o[tk]
                 if t["status"] == "valid":
@@ -1587,7 +1729,7 @@ def main(out, inp):
                     problems.append("event line %d: bad time status" % n)
             key = (0, o["time"]["filetime"]) if o["time"]["status"] == "valid" else (1, 0)
             # the new artifacts break ties by the event's index in its file
-            tie = loc["item"] if s.get("artifact") in SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + ("srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits") else loc["file_offset"]
+            tie = loc["item"] if s.get("artifact") in SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS + ("srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits") else loc["file_offset"]
             key = key + (s["relative_path"].encode("utf-8"), tie)
             if prev is not None and key < prev:
                 problems.append("event line %d: out of order" % n)
@@ -1650,6 +1792,7 @@ def main(out, inp):
         "artifact_events": dict(sorted(shell_counts.items())),
         "log_events_read_back": dict(sorted(log_counts.items())),
         "linux_events_read_back": dict(sorted(linux_counts.items())),
+        "applog_events_read_back": dict(sorted(applog_counts.items())),
         "srum_events_read_back": dict(sorted(srum_counts.items())),
         "etl_events_read_back": dict(sorted(etl_counts.items())),
         "browser_events_read_back": dict(sorted(browser_counts.items())),

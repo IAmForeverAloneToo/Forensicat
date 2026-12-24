@@ -1,0 +1,79 @@
+{
+ "plaso": {
+  "explanations": {
+   "_about": "Categories of tools/applog-eval/plaso_applogs.py: Forensicat's TeamViewer and CMTrace events against Plaso 20261027's on the samples of tests/fixtures/applog-samples.lock. Every event of either tool is in exactly one category (the UTC ones count each matched pair again). Counts are exact; a change fails CI.",
+   "cmtrace UTC: Plaso leaves out or turns round the offset": "docs/app-logs.md, CMTrace: Configuration Manager writes Windows' bias (UTC = local time + number); Plaso subtracts it",
+   "teamviewer log UTC: Plaso leaves out or turns round the offset": "the log's own Start line states UTC-8:00, which Plaso does not use"
+  },
+  "counts": {
+   "cmtrace UTC: Plaso leaves out or turns round the offset": 8,
+   "cmtrace UTC: not known here, read as UTC by Plaso": 2,
+   "cmtrace UTC: same": 10,
+   "cmtrace: same event, same wall clock": 20,
+   "teamviewer connections UTC: same": 4,
+   "teamviewer connections: same event, same wall clock": 4,
+   "teamviewer log UTC: Plaso leaves out or turns round the offset": 1013,
+   "teamviewer log: file Plaso finds nothing in (teamviewer/dissect/TeamViewer_Logfile.log)": 5,
+   "teamviewer log: same event, same wall clock": 1013
+  }
+ },
+ "dissect": {
+  "explanations": {
+   "_about": "Categories of tools/applog-eval/dissect_applogs.py: Forensicat's Defender, AnyDesk and TeamViewer events against dissect.target 3.25.1's on the same samples.",
+   "defender: behavior_telemetry only Forensicat has": "blocks without the ThreatLevel line dissect's pattern asks for; Intrinsec's mplog_parser reads the same 12 with the same values (docs/app-logs.md)",
+   "defender: detection only Forensicat has": "dissect reads only threats named HackTool: with a file: resource first",
+   "defender: memory_scan only Forensicat has": "lines without the source number dissect's pattern asks for",
+   "defender: protection_counters time different": "made-up block with no dated line above it: Forensicat has no time for it and keeps when protection started as protection_start, which dissect uses as the block's time",
+   "defender: scan_unsuccessful only Forensicat has": "lines whose process is empty, which dissect's pattern does not match",
+   "teamviewer log: line only Forensicat has": "the Start line, an event of its own here; dissect only takes the year and offset from it",
+   "teamviewer log: line values different": "Start blocks that share a line with the process and thread numbers: Forensicat's event holds the whole block"
+  },
+  "counts": {
+   "anydesk file transfers: transfer same": 2,
+   "anydesk trace: same line": 435,
+   "anydesk_log: file dissect has no reader for (connection_trace.txt)": 2,
+   "cmtrace_log: file dissect has no reader for (AppWorkload-1.log)": 3,
+   "cmtrace_log: file dissect has no reader for (AppWorkload.log)": 6,
+   "cmtrace_log: file dissect has no reader for (IntuneManagementExtension.log)": 1,
+   "cmtrace_log: file dissect has no reader for (sccm_various.log)": 10,
+   "defender: a kind dissect does not know, detection_cleaned": 1,
+   "defender: a kind dissect does not know, engine_result": 28,
+   "defender: a kind dissect does not know, first_scan_on_volume": 26,
+   "defender: a kind dissect does not know, log_started": 26,
+   "defender: a kind dissect does not know, log_stopped": 4,
+   "defender: a kind dissect does not know, message": 4487,
+   "defender: a kind dissect does not know, process_exclusion": 220,
+   "defender: a kind dissect does not know, reputation_query": 5,
+   "defender: a kind dissect does not know, signature_match": 191,
+   "defender: a kind dissect does not know, tamper_protection": 35,
+   "defender: a kind dissect does not know, versions": 30,
+   "defender: behavior_telemetry only Forensicat has": 12,
+   "defender: behavior_telemetry same": 1,
+   "defender: command_line_lowfi same": 1,
+   "defender: command_line_threat same": 1,
+   "defender: detection only Forensicat has": 5,
+   "defender: detection same": 1,
+   "defender: detection_added same": 7,
+   "defender: exclusion same": 1,
+   "defender: file_blocked same": 6,
+   "defender: memory_scan only Forensicat has": 44,
+   "defender: memory_scan same": 1,
+   "defender: original_file_name same": 302,
+   "defender: protection_counters same": 49,
+   "defender: protection_counters time different": 1,
+   "defender: resource_scan same": 10,
+   "defender: scan_time same": 139,
+   "defender: scan_unsuccessful only Forensicat has": 10,
+   "defender: scan_unsuccessful same": 125,
+   "defender: threat_actions same": 2,
+   "defender_log: file dissect has no reader for (MPDetection-20210213-115635.log)": 18,
+   "powershell_history: file dissect has no reader for (ConsoleHost_history.txt)": 9,
+   "teamviewer incoming: session_ended same": 1,
+   "teamviewer incoming: session_started same": 1,
+   "teamviewer log: line only Forensicat has": 1,
+   "teamviewer log: line values different": 2,
+   "teamviewer log: same line": 1015,
+   "teamviewer_log: file dissect has no reader for (Connections.txt)": 2
+  }
+ }
+}

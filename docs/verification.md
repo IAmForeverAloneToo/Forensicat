@@ -436,6 +436,15 @@ export check (l2tcsv and body file), and `tools/linux-eval/run.sh`: `last`, `las
 counted category. Run in CI only: the tests on Windows. Not verified:
 [linux-logs.md](linux-logs.md#not-verified).
 
+## Defender support logs, remote access tools, PowerShell history and Intune logs
+
+The checks and their results are in [app-logs.md](app-logs.md#verification). Run locally on Linux:
+`tests/applogs.rs`, the sample test (`tests/applogs_samples.rs`), the independent output check
+(`tools/verify_output.py`, all 7,279 public and all 61 made-up events read back), the export check
+(l2tcsv and body file), and `tools/applog-eval/run.sh`: Plaso and dissect.target, with every difference
+in a counted category. Run by hand: Intrinsec's mplog_parser. Run in CI only: the tests on Windows. Not
+verified, above all ScreenConnect against real files: [app-logs.md](app-logs.md#not-verified).
+
 ## Windows Timeline, push notifications and WebCache
 
 The checks and their results on the 28 pinned files are in
@@ -525,9 +534,9 @@ and a short last job compares their outputs:
 | `package`, `release-smoke` | `windows-build`; `linux-checks` | the release zip, and a run of the program in it on clean machines |
 | `ez-reference` | `windows-build` | Eric Zimmerman's tools |
 
-The collector, ETL, disk image, systemd journal, scheduled task and BITS, and Linux log checks have
-workflows of their own (`collector.yml`, `etl.yml`, `disk-image.yml`, `journal.yml`, `tasks-bits.yml`,
-`linux-logs.yml`).
+The collector, ETL, disk image, systemd journal, scheduled task and BITS, Linux log and application log
+checks have workflows of their own (`collector.yml`, `etl.yml`, `disk-image.yml`, `journal.yml`, `tasks-bits.yml`,
+`linux-logs.yml`, `app-logs.yml`).
 
 To add a check, write it as a shell function in the script of its artifact and start it with
 `par "name" function` next to the others. `scripts/ci/par.sh` runs as many at once as the runner has

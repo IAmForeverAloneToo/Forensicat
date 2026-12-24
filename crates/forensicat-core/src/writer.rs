@@ -227,6 +227,36 @@ impl CollectionWriter {
         Ok(Some(seg))
     }
 
+    pub fn codec(&self) -> Codec {
+        self.codec
+    }
+
+    /// Compress what follows with `codec`, in segments of its own. It must
+    /// be of the same method: the file has one format.
+    pub fn set_codec(&mut self, codec: Codec) -> io::Result<()> {
+        if codec == self.codec {
+            return Ok(());
+        }
+        if codec.method() != self.codec.method() {
+            return Err(io::Error::other(
+                "one collection holds one compression method",
+            ));
+        }
+        self.close_segment()?;
+        self.codec = codec;
+        Ok(())
+    }
+
+    /// Close the open segment and have the system write the file to its
+    /// disk, so that what is stored so far outlives a crash of the host.
+    pub fn sync(&mut self) -> io::Result<()> {
+        self.close_segment()?;
+        if let Some(s) = &self.sink {
+            s.f.get_ref().sync_all()?;
+        }
+        Ok(())
+    }
+
     /// Store one file of `size` bytes read from `src`. Returns the closed
     /// segment too, when adding this entry closed one first.
     pub fn add(

@@ -24,11 +24,13 @@ mod imp {
     };
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE,
-        HKEY_USERS, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+        HKEY_USERS, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_MULTI_SZ,
+        RRF_RT_REG_SZ,
     };
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, GetCurrentThread, GetExitCodeProcess, OpenProcess, OpenProcessToken,
         SetThreadPriority, PROCESS_QUERY_LIMITED_INFORMATION, THREAD_MODE_BACKGROUND_BEGIN,
+        THREAD_MODE_BACKGROUND_END,
     };
 
     fn wide(s: &str) -> Vec<u16> {
@@ -108,8 +110,18 @@ mod imp {
     /// of the working set:
     /// learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setthreadpriority
     pub fn background_mode() -> Result<(), String> {
+        thread_mode(THREAD_MODE_BACKGROUND_BEGIN)
+    }
+
+    /// Back to normal priority: for reading memory, which goes on changing
+    /// for as long as that takes.
+    pub fn foreground_mode() -> Result<(), String> {
+        thread_mode(THREAD_MODE_BACKGROUND_END)
+    }
+
+    fn thread_mode(mode: i32) -> Result<(), String> {
         unsafe {
-            if SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) == 0 {
+            if SetThreadPriority(GetCurrentThread(), mode) == 0 {
                 return Err(format!(
                     "SetThreadPriority failed: error {}",
                     GetLastError()
@@ -331,6 +343,46 @@ mod imp {
             let end = buf[..chars].iter().position(|&c| c == 0).unwrap_or(chars);
             Some(String::from_utf16_lossy(&buf[..end]))
         }
+    }
+
+    /// The strings of a REG_MULTI_SZ value.
+    fn strings_value(root: HKEY, sub: &str, name: &str) -> Vec<String> {
+        let s = wide(sub);
+        let n = wide(name);
+        let mut buf = vec![0u16; 16 << 10];
+        let mut len = (buf.len() * 2) as u32;
+        let r = unsafe {
+            RegGetValueW(
+                root,
+                s.as_ptr(),
+                n.as_ptr(),
+                RRF_RT_REG_MULTI_SZ,
+                null_mut(),
+                buf.as_mut_ptr() as *mut _,
+                &mut len,
+            )
+        };
+        if r != 0 {
+            return Vec::new();
+        }
+        buf[..len as usize / 2]
+            .split(|c| *c == 0)
+            .filter(|s| !s.is_empty())
+            .map(String::from_utf16_lossy)
+            .collect()
+    }
+
+    /// The page files in use, as the kernel names them
+    /// (`\??\C:\pagefile.sys`).
+    pub fn paging_files() -> Vec<String> {
+        const MM: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management";
+        strings_value(HKEY_LOCAL_MACHINE, MM, "ExistingPageFiles")
+    }
+
+    /// CrashControl's DumpFile and MinidumpDir, expanded.
+    pub fn crash_paths() -> [Option<String>; 2] {
+        const CC: &str = r"SYSTEM\CurrentControlSet\Control\CrashControl";
+        ["DumpFile", "MinidumpDir"].map(|n| string_value(HKEY_LOCAL_MACHINE, CC, n))
     }
 
     fn dword_value(root: HKEY, sub: &str, name: &str) -> Option<u32> {

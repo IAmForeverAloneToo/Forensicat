@@ -12,7 +12,7 @@ use forensicat_core::targets::{self, fill, glob_match, tree, Match, Meta, Scope,
 use super::ntfs::NTFS_METADATA;
 use crate::command::{self, Outcome};
 use crate::engine::{csv, failed_record, row, Acc, Engine, Fatal, Progress, LISTING_HEADER};
-use crate::source::Source;
+use crate::source::{Consume, Source};
 
 /// One command job: its placeholders, its runs, its runs per loaded SID.
 type Job<'t> = (
@@ -144,101 +144,109 @@ impl Engine<'_> {
                 None => path.join("\\"),
             };
             let host = format!("{}\\{shown}", self.host.volume);
-            let dest_u = self.unique(&dest, acc);
-            let mut fatal = None;
-            let mut out = None;
-            let w = &mut self.w;
-            let status = &mut self.status;
-            let last_status = &mut self.last_status;
-            let read_before = self.bytes_read;
-            let res = raw.read_metadata(
-                path,
-                *stream,
-                &mut |r: &mut dyn Read, size: u64, meta: &Meta| match w.add(
-                    &dest_u,
-                    size,
-                    meta.mtime_unix.unwrap_or(0).max(0) as u64,
-                    &mut Progress {
-                        inner: r,
-                        n: 0,
-                        base: read_before,
-                        file: &dest_u,
-                        status: &mut *status,
-                        last: &mut *last_status,
-                    },
-                ) {
-                    Ok((s, _)) => {
-                        out = Some((s, meta.clone()));
-                        Ok(())
-                    }
-                    Err(e) => {
-                        let msg = e.to_string();
-                        fatal = Some(e);
-                        Err(io::Error::other(msg))
-                    }
-                },
-            );
-            if let Some(e) = fatal {
-                return Err(Fatal(e));
+            let there = self.store_raw(
+                &|c| raw.read_metadata(path, *stream, c),
+                &dest,
+                &host,
+                raw.origin(),
+                &t.id,
+                acc,
+            )?;
+            if !there {
+                acc.notes.push(format!("{shown} is not on this volume"));
+                continue;
             }
-            let rec = match (res, out) {
-                (_, Some((s, meta))) => FileRecord {
-                    path: dest_u.clone(),
-                    source: host,
-                    method: "raw_ntfs".into(),
-                    origin: raw.origin().into(),
-                    target: t.id.clone(),
-                    status: if s.source_error.is_some() {
-                        FileStatus::Partial
-                    } else {
-                        FileStatus::Complete
-                    },
-                    size: Some(s.size),
-                    bytes_read: Some(s.bytes_read),
-                    sha256: Some(s.sha256),
-                    segment: Some(s.segment),
-                    error: s.source_error,
-                    created_utc: meta.created_utc,
-                    modified_utc: meta.modified_utc,
-                    accessed_utc: meta.accessed_utc,
-                    mft_record: meta.mft_record,
-                    ..FileRecord::default()
-                },
-                (Err(e), None) if e.kind() == io::ErrorKind::NotFound => {
-                    self.stored.remove(&dest_u.to_lowercase());
-                    acc.notes.push(format!("{shown} is not on this volume"));
-                    continue;
-                }
-                (Err(e), None) => {
-                    self.stored.remove(&dest_u.to_lowercase());
-                    failed_record(
-                        &dest_u,
-                        &host,
-                        "raw_ntfs",
-                        raw.origin(),
-                        &t.id,
-                        &e.to_string(),
-                    )
-                }
-                (Ok(()), None) => failed_record(
-                    &dest_u,
-                    &host,
-                    "raw_ntfs",
-                    raw.origin(),
-                    &t.id,
-                    "nothing was read",
-                ),
-            };
             if *name == "$UsnJrnl" {
                 acc.notes.push(
                     "$UsnJrnl:$J is stored at its full logical size; its sparse ranges are zeros"
                         .into(),
                 );
             }
-            self.record(rec, acc);
-            self.progress(None, Some(&t.id), false);
         }
         Ok(None)
+    }
+
+    /// Store what `read` reads from a volume. False when it finds no such
+    /// file there.
+    pub(crate) fn store_raw(
+        &mut self,
+        read: &dyn Fn(&mut Consume<'_>) -> io::Result<()>,
+        dest: &str,
+        host: &str,
+        origin: &str,
+        target: &str,
+        acc: &mut Acc,
+    ) -> Result<bool, Fatal> {
+        let dest_u = self.unique(dest, acc);
+        let mut fatal = None;
+        let mut out = None;
+        let w = &mut self.w;
+        let status = &mut self.status;
+        let last_status = &mut self.last_status;
+        let read_before = self.bytes_read;
+        let res = read(&mut |r: &mut dyn Read, size: u64, meta: &Meta| match w.add(
+            &dest_u,
+            size,
+            meta.mtime_unix.unwrap_or(0).max(0) as u64,
+            &mut Progress {
+                inner: r,
+                n: 0,
+                base: read_before,
+                file: &dest_u,
+                status: &mut *status,
+                last: &mut *last_status,
+            },
+        ) {
+            Ok((s, _)) => {
+                out = Some((s, meta.clone()));
+                Ok(())
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                fatal = Some(e);
+                Err(io::Error::other(msg))
+            }
+        });
+        if let Some(e) = fatal {
+            return Err(Fatal(e));
+        }
+        let failed = |why: &str| failed_record(&dest_u, host, "raw_ntfs", origin, target, why);
+        let rec = match (res, out) {
+            (_, Some((s, meta))) => FileRecord {
+                path: dest_u.clone(),
+                source: host.into(),
+                method: "raw_ntfs".into(),
+                origin: origin.into(),
+                target: target.into(),
+                status: if s.source_error.is_some() {
+                    FileStatus::Partial
+                } else {
+                    FileStatus::Complete
+                },
+                size: Some(s.size),
+                bytes_read: Some(s.bytes_read),
+                sha256: Some(s.sha256),
+                segment: Some(s.segment),
+                error: s.source_error,
+                created_utc: meta.created_utc,
+                modified_utc: meta.modified_utc,
+                accessed_utc: meta.accessed_utc,
+                mft_record: meta.mft_record,
+                ..FileRecord::default()
+            },
+            (Err(e), None) if e.kind() == io::ErrorKind::NotFound => {
+                self.stored.remove(&dest_u.to_lowercase());
+                return Ok(false);
+            }
+            (Err(e), None) => {
+                self.stored.remove(&dest_u.to_lowercase());
+                failed(&e.to_string())
+            }
+            (Ok(()), None) => failed("nothing was read"),
+        };
+        self.record(rec, acc);
+        self.progress(None, Some(target), false);
+        Ok(true)
     }
 
     pub(crate) fn t_command(&mut self, t: &Target, acc: &mut Acc) -> Result<Option<String>, Fatal> {
@@ -334,7 +342,7 @@ impl Engine<'_> {
                 match command::run(&exe, &args, &out, timeout) {
                     Ok(Outcome::Exited(0)) => {}
                     Ok(Outcome::Exited(c)) => acc.notes.push(format!("{line}: exit code {c}")),
-                    Ok(Outcome::Killed) => acc
+                    Ok(Outcome::Killed | Outcome::Stopped) => acc
                         .notes
                         .push(format!("{line}: ended without an exit code")),
                     Ok(Outcome::TimedOut(s)) => {

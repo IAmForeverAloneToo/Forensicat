@@ -437,18 +437,25 @@ struct KernelImage {
     path: [u8; 256],
 }
 
-pub fn kernel_modules(
-    devices: &DeviceMap,
-    files: &mut Files,
-) -> Result<Taken<KernelModule>, String> {
+fn each_kernel_image(mut f: impl FnMut(KernelImage)) -> Result<(), String> {
     const SYSTEM_MODULE_INFORMATION: i32 = 11;
-    let mut t = Taken::default();
     let b = system_information(SYSTEM_MODULE_INFORMATION)?;
     let n = b.at::<u32>(0).unwrap_or(0) as usize;
     for i in 0..n {
         let Some(m) = b.at::<KernelImage>(8 + i * std::mem::size_of::<KernelImage>()) else {
             return Err("the kernel's module list is shorter than it says".into());
         };
+        f(m);
+    }
+    Ok(())
+}
+
+pub fn kernel_modules(
+    devices: &DeviceMap,
+    files: &mut Files,
+) -> Result<Taken<KernelModule>, String> {
+    let mut t = Taken::default();
+    each_kernel_image(|m| {
         let end = m.path.iter().position(|&c| c == 0).unwrap_or(256);
         let path = &m.path[..end];
         let mut k = KernelModule {
@@ -475,8 +482,20 @@ pub fn kernel_modules(
         }
         k.path = Some(p);
         t.rows.push(k);
-    }
+    })?;
     Ok(t)
+}
+
+/// Whether the kernel has a driver of this file name loaded.
+pub fn driver_loaded(file_name: &str) -> Result<bool, String> {
+    let mut found = false;
+    each_kernel_image(|m| {
+        let end = m.path.iter().position(|&c| c == 0).unwrap_or(256);
+        let path = &m.path[..end];
+        let name = path.get(m.name_offset as usize..).unwrap_or(path);
+        found |= name.eq_ignore_ascii_case(file_name.as_bytes());
+    })?;
+    Ok(found)
 }
 
 /// Named pipes, from the pipe file system's root folder.

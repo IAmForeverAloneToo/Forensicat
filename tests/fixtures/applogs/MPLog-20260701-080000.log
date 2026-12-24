@@ -1,0 +1,14 @@
+2026-07-01T06:00:01.000 ProcessImageName: tool.exe, Pid: 4100, TotalTime: 120, Count: 8, MaxTime: 60, MaxTimeFile: \Device\HarddiskVolume3\Users\ana\Downloads\tool.exe, EstimatedImpact: 12%
+2026-07-01T06:00:02.500 Engine:command line reported as lowfi: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe(powershell.exe -Command "
+function Get-Made ($name) {
+    'made up'
+
+}
+Get-Made x")
+a line without a time
+2026-07-01T06:00:03.000 Engine:command line reported as lowfi: C:\Windows\System32\reg.exe(reg query HKLM\SOFTWARE\MadeUp)
+another line without a time
+2026-07-01T06:00:04.000 Engine:command line reported as lowfi: C:\Windows\System32\cmd.exe(cmd /c echo one
+echo two
+Engine:
+2026-07-01T06:00:05.000 EMS scan for process: made.exe pid: 4242, sigseq: 0x1, sendMemoryScanReport: 0, source: 1

@@ -440,7 +440,7 @@ counted category. Run in CI only: the tests on Windows. Not verified:
 
 The checks and their results are in [app-logs.md](app-logs.md#verification). Run locally on Linux:
 `tests/applogs.rs`, the sample test (`tests/applogs_samples.rs`), the independent output check
-(`tools/verify_output.py`, all 7,279 public and all 61 made-up events read back), the export check
+(`tools/verify_output.py`, all 7,279 public and all 68 made-up events read back), the export check
 (l2tcsv and body file), and `tools/applog-eval/run.sh`: Plaso and dissect.target, with every difference
 in a counted category. Run by hand: Intrinsec's mplog_parser. Run in CI only: the tests on Windows. Not
 verified, above all ScreenConnect against real files: [app-logs.md](app-logs.md#not-verified).

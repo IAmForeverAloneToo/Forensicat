@@ -4,7 +4,8 @@
 //! The format is not documented by Microsoft; docs/app-logs.md gives the
 //! public samples and write-ups each rule here was taken from. A log holds:
 //!
-//! - lines with a time, `2020-08-01T21:48:49.825Z message`, in UTC;
+//! - lines with a time, `2020-08-01T21:48:49.825Z message`, in UTC. Newer
+//!   versions leave out the `Z`;
 //! - lines without one, which follow the timed line they were written after;
 //! - blocks of lines: the header each start of the service writes, resource
 //!   scans, threat actions, behaviour monitoring telemetry, and real-time
@@ -599,7 +600,9 @@ struct State<'a> {
     /// The last header's `Current time` and `Started On`.
     started: Option<(i64, i64)>,
     /// What lines without a zone are in this run of the service.
-    bare: Option<Result<Bare, String>>,
+    bare: Option<Bare>,
+    /// How many lines without a zone were taken as UTC on that alone.
+    assumed: u64,
     above: Option<Above>,
     section: Option<&'static str>,
 }
@@ -608,35 +611,41 @@ struct State<'a> {
 enum Bare {
     Utc,
     Local,
+    /// Nothing in the log says it. Every time line with a zone is in UTC, and
+    /// so are the ones without that others could check (docs/app-logs.md).
+    AssumedUtc,
 }
+
+const ASSUMED: &str = "the line does not say which zone it is in and no service header above it settles it: read as UTC, as Defender writes these lines";
 
 impl State<'_> {
     fn local(&self, raw: &str, field: &'static str) -> TimeField {
         local_time(block_time(raw), raw, field, self.zone, self.offset.as_ref())
     }
 
-    /// A line time without a zone: newer versions leave it out. It is UTC or
-    /// local depending on which of the header's two times it goes on from.
-    fn bare_time(&mut self, t: i64, raw: &str) -> TimeField {
-        let how = self
-            .bare
-            .get_or_insert_with(|| {
-                let Some((utc, local)) = self.started else {
-                    return Err("the line does not say which zone it is in and there is no service header above it to compare with".into());
-                };
-                // a service writes its first lines at once
-                const NEAR: i64 = 120 * 10_000_000;
-                match ((t - utc).abs() <= NEAR, (t - local).abs() <= NEAR) {
-                    (true, _) => Ok(Bare::Utc),
-                    (_, true) => Ok(Bare::Local),
-                    _ => Err("the line does not say which zone it is in and it is near neither of the header's two times".into()),
-                }
-            })
-            .clone();
+    /// A line time without a zone. It is UTC or local depending on which of
+    /// the header's two times it goes on from, and UTC when neither tells.
+    fn bare_time(&mut self, t: i64, raw: &str) -> (TimeField, Vec<String>) {
+        let started = self.started;
+        let how = *self.bare.get_or_insert_with(|| {
+            // a service writes its first lines at once
+            const NEAR: i64 = 120 * 10_000_000;
+            match started {
+                Some((utc, _)) if (t - utc).abs() <= NEAR => Bare::Utc,
+                Some((_, local)) if (t - local).abs() <= NEAR => Bare::Local,
+                _ => Bare::AssumedUtc,
+            }
+        });
         match how {
-            Ok(Bare::Utc) => utc_text(Ok(t), raw, LINE),
-            Ok(Bare::Local) => local_time(Ok(t), raw, LINE, self.zone, self.offset.as_ref()),
-            Err(why) => local_time(Ok(t), raw, LINE, &Err(why), None),
+            Bare::Utc => (utc_text(Ok(t), raw, LINE), vec![]),
+            Bare::Local => (
+                local_time(Ok(t), raw, LINE, self.zone, self.offset.as_ref()),
+                vec![],
+            ),
+            Bare::AssumedUtc => {
+                self.assumed += 1;
+                (utc_text(Ok(t), raw, LINE), vec![ASSUMED.into()])
+            }
         }
     }
 
@@ -689,6 +698,7 @@ pub fn decode<S: Sink>(
         offset: None,
         started: None,
         bare: None,
+        assumed: 0,
         above: None,
         section: None,
     };
@@ -744,16 +754,19 @@ pub fn decode<S: Sink>(
             i += 1;
             continue;
         };
-        let time = match (&ts.ticks, ts.offset) {
+        let (time, notes) = match (&ts.ticks, ts.offset) {
             (Err(why), _) => {
                 bad_times.add(
                     em,
                     format!("line {}: {}: {why}", line.number, ts.raw),
                     line.offset,
                 )?;
-                invalid_text(ts.raw, why.clone(), LINE)
+                (invalid_text(ts.raw, why.clone(), LINE), vec![])
             }
-            (Ok(t), Some(o)) => utc_text(Ok(t - i64::from(o) * 600_000_000), ts.raw, LINE),
+            (Ok(t), Some(o)) => (
+                utc_text(Ok(t - i64::from(o) * 600_000_000), ts.raw, LINE),
+                vec![],
+            ),
             (Ok(t), None) => st.bare_time(*t, ts.raw),
         };
         st.saw(&time, line.number);
@@ -768,8 +781,16 @@ pub fn decode<S: Sink>(
             Some((a, _)) => (a, cache_stats(&lines[i + 1..])),
             None => (rest, vec![]),
         };
+        let command = command_lines(rest, &lines[i + 1..]);
+        let n = 1 + stats.len() + command.len();
+        let whole;
+        let rest = if command.is_empty() {
+            rest
+        } else {
+            whole = [&[rest], &command[..]].concat().join("\n");
+            &whole
+        };
         let (kind, mut m) = classify(rest);
-        let n = 1 + stats.len();
         if !stats.is_empty() {
             m.insert("cache_statistics".into(), stats.into());
         }
@@ -780,7 +801,7 @@ pub fn decode<S: Sink>(
             rest,
             m,
             time,
-            vec![],
+            notes,
             n as u64,
             em,
         )?;
@@ -789,10 +810,49 @@ pub fn decode<S: Sink>(
     bad_times.finish(em)?;
     facts.count("service_starts", starts);
     facts.count("entries_without_a_time", without_time);
+    facts.count("lines_without_a_zone_read_as_utc", st.assumed);
     if !offsets.is_empty() {
         facts.set("utc_offsets_stated", offsets);
     }
     Ok(())
+}
+
+/// The lines below that a reported command line goes on for. It is written as
+/// `image(command line)` with the line ends the command has, so it ends with
+/// the last `)` that ends a line before the next entry. Without one the
+/// command was cut, and goes on to the next entry.
+fn command_lines<'a>(first: &str, lines: &'a [Line]) -> Vec<&'a str> {
+    let command = first
+        .strip_prefix("command line reported as ")
+        .is_some_and(|r| r.contains('('));
+    if !command {
+        return vec![];
+    }
+    let text = |i: usize| lines[i].text.trim_end();
+    let mut n = (0..lines.len().min(MAX_BLOCK))
+        .find(|&i| {
+            let s = text(i);
+            stamp(s).is_some()
+                || is_header(s)
+                || is_footer(s)
+                || BLOCKS.iter().any(|b| b.begins(s))
+                || s.starts_with("Signature updated on ")
+        })
+        .unwrap_or(lines.len().min(MAX_BLOCK));
+    // the label of the entry below
+    if n > 0 && matches!(section(text(n - 1)), (Some(_), "")) {
+        n -= 1;
+    }
+    match (0..n).rev().find(|&i| text(i).ends_with(')')) {
+        Some(last) => n = last + 1,
+        None if first.trim_end().ends_with(')') => n = 0,
+        None => {
+            while n > 0 && is_rule(text(n - 1)) {
+                n -= 1;
+            }
+        }
+    }
+    (0..n).map(text).collect()
 }
 
 /// The lines a trusted image cache's statistics take: `No. Of buckets -> 1`
@@ -1066,15 +1126,18 @@ fn block<S: Sink>(
     for l in own {
         let s = l.text.trim_end();
         let Some(ts) = stamp(s) else { continue };
-        let time = match (ts.ticks, ts.offset) {
-            (Ok(t), Some(o)) => utc_text(Ok(t - i64::from(o) * 600_000_000), ts.raw, LINE),
+        let (time, notes) = match (ts.ticks, ts.offset) {
+            (Ok(t), Some(o)) => (
+                utc_text(Ok(t - i64::from(o) * 600_000_000), ts.raw, LINE),
+                vec![],
+            ),
             (Ok(t), None) => st.bare_time(t, ts.raw),
-            (Err(why), _) => invalid_text(ts.raw, why, LINE),
+            (Err(why), _) => (invalid_text(ts.raw, why, LINE), vec![]),
         };
         st.saw(&time, l.number);
         let (label, rest) = section(ts.rest);
         let (kind, f) = classify(rest);
-        message(l, kind, label, rest, f, time, vec![], 1, em)?;
+        message(l, kind, label, rest, f, time, notes, 1, em)?;
     }
     Ok(n)
 }

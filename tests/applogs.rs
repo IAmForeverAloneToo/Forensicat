@@ -14,6 +14,7 @@ use std::fs;
 use std::path::Path;
 
 const MPLOG: &str = include_str!("fixtures/applogs/MPLog-20240701-080000.log");
+const MPLOG_NO_ZONE: &str = include_str!("fixtures/applogs/MPLog-20260701-080000.log");
 const MPCMDRUN: &str = include_str!("fixtures/applogs/MpCmdRun.log");
 const AD_SVC: &str = include_str!("fixtures/applogs/ad_svc.trace");
 const AD_CONNECTIONS: &str = include_str!("fixtures/applogs/connection_trace.txt");
@@ -496,4 +497,62 @@ fn renamed_cut_empty_and_wrong_files() {
     let r = events(&out, "renamed/defender.txt");
     assert_eq!(r.len(), 10);
     assert_eq!(r[0]["source"]["artifact"], "defender_log");
+}
+
+/// Newer Defender versions write no `Z`, and a log can lack the header that
+/// would settle it. A command line keeps its own line ends.
+#[test]
+fn a_defender_log_without_zone_and_header() {
+    let root = tmp("applogs-no-zone");
+    let (inp, out) = (root.join("in"), root.join("out"));
+    let rel = format!("{DEF}/Support/MPLog-20260701-080000.log");
+    put(&inp, &rel, utf16(MPLOG_NO_ZONE));
+    // under a header whose local time the lines go on from, they are local
+    let local = MPLOG
+        .replace("2024-07-01T06:", "2024-07-01T08:")
+        .replace("Z ", " ");
+    put(&inp, "local/MPLog-20240704-080000.log", utf16(&local));
+    let o = run(&inp, &out, &[]);
+    assert_eq!(code(&o), 3, "{}", String::from_utf8_lossy(&o.stderr));
+    let d = events(&out, "MPLog-20260701-080000.log");
+    assert_eq!(
+        told(&d),
+        [
+            "scan_time 2026-07-01T06:00:01",
+            "command_line_lowfi 2026-07-01T06:00:02",
+            "message 2026-07-01T06:00:02",
+            "command_line_lowfi 2026-07-01T06:00:03",
+            "message 2026-07-01T06:00:03",
+            "command_line_lowfi 2026-07-01T06:00:04",
+            "memory_scan 2026-07-01T06:00:05",
+        ]
+    );
+    assert!(d[0]["notes"][0].as_str().unwrap().contains("read as UTC"));
+    assert_eq!(d[1]["locator"]["lines"], 6);
+    let c = d[1]["defender_log"]["command_line"].as_str().unwrap();
+    assert!(c.ends_with("    'made up'\n\n}\nGet-Made x\")"), "{c}");
+    assert_eq!(d[2]["defender_log"]["text"], "a line without a time");
+    assert_eq!(d[2]["time"]["field"], "mplog.time_above");
+    assert_eq!(
+        d[3]["locator"]
+            .get("lines")
+            .and_then(|n| n.as_u64())
+            .unwrap_or(1),
+        1
+    );
+    // cut: it goes on to the next entry, whose label is not part of it
+    assert_eq!(
+        d[5]["defender_log"]["command_line"],
+        "C:\\Windows\\System32\\cmd.exe(cmd /c echo one\necho two"
+    );
+    assert_eq!(d[6]["defender_log"]["section"], "Engine");
+    let l = events(&out, "MPLog-20240704-080000.log");
+    assert_eq!(
+        told(&l)[1..3],
+        [
+            "message 2024-07-01T06:00:01",
+            "scan_time 2024-07-01T06:01:00"
+        ]
+    );
+    assert_eq!(l[1]["time"]["local"]["utc_offset"], "+02:00");
 }

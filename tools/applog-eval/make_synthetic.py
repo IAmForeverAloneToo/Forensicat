@@ -18,6 +18,7 @@ DEFENDER = "09_LiveData/Defender"
 REMOTE = "04_Execution/RemoteAccess"
 LAYOUT = {
     "MPLog-20240701-080000.log": (f"{DEFENDER}/Support/MPLog-20240701-080000.log", "utf-16"),
+    "MPLog-20260701-080000.log": (f"{DEFENDER}/Support/MPLog-20260701-080000.log", "utf-16"),
     "MpCmdRun.log": (f"{DEFENDER}/MpCmdRun.log", "utf-16"),
     "ad_svc.trace": (f"{REMOTE}/AnyDesk/ProgramData/ad_svc.trace", "utf-8"),
     "connection_trace.txt": (f"{REMOTE}/AnyDesk/ProgramData/connection_trace.txt", "utf-8"),

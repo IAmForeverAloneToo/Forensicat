@@ -1169,7 +1169,7 @@ def check_applog_event(h, o, f):
     if field == "mplog.time_above":
         # the nearest line above that begins with a UTC time
         for _, x in reversed(cached[1][:loc["line"] - 1]):
-            m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)Z", x)
+            m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)(?:Z| )", x)
             m2 = m or re.match(r"Current time: (\d\d)/(\d\d)/(\d{4}) (\d\d:\d\d:\d\d\.\d+) UTC", x)
             if m2:
                 raw = m.group(1) if m else "%s-%s-%sT%s" % (m2[3], m2[1], m2[2], m2[4])

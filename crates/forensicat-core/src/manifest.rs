@@ -10,7 +10,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub const FORMAT: &str = "forensicat.collection";
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
+/// The oldest version still read. Version 1 had no parts, no links to
+/// identical files and no encryption; everything else is the same.
+pub const OLDEST_VERSION: u32 = 1;
 /// The entry holding the manifest, last in the final segment.
 pub const MANIFEST_ENTRY: &str = "manifest.json";
 /// The entry holding the collection log, first in the final segment.
@@ -31,8 +34,16 @@ pub struct Manifest {
     /// Every setting in effect, with where it came from.
     pub settings: BTreeMap<String, Setting>,
     pub compression: Compression,
-    /// The collection file's name (no directory).
+    /// The collection file's name (no directory). A collection in parts is
+    /// this file once its parts are decrypted and joined.
     pub file_name: String,
+    /// The files it was written to, in order: one, unless it was split.
+    /// Empty in a version 1 manifest, which always means one.
+    #[serde(default)]
+    pub parts: Vec<Part>,
+    /// Set when every part and the manifest beside them are encrypted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<Encryption>,
     /// Data segments, in file order. Each is one stand-alone compressed
     /// stream holding whole tar entries and no end-of-archive marker.
     pub segments: Vec<Segment>,
@@ -138,10 +149,39 @@ pub struct Compression {
     pub segment_target_bytes: u64,
 }
 
+/// One file of the collection. Joined in order, once each is decrypted if
+/// it has to be, the parts are the compressed tar archive.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Part {
+    /// 1 for the first.
+    pub index: u32,
+    /// Its name (no directory).
+    pub file_name: String,
+    /// Where its content starts in the joined, decrypted file.
+    pub offset: u64,
+    /// How many bytes of the joined, decrypted file it holds. This, `size`
+    /// and `sha256` are not known in the manifest for the last part, which
+    /// holds the manifest; the status file has them.
+    pub length: Option<u64>,
+    /// The size of the file itself.
+    pub size: Option<u64>,
+    /// SHA-256 of the file itself, encrypted or not.
+    pub sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Encryption {
+    /// The first line of an age file.
+    pub format: String,
+    /// The public keys any one of whose private keys opens it.
+    pub recipients: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Segment {
     pub index: u32,
-    /// Byte offset of the segment in the collection file.
+    /// Byte offset of the segment in the collection file (in the joined,
+    /// decrypted one, for a collection in parts or an encrypted one).
     pub offset: u64,
     /// Compressed length.
     pub length: u64,
@@ -230,8 +270,12 @@ pub struct FileRecord {
     pub bytes_read: Option<u64>,
     /// SHA-256 of the stored bytes.
     pub sha256: Option<String>,
-    /// Data segment holding it.
+    /// Data segment holding its entry.
     pub segment: Option<u32>,
+    /// Set when an identical file was stored already: that one's path in the
+    /// collection. This file's entry is then a hard link to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_as: Option<String>,
     pub error: Option<String>,
     /// The source's times when read, RFC 3339 UTC, where known.
     pub created_utc: Option<String>,

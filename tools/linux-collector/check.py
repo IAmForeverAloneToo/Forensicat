@@ -6,7 +6,7 @@ said about it (reference.sh), and against its own rules.
 
 Needs GNU tar and zstd. Prints what differs and exits 1 if anything does.
 """
-import argparse, collections, csv, hashlib, io, json, os, pathlib, re, subprocess, sys
+import argparse, collections, csv, hashlib, io, json, os, pathlib, re, subprocess, sys, tarfile
 
 ap = argparse.ArgumentParser()
 ap.add_argument("folder", type=pathlib.Path)
@@ -40,9 +40,20 @@ if p.returncode:
     sys.exit(f"tar exit {p.returncode}")
 for name, sha in zip(out[::2], out[1::2]):
     shas[name.decode()] = sha.decode()
+# a file with the content of an earlier one is a link to it, which tar hands to no command
+first_copy = {}
+z = subprocess.Popen(["zstd", "-dcq", col], stdout=subprocess.PIPE)
+with tarfile.open(fileobj=z.stdout, mode="r|", encoding="utf-8") as t:
+    for e in t:
+        if e.islnk():
+            first_copy[e.name] = e.linkname
+            shas[e.name] = shas[e.linkname]
+if first_copy != {f["path"]: f["same_as"] for f in m["files"] if f.get("same_as")}:
+    bad.append("the links in the archive are not the manifest's")
 
 
 def member(name):
+    name = first_copy.get(name, name)
     return subprocess.run(["tar", "--zstd", "-xOf", col, name], capture_output=True, check=True).stdout
 
 
@@ -242,7 +253,8 @@ if a.reference and (a.reference / "processes").exists() and "processes" in lists
         if got.get(int(pid), "").split() != line.split():
             bad.append(f"process {pid} {line!r}: {got.get(int(pid))!r}")
 
-print(f"{m['host']['os']}: {len(stored)} files, {len(secret)} secrets recorded, {len(links)} links, targets {dict(states)}")
+print(f"{m['host']['os']}: {len(stored)} files, {len(secret)} secrets recorded, {len(links)} links, "
+      f"{len(first_copy)} with the content of another, targets {dict(states)}")
 for b in bad[:60]:
     print("DIFFERENT", b)
 print("OK" if not bad else f"{len(bad)} difference(s)")

@@ -1,5 +1,5 @@
-//! A pounce collection as input (`<name>.tar.zst` or `.tar.xz`, with
-//! `<name>.manifest.json` beside it): verified against its manifest while
+//! A pounce collection as input (`<name>.tar.zst` or `.tar.xz`, that file in
+//! parts, or either encrypted, with its manifest beside it): verified against its manifest while
 //! it is unpacked into the run's work folder, then read like the folder it
 //! unpacks to. docs/collection-format.md describes the format.
 
@@ -7,6 +7,8 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+use forensicat_core::crypt::{is_age, Identities};
+use forensicat_core::layout::Layout;
 use forensicat_core::manifest::Manifest;
 use forensicat_core::verify::{self, Visit};
 use serde_json::{json, Value};
@@ -48,6 +50,28 @@ fn safe_join(root: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 impl Visit for Unpack {
+    /// A copy, if this file system has no links or the reader's own file is
+    /// not to be shared.
+    fn link(&mut self, name: &str, target: &str) -> io::Result<()> {
+        let done = safe_join(&self.root, name).and_then(|to| {
+            let from = safe_join(&self.root, target)?;
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            fs::hard_link(&from, &to)
+                .or_else(|_| {
+                    let mut f = File::options().write(true).create_new(true).open(&to)?;
+                    io::copy(&mut File::open(&from)?, &mut f).map(|_| ())
+                })
+                .map_err(|e| e.to_string())
+        });
+        match done {
+            Ok(()) => self.count += 1,
+            Err(e) => self.failures.push((name.to_string(), e)),
+        }
+        Ok(())
+    }
+
     fn file(&mut self, name: &str, size: u64, data: &mut dyn Read) -> io::Result<()> {
         if is_memory(name) {
             self.memory.push((name.to_string(), size));
@@ -100,21 +124,45 @@ fn err(rel: &str, code: &'static str, severity: Severity, message: String) -> Di
 
 /// Verify and unpack `input` into `dest` (created here), then list it.
 /// Returns the input's description for manifest.json and what was found.
-pub fn open(input: &Path, dest: &Path) -> (Value, Vec<Discovered>, Vec<DiscoverError>) {
-    let size = fs::metadata(input).map(|m| m.len()).ok();
-    let sha = discover::sha256_file(input).ok();
+/// `ids` opens an encrypted one.
+pub fn open(
+    input: &Path,
+    dest: &Path,
+    ids: Option<&Identities>,
+) -> (Value, Vec<Discovered>, Vec<DiscoverError>) {
+    let mut files: Vec<Value> = verify::collection_files(input)
+        .iter()
+        .map(|p| {
+            json!({
+                "file_name": p.file_name().map(|n| n.to_string_lossy().into_owned()),
+                "size": fs::metadata(p).map(|m| m.len()).ok(),
+                "sha256": discover::sha256_file(p).ok(),
+            })
+        })
+        .collect();
     let mpath = verify::manifest_path(input);
     let mbytes = mpath.as_ref().and_then(|p| fs::read(p).ok());
+    let mbytes = match (mbytes, ids) {
+        (Some(b), Some(ids)) if is_age(&b) => ids.decrypt(&b).ok(),
+        (b, _) => b,
+    };
     let manifest: Option<Manifest> = mbytes.as_ref().and_then(|b| serde_json::from_slice(b).ok());
     let mut meta = json!({
         "kind": "forensicat_collection",
-        "file_name": input.file_name().map(|n| n.to_string_lossy().into_owned()),
-        "size": size,
-        "sha256": sha,
         "manifest_file": mpath.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()),
         "manifest_sha256": mbytes.as_ref().map(|b| forensicat_core::writer::sha256_bytes(b)),
         "reader": {"decoder": READER},
     });
+    if files.len() == 1 {
+        for (k, v) in files.remove(0).as_object().into_iter().flatten() {
+            meta[k] = v.clone();
+        }
+    } else {
+        let whole = Layout::of(input).map(|l| l.base);
+        meta["file_name"] = json!(whole);
+        meta["size"] = json!(files.iter().filter_map(|f| f["size"].as_u64()).sum::<u64>());
+        meta["parts"] = json!(files);
+    }
     if let Some(m) = &manifest {
         meta["collection"] = json!({
             "name": m.collection,
@@ -129,6 +177,8 @@ pub fn open(input: &Path, dest: &Path) -> (Value, Vec<Discovered>, Vec<DiscoverE
             "finished_utc": m.finished_utc,
             "compression": m.compression.method,
             "clock": m.clock,
+            "encrypted_to": m.encryption.as_ref().map(|e| &e.recipients),
+            "links_to_identical_files": m.files.iter().filter(|f| f.same_as.is_some()).count(),
             "sensitive_files": m.sensitive_files.len(),
             "sensitive_files_without_contents":
                 m.sensitive_files.iter().filter(|f| f.stored_as.is_none()).count(),
@@ -153,7 +203,7 @@ pub fn open(input: &Path, dest: &Path) -> (Value, Vec<Discovered>, Vec<DiscoverE
         count: 0,
         memory: Vec::new(),
     };
-    let rep = verify::verify_visit(input, None, &mut un);
+    let rep = verify::verify_visit(input, None, ids, &mut un);
     meta["verify"] = json!({
         "intact": rep.intact(),
         "segments_checked": rep.segments_checked,
@@ -163,6 +213,7 @@ pub fn open(input: &Path, dest: &Path) -> (Value, Vec<Discovered>, Vec<DiscoverE
         "files_partial": rep.files_partial,
         "files_failed": rep.files_failed,
         "problems": rep.problems,
+        "files_affected": rep.files_affected,
     });
     if !rep.intact() {
         // nothing from a collection that does not match its manifest is read
@@ -179,7 +230,10 @@ pub fn open(input: &Path, dest: &Path) -> (Value, Vec<Discovered>, Vec<DiscoverE
             "",
             "collection.not_intact",
             Severity::Error,
-            "the collection does not match its manifest, so nothing in it was read; forensicat verify lists every problem".into(),
+            format!(
+                "the collection does not match its manifest, so nothing in it was read; forensicat verify lists every problem and the {} file(s) affected",
+                rep.files_affected.len()
+            ),
         ));
         return (meta, Vec::new(), errors);
     }
@@ -269,11 +323,17 @@ pub fn report_section(input: &Value) -> String {
     let v = &input["verify"];
     let s = |x: &Value| x.as_str().unwrap_or("-").to_string();
     let mut out = String::from("## Collection\n\n");
+    let size = input["size"].as_u64().unwrap_or(0);
+    let name = s(&input["file_name"]);
+    out.push_str(&match input["parts"].as_array() {
+        Some(p) => format!(
+            "- File: `{name}` in {} parts ({size} bytes; `input.parts` in `manifest.json` has the SHA-256 of each)\n",
+            p.len()
+        ),
+        None => format!("- File: `{name}` ({size} bytes, SHA-256 `{}`)\n", s(&input["sha256"])),
+    });
     out.push_str(&format!(
-        "- File: `{}` ({} bytes, SHA-256 `{}`)\n- Manifest SHA-256: `{}`\n",
-        s(&input["file_name"]),
-        input["size"].as_u64().unwrap_or(0),
-        s(&input["sha256"]),
+        "- Manifest SHA-256: `{}`\n",
         s(&input["manifest_sha256"])
     ));
     if c.is_object() {

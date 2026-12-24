@@ -8,8 +8,7 @@ The collection format is in [collection-format.md](collection-format.md).
 This page is written for Windows; [pounce-linux.md](pounce-linux.md) says what
 differs on Linux.
 
-Not built yet: deduplication, upload, encryption and chunked parts. The design
-doc has the plan for each.
+Not built yet: upload. The design doc has the plan for it.
 
 ## Running it
 
@@ -38,8 +37,8 @@ killed is reported as interrupted; see [Interrupted runs](#interrupted-runs-and-
 
 `pounce verify <collection>` checks a collection against its manifest and
 prints the result as JSON: 0 intact and complete, 3 intact with files or
-targets the collector recorded as partial or failed, 2 not intact. `forensicat verify` runs the
-same check.
+targets the collector recorded as partial or failed, 2 not intact, 4 encrypted
+and no `--identity <key file>` given. `forensicat verify` runs the same check.
 
 `pounce cleanup` removes what a killed run left on the host.
 
@@ -53,6 +52,8 @@ what a test or a script that waits for the result wants.
 | `--profile quick\|standard\|full` | What to take. With the built-in list: quick 48 targets, standard 163, full 177 (`pounce targets --profile <p>` lists them). |
 | `--sensitive include\|exclude` | Whether to take the contents of private keys, cloud tokens, credential files and DPAPI material. The default is `exclude`, which records that they exist; see [Secrets](#secrets). |
 | `--compression zstd\|xz` | zstd level 3 (default) or xz preset 9 extreme. |
+| `--part-size [size]` | Write the collection as numbered parts of at most this size (1 GiB if none is given, at least 1 MiB); see [Parts](#parts-and-encryption). |
+| `--encrypt-to <public key>` | Encrypt the collection and the manifest to this age public key. Can be repeated; see [Encryption](#parts-and-encryption). |
 | `--case`, `--operator` | Written to the manifest and the log. |
 | `--memory none\|triage\|targeted\|full` | How much memory work to do; see [Memory](#memory-windows). The default is the profile's: quick `triage`, standard `targeted`, full `full`. |
 | `--memory-tool <exe>`, `--memory-tool-args "<args>"`, `--memory-tool-sha256 <hash>` | The program that takes the full image, its switches, and the hash it must have. |
@@ -91,7 +92,7 @@ cleanup = true
 
 - The keys are the options' names with underscores: `profile`, `out`,
   `memory`, `memory_tool`, `memory_tool_args`, `memory_tool_sha256`, `lsass`,
-  `sensitive`, `compression`, `case`, `operator`, `include`, `skip`,
+  `sensitive`, `compression`, `part_size`, `encrypt_to`, `case`, `operator`, `include`, `skip`,
   `targets`, `no_vss`, `foreground`, `time_server`, `min_free_space` and
   `cleanup`. `pace` is `"priority"` or `"low-impact"`. What belongs to one run
   (`--source`, `--os`, `--volume`) is for the command line only.
@@ -107,6 +108,41 @@ cleanup = true
   pounce or to the owner of pounce itself, and, on Linux, when nobody else can
   write it. Otherwise the run stops and says so. `--config` uses it all the
   same. The same rule decides whether a WinPmem found beside pounce is run.
+
+### Parts and encryption
+
+The collection is one file unless you ask for parts. Two cases call for them:
+a transfer with a limit per file (CrowdStrike RTR's `get` takes up to 4 GB; a
+run whose file comes out larger says so in the status file and names this option), and
+a slow line, where a failed part is cheaper to send again than everything.
+
+```
+pounce.exe --part-size                      parts of 1 GiB
+pounce.exe --part-size 500MiB
+pounce.exe --encrypt-to age1pq1...          only the holder of the private key can open it
+```
+
+Make the key pair once, on your own machine, with `age-keygen -o key.txt`
+([age](https://github.com/FiloSottile/age)). It prints the public key, which
+goes on the command line or into `pounce.toml`:
+
+```toml
+part_size = "1GiB"
+encrypt_to = ["age1pq1..."]
+```
+
+Keep `key.txt` away from the hosts, and keep a copy: without it nobody can open
+the collection, pounce included. Then:
+
+```
+forensicat verify <any part> --identity key.txt
+forensicat timeline <any part> --identity key.txt --out <folder>
+```
+
+What a lost part costs, how to join and decrypt with standard tools, and what
+stays readable in the log and the status file are in
+[collection-format.md](collection-format.md#parts). Files with the same content are
+stored once in every collection; there is no option for it.
 
 ### Pace
 
@@ -185,7 +221,8 @@ snapshots that were there already, and the ID as soon as it has one. If it was
 killed in between, cleanup waits for Windows to finish the snapshot and then
 names the one made at that time, but does not delete it by itself, because
 another program could have made it: `--snapshot <id>` does. `--output` deletes
-a collection that verifies; `--force` deletes one that does not. A run that is
+a collection that verifies, or whose files are as they were written when it is
+encrypted; `--force` deletes one that does not. A run that is
 still going is never touched.
 
 Exit codes: 0 nothing is left, 3 something is (each is named), 5 a run is still
@@ -522,6 +559,13 @@ What the tests show, and on what:
   -t`; a detached run reports through its status file; and, with
   `FCAT_NTFS_IMAGE` pointing at an NTFS image, `$MFT`, `$LogFile` and `$Boot`
   are byte-identical to Sleuth Kit's `icat` of inodes 0, 2 and 7.
+- `crates/pounce/tests/output.rs`: identical files are stored once; parts and
+  encryption from the command line and from `pounce.toml`; a missing part names
+  its files; the wrong key, or none, never passes for checked; a killed run's parts
+  open; cleanup removes every part.
+- `tools/collection/parts.py`, on the Linux and Windows runners' own
+  collections and made-up ones: each part removed and damaged in turn, against what `age`, zstd and
+  Python's `tarfile` still give back.
 - `tests/collection.rs` (forensicat): a collection gives the same outputs as the
   folder it unpacks to; recorded problems and damage are reported.
 
@@ -616,7 +660,7 @@ runscript -Raw=```& 'C:\Windows\Temp\pounce\pounce.exe' status 'C:\Windows\Temp\
 Close the RTR session. Wait a few minutes, open a new session, and run the
 status command again. A pass is `"state": "complete"` (or
 `complete_with_problems`) and exit 0 or 3. Then fetch the results (`get` is
-limited to 4 GB a file):
+limited to 4 GB a file; add `--part-size` to the run if it may be larger):
 
 ```
 get "C:\Windows\Temp\pounce\pounce_<HOST>_<time>.tar.zst"

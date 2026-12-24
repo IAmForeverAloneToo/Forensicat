@@ -6,14 +6,16 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use forensicat_core::crypt::{self, Recipients};
+use forensicat_core::layout::{Kind, Layout};
 use forensicat_core::manifest::{
-    Clock, Collector, Compression, FileStatus, FreeSpace, Host, Manifest, Setting, TargetStatus,
-    FORMAT, FORMAT_VERSION,
+    Clock, Collector, Compression, Encryption, FileStatus, FreeSpace, Host, Manifest, Setting,
+    TargetStatus, FORMAT, FORMAT_VERSION,
 };
 use forensicat_core::status::{State, Status, STATUS_FORMAT};
 use forensicat_core::targets::List;
 use forensicat_core::writer::{
-    is_stopped, sha256_bytes, sha256_file, Codec, CollectionWriter, DEFAULT_SEGMENT_TARGET,
+    is_stopped, sha256_bytes, sha256_file, Codec, CollectionWriter, Output, DEFAULT_SEGMENT_TARGET,
 };
 use serde_json::json;
 
@@ -47,21 +49,49 @@ fn sanitise(s: &str) -> String {
 // ------------------------------------------------------------------ collect
 
 struct Paths {
+    /// The collection's name when it is one file and not encrypted; its
+    /// files are named after it.
     collection: PathBuf,
+    /// The first of its files.
+    first: PathBuf,
     manifest: PathBuf,
     status: PathBuf,
     log: PathBuf,
     work: PathBuf,
 }
 
-fn paths(out: &Path, name: &str, codec: Codec) -> Paths {
+fn paths(out: &Path, name: &str, codec: Codec, parts: bool, encrypted: bool) -> Paths {
+    let layout = Layout {
+        dir: out.into(),
+        base: format!("{name}{}", codec.extension()),
+    };
     Paths {
-        collection: out.join(format!("{name}{}", codec.extension())),
-        manifest: out.join(format!("{name}.manifest.json")),
+        collection: out.join(&layout.base),
+        first: layout.path(Kind {
+            part: parts.then_some(1),
+            encrypted,
+        }),
+        manifest: layout.manifest(encrypted),
         status: out.join(format!("{name}.status.json")),
         log: out.join(format!("{name}.log")),
         work: out.join(format!("{name}.work")),
     }
+}
+
+impl Paths {
+    /// The files of the collection that are there.
+    fn files(&self) -> Vec<PathBuf> {
+        Layout::of(&self.collection)
+            .into_iter()
+            .flat_map(|l| l.files())
+            .map(|(_, p)| p)
+            .collect()
+    }
+}
+
+/// The part size, unless it is to be one file.
+fn part_size(o: &Opts) -> Option<u64> {
+    o.part_size.filter(|n| *n > 0)
 }
 
 fn codec_of(o: &Opts) -> Codec {
@@ -170,10 +200,18 @@ pub fn cmd_collect(args: &[String]) -> i32 {
             .to_string();
         format!("pounce_{}_{stamp}", sanitise(&host_name))
     });
-    let p = paths(&out, &name, codec);
+    let p = paths(
+        &out,
+        &name,
+        codec,
+        part_size(&o).is_some(),
+        !o.encrypt_to.is_empty(),
+    );
     let child = o.run_id.is_some();
     if !child {
-        for f in [&p.collection, &p.manifest, &p.status, &p.log, &p.work] {
+        let mut own = p.files();
+        own.extend([&p.manifest, &p.status, &p.log, &p.work].map(Clone::clone));
+        for f in &own {
             if f.exists() {
                 eprintln!("pounce: {} already exists; not overwriting it", f.display());
                 return 1;
@@ -224,7 +262,7 @@ fn new_status(name: &str, p: &Paths, state: State) -> Status {
         state,
         started_utc: now.clone(),
         updated_utc: now,
-        collection_file: p.collection.to_string_lossy().into_owned(),
+        collection_file: p.first.to_string_lossy().into_owned(),
         manifest_file: p.manifest.to_string_lossy().into_owned(),
         log_file: p.log.to_string_lossy().into_owned(),
         ..Default::default()
@@ -518,13 +556,24 @@ fn collect(
     // ---------------------------------------------------------- the engine
     let codec = codec_of(o);
     let seg_target = o.segment_target.unwrap_or(DEFAULT_SEGMENT_TARGET);
-    let mut writer = match CollectionWriter::create(&p.collection, codec, seg_target) {
+    let recipients = match &o.encrypt_to[..] {
+        [] => None,
+        given => match Recipients::parse(given) {
+            Ok(r) => Some(r),
+            Err(e) => return fail_early(&mut st, p, &format!("--encrypt-to: {e}")),
+        },
+    };
+    let output = Output {
+        part_size: part_size(o),
+        recipients,
+    };
+    let mut writer = match CollectionWriter::create_as(&p.collection, codec, seg_target, output) {
         Ok(w) => w,
         Err(e) => {
             return fail_early(
                 &mut st,
                 p,
-                &format!("cannot create {}: {e}", p.collection.display()),
+                &format!("cannot create {}: {e}", p.first.display()),
             );
         }
     };
@@ -533,6 +582,7 @@ fn collect(
         writer.set_threads(n.min(MOST_THREADS) as u32);
     }
     let threads = writer.threads();
+    let seg_target = writer.segment_target();
     let before = windows::host_before(&volume);
     let keeping = Reserve::new(out_dir, keep);
     let mut engine = Engine::new(&NoFiles, &before, writer, p.work.clone(), keeping, &mut log);
@@ -588,7 +638,9 @@ fn collect(
             Err(e) => {
                 // nothing is in it yet
                 drop(engine);
-                let _ = std::fs::remove_file(&p.collection);
+                for f in p.files() {
+                    let _ = std::fs::remove_file(f);
+                }
                 return fail_early(&mut st, p, &format!("--source {}: {e}", s.display()));
             }
         },
@@ -721,6 +773,8 @@ fn collect(
         "compression",
         "default",
     );
+    set("part_size", json!(part_size(o)), "part_size", "default");
+    set("encrypt_to", json!(o.encrypt_to), "encrypt_to", "default");
     set(
         "sensitive",
         json!(if sel.sensitive { "include" } else { "exclude" }),
@@ -823,6 +877,16 @@ fn collect(
     log.info(&format!(
         "finished: {complete} complete, {partial} partial, {failed} failed file(s); {tgt_problems} target(s) partial or failed"
     ));
+    let (linked, same) = files
+        .iter()
+        .filter(|f| f.same_as.is_some())
+        .fold((0u64, 0u64), |a, f| (a.0 + 1, a.1 + f.size.unwrap_or(0)));
+    if linked > 0 {
+        log.info(&format!(
+            "{linked} file(s) have the content of one stored before and were stored as links to it: {} saved",
+            reserve::size(same)
+        ));
+    }
     let left_out = sensitive_files
         .iter()
         .filter(|f| f.stored_as.is_none())
@@ -877,6 +941,11 @@ fn collect(
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned(),
+        parts: Vec::new(),
+        encryption: (!o.encrypt_to.is_empty()).then(|| Encryption {
+            format: crypt::FORMAT.into(),
+            recipients: o.encrypt_to.iter().map(|k| k.trim().to_string()).collect(),
+        }),
         segments: Vec::new(),
         final_segment_offset: 0,
         files,
@@ -899,13 +968,15 @@ fn collect(
     };
     set_phase(&mut st, p, "finishing");
     let log_text = log.text.clone();
-    let mbytes = match w.finish(&log_text, |segs, fin| {
+    let sealed = w.finish(&log_text, |s| {
         let mut m = manifest.clone();
-        m.segments = segs.to_vec();
-        m.final_segment_offset = fin;
+        m.segments = s.segments.to_vec();
+        m.parts = s.parts.to_vec();
+        m.final_segment_offset = s.final_segment_offset;
         m.to_bytes()
-    }) {
-        Ok(b) => b,
+    });
+    let done = match sealed {
+        Ok(d) => d,
         Err(e) => {
             log.after_seal("ERROR", &format!("finishing the collection failed: {e}"));
             st.state = State::Failed;
@@ -918,8 +989,21 @@ fn collect(
             return 1;
         }
     };
-    let msha = sha256_bytes(&mbytes);
-    if let Err(e) = std::fs::write(&p.manifest, &mbytes) {
+    let msha = sha256_bytes(&done.manifest);
+    // encrypted like the rest: it names every file of the host
+    let beside = match &o.encrypt_to[..] {
+        [] => Ok(done.manifest),
+        given => Recipients::parse(given)
+            .map_err(std::io::Error::other)
+            .and_then(|r| r.encrypt(&done.manifest)),
+    };
+    let written = beside.and_then(|b| {
+        if !o.encrypt_to.is_empty() {
+            st.manifest_file_sha256 = Some(sha256_bytes(&b));
+        }
+        std::fs::write(&p.manifest, b)
+    });
+    if let Err(e) = written {
         log.after_seal(
             "ERROR",
             &format!("cannot write {}: {e}", p.manifest.display()),
@@ -932,14 +1016,43 @@ fn collect(
             p.collection.display()
         ),
     );
-    st.manifest_sha256 = Some(msha.clone());
-    if let Ok(m) = serde_json::from_slice::<Manifest>(&mbytes) {
-        st.segments = m.segments;
+    let total: u64 = done.parts.iter().filter_map(|x| x.size).sum();
+    if part_size(o).is_some() || !o.encrypt_to.is_empty() {
+        for x in &done.parts {
+            log.after_seal(
+                "INFO",
+                &format!(
+                    "file {}: {} bytes, sha256 {}",
+                    x.file_name,
+                    x.size.unwrap_or(0),
+                    x.sha256.as_deref().unwrap_or("-")
+                ),
+            );
+        }
     }
+    if let Some(n) = too_large(total, part_size(o)) {
+        log.after_seal("WARN", &n);
+        st.notes.push(n);
+    }
+    st.manifest_sha256 = Some(msha.clone());
+    st.segments = done.segments;
+    st.parts = done.parts;
     set_phase(&mut st, p, "verify");
-    let rep = forensicat_core::verify::verify(&p.collection, Some(&msha));
-    let code = rep.exit_code();
-    let verdict = if rep.intact() {
+    let rep = forensicat_core::verify::verify(&p.first, Some(&msha));
+    let good = rep.intact() || rep.as_written();
+    let code = match good {
+        // this host cannot open it, but knows what went in
+        true if partial + failed > 0 || tgt_problems > 0 => 3,
+        true => 0,
+        false => 2,
+    };
+    let verdict = if rep.as_written() {
+        format!(
+            "as written: {} file(s), {} bytes, have the hashes they were written with; the contents were not read back, since only the private key opens them",
+            rep.parts.len(),
+            rep.size
+        )
+    } else if rep.intact() {
         format!(
             "intact: {} segment(s), {} entries, {} bytes checked",
             rep.segments_checked, rep.entries_checked, rep.bytes_checked
@@ -955,7 +1068,7 @@ fn collect(
         )
     };
     log.after_seal(
-        if rep.intact() { "INFO" } else { "ERROR" },
+        if good { "INFO" } else { "ERROR" },
         &format!("verify: {verdict}"),
     );
     let _ = std::fs::remove_dir_all(&p.work);
@@ -970,13 +1083,18 @@ fn collect(
     st.exit_code = Some(code);
     st.finished_utc = Some(now_utc());
     st.updated_utc = now_utc();
-    st.bytes_written = std::fs::metadata(&p.collection)
-        .map(|m| m.len())
-        .unwrap_or(0);
+    st.bytes_written = total;
     st.warnings = log.warnings;
     let _ = write_status(&st, &p.status);
     if o.foreground {
-        println!("collection  {}", p.collection.display());
+        let files = p.files();
+        print!("collection  {}", files[0].display());
+        match files.last().and_then(|f| f.file_name()) {
+            Some(last) if files.len() > 1 => {
+                println!(" to {} ({} files)", last.to_string_lossy(), files.len())
+            }
+            _ => println!(),
+        }
         println!("manifest    {} (sha256 {msha})", p.manifest.display());
         println!("files       {complete} complete, {partial} partial, {failed} failed");
         println!("verify      {verdict}");
@@ -1005,6 +1123,17 @@ const MOST_THREADS: usize = 8;
 /// How long the run waits at its end for a time server that has not
 /// answered yet.
 const CLOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// Some ways to fetch a file stop at 4 GB, and a run that is over cannot be
+/// cut into parts any more.
+fn too_large(total: u64, parts: Option<u64>) -> Option<String> {
+    (parts.is_none() && total > 4_000_000_000).then(|| {
+        format!(
+            "the collection is one file of {}: if it cannot be fetched because of its size, collect again with --part-size, which cuts it into files of 1 GiB",
+            reserve::size(total)
+        )
+    })
+}
 
 fn clock_line(c: &Clock) -> String {
     let mut l = match c.utc_offset_minutes {
@@ -1051,6 +1180,7 @@ fn whole(f: impl FnOnce() -> Result<(), Fatal>) -> Result<(), Fatal> {
 fn broken(st: &mut Status, p: &Paths, log: &mut Log, w: &mut CollectionWriter, f: &Fatal) -> i32 {
     let _ = w.sync();
     st.segments = w.segments().to_vec();
+    st.parts = w.parts();
     let (state, msg) = if is_stopped(&f.0) {
         (State::Interrupted, f.0.to_string())
     } else {
@@ -1068,16 +1198,12 @@ fn broken(st: &mut Status, p: &Paths, log: &mut Log, w: &mut CollectionWriter, f
     // the disk may be full of the segment that was not finished, and then
     // not even this can be written: that segment is of no use, so it goes
     if write_status(st, &p.status).is_err() {
-        let end = st.segments.last().map_or(0, |s| s.offset + s.length);
-        let cut = std::fs::File::options()
-            .write(true)
-            .open(&p.collection)
-            .and_then(|f| f.set_len(end));
-        if cut.is_ok() {
-            log.warn(&format!(
-                "the unfinished end of the collection was cut off at {end} bytes to make room for this and the status"
-            ));
+        if w.cut() {
+            log.warn(
+                "the unfinished end of the collection was cut off, after the last segment that is whole, to make room for this and the status",
+            );
         }
+        st.parts = w.parts();
     }
     end_early(st, p, state, &msg)
 }

@@ -36,6 +36,7 @@ run normally ends with exit code 3, since some targets are partial or failed.
 | 0 | Every target was collected, absent, recorded or left out, and every file is complete |
 | 3 | The collection is intact, but some files or targets are partial or failed; the manifest names each with its reason |
 | 2 | The collection does not verify |
+| 4 | `pounce verify` only: the collection is encrypted and no `--identity` was given, so only the hashes of its files were compared |
 | 1 | The run stopped on an error, or was stopped |
 | 64 | Wrong usage |
 

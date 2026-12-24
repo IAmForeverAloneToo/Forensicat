@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
-use std::io::{self, Write as _};
+use std::io::{self, Seek as _, Write as _};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -356,10 +356,15 @@ impl Engine<'_> {
             seen.insert((md.dev.0, md.dev.1, md.ino), pid);
             let dest = self.unique(&dest, acc);
             let mut r = f;
-            let (s, _) = self
-                .w
-                .add(&dest, md.size, md.mtime.0.max(0) as u64, &mut r)
-                .map_err(Fatal)?;
+            let mtime = md.mtime.0.max(0) as u64;
+            let first = self.w.add_or_again(&dest, md.size, mtime, &mut r);
+            let (s, _) = match first.map_err(Fatal)? {
+                Some(s) => s,
+                None => r
+                    .seek(std::io::SeekFrom::Start(0))
+                    .and_then(|_| self.w.add(&dest, md.size, mtime, &mut r))
+                    .map_err(Fatal)?,
+            };
             let meta = src.meta(&md, None);
             self.record(
                 FileRecord {
@@ -377,6 +382,7 @@ impl Engine<'_> {
                     bytes_read: Some(s.bytes_read),
                     sha256: Some(s.sha256),
                     segment: Some(s.segment),
+                    same_as: s.same_as,
                     error: s.source_error,
                     created_utc: meta.created_utc,
                     modified_utc: meta.modified_utc,

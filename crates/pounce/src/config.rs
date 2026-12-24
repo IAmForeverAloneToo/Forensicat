@@ -38,6 +38,8 @@ const KEYS: &[(&str, Shape, For)] = &[
     ("lsass", Shape::Switch, For::LiveWindows),
     ("sensitive", Shape::Text, For::Any),
     ("compression", Shape::Text, For::Any),
+    ("part_size", Shape::Size, For::Any),
+    ("encrypt_to", Shape::List, For::Any),
     ("case", Shape::Text, For::Any),
     ("operator", Shape::Text, For::Any),
     ("include", Shape::List, For::Any),
@@ -133,7 +135,10 @@ fn items(b: &[u8], dir: &Path) -> Result<Vec<Item>, String> {
             (Shape::Switch, _) => return wrong("true or false"),
             (Shape::List, _) => return wrong("a name or a list of names"),
         };
-        parse_opts(&args)?;
+        // a size that is none would count as something else
+        if !parse_opts(&args)?.positional.is_empty() {
+            return wrong("a size, such as \"2GiB\", or a number of bytes");
+        }
         out.push((*key, *scope, args));
     }
     Ok(out)
@@ -267,6 +272,8 @@ mod tests {
             lsass = true
             sensitive = "include"
             compression = "xz"
+            part_size = "2GiB"
+            encrypt_to = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
             case = "IR-1"
             operator = "a b"
             include = ["pagefile", "hiberfil"]
@@ -285,6 +292,8 @@ mod tests {
         assert_eq!(o.out.as_deref(), Some(Path::new("/kit/here")));
         assert_eq!(o.includes.len(), 2);
         assert_eq!(o.min_free_space, Some(2 << 30));
+        assert_eq!(o.part_size, Some(2 << 30));
+        assert_eq!(o.encrypt_to.len(), 1);
         assert!(o.cleanup && o.no_vss && o.foreground && o.memory.lsass);
         assert!(o.notes.is_empty(), "{:?}", o.notes);
     }
@@ -339,6 +348,9 @@ mod tests {
             ("include = [1]", "a name or a list of names"),
             ("min_free_space = -1", "a size"),
             ("min_free_space = \"lots\"", "not a size"),
+            ("part_size = \"big\"", "part_size must be a size"),
+            ("part_size = \"100KiB\"", "at least 1 MiB"),
+            ("encrypt_to = \"age1x\"", "not an age public key"),
             ("out = \"\"", "out must be a path"),
             ("profile = quick", "line 1"),
             ("profile = \"quick\"\nprofile = \"full\"", "duplicate"),

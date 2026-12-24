@@ -75,6 +75,9 @@ def collect(a):
     for n in NEEDED[system]:
         need(f"it holds {n}", any(f["path"] == n or f["path"].endswith("/" + n) for f in done))
     if system == "windows":
+        w = sys.getwindowsversion()  # product_type 1: not a server
+        eleven = w.product_type == 1 and w.build >= 22000
+        need("the manifest calls Windows 11 by its name", ("Windows 11" in m["host"]["os"]) == eleven)
         need("a snapshot was used, and none is left",
              m["snapshots"] and all(s["state"] == "removed" for s in m["snapshots"]))
 

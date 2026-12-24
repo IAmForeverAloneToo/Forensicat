@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
 description = "The Forensicat collection format (segments, manifest, SHA-256), its verifier, the status file and the target list schema, shared by the collector (pounce) and the parser (forensicat)"
+license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]

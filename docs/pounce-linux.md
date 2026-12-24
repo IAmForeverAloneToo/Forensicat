@@ -168,7 +168,10 @@ the folder of its subject. Where a program is missing the next one is asked:
 audit`) name installed files that differ from their package. They read every
 installed file, so they run last, and in standard and full only. Changed
 configuration files are normal in their output. `rpm` runs without the
-packages' own check scripts.
+packages' own check scripts. On a host that mounts `/boot/efi` on first use
+(Amazon Linux 2023), `rpm -Va` makes systemd mount it, because packages have
+files there. `--skip package_checks` avoids that. In the same way `sysctl -a`
+can mount `/proc/sys/fs/binfmt_misc`.
 
 ## Targets
 
@@ -359,14 +362,16 @@ every read is recorded. Then:
   service from `/tmp`, which SELinux does refuse, shows that such a refusal
   would be seen.
 - `/efi` or `/boot/efi`, where systemd mounts it on first use, is in the body
-  file when it is mounted, and stays unmounted when it is not.
+  file when it is mounted, and stays unmounted when it is not (in a run without
+  package checks).
 - `forensicat verify` finds the collection intact, and `forensicat timeline`
   has the test's own SSH login from the systemd journal and from the login
   records (as many as `last` lists), the system's start, and auditd's events.
-  journald goes on writing while its journal is copied. In 5 of the first 200
-  machines the copy ended with an entry that was only half linked in. `forensicat`
-  reads that entry and gives a warning, and the test accepts that one warning
-  for the machine's own `system.journal`, up to five entries.
+  journald goes on writing while its journal is copied: in 5 of the first 200
+  machines the copy ended with an entry that was only half linked in.
+  `forensicat` reads that entry and gives a warning. The test accepts it, for
+  the machine's own `system.journal` and up to five entries, and the warning
+  that a process ended while the list was made.
 
 `python3 tools/linux-vm/vm.py run <images> <pounce> <forensicat> <results>`
 does all of it, without root. On GitHub's runner, which has `/dev/kvm`, a

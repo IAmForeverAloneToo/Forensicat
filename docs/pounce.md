@@ -209,7 +209,7 @@ another one it warns. pounce:
 1. checks the tool's SHA-256, that the free space covers the whole memory and
    1 GiB more, and that no WinPmem driver is loaded already;
 2. has the tool load its driver as the service `pounce_pmem_<pid>` from
-   `%SystemRoot%\Temp`;
+   `%SystemRoot%`, where only administrators can write;
 3. reads the memory from the driver's device straight into the collection, so
    no second copy of it is written to the disk;
 4. stops the driver, deletes the service and the file, and checks that the

@@ -115,6 +115,12 @@ impl Engine<'_> {
                 w.remote.join(", ")
             ));
         }
+        if !w.on_demand.is_empty() {
+            acc.notes.push(format!(
+                "not walked, because nothing is mounted there until it is used and going in would mount it: {}",
+                w.on_demand.join(", ")
+            ));
+        }
         Ok(())
     }
 

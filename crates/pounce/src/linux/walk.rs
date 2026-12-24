@@ -3,7 +3,7 @@
 //! files, files anyone may write, files whose owner has no account, files
 //! with capabilities, and programs changed in the last 90 days.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{self, BufWriter, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -75,20 +75,21 @@ fn unescape_mount(s: &str) -> Vec<u8> {
     out
 }
 
-/// Mount points of remote file systems, with their type.
+/// Mount points of remote file systems, with their type. Of several mounts at
+/// one place the last is the one seen there: systemd mounts `/efi` or `/boot`
+/// over its own `autofs` when it is first used, and that is a local disk.
 fn remote_mounts(mounts: &str) -> Vec<(PathBuf, String)> {
-    mounts
-        .lines()
-        .filter_map(|l| {
-            let mut f = l.split(' ').skip(1);
-            let (at, kind) = (f.next()?, f.next()?);
-            REMOTE.contains(&kind).then(|| {
-                (
-                    PathBuf::from(std::ffi::OsString::from_vec(unescape_mount(at))),
-                    kind.to_string(),
-                )
-            })
-        })
+    let mut last: BTreeMap<PathBuf, &str> = BTreeMap::new();
+    for l in mounts.lines() {
+        let mut f = l.split(' ').skip(1);
+        if let (Some(at), Some(kind)) = (f.next(), f.next()) {
+            let at = std::ffi::OsString::from_vec(unescape_mount(at));
+            last.insert(PathBuf::from(at), kind);
+        }
+    }
+    last.into_iter()
+        .filter(|(_, kind)| REMOTE.contains(kind))
+        .map(|(at, kind)| (at, kind.to_string()))
         .collect()
 }
 
@@ -291,6 +292,9 @@ pub struct Walked {
     pub first_failures: Vec<String>,
     /// Remote mounts left out.
     pub remote: Vec<String>,
+    /// Places where something would be mounted on first use, and is not. The
+    /// walk stays out: going in would mount it.
+    pub on_demand: Vec<String>,
 }
 
 impl Walked {
@@ -319,7 +323,11 @@ pub fn walk(src: &LinuxSource, work: &Path, tick: &mut dyn FnMut(u64)) -> io::Re
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default();
         for (at, kind) in remote_mounts(&mounts) {
-            res.remote.push(format!("{} ({kind})", at.display()));
+            if kind == "autofs" {
+                res.on_demand.push(at.display().to_string());
+            } else {
+                res.remote.push(format!("{} ({kind})", at.display()));
+            }
             pruned.insert(at);
         }
         // the one part of /dev that holds ordinary files
@@ -481,6 +489,13 @@ mod tests {
         assert_eq!(r[0].0, PathBuf::from("/mnt/my share\\a"));
         assert_eq!(r[1].1, "fuse.gvfsd-fuse");
         assert_eq!(r.len(), 2);
+        // Rocky Linux 9: the EFI partition, before and after its first use
+        let auto = "systemd-1 /efi autofs rw,relatime,fd=57,direct 0 0\n";
+        assert_eq!(remote_mounts(auto)[0].1, "autofs");
+        let used = format!("{auto}/dev/vda2 /efi vfat rw,relatime 0 0\n");
+        assert!(remote_mounts(&used).is_empty());
+        let over = "/dev/sdb1 /srv ext4 rw 0 0\nhost:/x /srv nfs4 rw 0 0\n";
+        assert_eq!(remote_mounts(over)[0].1, "nfs4");
         assert_eq!(mode_string(0o104755), "-rwsr-xr-x");
         assert_eq!(mode_string(0o041777), "drwxrwxrwt");
         assert_eq!(mode_string(0o102644), "-rw-r-Sr--");

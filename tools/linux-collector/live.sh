@@ -30,24 +30,14 @@ kill $gone
 # a running system moves: ask it again. Logs, and what the cloud provider's agent
 # keeps, can come and go in between
 sh "$here/reference.sh" "$res/after"
-python3 "$here/check.py" "$res/root" --reference "$res/reference" --after "$res/after" --planted \
+getcap -r /usr /opt /home /root 2>/dev/null > "$res/getcap.txt"
+python3 "$here/check.py" "$res/root" --getcap "$res/getcap.txt" --reference "$res/reference" --after "$res/after" --planted \
     --allow-change /etc/mtab --allow-change /var/log --allow-change /var/lib/waagent --allow-change "$res"
 test $code = 0
 col=$(ls "$res"/root/*.tar.zst)
-getcap -r /usr /opt /home /root 2>/dev/null > "$res/getcap.txt"
-tar --zstd -xOf "$col" 01_FileSystem/capabilities.csv > "$res/capabilities.csv"
-python3 - "$res" "$(ls "$res"/root/*.manifest.json)" $gone <<'PY'
-import csv, json, re, sys
-res, manifest, pid = sys.argv[1:]
-want = {}
-for l in open(res + "/getcap.txt"):
-    path, caps = l.rstrip("\n").replace(" = ", " ").rsplit(" ", 1)
-    want[path] = set(re.split("[=+]", caps)[0].split(","))
-got = {r["FullName"]: set(re.split("[ ,]", r["Permitted"].lower())) for r in
-       csv.DictReader(open(res + "/capabilities.csv", encoding="utf-8-sig", newline=""))
-       if r["FullName"].startswith(("/usr/", "/opt/", "/home/", "/root/"))}
-print(f"file capabilities: getcap {len(want)}, pounce {len(got)}")
-assert want == got and "/usr/local/bin/cap-cat" in got, sorted(set(want) ^ set(got)) or (want, got)
+python3 - "$(ls "$res"/root/*.manifest.json)" $gone <<'PY'
+import json, sys
+manifest, pid = sys.argv[1:]
 m = json.load(open(manifest))
 assert any(f["source"] == f"/proc/{pid}/exe" and f["status"] == "complete" for f in m["files"]), "deleted program missed"
 PY

@@ -492,6 +492,27 @@ fn stamp_of(line: &str) -> Option<(Stamp, String)> {
     })
 }
 
+/// A line `journalctl` writes between the messages of its syslog-like output,
+/// about its own listing: no message, and not part of one. The installer of
+/// Red Hat systems leaves such a file in `/var/log/anaconda/journal.log`.
+fn journalctl_mark(line: &str) -> bool {
+    if line.starts_with("-- cursor: ") {
+        return true;
+    }
+    let Some(x) = line
+        .trim_end()
+        .strip_prefix("-- ")
+        .and_then(|x| x.strip_suffix(" --"))
+    else {
+        return false;
+    };
+    ["Reboot", "No entries"].contains(&x)
+        || x.starts_with("Logs begin at ")
+        || x.starts_with("Journal begins at ")
+        || x.strip_prefix("Boot ")
+            .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 pub fn decode<S: Sink>(
     src: &Source,
     zone: &Result<Zone, String>,
@@ -527,7 +548,7 @@ pub fn decode<S: Sink>(
             replaced += 1;
         }
         let Some(h) = header(&text) else {
-            if text.trim().is_empty() {
+            if text.trim().is_empty() || journalctl_mark(&text) {
                 continue;
             }
             match &mut pending {
@@ -779,6 +800,29 @@ mod tests {
         let (t, n) = plain_time("2019-07-10  16:38:08").unwrap();
         assert_eq!((t.is_ok(), n), (true, 20));
         assert_eq!(plain_time("2019-01-05 10:11]").unwrap().1, 16);
+    }
+
+    #[test]
+    fn journalctl_marks() {
+        for l in [
+            "-- Logs begin at Tue 2024-05-28 14:06:20 UTC, end at Tue 2024-05-28 14:14:07 UTC. --",
+            "-- Journal begins at Tue 2024-05-28 14:06:20 UTC, ends at Tue 2024-05-28 14:14:07 UTC. --",
+            "-- Reboot --",
+            "-- Boot 59ff0abcb2374334aeadb1baca68c684 --",
+            "-- No entries --",
+            "-- cursor: s=0a1b;i=2f",
+        ] {
+            assert!(journalctl_mark(l), "{l}");
+        }
+        for l in [
+            "-- hidden --",
+            "-- Boot --",
+            "-- Reboot",
+            "Reboot --",
+            "-- Boot of the server --",
+        ] {
+            assert!(!journalctl_mark(l), "{l}");
+        }
     }
 
     #[test]

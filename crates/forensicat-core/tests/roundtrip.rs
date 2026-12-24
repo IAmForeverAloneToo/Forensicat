@@ -47,6 +47,7 @@ fn manifest_for(name: &str, codec: Codec, files: Vec<FileRecord>) -> Manifest {
         final_segment_offset: 0,
         files,
         sensitive_files: vec![],
+        links: Vec::new(),
         targets: vec![],
         phases: vec![],
         snapshots: vec![],
@@ -95,6 +96,7 @@ fn build(dir: &Path, codec: Codec) -> PathBuf {
             modified_utc: None,
             accessed_utc: None,
             mft_record: None,
+            ..FileRecord::default()
         });
     };
     for i in 0..20u32 {
@@ -129,6 +131,7 @@ fn build(dir: &Path, codec: Codec) -> PathBuf {
         modified_utc: None,
         accessed_utc: None,
         mft_record: None,
+        ..FileRecord::default()
     });
     let m = manifest_for(&name, codec, files);
     let bytes = w

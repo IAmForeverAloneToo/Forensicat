@@ -6,8 +6,9 @@ Portable, offline command-line tools for incident responders, in two programs:
   artifacts and produces one forensic timeline, structured errors and a coverage report. It never
   collects evidence and never reads live host logs, hives, profiles, disks or shadow copies. It is
   one Windows x64 file, `forensicat.exe`: no installation, admin rights, Python, Docker or WSL.
-- **`pounce`**, the collector, which copies a Windows host's artifacts into one hashed collection
-  that `forensicat` reads ([docs/pounce.md](docs/pounce.md)).
+- **`pounce`**, the collector, which copies a Windows or Linux host's artifacts into one hashed
+  collection that `forensicat` reads ([docs/pounce.md](docs/pounce.md),
+  [Linux](docs/pounce-linux.md)).
 
 Forensicat was called Windows Log Parser (WLP), and the parser `wlp`, up to and including the
 v0.1.0 pre-release. Output written by `wlp` has the same content under the old names
@@ -48,6 +49,10 @@ Outlook PST and OST files (ANSI and Unicode PSTs, OSTs with 4 KiB pages): every 
 appointment, contact and other item with its folder, sender, recipients, attachment names and its
 submit, delivery, creation, modification and appointment times, never bodies or attachment data
 ([docs/pst.md](docs/pst.md)).
+From Linux it reads systemd journals (`*.journal`, and the `*.journal~` files left by a crash):
+every entry with every field, from compressed, rotated, still open and damaged files, with a warning
+where a field or an entry no longer matches the hash journald stored for it
+([docs/journal.md](docs/journal.md)).
 It records the time zone that the collected SYSTEM hive was set to, and uses it for one thing
 only: converting the times that SetupAPI, the firewall log, transcripts and scheduled tasks write in local time,
 which keep the time as written beside the UTC value. The analysis host's zone is never used.
@@ -162,7 +167,7 @@ logs; every difference is explained in [docs/sigma.md](docs/sigma.md).
 ### Identity and location of every event and error
 
 Every event and error carries `source.source_id`, `source.relative_path` (with `/` separators),
-`source.evidence_instance` and `source.artifact` (`evtx`, `mft`, `usn`, `registry_hive`, `prefetch`, `lnk`, `jump_list`, `recycle_bin`, `pca`, `setupapi`, `firewall_log`, `powershell_transcript` or `defender_detection`). The source ID is `forensicat-src-` followed by 16 hex
+`source.evidence_instance` and `source.artifact` (`evtx`, `mft`, `usn`, `registry_hive`, `prefetch`, `lnk`, `jump_list`, `recycle_bin`, `pca`, `setupapi`, `firewall_log`, `powershell_transcript`, `defender_detection`, `systemd_journal` and the others named in [docs/exports.md](docs/exports.md)). The source ID is `forensicat-src-` followed by 16 hex
 digits of SHA-256 over the relative path and the file's SHA-256, so it is stable across runs and
 machines and changes when the content does. EVTX events carry `locator.chunk_number`,
 `locator.file_offset` (the byte offset of the record in the file) and `locator.record_number`;
@@ -173,7 +178,7 @@ record's USN). Registry events carry `locator.file_offset` and `cell_offset` of 
 events carry `locator.item` (the event's position in its file) and, where the record has one,
 `file_offset`, a DestList entry number or a custom jump list category and link index. The text logs
 carry `locator.line` and the line's `file_offset`, Defender events the offset, set and value
-number of the value the time came from. Errors carry whatever part of that is known.
+number of the value the time came from, and systemd journal entries their `file_offset` and `seqnum`. Errors carry whatever part of that is known.
 
 ### Times
 
@@ -288,6 +293,8 @@ scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.loc
 FORENSICAT_TASK_BITS_SAMPLES=.samples-task-bits cargo test --test task_bits_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-etl tests/fixtures/etl-samples.lock
 FORENSICAT_ETL_SAMPLES=.samples-etl cargo test --test etl_samples -- --include-ignored
+scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock   # needs zstd
+FORENSICAT_JOURNAL_SAMPLES=.samples-journal cargo test --test journal_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
 FORENSICAT_IMAGE_SAMPLES=.samples-image cargo test --test image_samples -- --include-ignored
 tools/sigma-eval/run-references.sh target/release/forensicat .sigma-eval   # Sigma vs Zircolite, Chainsaw, Hayabusa (Linux x64)
@@ -327,6 +334,7 @@ FORENSICAT_SMALL_VOLUME=/mnt/forensicat-small FORENSICAT_PIVOT_SAMPLES=.samples-
 - [docs/webcache.md](docs/webcache.md): `WebCacheV01.dat`: tables and times, dirty and damaged databases, and the verification against Plaso, dissect.esedb and libesedb.
 - [docs/tasks-bits.md](docs/tasks-bits.md): scheduled tasks and BITS jobs: what is read, local times, deleted jobs, and the verification against Plaso, BitsParser, bits_parser, dissect and Windows itself.
 - [docs/etl.md](docs/etl.md): ETL trace logs: why Forensicat has its own reader, the source of every structure, times, what is decoded and what is not and why, damage, and the verification against dissect.etl, etl-parser and Windows' tracerpt.
+- [docs/journal.md](docs/journal.md): systemd journals: why Forensicat has its own reader, what is read, open and damaged files, what the stored hashes do and do not prove, and the verification against journalctl and Plaso.
 - [docs/sigma.md](docs/sigma.md): Sigma rules: outputs, field names, matching, log sources, and the comparison with Zircolite, Chainsaw and Hayabusa.
 - [docs/pst.md](docs/pst.md): Outlook PST and OST files: the decoder and its patch, what is read, events, damaged and encrypted stores, and the verification against libpff and libpst.
 - [docs/zip-input.md](docs/zip-input.md): reading a collection's ZIP in place, and the collector's metadata and log.

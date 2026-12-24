@@ -1,0 +1,243 @@
+name: journal
+
+# systemd journal files (docs/journal.md). Kept apart from ci.yml so the journal checks can be read on
+# their own: one job compares every field of public journals with journalctl and Plaso, one does the
+# same for journals written on the spot by six distributions and for damaged copies of them, and one
+# runs the tests natively on Windows.
+
+on:
+  pull_request:
+    # Everything but what these checks do not read; the last pattern that matches decides. The
+    # scope workflow lists what a change skips. On main everything runs.
+    paths:
+      - '**'
+      - '!crates/pounce/**'
+      - '!docs/**'
+      - '!README.md'
+      - '!eval/**'
+      - '!.github/workflows/**'
+      - .github/workflows/journal.yml
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A newer commit on a pull request replaces the run of the older one; every commit on main
+# is run in full (as in ci.yml).
+concurrency:
+  group: journal-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  samples:
+    name: Public journals, compared with journalctl and Plaso
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # actions/checkout cannot fetch from this SHA-256 repository (see ci.yml).
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Journal unit tests and synthetic damaged-file tests
+        run: |
+          cargo test --locked --release --lib journal::
+          cargo test --locked --release --test journal
+
+      - name: Fetch the pinned journals (verified by SHA-256)
+        run: |
+          bash scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock
+          bash scripts/fetch-samples.sh "$RUNNER_TEMP/fuzzed" tests/fixtures/journal-fuzzed.lock
+
+      - name: Sample test (exact counts and values, every entry equal to sootmark-journal's; inputs unchanged)
+        env:
+          FORENSICAT_JOURNAL_SAMPLES: ${{ github.workspace }}/.samples-journal
+        run: cargo test --locked --release --test journal_samples -- --include-ignored
+
+      - name: Run forensicat on the samples (expect exit 3, some are damaged) and check the output independently
+        run: |
+          bash scripts/ci/apt.sh sleuthkit   # mactime reads the bodyfile
+          cargo build --locked --release
+          O="$RUNNER_TEMP/out-journal"
+          rc=0; ./target/release/forensicat timeline .samples-journal --out "$O" --evidence-instance journal-samples --bodyfile || rc=$?
+          test "$rc" = 3
+          cat "$O/report.md"
+          python3 -I tools/verify_output.py "$O" .samples-journal
+          python3 -I tools/verify_pivots.py "$O" src/pivots/rules.json
+          python3 -I tools/verify_exports.py "$O" --require l2tcsv,bodyfile > "$RUNNER_TEMP/exports.json" || { cat "$RUNNER_TEMP/exports.json"; exit 1; }
+          python3 -I tools/export-eval/mactime_check.py "$O/timeline.body"
+
+      - name: Compare every field of every entry with journalctl
+        run: |
+          journalctl --version | head -1
+          python3 -I tools/journal-eval/compare_journalctl.py --out "$RUNNER_TEMP/out-journal" --input .samples-journal \
+            --expect files=24 --expect entries_compared=15348 --expect fields_compared=307138
+
+      - name: systemd's fuzzing corpus (620 broken files) ends, stays in bounds and checks out
+        run: |
+          mkdir "$RUNNER_TEMP/fuzz-in"
+          zstd -dqc "$RUNNER_TEMP/fuzzed/afl-corrupted-journals.tar.zst" | tar -xf - -C "$RUNNER_TEMP/fuzz-in"
+          test "$(find "$RUNNER_TEMP/fuzz-in" -type f | wc -l)" = 620
+          timeout 300 python3 -I tools/peak_rss.py 1024 -- ./target/release/forensicat timeline "$RUNNER_TEMP/fuzz-in" --out "$RUNNER_TEMP/out-fuzz"
+          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-fuzz" "$RUNNER_TEMP/fuzz-in"
+
+      - name: 100,000 entries, the same output with 1 and 4 workers, within a memory limit
+        run: |
+          bash scripts/ci/apt.sh systemd-journal-remote
+          B="$RUNNER_TEMP/big"; mkdir -p "$B"
+          python3 -I tools/journal-eval/make_big.py 100000 | /usr/lib/systemd/systemd-journal-remote -o "$B/big.journal" -
+          python3 -I tools/peak_rss.py 400 -- ./target/release/forensicat timeline "$B" --out "$RUNNER_TEMP/out-big" --workers 4
+          ./target/release/forensicat timeline "$B" --out "$RUNNER_TEMP/out-big-1" --workers 1
+          cmp "$RUNNER_TEMP/out-big/timeline.jsonl" "$RUNNER_TEMP/out-big-1/timeline.jsonl"
+          python3 -I tools/journal-eval/compare_journalctl.py --out "$RUNNER_TEMP/out-big" --input "$B" --expect entries_compared=100000
+
+      - uses: actions/setup-python@v5
+        id: py313
+        with:
+          python-version: "3.13"
+
+      - name: Install Plaso 20261027 and its pinned dependencies (test reference only)
+        run: |
+          "${{ steps.py313.outputs.python-path }}" -m venv "$RUNNER_TEMP/plaso-venv"
+          "$RUNNER_TEMP/plaso-venv/bin/python" -m pip install -q -r tools/export-eval/requirements-plaso.txt
+          "$RUNNER_TEMP/plaso-venv/bin/log2timeline" --version
+
+      - name: Compare every entry with Plaso
+        run: |
+          bash tools/journal-eval/run_plaso.sh "$RUNNER_TEMP/plaso-venv/bin" .samples-journal "$RUNNER_TEMP/plaso-samples"
+          python3 -I tools/journal-eval/compare_plaso.py --out "$RUNNER_TEMP/out-journal" --input .samples-journal \
+            --plaso "$RUNNER_TEMP/plaso-samples/all.jsonl" --expect entries_equal=15359 --expect source_times_equal=10898 --expect attributes_equal=471100
+
+  distributions:
+    name: Journals written by six distributions, and damaged copies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Build
+        run: cargo build --locked --release
+
+      # Everything logged is written by the script; nothing of the runner's own journal is used.
+      - name: Write, rotate, kill and copy journals with six versions of journald
+        run: |
+          pids=()
+          for d in debian12 ubuntu2204 amazon2023 rocky8 centos7 fedora; do
+            bash tools/journal-eval/make_journals.sh "$RUNNER_TEMP/made" "$RUNNER_TEMP/exports" $d > "$RUNNER_TEMP/$d.log" 2>&1 & pids+=($!)
+          done
+          rc=0; for p in "${pids[@]}"; do wait "$p" || rc=1; done
+          cat "$RUNNER_TEMP"/*.log; exit $rc
+
+      - name: Compare every field with what each system's own journalctl exported
+        run: |
+          n=$(find "$RUNNER_TEMP/made" -type f | wc -l)
+          test "$n" -ge 60   # 72 when written; when a file rotates is up to each journald
+          O="$RUNNER_TEMP/out-made"
+          ./target/release/forensicat timeline "$RUNNER_TEMP/made" --out "$O"
+          python3 -I tools/verify_output.py "$O" "$RUNNER_TEMP/made"
+          python3 -I tools/journal-eval/compare_journalctl.py --out "$O" --input "$RUNNER_TEMP/made" --exports "$RUNNER_TEMP/exports" --expect files=$n
+
+      - name: Damaged copies (every untouched entry is still read, every changed one is flagged)
+        run: |
+          python3 -I tools/journal-eval/damage.py make --input "$RUNNER_TEMP/made" --out "$RUNNER_TEMP/damaged"
+          rc=0; ./target/release/forensicat timeline "$RUNNER_TEMP/damaged" --out "$RUNNER_TEMP/out-damaged" || rc=$?
+          test "$rc" = 3
+          python3 -I tools/journal-eval/damage.py check --input "$RUNNER_TEMP/made" --original "$RUNNER_TEMP/out-made" --mutants "$RUNNER_TEMP/damaged" --out "$RUNNER_TEMP/out-damaged"
+          python3 -I tools/journal-eval/compare_journalctl.py --out "$RUNNER_TEMP/out-damaged" --input "$RUNNER_TEMP/damaged" --originals "$RUNNER_TEMP/made"
+          python3 -I tools/verify_output.py "$RUNNER_TEMP/out-damaged" "$RUNNER_TEMP/damaged"
+
+      - uses: actions/setup-python@v5
+        id: py313
+        with:
+          python-version: "3.13"
+
+      - name: Install Plaso 20261027 and its pinned dependencies (test reference only)
+        run: |
+          "${{ steps.py313.outputs.python-path }}" -m venv "$RUNNER_TEMP/plaso-venv"
+          "$RUNNER_TEMP/plaso-venv/bin/python" -m pip install -q -r tools/export-eval/requirements-plaso.txt
+          "$RUNNER_TEMP/plaso-venv/bin/log2timeline" --version
+
+      - name: Compare every entry with Plaso
+        run: |
+          bash tools/journal-eval/run_plaso.sh "$RUNNER_TEMP/plaso-venv/bin" "$RUNNER_TEMP/made" "$RUNNER_TEMP/plaso-made"
+          python3 -I tools/journal-eval/compare_plaso.py --out "$RUNNER_TEMP/out-made" --input "$RUNNER_TEMP/made" --plaso "$RUNNER_TEMP/plaso-made/all.jsonl"
+
+      # Each run writes other journals, so a failure can only be looked into with these.
+      # They hold what the script logged in its containers.
+      - name: Keep the journals when a check failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: journals-of-a-failed-run
+          path: |
+            ${{ runner.temp }}/made
+            ${{ runner.temp }}/damaged
+            ${{ runner.temp }}/damaged.json
+          retention-days: 7
+
+  windows:
+    name: Journals on Windows
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Build release binary and run the journal tests (native Windows)
+        run: |
+          cargo build --locked --release
+          cargo test --locked --release --lib journal::
+          cargo test --locked --release --test journal
+
+      - name: Fetch the pinned journals, run the sample test and check the output independently
+        run: |
+          command -v zstd || choco install -y --no-progress zstandard
+          bash scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock
+          export FORENSICAT_JOURNAL_SAMPLES="$(cygpath -w "$PWD/.samples-journal")"
+          cargo test --locked --release --test journal_samples -- --include-ignored
+          rc=0; ./target/release/forensicat.exe timeline .samples-journal --out "$RUNNER_TEMP/out-journal" --evidence-instance journal-samples || rc=$?
+          test "$rc" = 3
+          python -I tools/verify_output.py "$RUNNER_TEMP/out-journal" .samples-journal

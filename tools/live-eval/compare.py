@@ -322,8 +322,9 @@ with section("services"):
     unlisted = [r for r in svcs if r["state"] == "not_listed"]
     print("  not listed by the service manager:", [r["name"] for r in unlisted])
     keys = {low(k["name"]): k for k in before["service_keys"]}
-    # the process lists are from other moments than pounce's list of services
-    seen_pids = {p["pid"] for p in before["processes"] + after["processes"] + procs}
+    # the process lists are from other moments than pounce's list of services. Only
+    # the later ones count: a number the first one has can be given to a new process
+    seen_pids = {p["pid"] for p in after["processes"] + procs}
     hosts = {r["pid"]: r for r in procs}
     sides = [{low(r["name"]): r for r in x["services"]} for x in (before, after)]
 
@@ -342,7 +343,7 @@ with section("services"):
             if r["state"] in ("start_pending", "stop_pending"):
                 return "%s was starting or stopping in process %d, which one PowerShell list has" % (r["name"], pid)
         elif pid not in seen_pids:
-            return "%s ran for a moment between the lists, in process %d, which no process list has" % (r["name"], pid)
+            return "%s ran for a moment between the lists, in process %d, which no later process list has" % (r["name"], pid)
         # the program is the one PowerShell has for the service; a shared process can be older than the service's run
         elif host and host.get("image_path") and drv(p["command"]).lstrip('"').startswith(low(host["image_path"])) \
                 and (short(host) or p["type"] == "Share Process"):

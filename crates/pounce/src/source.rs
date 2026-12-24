@@ -23,6 +23,11 @@ pub trait Source: Lister {
     fn owner_sid(&self, _path: &str) -> Option<String> {
         None
     }
+    /// Whether the file last read changed between its opening and the end
+    /// of the read, where the source watches for that (Linux).
+    fn changed_while_read(&self) -> bool {
+        false
+    }
 }
 
 // ------------------------------------------------------------------ times
@@ -79,6 +84,7 @@ pub fn meta_of(md: &std::fs::Metadata) -> Meta {
         mtime_unix,
         attributes,
         mft_record: None,
+        unix: None,
     }
 }
 

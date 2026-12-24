@@ -96,7 +96,8 @@ hibernation and crash files.
 
 A file whose content is stored already is stored as a hard link to the first
 one: a GNU tar entry of type `1` that names it (`K` entries carry a target of
-over 100 bytes). `tar` makes both names when it extracts. The manifest has a
+over 100 bytes). `tar` makes both names when it extracts; to print one with
+`tar -xO`, ask for the first name, since a link has no content of its own. The manifest has a
 full record for each path, with its own source, times and SHA-256; `same_as`
 in the record of the second names the first.
 

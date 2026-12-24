@@ -121,6 +121,7 @@ def match_text(r):
                   "srum": "SRUM record", "linux_login_records": "Linux login record",
                   "linux_login_database": "lastlog2 or wtmpdb row", "linux_syslog": "syslog line",
                   "linux_audit": "Linux audit event", "shell_history": "shell history command",
+                  "systemd_journal": "systemd journal entry",
                   "scheduled_task": "scheduled task event", "bits": "BITS queue event",
                   "defender_log": "Defender log event", "anydesk_log": "AnyDesk log event",
                   "teamviewer_log": "TeamViewer log event",

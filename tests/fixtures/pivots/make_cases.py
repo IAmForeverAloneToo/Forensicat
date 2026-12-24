@@ -705,6 +705,10 @@ case("sudo command", syslog("sudo_command", "sudo", "al : TTY=pts/0 ; PWD=/home/
      terminal="pts/0", cwd="/home/al", target_user="root", command="/usr/bin/id"), ["execution.linux_sudo_command"])
 case("sudo command continued", syslog("sudo_command_continued", "sudo", "al : (command continued) more", user="al", command="more"), [],
      ["execution.linux_sudo_command"], "the rest of a long command, on a line of its own")
+case("pkexec refused", syslog("pkexec_denied", "pkexec",
+     "al: Error executing command as another user: Not authorized [USER=root] [TTY=unknown] [CWD=/home/al] [COMMAND=/usr/bin/id]", user="al",
+     target_user="root", cwd="/home/al", command="/usr/bin/id", reason="Error executing command as another user: Not authorized"),
+     ["execution.linux_sudo_command"])
 case("cron command", syslog("cron_command", "CRON", "(root) CMD (/usr/local/bin/job)", "var/log/syslog", user="root", command="/usr/local/bin/job"),
      ["execution.linux_cron_command"])
 case("cron reload", syslog("message", "cron", "(*system*) RELOAD (/etc/crontab)", "var/log/syslog"), [],
@@ -749,6 +753,48 @@ case("Linux kernel network message", syslog("promiscuous_mode", "kernel", "devic
      interface="eth0"), [], ["network.linux_firewall_packet"], "an interface listening to all traffic; no packet is named")
 
 
+def journal(action, program, message, comm=None, exe=None, uid="0", transport="syslog", **parsed):
+    """A systemd journal entry (docs/journal.md)."""
+    f = {"_TRANSPORT": transport, "_HOSTNAME": "web1", "SYSLOG_IDENTIFIER": program, "MESSAGE": message}
+    if transport != "kernel":
+        f.update(_COMM=comm or program, _EXE=exe or f"/usr/sbin/{program}", _UID=uid)
+    b = {"seqnum": 7, "linked": True}
+    if action != "message":
+        b["parsed"] = {"action": action, **parsed}
+    return linux("systemd_journal", "entry", "var/log/journal/0123456789abcdef0123456789abcdef/system.journal", **b, fields=f)
+
+
+case("journal: sudo command", journal("sudo_command", "sudo", "al : TTY=pts/0 ; PWD=/home/al ; USER=root ; COMMAND=/usr/bin/id", user="al",
+     terminal="pts/0", cwd="/home/al", target_user="root", command="/usr/bin/id"), ["execution.linux_journal_sudo_command"])
+case("journal: sudo command continued", journal("sudo_command_continued", "sudo", "al : (command continued) more", user="al", command="more"), [],
+     ["execution.linux_journal_sudo_command"], "the rest of a long command, in an entry of its own")
+case("journal: pkexec command", journal("pkexec_command", "pkexec", "al: Executing command [USER=root] [TTY=unknown] [CWD=/home/al] [COMMAND=/usr/bin/id]",
+     exe="/usr/bin/pkexec", uid="1000", user="al", target_user="root", cwd="/home/al", command="/usr/bin/id"), ["execution.linux_journal_sudo_command"])
+case("journal: cron command", journal("cron_command", "CRON", "(root) CMD (/usr/local/bin/job)", comm="cron", exe="/usr/sbin/cron", user="root",
+     command="/usr/local/bin/job"), ["execution.linux_journal_cron_command"])
+case("journal: cron reload", journal("message", "cron", "(*system*) RELOAD (/etc/crontab)"), [],
+     ["execution.linux_journal_cron_command", "persistence.linux_journal_crontab_change"], "cron saying it reads its files again, with no command")
+case("journal: SSH login accepted", journal("ssh_login_accepted", "sshd", "Accepted publickey for al from 198.51.100.7 port 4022 ssh2: ED25519 SHA256:x",
+     user="al", source_ip="198.51.100.7", source_port=4022, method="publickey"),
+     ["logon.linux_journal_auth", "lateral_movement.linux_journal_ssh_login"])
+case("journal: SSH login failed", journal("ssh_login_failed", "sshd", "Failed password for root from 198.51.100.7 port 4022 ssh2", user="root",
+     source_ip="198.51.100.7", source_port=4022, method="password"), ["logon.linux_journal_auth"], ["lateral_movement.linux_journal_ssh_login"],
+     "a refused login is not a way in")
+case("journal: SSH connection closed", journal("ssh_connection_closed", "sshd", "Connection closed by 198.51.100.7 port 4022",
+     source_ip="198.51.100.7", source_port=4022), [], ["logon.linux_journal_auth", "lateral_movement.linux_journal_ssh_login"],
+     "a connection that ended, not a login or logout")
+case("journal: account added", journal("user_added", "useradd", "new user: name=eve, UID=1005, GID=1005, home=/home/eve, shell=/bin/bash, from=none",
+     user="eve", gid=1005), ["persistence.linux_journal_account_change"])
+case("journal: useradd without a new account", journal("message", "useradd", "failed adding user 'eve', exit code: 9"), [],
+     ["persistence.linux_journal_account_change"], "no account was made")
+case("journal: crontab replaced", journal("crontab_replaced", "crontab", "(al) REPLACE (al)", user="al", crontab_of="al"),
+     ["persistence.linux_journal_crontab_change"])
+case("journal: crontab listed", journal("crontab_listed", "crontab", "(al) LIST (al)", user="al", crontab_of="al"), [],
+     ["persistence.linux_journal_crontab_change"], "read, not changed")
+case("journal: firewall packet", journal("firewall_packet", "kernel", "[UFW BLOCK] IN=eth0 OUT= SRC=198.51.100.7 DST=192.0.2.1 PROTO=TCP SPT=4 DPT=22",
+     transport="kernel", rule="[UFW BLOCK]", source_ip="198.51.100.7", dest_ip="192.0.2.1", dest_port=22), ["network.linux_journal_firewall_packet"])
+case("journal: kernel network message", journal("promiscuous_mode", "kernel", "device eth0 entered promiscuous mode", transport="kernel",
+     interface="eth0"), [], ["network.linux_journal_firewall_packet"], "an interface listening to all traffic; no packet is named")
 
 def applog(artifact, kind, rel, **body):
     """An event of a Windows application log (docs/app-logs.md)."""

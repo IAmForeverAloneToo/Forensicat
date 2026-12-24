@@ -258,7 +258,12 @@ permissions, a WMI subscription and an uninstall entry, and each must be found
 with the right values. Then `tools/live-eval/compare.py` compares every list
 with PowerShell's, taken just before and just after: what both PowerShell
 lists have must be in pounce's with the same values, and what only pounce has
-must be explained. `netstat` and the services' registry keys are a second
+must be explained. A machine does not stand still for this: a service that
+starts or stops, or a module that is unloaded, between the lists counts as
+explained only with evidence from the other lists or from the file itself.
+Modules come and go the most, so up to one in 250 that both PowerShell lists
+have may be missing, and WMI's own host processes, which load modules to answer
+PowerShell, are not held to that. `netstat` and the services' registry keys are a second
 opinion where PowerShell leaves something out.
 
 On Windows, the CI workflow `collector.yml` runs on GitHub's Windows Server

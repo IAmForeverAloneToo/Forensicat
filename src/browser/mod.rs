@@ -55,7 +55,7 @@ pub const SQLITE_SIDECAR: &str = "sqlite_sidecar";
 /// Windows databases (Timeline, push notifications) and Linux's lastlog2 and
 /// wtmpdb (`crate::linux::databases`), which use the same
 /// reader, views and record locator.
-pub const ARTIFACTS: [&str; 10] = [
+pub const ARTIFACTS: [&str; 11] = [
     CHROMIUM_HISTORY,
     CHROMIUM_COOKIES,
     CHROMIUM_AUTOFILL,
@@ -66,6 +66,7 @@ pub const ARTIFACTS: [&str; 10] = [
     WINDOWS_TIMELINE,
     PUSH_NOTIFICATIONS,
     crate::linux::LOGIN_DATABASE,
+    crate::applogs::SCREENCONNECT_DATABASE,
 ];
 
 /// The reader named in the report; `sqlite_version_is_the_one_named` checks
@@ -153,6 +154,8 @@ pub enum Db {
     /// `lastlog2.db` and wtmpdb's `wtmp.db`, see `crate::linux::databases`.
     Lastlog2,
     Wtmpdb,
+    /// `Session.db`, see `crate::applogs::screenconnect`.
+    ScreenConnect,
 }
 
 impl Db {
@@ -168,6 +171,7 @@ impl Db {
             Db::WindowsTimeline => WINDOWS_TIMELINE,
             Db::PushNotifications => PUSH_NOTIFICATIONS,
             Db::Lastlog2 | Db::Wtmpdb => crate::linux::LOGIN_DATABASE,
+            Db::ScreenConnect => crate::applogs::SCREENCONNECT_DATABASE,
         }
     }
 }
@@ -297,7 +301,9 @@ pub fn identify(s: &Schema) -> Option<Db> {
     ) {
         return Some(Db::FirefoxDownloads);
     }
-    windows::identify(s).or_else(|| crate::linux::databases::identify(s))
+    windows::identify(s)
+        .or_else(|| crate::linux::databases::identify(s))
+        .or_else(|| crate::applogs::screenconnect::identify(s))
 }
 
 /// How a time column is encoded.
@@ -313,6 +319,9 @@ pub enum Enc {
     Filetime,
     /// SQLite date and time text, `YYYY-MM-DD HH:MM:SS`, in UTC.
     SqliteUtcText,
+    /// .NET `DateTime.Ticks`: 100 ns since 0001-01-01, in UTC, or the text
+    /// form SQLite's .NET library also writes.
+    DotNetTicks,
 }
 
 impl Enc {
@@ -324,6 +333,7 @@ impl Enc {
             Enc::UnixSeconds => "seconds since 1970-01-01 UTC",
             Enc::Filetime => "FILETIME, 100 ns since 1601-01-01 UTC",
             Enc::SqliteUtcText => "SQLite date and time text, UTC",
+            Enc::DotNetTicks => ".NET ticks, 100 ns since 0001-01-01 UTC",
         }
     }
 
@@ -338,9 +348,14 @@ impl Enc {
             Enc::Filetime => Some(v),
             // text, not an integer: see `time_of`
             Enc::SqliteUtcText => None,
+            // 0001-01-01 is .NET's empty date: see `time_of`
+            Enc::DotNetTicks => v.checked_sub(DOTNET_FILETIME_DIFF_TICKS),
         }
     }
 }
+
+/// Ticks from 0001-01-01 to 1601-01-01.
+const DOTNET_FILETIME_DIFF_TICKS: i64 = 504_911_232_000_000_000;
 
 /// A time column of a query and the event it gives.
 #[derive(Debug, Clone)]
@@ -456,6 +471,7 @@ pub fn queries(db: Db, s: &Schema, user_version: i64) -> Vec<Query> {
         Db::ChromiumHistory => chromium_history(s),
         Db::WindowsTimeline | Db::PushNotifications => windows::queries(db, s),
         Db::Lastlog2 | Db::Wtmpdb => crate::linux::databases::queries(db),
+        Db::ScreenConnect => crate::applogs::screenconnect::queries(s),
         Db::ChromiumCookies => {
             let mut q = Q::new("cookie", "cookies", "cookies")
                 .c("cookies.creation_utc", "creation_utc")
@@ -1104,6 +1120,10 @@ fn json_of(v: &SqlValue, hex: bool) -> Value {
 }
 
 fn time_of(v: &SqlValue, enc: Enc, field: &'static str) -> TimeField {
+    let enc = match (enc, v) {
+        (Enc::DotNetTicks, SqlValue::Text(_)) => Enc::SqliteUtcText,
+        _ => enc,
+    };
     if enc == Enc::SqliteUtcText {
         return match v {
             SqlValue::Null => TimeField::missing("NULL", field),
@@ -1180,6 +1200,7 @@ fn enrich(db: Db, record: &str, body: &mut Map<String, Value>) {
     match (db, record) {
         (Db::WindowsTimeline | Db::PushNotifications, _) => windows::enrich(db, record, body),
         (Db::Lastlog2 | Db::Wtmpdb, _) => crate::linux::databases::enrich(db, body),
+        (Db::ScreenConnect, _) => crate::applogs::screenconnect::enrich(record, body),
         (Db::ChromiumHistory, "visit") => {
             if let Some(t) = int(body, "transition") {
                 let core = (t & 0xff) as u8;
@@ -1623,6 +1644,7 @@ fn emit_row<S: Sink>(
             let v = by_alias.get(t.alias).copied().unwrap_or(&SqlValue::Null);
             let kind = match db {
                 Db::Wtmpdb => crate::linux::databases::kind(&body, t.kind),
+                Db::ScreenConnect => crate::applogs::screenconnect::kind(&body, t.kind),
                 _ => t.kind,
             };
             (time_of(v, t.enc, t.field), kind)
@@ -1735,7 +1757,7 @@ pub fn path_hint(rel: &str) -> Value {
 pub fn path_hint_for(db: Db, rel: &str) -> Value {
     match db {
         Db::WindowsTimeline | Db::PushNotifications => windows::user_hint(rel),
-        Db::Lastlog2 | Db::Wtmpdb => Value::Null,
+        Db::Lastlog2 | Db::Wtmpdb | Db::ScreenConnect => Value::Null,
         _ => path_hint(rel),
     }
 }

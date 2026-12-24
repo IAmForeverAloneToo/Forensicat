@@ -115,7 +115,8 @@ user)
     findmnt -rn -t autofs -o TARGET | grep -v '^/proc/' | sort -u > /out/autofs.txt || :
     while read -r at; do umount "$at" 2>/dev/null || :; done < /out/autofs.txt
     code=0
-    su ann -s /bin/sh -c 'pounce --foreground --out /out/user' > /out/user.txt 2>&1 || code=$?
+    # rpm -Va looks at packaged files on /boot/efi, which mounts it; the run as root had it
+    su ann -s /bin/sh -c 'pounce --foreground --skip package_checks --out /out/user' > /out/user.txt 2>&1 || code=$?
     echo $code > /out/user.rc
     while read -r at; do findmnt -rn -o TARGET,FSTYPE "$at" | grep -v ' autofs$' || :; done < /out/autofs.txt > /out/automounted.txt
     ;;
@@ -131,5 +132,7 @@ finish)
     # what SELinux or AppArmor refused, to pounce or because of it
     { cat /var/log/audit/audit.log 2>/dev/null; journalctl -b --no-pager 2>/dev/null; dmesg; } |
         grep -aiE '(avc: +denied|apparmor="DENIED")' > /out/denied.txt || :
+    # who made systemd mount a disk that it mounts on first use
+    journalctl -b --no-pager 2>/dev/null | grep -a 'Got automount request' > /out/automount-requests.txt || :
     ;;
 esac

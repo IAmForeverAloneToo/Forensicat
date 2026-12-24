@@ -110,10 +110,15 @@ errors = [json.loads(l) for l in (out / "timeline" / "errors.jsonl").read_text()
 other = [e for e in errors or [] if e["source"]["relative_path"] != "rootfs/run/log/journal/0123/system.journal"]
 
 
-def torn(e):
-    """The one warning a sound collection may have: journald wrote an entry while its open
-    journal was being copied, so the newest entries are not in the chain or the count yet."""
-    if e["severity"] != "warning" or e["code"] not in ("journal.entry_count", "journal.entries_recovered"):
+def changing(e):
+    """The two warnings that a sound collection of a running system may have. A process ended
+    while the list was made. Or journald wrote an entry while its open journal was being copied,
+    so the newest entries are not in the chain or the count yet."""
+    if e["severity"] != "warning":
+        return False
+    if e["code"] == "live.not_read":
+        return "the process list" in e["message"] and e["message"].endswith(": ended before it was read")
+    if e["code"] not in ("journal.entry_count", "journal.entries_recovered"):
         return False
     path = e["source"]["relative_path"]
     if not path.endswith(f"/{facts['machine_id']}/system.journal"):
@@ -125,9 +130,9 @@ def torn(e):
 
 if other:
     run = json.loads((out / "timeline" / "manifest.json").read_text())
-    for e in filter(torn, other):
-        print(f"--         an entry was written during the copy: {e['source']['relative_path']}: {e['message']}")
-    other = [(e["code"], e["source"]["relative_path"], e["message"]) for e in other if not torn(e)]
+    for e in filter(changing, other):
+        print(f"--         changed during the collection: {e['source']['relative_path']}: {e['message']}")
+    other = [(e["code"], e["source"]["relative_path"], e["message"]) for e in other if not changing(e)]
 ok(errors is not None and not other, f"forensicat timeline: exit {r.returncode}, errors in files that are not made up: {other[:5]}")
 seen = collections.Counter()
 if errors is not None:

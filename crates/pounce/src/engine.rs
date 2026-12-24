@@ -1928,6 +1928,8 @@ pub const UNIX_LISTING_HEADER: [&str; 15] = [
 
 pub(crate) fn unix_row(full: &str, is_dir: bool, size: u64, m: &Meta) -> Vec<String> {
     let mut r = row(full, is_dir, size, m);
+    // where a link leads is the last column here
+    r.truncate(6);
     let u = m.unix.as_deref().cloned().unwrap_or_default();
     #[cfg(target_os = "linux")]
     {
@@ -1968,6 +1970,15 @@ pub(crate) fn csv_line<S: AsRef<str>>(fields: &[S]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listing_row_fills_the_columns_of_its_header() {
+        let m = Meta::default();
+        assert_eq!(row("x", false, 1, &m).len(), LISTING_HEADER.len());
+        let u = unix_row("x", false, 1, &m);
+        assert_eq!(u.len(), UNIX_LISTING_HEADER.len());
+        assert_eq!(UNIX_LISTING_HEADER[..6], LISTING_HEADER[..6]);
+    }
 
     #[test]
     fn status_moves_during_a_long_read() {

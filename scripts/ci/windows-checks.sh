@@ -60,6 +60,10 @@ winact_synthetic() {
   verify_output "$WORK/out-winsyn-win" winsyn/input
   verify_exports "$WORK/out-winsyn-win" l2tcsv,bodyfile
 }
+live_joins() {
+  PY=$PY bash tools/live-eval/samples.sh $MSVC . "$WORK/live-joins"
+  mv "$WORK/live-joins/all" "$WORK/out-live-win"
+}
 pst_checks() { checks pst .samples-pst; no_work_left pst; }
 
 $MSVC --version
@@ -78,6 +82,7 @@ par "browsers: both programs" both br 0 .samples-browser browser-samples --bodyf
 par "browsers, synthetic: both programs" both brsyn 0 brsyn/input browser-synthetic --bodyfile
 par "Timeline and WebCache: both programs" both winact 0 .samples-winact winact-samples --bodyfile
 par "Timeline, synthetic: both programs (expect exit 3)" both winsyn 3 winsyn/input winact-synthetic --bodyfile
+par "live data: joins of 1,201 processes, every field" live_joins
 par "PST: both programs" both pst 0 .samples-pst pst-samples --bodyfile
 par_wait
 

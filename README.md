@@ -162,6 +162,15 @@ summary and `manifest.json` the counts per rule and source. The rows are leads f
 not detections. Every rule, its public sources and the evidence it was tested on are in
 [docs/pivots.md](docs/pivots.md).
 
+### Live data
+
+A pounce collection holds lists of what was running: processes, sockets, services, loaded drivers, WMI
+subscriptions and more. Every record is on the timeline, and `live/processes.jsonl` has a line for each
+running process with the records that belong to it: its creation event and sign-in, its Prefetch file,
+its SRUM rows and its Amcache entry, or on Linux its audit, journal and syslog lines. A process is its ID
+and its start time, so what an earlier process with the same ID left behind is counted but not joined
+([docs/live-data.md](docs/live-data.md)).
+
 ### Sigma rules
 
 With `--sigma <rules>` (a rule file or directory, repeatable), Forensicat runs the user's Sigma rules over
@@ -176,7 +185,7 @@ logs; every difference is explained in [docs/sigma.md](docs/sigma.md).
 ### Identity and location of every event and error
 
 Every event and error carries `source.source_id`, `source.relative_path` (with `/` separators),
-`source.evidence_instance` and `source.artifact` (`evtx`, `mft`, `usn`, `registry_hive`, `prefetch`, `lnk`, `jump_list`, `recycle_bin`, `pca`, `setupapi`, `firewall_log`, `powershell_transcript`, `defender_detection`, `systemd_journal` and the others named in [docs/exports.md](docs/exports.md)). The source ID is `forensicat-src-` followed by 16 hex
+`source.evidence_instance` and `source.artifact` (`evtx`, `mft`, `usn`, `registry_hive`, `prefetch`, `lnk`, `jump_list`, `recycle_bin`, `pca`, `setupapi`, `firewall_log`, `powershell_transcript`, `defender_detection`, `systemd_journal`, `live_data` and the others named in [docs/exports.md](docs/exports.md)). The source ID is `forensicat-src-` followed by 16 hex
 digits of SHA-256 over the relative path and the file's SHA-256, so it is stable across runs and
 machines and changes when the content does. EVTX events carry `locator.chunk_number`,
 `locator.file_offset` (the byte offset of the record in the file) and `locator.record_number`;
@@ -187,7 +196,7 @@ record's USN). Registry events carry `locator.file_offset` and `cell_offset` of 
 events carry `locator.item` (the event's position in its file) and, where the record has one,
 `file_offset`, a DestList entry number or a custom jump list category and link index. The text logs
 carry `locator.line` and the line's `file_offset`, Defender events the offset, set and value
-number of the value the time came from, and systemd journal entries their `file_offset` and `seqnum`. Errors carry whatever part of that is known.
+number of the value the time came from, and systemd journal entries their `file_offset` and `seqnum`. Live data has the record's `line` and `item`. Errors carry whatever part of that is known.
 
 ### Times
 

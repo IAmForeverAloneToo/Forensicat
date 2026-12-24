@@ -6,8 +6,23 @@
 name: memory
 
 on:
+  pull_request:
+    paths:
+      - "crates/pounce/src/memory.rs"
+      - "crates/pounce/src/windows/memory/**"
+      - "crates/pounce/src/command.rs"
+      - "crates/pounce/src/windows/ntfs.rs"
+      - "tools/memory-eval/**"
+      - ".github/workflows/memory.yml"
   push:
-    branches: [claude/project-thread-krih9o]
+    branches: [main]
+    paths:
+      - "crates/pounce/src/memory.rs"
+      - "crates/pounce/src/windows/memory/**"
+      - "crates/pounce/src/command.rs"
+      - "crates/pounce/src/windows/ntfs.rs"
+      - "tools/memory-eval/**"
+      - ".github/workflows/memory.yml"
   workflow_dispatch:
 
 permissions:

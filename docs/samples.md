@@ -12,8 +12,9 @@ and `tests/fixtures/srum-samples.lock` (SRUM databases), `tests/fixtures/pst-sam
 `tests/fixtures/image-samples.lock` (disk images), `tests/fixtures/image-tree.lock` (samples
 laid out as a Windows volume, for disk images), `tests/fixtures/winact-samples.lock` (Windows
 Timeline, push notification and WebCache databases), `tests/fixtures/task-bits-samples.lock`
-(scheduled tasks and BITS databases) and `tests/fixtures/linux-samples.lock` (Linux login records,
-logs and shell histories),
+(scheduled tasks and BITS databases), `tests/fixtures/linux-samples.lock` (Linux login records,
+logs and shell histories) and `tests/fixtures/applog-samples.lock` (Defender support logs, AnyDesk,
+TeamViewer, PowerShell history and CMTrace logs),
 each described in its own section below, pin every sample to an
 upstream commit, path, size and SHA-256, and `scripts/fetch-samples.sh` downloads them
 from that commit and refuses any file whose hash differs. Tests and CI use the fetched copies.
@@ -527,3 +528,22 @@ system's time zone, so their local times stay local.
 files; nothing it writes is committed. `tests/fixtures/linux-tools.lock` pins, by SHA-256, the Debian
 13 packages with `lastlog2` and `wtmpdb` that it runs, from
 [snapshot.debian.org](https://snapshot.debian.org/).
+
+## Application log samples
+
+`tests/fixtures/applog-samples.lock` pins 25 files, fetched with `bash scripts/fetch-samples.sh
+.samples-applog tests/fixtures/applog-samples.lock`:
+
+| Source | Pinned commit | Code license | Files |
+|---|---|---|---|
+| [AndrewRathbun/DFIRArtifactMuseum](https://github.com/AndrewRathbun/DFIRArtifactMuseum) | `b26e860e0168a47870da9ce8e7681b87691c7ab7` | MIT | the MPLog and MPDetection logs of a Belkasoft CTF computer and the MPLog of a Windows Server 2022 test machine, the CTF computer's PowerShell history, four AnyDesk files |
+| [fox-it/dissect.target](https://github.com/fox-it/dissect.target) `tests/_data/` (Git LFS) | `46c4a45c3548df9e6fa87cedf027a55222af6c2d` | AGPL-3.0 | five MPLog excerpts, three AnyDesk files (one of them without the form of a real trace), a TeamViewer log |
+| [log2timeline/plaso](https://github.com/log2timeline/plaso) `test_data/` | `34d63daad1beee52006f93de75ff17934700e3af` | Apache-2.0 | a TeamViewer 15 log, both lists of connections, a Configuration Manager log |
+| [adamgell/cmtraceopen](https://github.com/adamgell/cmtraceopen) | `dab937dc6ddb08af634572aee58c91ba7c1b0f83` | MIT | four Intune logs that project made up, three of them damaged on purpose |
+
+As with the other sets, a code licence does not state terms for the sample files, so none is committed.
+
+`tests/fixtures/applogs/` holds small files written by hand for this repository, none from a real
+computer: each kind of log, and ScreenConnect's `User.xml`, `user.config` and `Session.db` (as SQL),
+for which no public sample was found. `tools/applog-eval/make_synthetic.py` lays them out as pounce
+collects them.

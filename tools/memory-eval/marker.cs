@@ -12,7 +12,9 @@ static class Marker
     {
         byte[] marker = Encoding.ASCII.GetBytes(
             "fcat-" + Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"));
-        IntPtr held = Marshal.AllocHGlobal(marker.Length);
+        // at the start of a page: Volatility's scan misses a text that goes on
+        // in a page stored elsewhere in memory
+        IntPtr held = new IntPtr((Marshal.AllocHGlobal(8192).ToInt64() + 4095) & ~4095L);
         Marshal.Copy(marker, 0, held, marker.Length);
         File.WriteAllText(args[0] + ".at", held.ToInt64().ToString());
         File.WriteAllBytes(args[0] + ".tmp", marker);

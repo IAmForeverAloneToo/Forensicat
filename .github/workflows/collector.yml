@@ -20,6 +20,7 @@ on:
       - '!docs/**'
       - '!README.md'
       - '!eval/**'
+      - '!scripts/ci/scope*.py'
       - '!.github/workflows/**'
       - .github/workflows/collector.yml
   push:
@@ -62,7 +63,7 @@ jobs:
       - name: Install the pinned Rust toolchain and the reference tools
         run: |
           rustup show active-toolchain || rustup toolchain install
-          bash scripts/ci/apt.sh zstd xz-utils tar python3 sleuthkit gcc-mingw-w64-x86-64
+          bash scripts/ci/apt.sh zstd xz-utils tar python3 sleuthkit gcc-mingw-w64-x86-64-win32
           for t in zstd xz tar python3 icat; do command -v $t; done
 
       - name: Format and lint (workspace, Linux and Windows targets)

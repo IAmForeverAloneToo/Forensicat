@@ -24,6 +24,7 @@ on:
       - docs/pivots.md   # tests/pivots.rs compares it with the rules
       - '!README.md'
       - '!eval/**'
+      - '!scripts/ci/scope*.py'
       - '!tools/etl-eval/**'
       - '!tools/disk-image/**'
       - '!.github/workflows/**'
@@ -127,7 +128,7 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustc -vV
-          bash scripts/ci/apt.sh gcc-mingw-w64-x86-64
+          bash scripts/ci/apt.sh gcc-mingw-w64-x86-64-win32   # the variant gcc-mingw-w64-x86-64 picks by default
 
       - name: Build the release binary, and cross-build the static Windows x64 one (MinGW-w64)
         env:

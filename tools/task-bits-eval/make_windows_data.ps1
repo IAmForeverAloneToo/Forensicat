@@ -100,13 +100,16 @@ Get-ChildItem -Force "$env:SystemRoot\Tasks" | ForEach-Object { '  {0}  {1} byte
 
 $scheduler = New-Object -ComObject Schedule.Service
 $scheduler.Connect()
+# the Xml property, because Export-ScheduledTask fails for a third of Windows' own tasks
+function Get-TaskXml($folder, $name) {
+    $scheduler.GetFolder($folder.TrimEnd('\') + $(if ($folder -eq '\') { '\' })).GetTask($name).Xml
+}
 $tasks = @()
 foreach ($t in Get-ScheduledTask) {
     $info = $null
     try { $info = $t | Get-ScheduledTaskInfo } catch { }
-    # the Xml property, because Export-ScheduledTask fails for a third of Windows' own tasks
     $x = $null; $why = $null
-    try { $x = $scheduler.GetFolder($t.TaskPath.TrimEnd('\') + $(if ($t.TaskPath -eq '\') { '\' })).GetTask($t.TaskName).Xml } catch { $why = "$_" }
+    try { $x = Get-TaskXml $t.TaskPath $t.TaskName } catch { $why = "$_" }
     $sids = [ordered]@{}
     $file = "$env:SystemRoot\System32\Tasks" + $t.TaskPath + $t.TaskName
     $raw = $(if ([IO.File]::Exists($file)) { [IO.File]::ReadAllText($file) })
@@ -117,14 +120,13 @@ foreach ($t in Get-ScheduledTask) {
         }
     }
     $tasks += [ordered]@{
-        path = $t.TaskPath + $t.TaskName; uri = $t.URI; date = $t.Date; author = $t.Author; state = "$($t.State)"
-        xml = $x; xml_error = $why; sids = $sids
+        path = $t.TaskPath + $t.TaskName; folder = $t.TaskPath; name = $t.TaskName; uri = $t.URI; date = $t.Date; author = $t.Author; state = "$($t.State)"
+        xml = $x; xml_after = $null; xml_error = $why; sids = $sids
         on_disk = [IO.File]::Exists($file)
         last_run = $(if ($info) { Get-Ticks $info.LastRunTime }); next_run = $(if ($info) { Get-Ticks $info.NextRunTime })
         last_result = $(if ($info) { $info.LastTaskResult })
     }
 }
-Write-Json (Join-Path $truth 'tasks.json') $tasks
 # every task and folder the registry knows; a file that is not among them belongs to no task
 $tree = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree'
 Write-Json (Join-Path $truth 'registry.json') @(Get-ChildItem -Recurse $tree | ForEach-Object { ($_.Name -split '\\TaskCache\\Tree', 2)[1] })
@@ -132,6 +134,14 @@ Write-Json (Join-Path $truth 'registry.json') @(Get-ChildItem -Recurse $tree | F
 $dst = Join-Path $in 'Windows\System32\Tasks'
 New-Item -ItemType Directory -Force -Path $dst, (Join-Path $in 'Windows\Tasks'), (Join-Path $in 'Windows\System32\config') | Out-Null
 Copy-Item -Recurse -Force "$env:SystemRoot\System32\Tasks\*" $dst
+# Windows changes some of its own tasks at any time: what the service holds once the files are copied,
+# for the tasks where that is no longer the same
+foreach ($t in $tasks) {
+    $x = $null
+    try { $x = Get-TaskXml $t.folder $t.name } catch { }
+    if ($x -and $x -cne $t.xml) { $t.xml_after = $x; "changed while the files were copied: $($t.path)" }
+}
+Write-Json (Join-Path $truth 'tasks.json') $tasks
 Copy-Item -Force "$env:SystemRoot\Tasks\*.job" (Join-Path $in 'Windows\Tasks')
 Invoke-Tool reg.exe save HKLM\SYSTEM (Join-Path $in 'Windows\System32\config\SYSTEM') /y | Out-Null
 

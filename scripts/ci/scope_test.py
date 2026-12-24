@@ -7,8 +7,8 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ALL = {"ci", "etl", "disk-image", "collector", "tasks-bits", "live-data"}
-PARSER = ALL - {"live-data"}
+ALL = {"ci", "etl", "disk-image", "collector", "tasks-bits", "journal", "linux-logs", "live-data", "linux-collector"}
+COLLECTOR = {"collector", "live-data", "linux-collector"}
 
 
 def table(*changed):
@@ -35,14 +35,24 @@ CASES = [
     (["a-new-top-level-file"], set()),
     # one file left in is enough
     (["crates/pounce/src/main.rs", "src/run.rs"], set()),
-    (["crates/pounce/src/main.rs", "docs/pounce.md"], PARSER - {"collector"}),
+    (["crates/pounce/src/main.rs", "docs/pounce.md"], ALL - COLLECTOR),
     (["docs/pivots.md"], ALL - {"ci"}),
-    (["docs/live-data-format.md"], PARSER),
+    (["docs/live-data-format.md"], ALL - {"live-data"}),
     (["docs/usn.md", "README.md"], ALL),
     ([".github/workflows/etl.yml"], ALL - {"etl"}),
     ([".github/workflows/ci.yml"], ALL - {"ci"}),
-    (["tools/etl-eval/compare_dissect.py"], {"ci", "live-data"}),
-    (["tools/live-eval/compare.py"], set()),
+    # the tools only one workflow uses
+    (["tools/etl-eval/compare_dissect.py"], ALL - {"etl"}),
+    (["tools/live-eval/compare.py"], ALL - {"live-data"}),
+    (["tools/task-bits-eval/compare_windows.py"], ALL - {"tasks-bits"}),
+    (["tools/journal-eval/a.py"], ALL - {"journal"}),
+    (["tools/linux-eval/a.py"], ALL - {"linux-logs"}),
+    (["tools/linux-collector/check.py"], ALL - {"linux-collector"}),
+    (["tools/disk-image/a.py"], ALL - {"disk-image"}),
+    # shared tools, and new ones nobody has named yet
+    (["tools/verify_output.py"], {"live-data"}),
+    (["tools/export-eval/a.py"], {"live-data"}),
+    (["tools/a-new-eval/a.py"], {"live-data"}),
 ]
 for changed, want in CASES:
     code, left = table(*changed)
@@ -51,4 +61,22 @@ docs = [f"docs/{i}.md" for i in range(300)]
 assert table(*docs) == (0, ALL)
 assert table(*docs, "src/run.rs") == (1, {"live-data"})  # GitHub reads 300 files and may miss the last
 assert table(*docs[1:], "src/run.rs") == (0, {"live-data"})
+# no workflow skips a tool or script that it, or a script it calls, names
+named = 0
+for f in sorted(Path(".github/workflows").glob("*.yml")):
+    text = f.read_text(encoding="utf-8")
+    if f"name: {f.stem}\n" not in text or f.stem not in ALL:
+        continue
+    lists = re.search(r"^    paths:\n((?:      .*\n)+)", text, re.M)
+    todo, seen = [text.replace(lists[0], "")], set()
+    while todo:
+        body = re.sub(r"^\s*#.*$", "", todo.pop(), flags=re.M)
+        for path in set(re.findall(r"\b(?:tools|scripts|tests|crates|vendor)/[\w./-]*\w", body)) - seen:
+            seen.add(path)
+            code, left = table(path + "/x" if Path(path).is_dir() else path)
+            assert f.stem not in left, f"{f.name} uses {path} but skips a change to it"
+            named += 1
+            if path.startswith("scripts/") and Path(path).is_file():
+                todo.append(Path(path).read_text(encoding="utf-8"))
+print(f"scope.py: {named} files and folders that the workflows name are not skipped by them")
 print(f"scope.py: {len(CASES) + 3} cases as expected")

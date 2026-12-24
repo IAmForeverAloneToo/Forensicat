@@ -226,7 +226,11 @@ that the process never touched is not read from the disk for it. Of the
 registers it has only what the kernel shows of a waiting thread: the system
 call, the stack pointer and the program counter. The others are zero.
 Where `kernel.yama.ptrace_scope` is 3 nobody can read another process's
-memory, and the target says so.
+memory. In a container on a host with Yama, such as Ubuntu, that takes the
+capability `CAP_SYS_PTRACE`, which Docker does not give by default. The target
+then ends as `failed`, says so, and the exit code is 3. The same goes for
+processes whose program or open files could not be read, so that a rule could
+not judge them: the target says how many.
 
 ## Commands
 

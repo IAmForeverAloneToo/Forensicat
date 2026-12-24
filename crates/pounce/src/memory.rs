@@ -299,6 +299,10 @@ pub struct Proc {
     pub path: Option<String>,
     /// Linux: its file had no name any more when the process was read.
     pub deleted: bool,
+    /// Linux: its program file, or its open files with its sockets, could not
+    /// be read for want of a right.
+    pub path_denied: bool,
+    pub sockets_denied: bool,
     /// The public addresses it is connected to.
     pub outside: Vec<String>,
 }
@@ -377,6 +381,20 @@ pub fn pick<'p>(
         }
     }
     (out, notes)
+}
+
+/// How many processes a target's rule could not judge, because what it goes by
+/// could not be read.
+pub fn unjudged(t: &Target, procs: &[Proc]) -> usize {
+    procs
+        .iter()
+        .filter(|p| p.pid != std::process::id())
+        .filter(|p| match t.select {
+            Some(Select::ImageDeleted | Select::InFolder) => p.path_denied,
+            Some(Select::OutsideConnection) => p.sockets_denied,
+            _ => false,
+        })
+        .count()
 }
 
 /// Whether an address (an IPv6 one may carry `%scope`) is on the public
@@ -753,6 +771,39 @@ mod tests {
         );
         assert_eq!(pids("select: named, items: [bash]"), [12]);
         assert_eq!(pids("select: lsass"), [0u32; 0]);
+    }
+
+    #[test]
+    fn processes_a_rule_cannot_judge_are_counted() {
+        let procs = [
+            Proc {
+                pid: 10,
+                path_denied: true,
+                sockets_denied: true,
+                ..Default::default()
+            },
+            Proc {
+                pid: 11,
+                sockets_denied: true,
+                ..Default::default()
+            },
+            Proc {
+                pid: 12,
+                ..Default::default()
+            },
+        ];
+        for (rule, n) in [
+            ("select: image_deleted", 1),
+            ("select: in_folder, items: [/tmp]", 1),
+            ("select: outside_connection, items: [bash]", 2),
+            ("select: named, items: [bash]", 0),
+        ] {
+            let t = targets::parse(&format!(
+                "targets:\n- {{id: a, phase: memory, scope: host, kind: process_dump, dest: d, {rule}}}"
+            ))
+            .unwrap();
+            assert_eq!(unjudged(&t[0], &procs), n, "{rule}");
+        }
     }
 
     /// Memory whose bytes are its page number, with some pages unreadable.

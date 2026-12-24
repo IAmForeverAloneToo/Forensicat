@@ -307,6 +307,8 @@ impl Core {
             let yama = std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope");
             if yama.is_ok_and(|s| s.trim() == "3") {
                 format!("{dir}/mem: {e}: kernel.yama.ptrace_scope is 3, which lets nobody read another process's memory until the next boot")
+            } else if !super::capable(super::CAP_SYS_PTRACE) {
+                format!("{dir}/mem: {e}: this process has no CAP_SYS_PTRACE, as in most containers and without root")
             } else {
                 format!("{dir}/mem: {e}")
             }

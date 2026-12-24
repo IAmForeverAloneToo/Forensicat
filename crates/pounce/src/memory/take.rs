@@ -7,7 +7,7 @@ use forensicat_core::targets::{Select, Target};
 use forensicat_core::writer::Codec;
 use serde_json::{json, Value};
 
-use super::{pick, Files, Proc, Run};
+use super::{pick, unjudged, Files, Proc, Run};
 use crate::engine::{Acc, Engine, Fatal};
 use crate::os::{background_mode, foreground_mode};
 
@@ -121,6 +121,13 @@ impl Engine<'_> {
         let procs = std::mem::take(&mut run.procs);
         let (chosen, notes) = pick(t, &procs, lsass, files);
         acc.notes.extend(notes);
+        let denied = unjudged(t, &procs);
+        if denied > 0 {
+            acc.failed += 1;
+            acc.notes.push(format!(
+                "{denied} process(es) could not be checked: their program or their open files could not be read"
+            ));
+        }
         if chosen.is_empty() && acc.notes.is_empty() {
             acc.notes.push("no process matches".into());
         }

@@ -50,6 +50,10 @@ input files and checks:
   - Defender DetectionHistory events: the locator's value (32-bit size, 32-bit
     type, data) holds the event's FILETIME: as its whole 8-byte data for the
     resource times, and inside the ThreatTracking value for its start time
+  - systemd journal events: the locator's offset holds an entry object whose
+    sequence number, times, boot ID and hash equal the event's, the event has
+    as many field values as the entry has items, and every field stored
+    without compression (and every XZ one) has the bytes the event shows
   - scheduled task events: a task XML's time as written (time.raw) is in the file's
     text; a .job file's last run is the SYSTEMTIME, and a trigger's start or end the
     date words, at the event's offset. The digits give the wall clock, checked as for
@@ -66,6 +70,7 @@ import collections
 import datetime
 import hashlib
 import json
+import lzma
 import os
 import re
 import struct
@@ -1034,6 +1039,72 @@ PST_TIME_FIELDS = {
 }
 
 
+def journal_shows(v, data):
+    """Whether an event's field value `v` stands for the bytes `data`."""
+    if isinstance(v, str):
+        return v.encode() == data
+    if "omitted" in v:
+        return v["size"] == len(data)
+    start = v["text"].encode() if "text" in v else bytes.fromhex(v["hex"])
+    if not v.get("truncated"):
+        return start == data and v["size"] == len(data)
+    return (data.startswith(start) and v["size"] == len(data)
+            and v["sha256"] == hashlib.sha256(data).hexdigest())
+
+
+def check_journal_event(h, o, counts):
+    """A systemd journal entry against its bytes (systemd's
+    JOURNAL_FILE_FORMAT). Every field of every entry is compared with
+    journalctl and Plaso too (tools/journal-eval)."""
+    probs = []
+    loc, b = o["locator"], o["systemd_journal"]
+    h.seek(0)
+    head = h.read(16)
+    if head[:8] != b"LPKSHHRH":
+        return ["no journal header"]
+    compact = struct.unpack_from("<I", head, 12)[0] & 16
+    h.seek(loc["file_offset"])
+    fixed = h.read(64)
+    kind, _, size, seqnum, realtime, monotonic = struct.unpack_from("<BB6xQQQQ", fixed)
+    if kind != 3:
+        return ["no entry object at %d" % loc["file_offset"]]
+    ours = (b["seqnum"], b["realtime_us"], b["monotonic_us"], b["boot_id"], b["xor_hash"])
+    theirs = (seqnum, realtime, monotonic, fixed[40:56].hex(), "%016x" % struct.unpack_from("<Q", fixed, 56))
+    if ours != theirs:
+        probs.append("entry says %r, event %r" % (theirs, ours))
+    if o["time"]["status"] == "valid" and o["time"]["filetime"] != realtime * 10 + 116444736000000000:
+        probs.append("event time is not the entry's realtime %d" % realtime)
+    items = h.read(size - 64)
+    offsets = [x[0] for x in struct.iter_unpack("<I" if compact else "<Q8x", items)]
+    values = {k: list(v) if isinstance(v, list) else [v] for k, v in b["fields"].items()}
+    undecoded = {u["data_offset"] for u in b.get("undecoded", [])}
+    shown = sum(map(len, values.values())) + len(b.get("undecoded", []))
+    if shown != len(offsets) and not any("lists" in n for n in o.get("notes", [])):
+        probs.append("entry has %d items, the event shows %d" % (len(offsets), shown))
+    for at in offsets:
+        if at in undecoded:
+            continue
+        h.seek(at)
+        kind, flags, size = struct.unpack("<BB6xQ", h.read(16))
+        h.seek(at + (72 if compact else 64))
+        data = h.read(size - (72 if compact else 64))
+        if flags == 1:
+            data = lzma.decompress(data)
+        elif flags:
+            counts["fields_zstd_or_lz4_not_read"] += 1
+            continue
+        name, _, value = data.partition(b"=")
+        left = values.get(name.decode("utf-8", "replace"), [])
+        hit = next((i for i, v in enumerate(left) if journal_shows(v, value)), None)
+        if kind != 1 or hit is None:
+            probs.append("field %r at %d is not in the event" % (name, at))
+        else:
+            left.pop(hit)
+            counts["fields"] += 1
+    counts["entries"] += 1
+    return probs
+
+
 def check_pst_event(h, o, f):
     """An Outlook PST/OST event against its file and its own body: the file
     is a store ([MS-PST] 2.2.2.6 dwMagic !BDN), the node is a normal message
@@ -1265,6 +1336,7 @@ def main(out, inp):
     etl_counts = collections.Counter()
     etl_cache = EtlCache()
     pst_counts = collections.Counter()
+    journal_counts = collections.Counter()
     webcache_counts = collections.Counter()
     task_bits_counts = collections.Counter()
     browser_counts = collections.Counter()
@@ -1330,6 +1402,8 @@ def main(out, inp):
             elif s.get("artifact") == "outlook_pst":
                 problems.extend("event line %d: %s" % (n, p) for p in check_pst_event(h, o, f))
                 pst_counts[o["outlook_pst"]["kind"]] += 1
+            elif s.get("artifact") == "systemd_journal":
+                problems.extend("event line %d: %s" % (n, p) for p in check_journal_event(h, o, journal_counts))
             else:
                 h.seek(loc["file_offset"])
                 hdr = h.read(24)
@@ -1349,7 +1423,7 @@ def main(out, inp):
                     if ft != o["written_time"].get("filetime") and o["written_time"]["status"] == "valid":
                         problems.append("event line %d: header FILETIME %d, event says %s" % (n, ft, o["written_time"].get("filetime")))
             for tk in ("time", "written_time"):
-                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache", "scheduled_task", "bits") + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS:
+                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits") + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS:
                     continue
                 t = o[tk]
                 if t["status"] == "valid":
@@ -1362,7 +1436,7 @@ def main(out, inp):
                     problems.append("event line %d: bad time status" % n)
             key = (0, o["time"]["filetime"]) if o["time"]["status"] == "valid" else (1, 0)
             # the new artifacts break ties by the event's index in its file
-            tie = loc["item"] if s.get("artifact") in SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + ("srum", "outlook_pst", "etl", "webcache", "scheduled_task", "bits") else loc["file_offset"]
+            tie = loc["item"] if s.get("artifact") in SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + ("srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits") else loc["file_offset"]
             key = key + (s["relative_path"].encode("utf-8"), tie)
             if prev is not None and key < prev:
                 problems.append("event line %d: out of order" % n)
@@ -1428,6 +1502,7 @@ def main(out, inp):
         "etl_events_read_back": dict(sorted(etl_counts.items())),
         "browser_events_read_back": dict(sorted(browser_counts.items())),
         "outlook_pst_events_read_back": dict(sorted(pst_counts.items())),
+        "journal_read_back": dict(sorted(journal_counts.items())),
         "webcache_events_read_back": dict(sorted(webcache_counts.items())),
         "task_and_bits_events_read_back": dict(sorted(task_bits_counts.items())),
         "problems": problems[:50],

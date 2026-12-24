@@ -12,7 +12,7 @@ cannot show (no systemd, no Docker) is printed as NOT TESTED, never as passed;
 
 What the tools list both before and after, pounce must have with the same
 values. What only pounce has must be new or gone, or be explained."""
-import argparse, collections, ctypes, glob, json, os, pathlib, platform, re, shutil, socket, struct, subprocess, sys, time
+import argparse, collections, ctypes, glob, json, os, pathlib, platform, pwd, re, shutil, socket, struct, subprocess, sys, time
 
 CANARY = "POUNCE_CANARY"
 PLANT = "/tmp/pounce-planted"
@@ -159,7 +159,9 @@ def has_containerd():
 
 def out(*cmd, user=None, ok=(0,)):
     if user:
-        cmd = ("runuser", "-u", user, "--", "env", "-u", "XDG_RUNTIME_DIR", "-C", "/") + cmd
+        # nothing of whoever started this script: a CI runner has its own XDG_CONFIG_HOME
+        home = "HOME=" + pwd.getpwnam(user).pw_dir
+        cmd = ("runuser", "-u", user, "--", "env", "-i", "-C", "/", home, "USER=" + user, "PATH=" + os.environ["PATH"]) + cmd
     r = subprocess.run(cmd, capture_output=True)
     if ok is not None and r.returncode not in ok:
         sys.exit(f"reference {cmd}: exit {r.returncode}: {r.stderr.decode(errors='replace')[:300]}")
@@ -318,6 +320,9 @@ def main():
     ap.add_argument("--podman-user"); ap.add_argument("--containers", action="store_true", help="plant some")
     ap.add_argument("--require", default="")
     a = ap.parse_args()
+    for k in [k for k in os.environ if k.startswith("XDG_")]:
+        del os.environ[k]
+    os.environ["HOME"] = "/root"
     res = os.path.abspath(a.results)
     os.makedirs(res)
     planted, made = {}, []

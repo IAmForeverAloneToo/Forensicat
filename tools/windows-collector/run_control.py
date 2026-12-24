@@ -118,6 +118,18 @@ def after_kill(out):
     return st
 
 
+def nth(phase, n):
+    """A phase comes up again when a later target belongs to it: true the
+    n-th time it does."""
+    got = []
+
+    def when(st):
+        if st.get("phase") and (not got or got[-1] != st["phase"]):
+            got.append(st["phase"])
+        return got[-1:] == [phase] and got.count(phase) == n
+    return when
+
+
 def kill():
     before = shadows()
     # the phases of this profile, in the order they come in
@@ -137,12 +149,12 @@ def kill():
     for need in ("snapshot", "opening the volume for raw NTFS reads", "verify"):
         assert need in seen, need
     # the snapshot twice: at once, and while Windows is at work on it
-    plan = [(x, 0) for x in seen] + [("snapshot", 1.0)]
+    plan = [(x, seen[:i + 1].count(x), 0) for i, x in enumerate(seen)] + [("snapshot", 1, 1.0)]
     missed = []
-    for n, (phase, wait) in enumerate(plan):
+    for n, (phase, time_no, wait) in enumerate(plan):
         out = base / f"kill{n}"
         p = start(out, "--profile", "quick")
-        st = until(p, out, lambda s: s.get("phase") == phase)
+        st = until(p, out, nth(phase, time_no))
         time.sleep(wait)
         p.kill()
         p.wait()
@@ -150,7 +162,7 @@ def kill():
             missed.append(phase)  # over in less than one look
             continue
         st = after_kill(out)
-        print(f"kill   in {phase!r}, seen as {st['phase']!r}: {len(st['segments'])} part(s) whole")
+        print(f"kill   in {phase!r} (time {time_no}), seen as {st['phase']!r}: {len(st['segments'])} part(s) whole")
         now = shadows()
         assert now == before, (now, before)
         if (c := one(out, ".tar.zst")):

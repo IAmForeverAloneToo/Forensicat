@@ -557,6 +557,13 @@ pub struct Stats {
     /// found (`crate::journal`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub journal: Option<Box<serde_json::Value>>,
+    /// Live data: the list's header and what the collector could not read
+    /// (`crate::live`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<Box<serde_json::Value>>,
+    /// Live data: what the joins of `crate::live::join` need of the file.
+    #[serde(skip)]
+    pub live_kept: Option<Box<crate::live::Kept>>,
     #[serde(skip)]
     pub first_time: Option<i64>,
     #[serde(skip)]

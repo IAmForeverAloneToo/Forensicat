@@ -392,6 +392,7 @@ fn tool_meta() -> Value {
             "application_logs": {"decoder": crate::applogs::DECODER, "source": crate::applogs::DECODER_SOURCE, "artifacts": crate::applogs::ARTIFACTS},
             "linux": {"decoder": crate::linux::DECODER, "source": crate::linux::DECODER_SOURCE, "artifacts": crate::linux::ARTIFACTS},
             "systemd_journal": {"decoder": crate::journal::DECODER, "source": crate::journal::DECODER_SOURCE},
+            "live_data": {"decoder": crate::live::DECODER, "source": crate::live::DECODER_SOURCE},
             "outlook_pst": {"decoder": crate::pst::DECODER, "source": crate::pst::DECODER_SOURCE},
             "browser_sqlite": {
                 "decoder": crate::browser::DECODER,
@@ -1180,6 +1181,15 @@ fn run_inner(
     let pivot_problems = crate::pivots::reconcile(out, &pivots);
     problems.extend(pivot_problems.iter().cloned());
 
+    // ---- running processes joined to their records, read back ----
+    let live = crate::live::join::build(out, &files, &tl_w)
+        .map_err(|e| format!("live-data joins: {e}"))?;
+    let live_problems = live
+        .as_ref()
+        .map(|j| crate::live::join::reconcile(out, j))
+        .unwrap_or_default();
+    problems.extend(live_problems.iter().cloned());
+
     // ---- Sigma rules over the timeline on disk, read back ----
     let mut sigma_problems = Vec::new();
     let sigma_run = match sigma.as_mut() {
@@ -1233,6 +1243,7 @@ fn run_inner(
             linux.report_section(),
             crate::export::report_section(&exported),
             crate::journal::report_section(&files),
+            crate::live::report_section(&files, live.as_ref()),
             crate::pivots::report_section(&pivots),
             match (&sigma, &sigma_run) {
                 (Some(rs), Some(r)) => crate::sigma::report_section(rs, r),
@@ -1255,6 +1266,10 @@ fn run_inner(
     }
     for (name, w) in pivots.outputs() {
         outputs[name] = serde_json::to_value(w).map_err(|e| e.to_string())?;
+    }
+    if let Some(j) = &live {
+        outputs[crate::live::join::FILE] =
+            serde_json::to_value(&j.written).map_err(|e| e.to_string())?;
     }
     if let Some(r) = &sigma_run {
         for (name, w) in crate::sigma::outputs(r) {
@@ -1280,7 +1295,7 @@ fn run_inner(
             crate::artifacts::SCHEDULED_TASK, crate::bits::ARTIFACT,
             crate::applogs::DEFENDER_LOG, crate::applogs::ANYDESK, crate::applogs::TEAMVIEWER,
             crate::applogs::SCREENCONNECT, crate::applogs::SCREENCONNECT_DATABASE,
-            crate::applogs::POWERSHELL_HISTORY, crate::applogs::CMTRACE,
+            crate::applogs::POWERSHELL_HISTORY, crate::applogs::CMTRACE, crate::live::ARTIFACT,
         ],
         "collections": collections,
         "time_zone": &time_zone,
@@ -1298,6 +1313,15 @@ fn run_inner(
         },
         "run": run_meta_image(run_meta_zip(run_meta(started, opts), zip.as_ref()), image.as_ref()),
     });
+    if let Some(j) = &live {
+        manifest["live_processes"] = j.manifest();
+        manifest["verification"]["live_readback"] = if live_problems.is_empty() {
+            "passed"
+        } else {
+            "failed"
+        }
+        .into();
+    }
     if let (Some(rs), Some(r)) = (&sigma, &sigma_run) {
         manifest["sigma"] = crate::sigma::manifest(rs, r);
         manifest["verification"]["sigma_readback"] = if sigma_problems.is_empty() {
@@ -1764,6 +1788,11 @@ fn process_one(
         r.input_changed |= r.entry.sha256.as_deref() != Some(&sha_before);
         return Ok(r);
     }
+    if crate::live::has_header(&d.abs) || crate::live::has_list_name(&d.rel) {
+        let mut r = process_live(d, ev, sink)?;
+        r.input_changed |= r.entry.sha256.as_deref() != Some(&sha_before);
+        return Ok(r);
+    }
     match crate::applogs::detect(&d.rel, &d.abs) {
         Ok(crate::applogs::Detection::Found(kind)) => {
             let mut r = process_applog(d, ev, kind, cx, sink)?;
@@ -1846,7 +1875,7 @@ fn process_one(
                 Ok(k.artifact())
             }
             Ok(crate::artifacts::Detection::Unsupported(why)) => Err(why),
-            _ => Err("not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript, Defender DetectionHistory, scheduled task, BITS queue or systemd journal signature, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline and push notification databases (SQLite, recognised by their tables), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), scheduled tasks (task XML and .job files), BITS databases (ESE, recognised by their Jobs and Files tables) and older BITS queue files, Outlook PST and OST files (recognised by the !BDN header), ETL trace logs, systemd journals (recognised by the LPKSHHRH signature), and Linux login records (wtmp, btmp, utmp, lastlog, lastlog2.db, wtmpdb), syslog files, audit logs, shell histories and package manager logs, and Defender support logs, AnyDesk, TeamViewer and ScreenConnect files, PowerShell command histories and CMTrace logs (Intune, Configuration Manager)"),
+            _ => Err("not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript, Defender DetectionHistory, scheduled task, BITS queue or systemd journal signature, no live-data header, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline and push notification databases (SQLite, recognised by their tables), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), scheduled tasks (task XML and .job files), BITS databases (ESE, recognised by their Jobs and Files tables) and older BITS queue files, Outlook PST and OST files (recognised by the !BDN header), ETL trace logs, systemd journals (recognised by the LPKSHHRH signature), and Linux login records (wtmp, btmp, utmp, lastlog, lastlog2.db, wtmpdb), syslog files, audit logs, shell histories and package manager logs, and live data (recognised by the forensicat.live/ header)"),
         }
     };
     let artifact = match artifact {
@@ -2299,6 +2328,11 @@ fn reconcile(
             crate::journal::ARTIFACT => {
                 off = loc["item"].as_u64();
                 off.is_some() && loc["file_offset"].as_u64().is_some()
+            }
+            // live data: the line of the list
+            crate::live::ARTIFACT => {
+                off = loc["item"].as_u64();
+                off.is_some() && loc["line"].as_u64().is_some()
             }
             // browser databases: the table and rowid, and which view
             a if crate::browser::ARTIFACTS.contains(&a) => {
@@ -3161,6 +3195,132 @@ fn process_journal(d: &Discovered, ev: &str, sink: &mut WorkerSink) -> io::Resul
         reason,
         sha.clone(),
         Some(crate::journal::ARTIFACT),
+    );
+    e.events = events;
+    e.errors = errors;
+    e.warnings = warnings;
+    e.first_event_time = stats.first_time.and_then(format_ticks);
+    e.last_event_time = stats.last_time.and_then(format_ticks);
+    e.details = Some(stats);
+    Ok(JobResult {
+        entry: e,
+        input_changed: discover::sha256_file(&d.abs).ok() != sha,
+        collector: None,
+    })
+}
+
+/// One live-data list (see `crate::live`).
+fn process_live(d: &Discovered, ev: &str, sink: &mut WorkerSink) -> io::Result<JobResult> {
+    use crate::live::Outcome;
+    sink.reset();
+    let sha = discover::sha256_file(&d.abs).ok();
+    let source_id = discover::source_id(&d.rel, sha.as_deref().unwrap_or("unreadable"));
+    let src = SourceRef {
+        source_id: source_id.clone(),
+        relative_path: d.rel.clone(),
+        evidence_instance: ev.to_string(),
+        artifact: crate::live::ARTIFACT,
+    };
+    let fail = |sink: &mut WorkerSink, code: &'static str, why: String| -> io::Result<JobResult> {
+        let mut ctx = evtx_source::Ctx {
+            src: &src,
+            sink: &mut *sink,
+            stats: FileStats::default(),
+        };
+        ctx.emit_error(
+            Severity::Error,
+            "read",
+            code,
+            why.clone(),
+            Locator::default(),
+        )?;
+        let mut e = plain_entry(
+            d,
+            ev,
+            source_id.clone(),
+            Disposition::Failed,
+            why,
+            sha.clone(),
+            None,
+        );
+        e.errors = 1;
+        Ok(JobResult {
+            entry: e,
+            input_changed: discover::sha256_file(&d.abs).ok() != sha,
+            collector: None,
+        })
+    };
+    if sha.is_none() {
+        let e = discover::sha256_file(&d.abs)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        return fail(sink, "read.failed", format!("cannot read file: {e}"));
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        crate::live::process(&d.abs, &src, &mut *sink)
+    }));
+    let (stats, outcome) = match res {
+        Ok(r) => r?,
+        Err(p) => {
+            let msg = p
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_else(|| "unknown panic".into());
+            let mut ctx = evtx_source::Ctx {
+                src: &src,
+                sink: &mut *sink,
+                stats: FileStats::default(),
+            };
+            ctx.emit_error(
+                Severity::Error,
+                "decode",
+                "forensicat.decoder_panic",
+                format!("decoder panicked; file abandoned at this point: {msg}"),
+                Locator::default(),
+            )?;
+            (crate::artifacts::Stats::default(), Outcome::Read)
+        }
+    };
+    match outcome {
+        Outcome::Unreadable(e) => {
+            return fail(
+                sink,
+                "live.unreadable",
+                format!("live data by its name or header, but it cannot be read: {e}"),
+            )
+        }
+        Outcome::Read => {}
+    }
+    let (events, errors, warnings) = (sink.n_events, sink.n_errors, sink.n_warnings);
+    let (disposition, reason) = match (errors > 0, events > 0) {
+        (false, true) if warnings > 0 => (
+            Disposition::ParsedWithEvents,
+            format!("decoded with {warnings} warning(s); see errors.jsonl"),
+        ),
+        (false, true) => (Disposition::ParsedWithEvents, "decoded".to_string()),
+        (false, false) => (
+            Disposition::ParsedNoEvents,
+            "decoded; the list is empty".to_string(),
+        ),
+        (true, true) => (
+            Disposition::Partial,
+            format!("decoded with {errors} error(s); see errors.jsonl"),
+        ),
+        (true, false) => (
+            Disposition::Failed,
+            format!("no record could be read; {errors} error(s)"),
+        ),
+    };
+    let mut e = plain_entry(
+        d,
+        ev,
+        source_id.clone(),
+        disposition,
+        reason,
+        sha.clone(),
+        Some(crate::live::ARTIFACT),
     );
     e.events = events;
     e.errors = errors;

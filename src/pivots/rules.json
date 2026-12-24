@@ -1,6 +1,6 @@
 {
   "schema": "forensicat.pivot-rules/1",
-  "version": "2026-12-24.1",
+  "version": "2026-12-24.2",
   "pivots": [
     {"name": "execution", "title": "Execution", "summary": "Programs that ran: process creation events, scheduled task actions, Prefetch files, Program Compatibility Assistant launches, and the BAM and UserAssist registry entries. Also programs Defender's support logs name, and commands run through ScreenConnect. On Linux: programs the audit log saw start, sudo and cron commands, and shell histories."},
     {"name": "logon", "title": "Logon and authentication", "summary": "Logons, failed logons, logoffs, explicit-credential use, privileged logons, Kerberos and NTLM validation, and session reconnects. Also ScreenConnect's accounts. On Linux: login records and the logins, sessions and failures in the auth and audit logs."},
@@ -97,7 +97,9 @@
     "benleeyr-teamviewer": {"title": "Ben's IR Notes: Teamviewer Forensics (tested on v15)", "url": "https://benleeyr.wordpress.com/2020/05/19/teamviewer-forensics-tested-on-v15/", "used_for": "Which TeamViewer file holds incoming connections, and the messages of a session in the application log."},
     "python-screenconnect": {"title": "python-screenconnect: enumerations.py", "url": "https://github.com/jacobeturpin/python-screenconnect/blob/master/screenconnect/enumerations.py", "used_for": "The numbers of ScreenConnect's session event types."},
     "kape-screenconnect": {"title": "KapeFiles: ScreenConnect.tkape", "url": "https://github.com/EricZimmerman/KapeFiles/blob/master/Targets/Apps/ScreenConnect.tkape", "used_for": "That the server's User.xml has each user's last authenticated time, and Session.db the session information."},
-    "psreadline-history": {"title": "PSReadLine source: History.cs", "url": "https://github.com/PowerShell/PSReadLine/blob/master/PSReadLine/History.cs", "used_for": "That the history file holds commands only, one per line, without times."}
+    "psreadline-history": {"title": "PSReadLine source: History.cs", "url": "https://github.com/PowerShell/PSReadLine/blob/master/PSReadLine/History.cs", "used_for": "That the history file holds commands only, one per line, without times."},
+    "ms-ntquerysysteminformation": {"title": "Microsoft Learn: NtQuerySystemInformation function (winternl.h)", "url": "https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation", "used_for": "SystemProcessInformation returns a SYSTEM_PROCESS_INFORMATION structure for each process running in the system: where pounce's process list comes from on Windows."},
+    "ms-getextendedtcptable": {"title": "Microsoft Learn: GetExtendedTcpTable function (iphlpapi.h)", "url": "https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable", "used_for": "The table of TCP endpoints with the process that owns each: where pounce's TCP socket list comes from on Windows."}
   },
   "rules": [
     {"id": "execution.process_created_security", "pivot": "execution", "title": "Process created (Security 4688)", "artifact": "evtx",
@@ -536,6 +538,18 @@
     {"id": "network.anydesk_file_transfer", "pivot": "network", "title": "File copied through AnyDesk", "artifact": "anydesk_log",
      "where": [{"field": "/anydesk_log/kind", "op": "equals", "values": ["transfer_started", "transfer_finished", "transfer", "files_prepared", "download_started", "download_finished"]}],
      "fields": ["/anydesk_log/kind", "/anydesk_log/direction", "/anydesk_log/file", "/anydesk_log/folder", "/anydesk_log/progress", "/anydesk_log/method", "/anydesk_log/user"],
-     "refs": ["ncc-anydesk"], "note": "file_transfer_trace.txt names files; the trace names only the folder and how many. Whole minutes only in the former."}
+     "refs": ["ncc-anydesk"], "note": "file_transfer_trace.txt names files; the trace names only the folder and how many. Whole minutes only in the former."},
+    {"id": "execution.live_process", "pivot": "execution", "title": "Process that was running when the system was collected",
+     "artifact": "live_data", "where": [{"field": "/live_data/list", "op": "equals", "values": ["process"]}, {"field": "/live_data/kind", "op": "equals", "values": ["process_started", "seen"]}],
+     "fields": ["/live_data/record/name", "/live_data/record/pid", "/live_data/record/image_path", "/live_data/record/command_line", "/live_data/record/user/sid", "/live_data/record/user/uid", "/live_data/record/logon_id", "/live_data/host"],
+     "refs": ["ms-ntquerysysteminformation"], "note": "One row per process in the list, at its start time. live/processes.jsonl has the same processes with the Prefetch, event log, SRUM and Amcache records that belong to each (docs/live-data.md)."},
+    {"id": "network.live_connection", "pivot": "network", "title": "TCP connection that was open when the system was collected",
+     "artifact": "live_data", "where": [{"field": "/live_data/list", "op": "equals", "values": ["socket"]}, {"field": "/live_data/record/state", "op": "equals", "values": ["established", "syn_sent", "syn_received", "fin_wait_1", "fin_wait_2", "close_wait", "closing", "last_ack", "time_wait"]}],
+     "fields": ["/live_data/record/process_name", "/live_data/record/pid", "/live_data/record/local_address", "/live_data/record/local_port", "/live_data/record/remote_address", "/live_data/record/remote_port", "/live_data/record/state", "/live_data/host"],
+     "refs": ["ms-getextendedtcptable"], "note": "Connections within the host are here too. Listening ports and UDP sockets, which have no remote address, are on the timeline and not in this view. Windows names no process for a connection in time_wait."},
+    {"id": "persistence.live_wmi_consumer", "pivot": "persistence", "title": "WMI event consumer registered on the running system",
+     "artifact": "live_data", "where": [{"field": "/live_data/list", "op": "equals", "values": ["wmi_subscription"]}, {"field": "/live_data/record/part", "op": "equals", "values": ["consumer"]}],
+     "fields": ["/live_data/record/class", "/live_data/record/name", "/live_data/record/namespace", "/live_data/record/creator/sid", "/live_data/record/properties/CommandLineTemplate", "/live_data/record/properties/ExecutablePath", "/live_data/record/properties/ScriptText", "/live_data/record/properties/ScriptFileName", "/live_data/host"],
+     "refs": ["attack-t1546-003"], "note": "What runs when a permanent subscription fires. The time is when the list was read: WMI keeps no creation time. The filter that starts it and the binding between them are on the timeline. Windows has one of its own, SCM Event Log Consumer."}
   ]
 }

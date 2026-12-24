@@ -240,8 +240,10 @@ jobs:
           # without the key: as written, which has an exit code of its own
           set +e; ./target/release/pounce.exe verify "$W" > /dev/null; rc=$?; set -e
           test $rc -eq 4
-          # a part and the manifest open with age itself
-          age -d -i "$K" "$W" | zstd -dc 2>/dev/null | head -c 100 | wc -c
+          # the parts, joined, and the manifest open with age and zstd themselves
+          for f in "$RUNNER_TEMP"/detached/pounce_*.tar.zst.*.age; do age -d -i "$K" "$f"; done > "$RUNNER_TEMP/joined.tar.zst"
+          zstd -t "$RUNNER_TEMP/joined.tar.zst"
+          rm "$RUNNER_TEMP/joined.tar.zst"
           age -d -i "$K" "$(ls "$RUNNER_TEMP"/detached/pounce_*.manifest.json.age)" |
             python -I -c "import json,sys; m=json.load(sys.stdin.buffer); n=sum(1 for f in m['files'] if f.get('same_as')); \
               print(len(m['parts']), 'parts', len(m['files']), 'files', n, 'links'); assert len(m['parts']) > 1"

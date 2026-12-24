@@ -2,6 +2,8 @@
 //! through the file API (the live system, a mounted snapshot, or a folder
 //! given with `--source`). NTFS volumes are in `windows/ntfs.rs`.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -105,6 +107,7 @@ pub fn meta_of(md: &std::fs::Metadata) -> Meta {
         mtime_unix,
         attributes,
         mft_record: None,
+        link_target: None,
         unix: None,
     }
 }
@@ -125,6 +128,8 @@ pub struct DirSource {
     /// What the root is on the host (`C:`), for host paths.
     host_root: String,
     origin: &'static str,
+    /// The junctions and symbolic links met in each folder that was listed.
+    links: RefCell<HashMap<String, Vec<Entry>>>,
 }
 
 impl DirSource {
@@ -133,6 +138,7 @@ impl DirSource {
             root,
             host_root: host_root.trim_end_matches(['\\', '/']).to_string(),
             origin,
+            links: RefCell::default(),
         }
     }
 
@@ -155,7 +161,7 @@ impl DirSource {
 
 impl Lister for DirSource {
     fn list(&self, dir: &str) -> io::Result<Vec<Entry>> {
-        let mut out = Vec::new();
+        let (mut out, mut links) = (Vec::new(), Vec::new());
         for e in std::fs::read_dir(self.os_path(dir))? {
             let e = e?;
             let name = e.file_name().to_string_lossy().into_owned();
@@ -170,6 +176,16 @@ impl Lister for DirSource {
             };
             let ft = md.file_type();
             if ft.is_symlink() {
+                const DIRECTORY: u32 = 0x10;
+                let mut meta = meta_of(&md);
+                let to = std::fs::read_link(e.path()).unwrap_or_default();
+                meta.link_target = Some(to.to_string_lossy().into_owned());
+                links.push(Entry {
+                    name,
+                    is_dir: meta.attributes.is_some_and(|a| a & DIRECTORY != 0),
+                    size: 0,
+                    meta,
+                });
                 continue;
             }
             out.push(Entry {
@@ -180,7 +196,15 @@ impl Lister for DirSource {
             });
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));
+        if !links.is_empty() {
+            self.links.borrow_mut().insert(dir.to_lowercase(), links);
+        }
         Ok(out)
+    }
+
+    fn links(&self, dir: &str) -> Vec<Entry> {
+        let links = self.links.borrow();
+        links.get(&dir.to_lowercase()).cloned().unwrap_or_default()
     }
 }
 

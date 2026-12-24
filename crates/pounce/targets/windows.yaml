@@ -1091,7 +1091,9 @@ targets:
     phase: browser
     scope: user
     kind: dir
-    path: AppData/Local/Microsoft/Windows/Temporary Internet Files/Content.IE5
+    # Windows 10 keeps it in the first, and the second is a junction to that
+    path: "AppData/Local/Microsoft/Windows/{item}"
+    items: [INetCache/IE, Temporary Internet Files/Content.IE5]
     dest: "06_Browser/{user}/IE_Cache"
   - id: browser.webcache
     upstream: DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45
@@ -2186,8 +2188,6 @@ targets:
     kind: listing
     skip_option: other_volumes
     path: "."
-    # only the system itself may list it
-    exclude: [System Volume Information]
     depth: 4
     dest: "11_OtherVolumes/{volume_letter}/listing_{volume_letter}.csv"
   - id: other_volumes.iis_logs

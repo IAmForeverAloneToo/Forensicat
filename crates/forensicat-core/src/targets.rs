@@ -945,6 +945,9 @@ pub struct Meta {
     pub attributes: Option<u32>,
     /// NTFS MFT record number, when the source reads the MFT.
     pub mft_record: Option<u64>,
+    /// Where a junction or symbolic link leads (Windows; a Unix source says
+    /// it in `unix`).
+    pub link_target: Option<String>,
     /// What a Unix source knows besides (None on Windows).
     pub unix: Option<Box<UnixEntry>>,
 }
@@ -1000,6 +1003,11 @@ pub trait Lister {
     fn unix(&self) -> bool {
         false
     }
+    /// The junctions and symbolic links in `dir`, which `list` leaves out
+    /// (Windows, where nothing follows them). Asked for after `list`.
+    fn links(&self, _dir: &str) -> Vec<Entry> {
+        Vec::new()
+    }
     /// One entry, without listing its folder (which may be unreadable).
     fn lookup(&self, _path: &str) -> io::Result<Entry> {
         Err(io::ErrorKind::Unsupported.into())
@@ -1023,6 +1031,7 @@ pub struct Cached<'a> {
     inner: &'a dyn Lister,
     cache: std::cell::RefCell<HashMap<String, std::rc::Rc<Vec<Entry>>>>,
     followed: std::cell::RefCell<Vec<Followed>>,
+    passed_by: std::cell::RefCell<Vec<Followed>>,
 }
 
 impl<'a> Cached<'a> {
@@ -1031,6 +1040,7 @@ impl<'a> Cached<'a> {
             inner,
             cache: Default::default(),
             followed: Default::default(),
+            passed_by: Default::default(),
         }
     }
     pub fn unix(&self) -> bool {
@@ -1042,6 +1052,18 @@ impl<'a> Cached<'a> {
     /// The links to folders that patterns led through since the last call.
     pub fn take_followed(&self) -> Vec<Followed> {
         std::mem::take(&mut *self.followed.borrow_mut())
+    }
+    /// The junctions and links (Windows) that a pattern names, or that lie
+    /// in a folder that was taken, since the last call: what is behind them
+    /// was not read.
+    pub fn take_passed_by(&self) -> Vec<Followed> {
+        std::mem::take(&mut *self.passed_by.borrow_mut())
+    }
+    fn pass_by(&self, dir: &str, e: Entry) {
+        self.passed_by.borrow_mut().push(Followed {
+            path: join(dir, &e.name),
+            meta: e.meta,
+        });
     }
     pub fn list(&self, dir: &str) -> io::Result<std::rc::Rc<Vec<Entry>>> {
         let key = if self.inner.unix() {
@@ -1313,6 +1335,13 @@ fn walk(
                     walk(src, &path, rest, want_dir, caps, out, fails);
                 }
             }
+            if let Comp::Literal(l) = first {
+                for e in src.inner.links(dir) {
+                    if eq_ci(l, &e.name) {
+                        src.pass_by(dir, e);
+                    }
+                }
+            }
         }
     }
 }
@@ -1468,20 +1497,38 @@ pub fn tree(
                 continue;
             }
         };
-        for e in entries.iter() {
-            let excluded = |x: &String| {
+        let excluded = |name: &str| {
+            exclude.iter().any(|x| {
                 let deep = x.strip_prefix("**/");
                 if deep.is_none() && !rel.is_empty() {
                     return false;
                 }
                 let x = deep.unwrap_or(x);
                 if src.unix() {
-                    glob_match_cs(x, &e.name)
+                    glob_match_cs(x, name)
                 } else {
-                    glob_match(x, &e.name)
+                    glob_match(x, name)
                 }
-            };
-            if exclude.iter().any(excluded) {
+            })
+        };
+        for e in src.inner.links(&abs) {
+            if excluded(&e.name) {
+                continue;
+            }
+            if include_dirs {
+                out.push(Match {
+                    path: join(&rel, &e.name),
+                    is_dir: e.is_dir,
+                    size: 0,
+                    meta: e.meta,
+                    captures: Vec::new(),
+                });
+            } else {
+                src.pass_by(&abs, e);
+            }
+        }
+        for e in entries.iter() {
+            if excluded(&e.name) {
                 continue;
             }
             if let Some(why) = e.meta.unexamined() {

@@ -2499,58 +2499,71 @@ fn process_sqlite(
     let mut db_stats: Option<crate::artifacts::Stats> = None;
     let mut applied_label: Option<&'static str> = None;
     let mut open_err = String::new();
-    let file = match sqlite::open_file_view(&d.abs) {
-        Ok(c) => Some(c),
+    let (mut file, mut schema) = match sqlite::open_file_view(&d.abs) {
+        Ok(c) => {
+            let s = sqlite::schema(&c).map_err(|e| e.to_string());
+            (Some(c), s)
+        }
         Err(e) => {
             open_err = e.clone();
-            let mut ctx = evtx_source::Ctx {
-                src: &src,
-                sink: &mut *sink,
-                stats: FileStats::default(),
-            };
-            ctx.emit_error(
-                Severity::Error,
-                "read",
-                "sqlite.unreadable",
-                format!("the SQLite database cannot be opened: {e}"),
-                Locator::default(),
-            )?;
-            None
+            (None, Err(e))
         }
     };
-    let mut kind: Option<browser::Db> = None;
-    if let Some(file) = file {
-        let mut schema = sqlite::schema(&file).map_err(|e| e.to_string());
-        kind = schema.as_ref().ok().and_then(browser::identify);
-        // A database created recently can have its whole schema in the WAL
-        // (or a hot journal over an empty file): the file alone then
-        // matches nothing. Identify it from the current state instead, and
-        // read it with the file alone counted as empty.
-        let mut file_has_schema = true;
-        if kind.is_none() && schema.is_ok() && (wal_applies || journal_applies) {
-            let mut peek: Vec<(&Path, &str)> = Vec::new();
-            if wal_applies {
-                peek.push((&sides[wal.as_ref().unwrap().0].1.abs, "-wal"));
-            } else {
-                peek.push((&sides[journal.as_ref().unwrap().0].1.abs, "-journal"));
+    let mut kind = schema.as_ref().ok().and_then(browser::identify);
+    // A database created recently can have its whole schema in the WAL (or a
+    // hot journal over an empty file): the file alone then matches nothing.
+    // One that grew can have its newest pages only there, and SQLite refuses
+    // the file alone as shorter than its header says. Identify it from the
+    // current state instead, and read it with the file alone counted as empty.
+    let mut file_has_schema = true;
+    let mut file_alone: Option<String> = None;
+    let mut facts = None;
+    if kind.is_none() && (wal_applies || journal_applies) {
+        let mut peek: Vec<(&Path, &str)> = Vec::new();
+        if wal_applies {
+            peek.push((&sides[wal.as_ref().unwrap().0].1.abs, "-wal"));
+        } else {
+            peek.push((&sides[journal.as_ref().unwrap().0].1.abs, "-journal"));
+        }
+        let dir = cx.sqlite_work.join(format!(
+            "{}-schema",
+            if i == usize::MAX { 0 } else { i + 1 }
+        ));
+        let copy = sqlite::WorkCopy::make(&dir, &d.abs, &peek)?;
+        let found = copy.open().ok().and_then(|c| {
+            let s = sqlite::schema(&c).ok()?;
+            Some((browser::header_facts(&c, &s), s))
+        });
+        copy.remove()?;
+        if let Some((f, s)) = found {
+            let k = browser::identify(&s);
+            if let Err(e) = &schema {
+                file_alone = Some(e.clone());
+                file = rusqlite::Connection::open_in_memory().ok();
             }
-            let dir = cx.sqlite_work.join(format!(
-                "{}-schema",
-                if i == usize::MAX { 0 } else { i + 1 }
-            ));
-            let copy = sqlite::WorkCopy::make(&dir, &d.abs, &peek)?;
-            let found = copy
-                .open()
-                .ok()
-                .and_then(|c| sqlite::schema(&c).ok())
-                .and_then(|s| browser::identify(&s).map(|k| (k, s)));
-            copy.remove()?;
-            if let Some((k, s)) = found {
-                kind = Some(k);
+            if k.is_some() || schema.is_err() {
+                kind = k;
                 schema = Ok(s);
                 file_has_schema = false;
+                facts = Some(f);
             }
         }
+    }
+    if file.is_none() {
+        let mut ctx = evtx_source::Ctx {
+            src: &src,
+            sink: &mut *sink,
+            stats: FileStats::default(),
+        };
+        ctx.emit_error(
+            Severity::Error,
+            "read",
+            "sqlite.unreadable",
+            format!("the SQLite database cannot be opened: {open_err}"),
+            Locator::default(),
+        )?;
+    }
+    if let Some(file) = file {
         match (&schema, kind) {
             (Ok(s), None) => {
                 let mut names: Vec<&str> = s.keys().map(String::as_str).collect();
@@ -2597,7 +2610,7 @@ fn process_sqlite(
             }
             (Ok(s), Some(db)) => {
                 src.artifact = db.artifact();
-                let (uv, ps, meta) = browser::header_facts(&file, s);
+                let (uv, ps, meta) = facts.unwrap_or_else(|| browser::header_facts(&file, s));
                 let qs = browser::queries(db, s, uv);
                 let mut st = browser::DbStats {
                     database: format!("{db:?}"),
@@ -2710,6 +2723,13 @@ fn process_sqlite(
                         Disposition::Failed,
                         format!("no record could be read; {errors} error(s)"),
                     ),
+                };
+                let reason = match &file_alone {
+                    Some(e) => format!(
+                        "{reason}. The file alone cannot be read ({e}): these are the records with its {} applied",
+                        if wal_applies { "WAL" } else { "journal" }
+                    ),
+                    None => reason,
                 };
                 db_entry = plain_entry(
                     d,

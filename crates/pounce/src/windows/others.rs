@@ -62,6 +62,9 @@ impl Lister for View {
     fn list(&self, dir: &str) -> io::Result<Vec<Entry>> {
         self.with(|s| s.list(dir))
     }
+    fn links(&self, dir: &str) -> Vec<Entry> {
+        self.with(|s| Ok(s.links(dir))).unwrap_or_default()
+    }
 }
 
 impl Source for View {

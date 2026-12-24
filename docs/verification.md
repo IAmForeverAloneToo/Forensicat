@@ -426,6 +426,16 @@ bits_parser (31 live and 342 carved jobs). Run by hand: the comparison with diss
 only: the native Windows run, and the comparison with Task Scheduler and BITS on tasks and transfers
 made on the runner.
 
+## Linux login records and text logs
+
+The checks and their results are in [linux-logs.md](linux-logs.md#verification). Run locally on
+Linux: `tests/linux.rs`, the sample test (`tests/linux_samples.rs`), the independent output check
+(`tools/verify_output.py`, all 361 public events and all 5,026 of the made systems read back), the
+export check (l2tcsv and body file), and `tools/linux-eval/run.sh`: `last`, `lastb`, `lastlog`,
+`lastlog2`, `wtmpdb`, `utmpdump`, `ausearch`, bash, zsh, fish and Plaso, with every difference in a
+counted category. Run in CI only: the tests on Windows. Not verified:
+[linux-logs.md](linux-logs.md#not-verified).
+
 ## Windows Timeline, push notifications and WebCache
 
 The checks and their results on the 28 pinned files are in
@@ -515,9 +525,9 @@ and a short last job compares their outputs:
 | `package`, `release-smoke` | `windows-build`; `linux-checks` | the release zip, and a run of the program in it on clean machines |
 | `ez-reference` | `windows-build` | Eric Zimmerman's tools |
 
-The collector, ETL, disk image, systemd journal, and scheduled task and BITS checks have workflows of
-their own (`collector.yml`, `linux-collector.yml`, `live-data.yml`, `memory.yml`, `etl.yml`, `disk-image.yml`,
-`journal.yml`, `tasks-bits.yml`).
+The collector, live data, memory, ETL, disk image, systemd journal, scheduled task and BITS, and Linux
+log checks have workflows of their own (`collector.yml`, `linux-collector.yml`, `live-data.yml`,
+`memory.yml`, `etl.yml`, `disk-image.yml`, `journal.yml`, `tasks-bits.yml`, `linux-logs.yml`).
 
 To add a check, write it as a shell function in the script of its artifact and start it with
 `par "name" function` next to the others. `scripts/ci/par.sh` runs as many at once as the runner has

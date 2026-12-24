@@ -105,12 +105,9 @@ if not image_only:
         check(any(pid in n for n in targets[t].get("notes") or []), f"{t} picked {key}")
     lsass = root / "12_Memory/lsass/lsass.dmp"
     check(lsass.is_file() and lsass.stat().st_size > 1 << 20, "lsass.exe was dumped, as asked")
-    page = [p for p in (root / "12_Memory/files").glob("*/pagefile.sys")]
-    check(bool(page), "a page file was taken")
-    for p in page:
-        with p.open("rb") as f:
-            some = any(any(f.read(1 << 20)) for _ in range(64))
-        check(some, f"{p.parent.name}: {p.stat().st_size} bytes, not all zeros")
+    # what is in them, pagefile.py checks
+    page = {p.parent.name: p.stat().st_size for p in (root / "12_Memory/files").glob("*/pagefile.sys")}
+    check(bool(page), f"a page file was taken: {page}")
 
 # where the System process's page tables are, and where the kernel is
 if image_only:

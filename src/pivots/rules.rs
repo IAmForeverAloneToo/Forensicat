@@ -37,7 +37,7 @@ pub const PIVOT_NAMES: [&str; 6] = [
     "network",
 ];
 
-const ARTIFACTS: [&str; 30] = [
+const ARTIFACTS: [&str; 34] = [
     "evtx",
     "mft",
     "usn",
@@ -68,6 +68,10 @@ const ARTIFACTS: [&str; 30] = [
     crate::applogs::SCREENCONNECT_DATABASE,
     crate::applogs::POWERSHELL_HISTORY,
     crate::live::ARTIFACT,
+    crate::ual::ARTIFACT,
+    crate::artifacts::wer::ARTIFACT,
+    crate::browser::winapps::EVENT_TRANSCRIPT,
+    crate::browser::winapps::APP_PERMISSIONS,
 ];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -284,9 +288,10 @@ fn check_field(f: &str, evtx: bool) -> Result<(), String> {
 }
 
 /// The key a field is shown under on a pivot row: the payload name, `#N` as
-/// given, or the last segment of a JSON pointer.
+/// given, or the last segment of a JSON pointer (`/a/time/value` is `time`).
 pub fn field_label(f: &str) -> &str {
     if f.starts_with('/') {
+        let f = f.strip_suffix("/value").unwrap_or(f);
         f.rsplit('/').next().unwrap_or(f)
     } else {
         f

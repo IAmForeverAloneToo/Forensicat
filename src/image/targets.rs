@@ -104,6 +104,32 @@ pub fn select(path: &[String], stream: Option<&str>) -> Option<&'static str> {
     if parent == "webcache" && (name.starts_with("webcachev") || name.starts_with("v01")) {
         return Some("webcache");
     }
+    // User Access Logging: the databases of LogFiles\Sum with the ESE files
+    // beside them
+    if parent == "sum" && l.contains(&"logfiles") {
+        return Some("user_access_logging");
+    }
+    // The diagnostic events, the record of camera and microphone use, and
+    // Recall's window database (CoreAIPlatform.00\UKP\{GUID}\ukg.db)
+    if sqlite_base == "eventtranscript.db" {
+        return Some("windows_event_transcript");
+    }
+    if sqlite_base == "capabilityaccessmanager.db" {
+        return Some("windows_app_permissions");
+    }
+    if sqlite_base == "ukg.db" && l.contains(&"ukp") {
+        return Some("windows_recall");
+    }
+    // Windows Error Reporting's reports and Notepad's tabs and windows
+    if name.ends_with(".wer") {
+        return Some("windows_error_report");
+    }
+    if name.ends_with(".bin")
+        && matches!(parent, "tabstate" | "windowstate")
+        && l.iter().any(|c| c.starts_with("microsoft.windowsnotepad_"))
+    {
+        return Some("windows_notepad");
+    }
     // Scheduled tasks: the XML files under System32\Tasks (SysWOW64\Tasks for
     // 32-bit) in the task folders, and Windows\Tasks\*.job
     if l.windows(2)
@@ -351,6 +377,42 @@ mod tests {
             assert_eq!(s(&p), Some("bits"), "{p}");
         }
         assert_eq!(s("ProgramData/Other/Downloader/qmgr.db"), None);
+        for n in [
+            "Current.mdb",
+            "{8FA5CCA3-2D3D-446F-95F7-984E0701F416}.mdb",
+            "Svc.log",
+            "Current.jfm",
+        ] {
+            let p = format!("Windows/System32/LogFiles/Sum/{n}");
+            assert_eq!(s(&p), Some("user_access_logging"), "{p}");
+        }
+        assert_eq!(s("Users/a/Sum/Current.mdb"), None);
+        for (p, want) in [
+            (
+                "ProgramData/Microsoft/Diagnosis/EventTranscript/EventTranscript.db-wal",
+                Some("windows_event_transcript"),
+            ),
+            (
+                "ProgramData/Microsoft/Windows/CapabilityAccessManager/CapabilityAccessManager.db",
+                Some("windows_app_permissions"),
+            ),
+            (
+                "Users/a/AppData/Local/CoreAIPlatform.00/UKP/{DA73A0DB-DDF4-4A81-9506-CCB5DE8B0F14}/ukg.db",
+                Some("windows_recall"),
+            ),
+            ("Users/a/ukg.db", None),
+            (
+                "ProgramData/Microsoft/Windows/WER/ReportArchive/AppCrash_x.exe_1/Report.wer",
+                Some("windows_error_report"),
+            ),
+            (
+                "Users/a/AppData/Local/Packages/Microsoft.WindowsNotepad_8wekyb3d8bbwe/LocalState/TabState/x.0.bin",
+                Some("windows_notepad"),
+            ),
+            ("Users/a/TabState/x.bin", None),
+        ] {
+            assert_eq!(s(p), want, "{p}");
+        }
         assert_eq!(
             s("Users/a/AppData/Local/Microsoft/Outlook/a@example.com.ost"),
             Some("outlook_pst")

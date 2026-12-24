@@ -161,6 +161,9 @@ memory)
     settled
     mkdir -p /out/planted
     install -m 755 "$1" /usr/local/bin/pounce
+    # the kernel moves even locked pages to make room for large ones: 1,499 of 2,048 on Fedora
+    # while the image was taken. Such a page proves nothing, so ask it not to
+    [ ! -e /proc/sys/vm/compact_unevictable_allowed ] || echo 0 > /proc/sys/vm/compact_unevictable_allowed || :
     # three processes, one for each rule that picks processes to dump
     install -m 755 "$2" /var/tmp/vm-marker
     setsid /var/tmp/vm-marker 2048 /out/planted/marker > /dev/null 2>&1 < /dev/null &

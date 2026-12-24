@@ -237,8 +237,9 @@ def test(name, image, programs, forensicat, res, keep, secure=None):
         say("memory collected, and refused: " + json.dumps(memory))
         if not memory["kernel"].startswith(im["expect"]["kernel"]):
             raise Failed(f"this is not the system it should be: {memory}")
-        if secure and (memory["secure_boot"] != "1" or "[integrity]" not in memory["lockdown"]):
-            raise Failed(f"Secure Boot is not on, or did not lock the kernel down: {memory}")
+        lockdown = im["secure_boot"].get("lockdown", "integrity")
+        if secure and (memory["secure_boot"] != "1" or f"[{lockdown}]" not in memory["lockdown"]):
+            raise Failed(f"Secure Boot is not on, or the kernel's lockdown is not {lockdown}: {memory}")
         if not secure and memory["secure_boot"] == "1":
             raise Failed("Secure Boot is on")
         with open(res / "out.tar", "wb") as f:

@@ -25,6 +25,7 @@ on:
       - '!eval/**'
       - '!tools/applog-eval/**'
       - '!tools/disk-image/**'
+      - '!tools/ese-log-eval/**'
       - '!tools/etl-eval/**'
       - '!tools/journal-eval/**'
       - '!tools/linux-collector/**'

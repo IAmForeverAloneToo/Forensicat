@@ -41,10 +41,10 @@ The pivot `logon.user_access` lists the `CLIENTS` rows, one per last access.
 
 ## Transaction logs
 
-Like the other ESE databases, these are read as collected: the ESE logs (`Svc*.log`) are not
-replayed. A database whose header says it was not closed cleanly gives the warning
-`ual.dirty_database`, which names the logs collected beside it. What is only in the logs is missing
-from the timeline. The logs themselves are `unsupported`, with that reason.
+The databases share one series of logs (`Svc*.log`). For a database that was in use they are applied
+on a copy in memory, each database taking its own changes; `ese_view` says which events come from
+them ([ese-logs.md](ese-logs.md)). If a log is missing, the database is read as collected and gives
+the warning `ual.dirty_database`.
 
 A table that cannot be read to its end is an error, `ual.damaged`, and the file is `partial`.
 
@@ -71,7 +71,7 @@ Time` (`...B`), and `Last Active Time`. The last start, which Plaso does not rea
 ## Not verified
 
 - No sample has a row in `VIRTUALMACHINES`. Its columns are read as Plaso and dissect name them.
-- Nothing is recovered from deleted rows or from the ESE logs.
+- Nothing is recovered from deleted rows.
 
 ## References
 

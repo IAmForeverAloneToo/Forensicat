@@ -64,7 +64,7 @@ fn files_named_like_srum_that_are_not_readable_are_reported() {
         assert_eq!(disposition_of(&m, rel), "unsupported", "{rel}");
         let r = reason(&m, rel);
         assert!(r.starts_with(kind), "{rel}: {r}");
-        assert!(r.contains("does not replay ESE logs"), "{rel}: {r}");
+        assert!(r.ends_with("not read"), "{rel}: {r}");
     }
     // an ESE file of another name is not assumed to be SRUM
     assert_eq!(disposition_of(&m, "other/Other.edb"), "unsupported");

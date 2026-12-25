@@ -3,11 +3,10 @@
 //! Forensicat places on the timeline and how it was checked against Plaso,
 //! dissect.esedb and SrumECmd.
 //!
-//! The database is read as collected with `sootmark-ese` (library `ese`,
-//! docs/srum.md "Decoder"). ESE transaction logs are not replayed: a
-//! database that was not shut down cleanly is reported (`srum.dirty_database`)
-//! and the logs collected beside it are listed, each with its own manifest
-//! entry.
+//! The database is read with `sootmark-ese` (library `ese`, docs/srum.md
+//! "Decoder"). The transaction logs of one that was not shut down cleanly are
+//! applied first, on a copy in memory (`crate::ese_log`); one whose logs are
+//! missing is read as collected and reported (`srum.dirty_database`).
 //!
 //! One event per row of each provider table (a table with `AutoIncId`,
 //! `TimeStamp`, `AppId` and `UserId`) at its `TimeStamp`, an OLE Automation
@@ -19,15 +18,16 @@
 //! profile path through the SOFTWARE hive's `ProfileList` when one is paired
 //! (see [`choose_software`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
-use crate::artifacts::{Emitter, Stats};
+use crate::artifacts::{Emitter, Reading, Stats, Views};
 use crate::discover::Discovered;
+use crate::ese_log::{Beside, Replay, Sidecar, Use};
 use crate::evtx_source::Sink;
 use crate::model::{Severity, SourceRef};
 use crate::timefmt::{TimeField, TimeStatus};
@@ -596,17 +596,83 @@ pub enum Outcome {
 /// The paired SOFTWARE hive, or why there is none.
 pub type SoftwareChoice<'a> = Result<(&'a SoftwareHive, &'static str), String>;
 
-/// Read one SRUM database. `sidecars` are the ESE files collected beside
-/// it (relative paths), `roles` the names of a server's roles found there
-/// (`crate::ual`). Writes nothing unless the outcome is
-/// [`Outcome::Srum`].
+/// The databases read, by the tables that tell them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Srum,
+    WebCache,
+    Bits,
+    Ual,
+}
+
+impl Kind {
+    fn of(db: &ese::Database) -> Option<Kind> {
+        if db.table(ID_MAP_TABLE).is_some() {
+            Some(Kind::Srum)
+        } else if crate::webcache::is_webcache(db) {
+            Some(Kind::WebCache)
+        } else if crate::bits::is_bits(db) {
+            Some(Kind::Bits)
+        } else if crate::ual::is_ual(db) {
+            Some(Kind::Ual)
+        } else {
+            None
+        }
+    }
+
+    fn artifact(self) -> &'static str {
+        match self {
+            Kind::Srum => ARTIFACT,
+            Kind::WebCache => crate::webcache::ARTIFACT,
+            Kind::Bits => crate::bits::ARTIFACT,
+            Kind::Ual => crate::ual::ARTIFACT,
+        }
+    }
+}
+
+/// What the readers of the four databases take besides the database.
+struct With<'a> {
+    beside: Beside,
+    software: SoftwareChoice<'a>,
+    roles: Option<&'a crate::ual::Roles>,
+}
+
+impl With<'_> {
+    fn decode<S: Sink>(
+        &self,
+        kind: Kind,
+        db: &ese::Database,
+        data: &[u8],
+        em: &mut Emitter<'_, S>,
+    ) -> io::Result<()> {
+        match kind {
+            Kind::Srum => decode(db, &self.beside, &self.software, em),
+            Kind::WebCache => crate::webcache::decode(db, &self.beside, em),
+            Kind::Bits => crate::bits::decode(db, data, &self.beside, em),
+            Kind::Ual => crate::ual::decode(db, &self.beside, self.roles, em),
+        }
+    }
+}
+
+fn read(path: &Path, size: u64) -> io::Result<Vec<u8>> {
+    let mut data = Vec::with_capacity(size as usize);
+    let file = std::fs::File::open(path)?;
+    file.take(MAX_BYTES + 1).read_to_end(&mut data)?;
+    Ok(data)
+}
+
+/// Read one ESE database. `sidecars` are the ESE files collected beside it,
+/// whose logs are applied when it needs them (`crate::ese_log`; `uses` gets
+/// what became of each), `roles` the names of a server's roles found there
+/// (`crate::ual`). Writes nothing unless the outcome says that it was read.
 pub fn process<S: Sink>(
     path: &Path,
     src: &SourceRef,
-    sidecars: &[String],
+    sidecars: &[Sidecar],
     software: SoftwareChoice,
     roles: Option<&crate::ual::Roles>,
     sink: &mut S,
+    uses: &mut BTreeMap<String, Use>,
 ) -> io::Result<(Stats, Outcome)> {
     let size = match std::fs::metadata(path) {
         Ok(m) => m.len(),
@@ -619,38 +685,79 @@ pub fn process<S: Sink>(
         return Ok((Stats::default(), Outcome::TooLarge(why)));
     }
     let _permit = crate::registry::acquire_load(size);
-    let mut data = Vec::with_capacity(size as usize);
-    if let Err(e) =
-        std::fs::File::open(path).and_then(|f| f.take(MAX_BYTES + 1).read_to_end(&mut data))
+    let unreadable = |e: io::Error| Ok((Stats::default(), Outcome::Unreadable(e.to_string())));
+    let mut data = match read(path, size) {
+        Ok(data) => data,
+        Err(e) => return unreadable(e),
+    };
+    let mut with = With {
+        beside: Beside {
+            state: ese::DatabaseState::CleanShutdown,
+            files: sidecars.iter().map(|s| s.rel.clone()).collect(),
+            replay: Replay::NotNeeded,
+        },
+        software,
+        roles,
+    };
+
+    // ---- the transaction logs of a database that was in use ----
+    let mut plan = None;
+    // the events of the database as collected, to compare with
+    let mut seen = HashMap::new();
     {
-        return Ok((Stats::default(), Outcome::Unreadable(e.to_string())));
+        let db = match ese::Database::open(&data) {
+            Ok(db) => db,
+            Err(e) => return Ok((Stats::default(), Outcome::NotEse(e.to_string()))),
+        };
+        with.beside.state = db.header.state;
+        if db.header.state != ese::DatabaseState::CleanShutdown {
+            match crate::ese_log::plan(&data, sidecars, uses) {
+                Ok(p) => plan = Some(p),
+                Err(why) => with.beside.replay = Replay::NotApplied(why),
+            }
+        } else {
+            let why = "the database was shut down cleanly, so it holds every change of its logs";
+            for s in sidecars
+                .iter()
+                .filter(|s| crate::ese_log::is_log_name(&s.rel))
+            {
+                uses.insert(s.rel.clone(), Use::NotApplied(why.into()));
+            }
+        }
+        if let (Some(_), Some(kind)) = (&plan, Kind::of(&db)) {
+            let mut src = src.clone();
+            src.artifact = kind.artifact();
+            let mut em = Emitter::new(&src, sink);
+            em.views = Some(Views {
+                seen: &mut seen,
+                reading: Reading::Before,
+            });
+            with.decode(kind, &db, &data, &mut em)?;
+        }
     }
+    let mut compare = false;
+    if let Some(plan) = plan {
+        match plan.apply(data, MAX_BYTES, uses) {
+            Ok((new, applied)) => {
+                data = new;
+                compare = applied.done.pages > 0;
+                with.beside.replay = Replay::Applied(applied);
+            }
+            Err(why) => {
+                with.beside.replay = Replay::NotApplied(why);
+                data = match read(path, size) {
+                    Ok(data) => data,
+                    Err(e) => return unreadable(e),
+                };
+            }
+        }
+    }
+
     let db = match ese::Database::open(&data) {
         Ok(db) => db,
         Err(e) => return Ok((Stats::default(), Outcome::NotEse(e.to_string()))),
     };
-    if db.table(ID_MAP_TABLE).is_none() && crate::webcache::is_webcache(&db) {
-        let mut wsrc = src.clone();
-        wsrc.artifact = crate::webcache::ARTIFACT;
-        let mut em = Emitter::new(&wsrc, sink);
-        crate::webcache::decode(&db, sidecars, &mut em)?;
-        return Ok((em.stats, Outcome::WebCache));
-    }
-    if db.table(ID_MAP_TABLE).is_none() && crate::bits::is_bits(&db) {
-        let mut bsrc = src.clone();
-        bsrc.artifact = crate::bits::ARTIFACT;
-        let mut em = Emitter::new(&bsrc, sink);
-        crate::bits::decode(&db, &data, sidecars, &mut em)?;
-        return Ok((em.stats, Outcome::Bits));
-    }
-    if db.table(ID_MAP_TABLE).is_none() && crate::ual::is_ual(&db) {
-        let mut usrc = src.clone();
-        usrc.artifact = crate::ual::ARTIFACT;
-        let mut em = Emitter::new(&usrc, sink);
-        crate::ual::decode(&db, sidecars, roles, &mut em)?;
-        return Ok((em.stats, Outcome::Ual));
-    }
-    if db.table(ID_MAP_TABLE).is_none() {
+    let Some(kind) = Kind::of(&db) else {
         let names = db
             .tables
             .iter()
@@ -664,10 +771,40 @@ pub fn process<S: Sink>(
             .cloned()
             .collect();
         return Ok((Stats::default(), Outcome::NotSrum(names, problems)));
+    };
+    let mut src = src.clone();
+    src.artifact = kind.artifact();
+    let mut em = Emitter::new(&src, sink);
+    em.views = compare.then_some(Views {
+        seen: &mut seen,
+        reading: Reading::After,
+    });
+    with.decode(kind, &db, &data, &mut em)?;
+    let (mut stats, next) = (std::mem::take(&mut em.stats), em.next_item());
+    drop(em);
+
+    // ---- what only the database as collected holds ----
+    if compare && seen.values().any(|n| *n > 0) {
+        drop(db);
+        data = read(path, size)?;
+        if let Ok(db) = ese::Database::open(&data) {
+            let mut em = Emitter::new(&src, sink);
+            em.start_at(next);
+            em.views = Some(Views {
+                seen: &mut seen,
+                reading: Reading::Rest,
+            });
+            with.decode(kind, &db, &data, &mut em)?;
+            stats.add_events(&em.stats);
+        }
     }
-    let mut em = Emitter::new(src, sink);
-    decode(&db, sidecars, software, &mut em)?;
-    Ok((em.stats, Outcome::Srum))
+    let outcome = match kind {
+        Kind::Srum => Outcome::Srum,
+        Kind::WebCache => Outcome::WebCache,
+        Kind::Bits => Outcome::Bits,
+        Kind::Ual => Outcome::Ual,
+    };
+    Ok((stats, outcome))
 }
 
 /// The problem `sootmark-ese` reports for a database that was not shut
@@ -703,8 +840,8 @@ fn damage<S: Sink>(em: &mut Emitter<'_, S>, what: &str, problems: &[String]) -> 
 
 fn decode<S: Sink>(
     db: &ese::Database,
-    sidecars: &[String],
-    software: SoftwareChoice,
+    beside: &Beside,
+    software: &SoftwareChoice,
     em: &mut Emitter<'_, S>,
 ) -> io::Result<()> {
     let h = &db.header;
@@ -721,32 +858,11 @@ fn decode<S: Sink>(
         .filter(|p| !is_state_problem(p))
         .cloned()
         .collect();
-    let clean = h.state == ese::DatabaseState::CleanShutdown;
-    if !clean {
-        let logs = if sidecars.is_empty() {
-            "no ESE log file was collected beside it".to_string()
-        } else {
-            format!(
-                "{} ESE file(s) collected beside it, not read: {}",
-                sidecars.len(),
-                sidecars.join(", ")
-            )
-        };
-        em.error(
-            Severity::Warning,
-            "read",
-            "srum.dirty_database",
-            format!(
-                "database state {:?}: changes still only in its transaction logs are missing, because Forensicat reads the database as collected and does not replay ESE logs; {logs}",
-                h.state
-            ),
-            None,
-        )?;
-    }
+    beside.report(em, "srum.dirty_database", "srum.logs_incomplete")?;
     let mut damaged = damage(em, "database", &header_problems)?;
 
     // ---- the SOFTWARE hive ----
-    let (sw, sw_detail): (Option<&Software>, Value) = match &software {
+    let (sw, sw_detail): (Option<&Software>, Value) = match software {
         Ok(((rel, sid, facts), basis)) => (
             Some(facts.as_ref()),
             json!({
@@ -1034,13 +1150,13 @@ fn decode<S: Sink>(
             "format_revision": format!("0x{:x}", h.format_revision),
             "page_size": h.page_size,
             "pages": db.page_count(),
-            "state": format!("{:?}", h.state),
+            "state": format!("{:?}", beside.state),
             "header_from_shadow_copy": h.from_shadow,
             "repair_count": h.repair_count,
             "windows_version": format!("{}.{}.{}", h.windows_version.0, h.windows_version.1, h.windows_version.2),
         },
-        "ese_files_beside_it": sidecars,
-        "log_replay": "not done: the database is read as collected",
+        "ese_files_beside_it": beside.files,
+        "log_replay": beside.json(),
         "software_hive": sw_detail,
         "id_map": {
             "rows": id_rows,

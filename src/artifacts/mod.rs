@@ -32,7 +32,7 @@ pub mod text;
 pub mod transcript;
 pub mod wer;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -650,6 +650,9 @@ pub struct Stats {
     pub records: u64,
     /// Events written, by `kind`.
     pub events_by_kind: BTreeMap<&'static str, u64>,
+    /// Events of an ESE database whose logs were applied, by `ese_view`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub events_by_view: BTreeMap<&'static str, u64>,
     pub invalid_times: u64,
     /// Local times converted to UTC with the input's time zone.
     #[serde(skip_serializing_if = "is_zero")]
@@ -720,6 +723,23 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
+impl Stats {
+    /// Count the events of another reading of the same file too.
+    pub fn add_events(&mut self, other: &Stats) {
+        for (kind, n) in &other.events_by_kind {
+            *self.events_by_kind.entry(kind).or_default() += n;
+        }
+        for (view, n) in &other.events_by_view {
+            *self.events_by_view.entry(view).or_default() += n;
+        }
+        self.invalid_times += other.invalid_times;
+        self.local_times_converted += other.local_times_converted;
+        self.local_times_not_converted += other.local_times_not_converted;
+        self.first_time = self.first_time.into_iter().chain(other.first_time).min();
+        self.last_time = self.last_time.max(other.last_time);
+    }
+}
+
 /// Writes one artifact file's events and errors.
 pub struct Emitter<'a, S: Sink> {
     pub src: &'a SourceRef,
@@ -727,6 +747,63 @@ pub struct Emitter<'a, S: Sink> {
     pub stats: Stats,
     item: u64,
     body_key: &'static str,
+    /// For a database that is read before and after its logs are applied.
+    pub views: Option<Views<'a>>,
+}
+
+/// Compares the events of an ESE database as collected with those of the same
+/// database after its transaction logs were applied (`crate::ese_log`), so
+/// that each event says which of the two holds it. What is compared is the
+/// time and the content of an event, not its place in the file.
+pub struct Views<'a> {
+    pub seen: &'a mut HashMap<u128, u64>,
+    pub reading: Reading,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reading {
+    /// As collected, to note its events. Writes nothing.
+    Before,
+    /// After the logs were applied. Takes away what was noted.
+    After,
+    /// As collected again, for the events that are left.
+    Rest,
+}
+
+impl Views<'_> {
+    /// The view an event is written with, or `None` when it is not written.
+    fn view(&mut self, time: &TimeField, body: &Value, notes: &[String]) -> Option<&'static str> {
+        use std::hash::{Hash, Hasher};
+        let content = serde_json::to_vec(&(time, body, notes)).unwrap_or_default();
+        let half = |n: u8| {
+            let mut h = std::hash::DefaultHasher::new();
+            (n, &content).hash(&mut h);
+            u128::from(h.finish())
+        };
+        let id = half(0) << 64 | half(1);
+        if self.reading == Reading::Before {
+            *self.seen.entry(id).or_default() += 1;
+            return None;
+        }
+        let noted = match self.seen.get_mut(&id) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                true
+            }
+            _ => false,
+        };
+        match (self.reading, noted) {
+            (Reading::After, true) => Some("file_and_logs"),
+            (Reading::After, false) => Some("logs"),
+            (_, true) => Some("file_superseded_by_logs"),
+            (_, false) => None,
+        }
+    }
+
+    /// Only the reading with the logs reports what is wrong with the file.
+    fn reports(&self) -> bool {
+        self.reading == Reading::After
+    }
 }
 
 #[derive(Serialize)]
@@ -749,7 +826,18 @@ impl<'a, S: Sink> Emitter<'a, S> {
             stats: Stats::default(),
             item: 0,
             body_key: src.artifact,
+            views: None,
         }
+    }
+
+    /// The number (`item`) of the next event.
+    pub fn next_item(&self) -> u64 {
+        self.item
+    }
+
+    /// Number the events from `item` on.
+    pub fn start_at(&mut self, item: u64) {
+        self.item = item;
     }
 
     /// One timeline event. `locator` gets `item` added; `kind` is counted.
@@ -758,9 +846,19 @@ impl<'a, S: Sink> Emitter<'a, S> {
         time: TimeField,
         mut locator: Map<String, Value>,
         kind: &'static str,
-        body: Value,
+        mut body: Value,
         notes: Vec<String>,
     ) -> io::Result<()> {
+        if let Some(views) = &mut self.views {
+            let Some(view) = views.view(&time, &body, &notes) else {
+                return Ok(());
+            };
+            if let Value::Object(b) = &mut body {
+                b.insert("ese_view".into(), view.into());
+            }
+            locator.insert("view".into(), view.into());
+            *self.stats.events_by_view.entry(view).or_default() += 1;
+        }
         let item = self.item;
         self.item += 1;
         locator.insert("item".into(), Value::from(item));
@@ -800,6 +898,9 @@ impl<'a, S: Sink> Emitter<'a, S> {
         message: String,
         file_offset: Option<u64>,
     ) -> io::Result<()> {
+        if self.views.as_ref().is_some_and(|v| !v.reports()) {
+            return Ok(());
+        }
         let locator = Locator {
             file_offset,
             ..Default::default()

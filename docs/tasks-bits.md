@@ -96,9 +96,11 @@ own code (`src/bits.rs`), after ANSSI's
   state, id, name, description, the program to run and its arguments, the owner's SID, notification
   flags, a security descriptor, the file list, error counters and times, the program that created the
   job and the HTTP method.
-- The ESE logs beside the database (`edb.log`, `edb.chk`, `qmgr.jfm`, ...) are listed as `unsupported`
-  with the database they belong to. They are not replayed: a database that was copied while BITS had
-  it open gets one `bits.dirty_database` warning that says so.
+- For a database that was copied while BITS had it open, the transaction logs beside it (`edb.log`,
+  `edbXXXXX.log`) are applied on a copy in memory, and `ese_view` says which events come from them
+  ([ese-logs.md](ese-logs.md)). If a log is missing, the database is read as collected and gets one
+  `bits.dirty_database` warning. The other files beside it (`edb.chk`, `qmgr.jfm`, ...) are listed as
+  `unsupported` with the database they belong to.
 - Byte-identical copies are read once, as for SRUM. The collector keeps two copies of this folder.
 
 ### Deleted jobs
@@ -246,5 +248,4 @@ The Linux and Windows output for the samples is compared byte for byte.
 
 - `Schedule\TaskCache` in the SOFTWARE hive is not decoded into tasks. A task whose
   file was deleted is therefore not found.
-- ESE logs are not replayed, so a job written only to `edb.log` is not found.
 - The BITS peer cache (`Downloader\Cache`) is not read.

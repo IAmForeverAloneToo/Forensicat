@@ -143,10 +143,12 @@ def compare(out, root, expect, observed):
         rel = f["relative_path"]
         mine = ev[rel]
         # SrumECmd reads a copy with the ESE logs beside it replayed, or
-        # repaired with esentutl /p when it stays dirty; Forensicat reads the database
-        # as collected. Differences on a dirty database are counted apart and
-        # pinned by count, not reported as problems.
-        dirty = f["details"]["srum"]["ese"]["state"] != "CleanShutdown"
+        # repaired with esentutl /p when it stays dirty. Forensicat applies the
+        # logs too, and reads the database as collected when they are missing.
+        # Only then are differences counted apart and pinned by count, not
+        # reported as problems.
+        dirty = (f["details"]["srum"]["ese"]["state"] != "CleanShutdown"
+                 and f["details"]["srum"]["log_replay"]["state"] != "applied")
         DIRTY = "dirty database (SrumECmd replays its logs or repairs a copy; Forensicat reads it as collected): "
         joined = set()
         tables = {t["kind"] if t["kind"] != "other_provider" else t["name"]: t["name"]

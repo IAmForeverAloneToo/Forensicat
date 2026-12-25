@@ -73,7 +73,7 @@ fn bad(why: &str) -> io::Error {
 
 /// One raw LZ4 block (lz4_Block_format.md), decoded with a bounded window:
 /// a match reaches back at most 65,535 bytes.
-struct Lz4Block<'a> {
+pub(crate) struct Lz4Block<'a> {
     src: &'a [u8],
     at: usize,
     /// Bytes still to come, from the size written before the block.
@@ -88,7 +88,7 @@ const LZ4_WINDOW: usize = 65_535;
 const LZ4_FLUSH: usize = 1 << 20;
 
 impl<'a> Lz4Block<'a> {
-    fn new(src: &'a [u8], size: u64) -> io::Result<Self> {
+    pub(crate) fn new(src: &'a [u8], size: u64) -> io::Result<Self> {
         // a sequence byte makes at most 255 bytes of output
         if size > (src.len() as u64).saturating_mul(255) {
             return Err(bad("the LZ4 block is too short for its decompressed size"));

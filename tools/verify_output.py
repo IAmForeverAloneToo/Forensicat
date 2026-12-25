@@ -2074,6 +2074,7 @@ def main(out, inp):
     linux_counts = collections.Counter()
     applog_counts = collections.Counter()
     srum_counts = collections.Counter()
+    ese_log_counts = collections.Counter()
     etl_counts = collections.Counter()
     ntfs_counts = collections.Counter()
     etl_cache = EtlCache()
@@ -2142,6 +2143,13 @@ def main(out, inp):
             elif s.get("artifact") in APPLOG_ARTIFACTS:
                 problems.extend("event line %d: %s" % (n, p) for p in check_applog_event(h, o, f))
                 applog_counts[s["artifact"]] += 1
+            elif "ese_view" in o.get(s.get("artifact"), {}) and o["locator"].get("view") != "file_superseded_by_logs":
+                # the locator is a place in the database with its logs
+                # applied, which is in no file (tests/ese_logs.rs and
+                # tools/ese-log-eval check those)
+                if o["locator"].get("view") != o[s["artifact"]]["ese_view"]:
+                    problems.append("event line %d: locator view differs from ese_view" % n)
+                ese_log_counts[o[s["artifact"]]["ese_view"]] += 1
             elif s.get("artifact") == "srum":
                 problems.extend("event line %d: %s" % (n, p) for p in check_srum_event(h, o, f))
                 srum_counts[o["srum"]["kind"]] += 1
@@ -2268,6 +2276,7 @@ def main(out, inp):
         "linux_events_read_back": dict(sorted(linux_counts.items())),
         "applog_events_read_back": dict(sorted(applog_counts.items())),
         "srum_events_read_back": dict(sorted(srum_counts.items())),
+        "ese_events_with_logs_not_read_back": dict(sorted(ese_log_counts.items())),
         "etl_events_read_back": dict(sorted(etl_counts.items())),
         "browser_events_read_back": dict(sorted(browser_counts.items())),
         "outlook_pst_events_read_back": dict(sorted(pst_counts.items())),

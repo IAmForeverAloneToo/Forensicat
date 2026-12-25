@@ -14,7 +14,7 @@
  "regp": {"bam": 97, "by_name": 6, "copies": 0, "listed_only": 1669, "rows": 80, "runs": 26, "userassist": 26},
  "samples": {"application_error": 3, "by_name": 0, "copies": 2577, "listed_only": 0, "rows": 151, "runs": 1079, "security_4688": 522, "security_4688_parent": 126, "security_event": 55075, "sysmon_1": 583, "sysmon_1_parent": 583, "sysmon_event": 1539},
  "shell": {"by_name": 0, "copies": 9, "listed_only": 0, "prefetch": 115, "rows": 30, "runs": 115},
- "shell-damaged": {"by_name": 201, "copies": 907, "listed_only": 0, "prefetch": 117, "rows": 40, "runs": 116},
+ "shell-damaged": {"by_name": 180, "copies": 903, "listed_only": 0, "prefetch": 112, "rows": 42, "runs": 111},
  "srum": {"by_name": 10927, "copies": 8180, "listed_only": 0, "rows": 850, "runs": 0, "srum_app_resource_usage": 19765, "srum_app_timeline": 9572, "srum_network_usage": 1059},
  "winact": {"by_name": 0, "copies": 0, "listed_only": 0, "rows": 52, "runs": 0, "windows_timeline": 294},
  "windb": {"app_interactivity": 152, "app_permission_database": 4, "app_permission_registry": 8, "by_name": 23, "copies": 0, "error_report": 5, "listed_only": 0, "rows": 53, "runs": 145, "userassist": 23},

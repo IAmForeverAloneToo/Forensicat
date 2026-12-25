@@ -8,8 +8,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ALL = {"ci", "etl", "disk-image", "collector", "tasks-bits", "journal", "linux-logs", "live-data", "memory",
-       "linux-collector", "app-logs", "windb", "browser-files"}
-COLLECTOR = {"collector", "live-data", "memory", "linux-collector"}
+       "linux-collector", "app-logs", "windb", "browser-files", "docs"}
+# docs.yml runs both programs, as the documents do
+COLLECTOR = {"collector", "live-data", "memory", "linux-collector", "docs"}
 # the collector on Windows only: nothing of the parser, its samples or scripts
 WINDOWS = {"live-data", "memory"}
 
@@ -42,9 +43,10 @@ CASES = [
     # forensicat takes the files these name out of disk images
     (["crates/pounce/targets/windows.yaml"], ALL - COLLECTOR - {"disk-image"}),
     (["crates/pounce/src/engine.rs"], ALL - COLLECTOR - {"disk-image"}),
-    (["docs/pivots.md"], ALL - {"ci"}),
-    (["docs/live-data-format.md"], ALL - {"live-data"}),
-    (["docs/usn.md", "README.md"], ALL),
+    (["docs/pivots.md"], ALL - {"ci", "docs"}),
+    (["docs/live-data-format.md"], ALL - {"live-data", "docs"}),
+    (["docs/usn.md", "README.md"], ALL - {"docs"}),
+    (["docs/artifacts/prefetch.md"], ALL - {"docs"}),
     ([".github/workflows/etl.yml"], ALL - {"etl"}),
     ([".github/workflows/ci.yml"], ALL - {"ci"}),
     # the tools only one workflow uses
@@ -62,6 +64,7 @@ CASES = [
     (["tools/disk-image/a.py"], ALL - {"disk-image"}),
     (["tools/linux-vm/vm.py"], ALL),  # linux-vm.yml, which names what it reads, runs it
     (["fuzz/run.sh"], ALL - {"ci"}),  # fuzz.yml runs it; a test of ci.yml reads readers.json
+    (["tools/docs-check/examples.yaml"], ALL - {"docs"}),
     # shared tools, and new ones nobody has named yet
     (["tools/verify_output.py"], WINDOWS),
     (["tools/export-eval/a.py"], WINDOWS),
@@ -71,7 +74,7 @@ for changed, want in CASES:
     code, left = table(*changed)
     assert code == 0 and left == want, (changed, code, left, want)
 docs = [f"docs/{i}.md" for i in range(300)]
-assert table(*docs) == (0, ALL)
+assert table(*docs) == (0, ALL - {"docs"})
 assert table(*docs, "src/run.rs") == (1, {"memory"})  # GitHub reads 300 files and may miss the last
 assert table(*docs[1:], "src/run.rs") == (0, {"memory"})
 # no workflow skips a tool or script that it, or a script it calls, names

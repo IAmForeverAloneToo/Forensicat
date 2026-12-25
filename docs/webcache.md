@@ -138,7 +138,6 @@ and the equivalents for the other kinds.
 
 ## Not read
 
-- ESE transaction logs (a dirty database lacks what only its logs hold).
 - The cached files themselves (`INetCache`).
 - Deleted records in free space.
 

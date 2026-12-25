@@ -6,7 +6,7 @@ collected and after. `pounce send` finishes an upload that was cut off, or
 sends a collection that was made without `--upload`. The local copy always
 stays.
 
-```
+```powershell
 pounce.exe --upload link.txt
 pounce.exe --upload link.txt --bandwidth 5MiB --part-size 500MiB
 pounce.exe send pounce_HOST_20261214T101500Z.tar.zst --upload link.txt
@@ -49,7 +49,7 @@ Lines that begin with `#` are left out.
 A shared access signature (SAS) for a container, with the permission to create
 (`c`) and write (`w`):
 
-```
+```sh
 az storage container generate-sas --account-name <account> --name <container> \
     --permissions cw --expiry 2026-12-15T10:00Z --https-only --auth-mode login --as-user
 ```
@@ -62,7 +62,7 @@ service, the first that takes blocks with only that permission.
 
 One link for each file, each of which may start a resumable upload:
 
-```
+```sh
 gcloud storage sign-url gs://<bucket>/<case>/manifest.json gs://<bucket>/<case>/collection.tar.zst \
     --http-verb=POST --headers=x-goog-resumable=start --duration=12h \
     --impersonate-service-account=<service account> --format="value(signed_url)" > link.txt
@@ -127,7 +127,7 @@ How much has to be sent again:
 When it gives up, or pounce is stopped or killed, the collection is not
 affected. `pounce status` returns 7 and says how much is missing, and
 
-```
+```sh
 pounce send <any file of the collection> --upload link.txt
 ```
 

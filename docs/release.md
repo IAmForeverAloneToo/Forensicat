@@ -24,7 +24,7 @@ A package holds one folder, named like the package:
 | File | What it is |
 |---|---|
 | `forensicat.exe`, `forensicat`, `pounce.exe` or `pounce` | the program; the only executable in the package |
-| `README.md`, `docs/*.md` | usage, output formats, verification and limits of both programs (this file is `docs/release.md`) |
+| `README.md`, `docs/*.md`, `docs/artifacts/*.md` | quick starts, what each artifact tells you, usage, output formats, verification and limits of both programs (this file is `docs/release.md`) |
 | `LICENSE` | Forensicat's own license, AGPL-3.0-only (see [licensing.md](licensing.md)) |
 | `THIRD-PARTY-LICENSES.txt` | license expression and license, notice and copyright files of every Rust crate linked into this program, the notices of the C code in it (SQLite, public domain, in the parser; musl, MIT, in both programs for Linux), and those of tables and paths taken from other projects |
 | `BUILD-INFO.txt` | commit, workflow run, runner image, `rustc -vV`, and the SHA-256 of the program |
@@ -71,6 +71,10 @@ programs that the checks of its commit built and tested.
 
    On another branch, or with `trial` ticked, it does all of this but publish. A by-hand check on a PC
    is not required before a pre-release.
+
+4. **The quick starts.** They download a published version by its number, and `docs.yml` runs them on
+   every change. So change the number in `docs/quick-start-linux.md`, `docs/quick-start-windows.md` and
+   `README.md` after a release is out, not in the change that makes it.
 
 ## How the release is checked
 

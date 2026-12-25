@@ -58,7 +58,7 @@ segment**, holds the tar end-of-archive marker (two zero blocks), after
 Because concatenated streams decode as one, the whole file opens without
 Forensicat:
 
-```
+```sh
 zstd -dc pounce_HOST_20261214T101500Z.tar.zst | tar -xf -
 xz -dc   pounce_HOST_20261214T101500Z.tar.xz  | tar -xf -
 ```
@@ -127,7 +127,7 @@ changing one changes the other; `cp -r` makes a copy in which they are separate.
 `--part-size` cuts the compressed file into numbered parts of at most that
 size. Joined in order they are, byte for byte, one file as described above:
 
-```
+```sh
 cat pounce_HOST_20261214T101500Z.tar.zst.* | zstd -dc | tar -xf -
 ```
 
@@ -164,7 +164,7 @@ collection again.
 Each part is an age file of its own, around the compressed bytes, so the
 standard tools open them without Forensicat:
 
-```
+```sh
 age -d -i key.txt pounce_HOST_20261214T101500Z.manifest.json.age
 age -d -i key.txt pounce_HOST_20261214T101500Z.tar.zst.age | zstd -dc | tar -xf -
 

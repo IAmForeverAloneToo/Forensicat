@@ -24,6 +24,8 @@ pub enum Now {
     Unknown,
     /// It ended without saying so, and how that shows.
     Gone(String),
+    /// The collection is finished, but the run ended before its parser did.
+    Unparsed(String),
     Finished,
 }
 
@@ -37,7 +39,8 @@ fn age(utc: &str) -> Option<Duration> {
 }
 
 pub fn now(st: &Status) -> Now {
-    if !matches!(st.state, State::Starting | State::Running) {
+    let collected = !matches!(st.state, State::Starting | State::Running);
+    if collected && !st.parse.as_ref().is_some_and(|p| p.state.pending()) {
         return Now::Finished;
     }
     let Some(pid) = st.pid else {
@@ -48,6 +51,22 @@ pub fn now(st: &Status) -> Now {
     };
     let at = st.phase.as_deref().unwrap_or("start");
     let gone = |how: &str| {
+        if collected {
+            // the parser ends with the run; should it not have, it still writes
+            let parser = st.parse.as_ref().and_then(|p| Some((p.pid?, &p.pid_start)));
+            return match parser {
+                Some((p, start))
+                    if start.is_some()
+                        && os::pid_alive(p) != Some(false)
+                        && os::pid_start(p) == *start =>
+                {
+                    Now::Running
+                }
+                _ => Now::Unparsed(format!(
+                    "the collector (pid {pid}) {how} before the parser was done"
+                )),
+            };
+        }
         Now::Gone(format!(
             "the collector (pid {pid}) {how} in the phase {at:?} and the run did not finish"
         ))
@@ -72,6 +91,8 @@ struct Run {
 }
 
 const STATUS: &str = ".status.json";
+/// What the parser writes, with --parse.
+pub const TIMELINE: &str = ".timeline";
 
 impl Run {
     fn of(status: &Path) -> Option<Run> {
@@ -107,7 +128,19 @@ fn there(p: &Path) -> bool {
 /// Whether the run left something for cleanup to remove.
 pub fn leaves(status: &Path, st: &Status) -> bool {
     st.made.iter().any(|m| m.state != MadeState::Removed)
-        || Run::of(status).is_some_and(|r| there(&r.file(".work")) || there(&tmp_path(&r.status)))
+        || Run::of(status).is_some_and(|r| {
+            there(&r.file(".work"))
+                || there(&tmp_path(&r.status))
+                || (half_parsed(st) && there(&r.file(TIMELINE)))
+        })
+}
+
+/// Whether the folder of the parser's results holds only a part of them. One
+/// that the run knows to be gone, and that is there all the same, is not its.
+fn half_parsed(st: &Status) -> bool {
+    st.parse
+        .as_ref()
+        .is_some_and(|p| p.output.is_some() && !p.state.good())
 }
 
 /// The host's part, so that the rules can be tested without one.
@@ -376,7 +409,7 @@ fn one(run: &Run, o: &Opts, host: &dyn Host) -> i32 {
             println!("whether the run (pid {pid}) is still going cannot be told from this account; nothing was touched");
             return STILL_RUNNING;
         }
-        Now::Gone(_) | Now::Finished => {}
+        Now::Gone(_) | Now::Unparsed(_) | Now::Finished => {}
     }
     let mut say = Say(match Log::append(&run.file(".log")) {
         Ok(l) => Some(l),
@@ -389,6 +422,12 @@ fn one(run: &Run, o: &Opts, host: &dyn Host) -> i32 {
         say.info(&format!("interrupted: {why}"));
         st.state = State::Interrupted;
         st.error = Some(why.clone());
+    }
+    if let Now::Unparsed(why) = &state {
+        say.info(&format!("its timeline was not finished: {why}"));
+    }
+    if let Now::Gone(why) | Now::Unparsed(why) = &state {
+        crate::parse::gone(&mut st, why);
         st.updated_utc = now_utc();
         // from here on it counts as ended, whoever gets its process ID
         let _ = write_status(&st, &run.status);
@@ -405,13 +444,21 @@ fn one(run: &Run, o: &Opts, host: &dyn Host) -> i32 {
     for p in [run.file(".work"), tmp_path(&run.status)] {
         clean &= delete(&p, &mut say);
     }
+    if half_parsed(&st) {
+        let gone = delete(&run.file(TIMELINE), &mut say);
+        clean &= gone;
+        if let (true, Some(p)) = (gone, &mut st.parse) {
+            p.output = None;
+        }
+    }
     st.updated_utc = now_utc();
     if let Err(e) = write_status(&st, &run.status) {
         say.warn(&format!("{shown} not updated: {e}"));
         clean = false;
     }
     if o.output {
-        clean &= output(run, o.force, clean, say);
+        let parsed = st.parse.is_some_and(|p| p.output.is_some());
+        clean &= output(run, parsed, o.force, clean, say);
     } else if let (State::Interrupted, Some(c)) = (st.state, run.collection().first()) {
         say.info(&format!(
             "what was collected is kept: {} ({} finished segment(s); pounce verify checks them)",
@@ -431,7 +478,7 @@ fn one(run: &Run, o: &Opts, host: &dyn Host) -> i32 {
 }
 
 /// Delete what the run was for. True when it is gone.
-fn output(run: &Run, force: bool, clean: bool, mut say: Say) -> bool {
+fn output(run: &Run, parsed: bool, force: bool, clean: bool, mut say: Say) -> bool {
     if !clean {
         say.warn("the output is kept until the rest is gone: its status file says what to remove");
         return false;
@@ -451,7 +498,8 @@ fn output(run: &Run, force: bool, clean: bool, mut say: Say) -> bool {
     }
     let mut gone = true;
     let manifests = [run.file(".manifest.json"), run.file(".manifest.json.age")];
-    for p in c.into_iter().chain(manifests) {
+    let timeline = parsed.then(|| run.file(TIMELINE));
+    for p in timeline.into_iter().chain(c).chain(manifests) {
         gone &= delete(&p, &mut say);
     }
     // the log last but one, and nothing is written to it any more
@@ -571,7 +619,8 @@ pub fn cmd_cleanup(args: &[String]) -> i32 {
     if o.tools {
         if code == NOTHING_LEFT {
             // what the settings file names beside pounce was given to it too
-            let with = config::apply(&[], Opts::default(), &exe_dir()).unwrap_or_default();
+            let mut with = config::apply(&[], Opts::default(), &exe_dir()).unwrap_or_default();
+            with.parse = true;
             if !tools(&with, None) {
                 code = worse(code, SOMETHING_LEFT);
             }
@@ -583,7 +632,7 @@ pub fn cmd_cleanup(args: &[String]) -> i32 {
 }
 
 /// Delete pounce and what was put beside it for it: its settings file, the
-/// memory tool and the target list. True when all of it is gone, or will be
+/// memory tool, the target list and, if it was to parse, the parser. True when all of it is gone, or will be
 /// at the next start of Windows.
 pub fn tools(o: &Opts, log: Option<Log>) -> bool {
     let mut say = Say(log);
@@ -617,6 +666,7 @@ pub fn tools(o: &Opts, log: Option<Log>) -> bool {
             .filter(|p| same(p))
             .cloned(),
     );
+    list.extend(o.parse.then(|| dir.join(crate::parse::NAME)));
     list.sort();
     list.dedup();
     let mut gone = true;

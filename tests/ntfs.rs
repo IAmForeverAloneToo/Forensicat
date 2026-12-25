@@ -193,6 +193,106 @@ fn names_left_in_a_folder_index_are_found() {
     fs::remove_dir_all(&base).unwrap();
 }
 
+/// A record of a made-up `$MFT`: `flags` 1 is in use, 2 a folder.
+fn mft_record(sequence: u16, flags: u8, attributes: &[Vec<u8>]) -> Vec<u8> {
+    let mut b = file_record(sequence, attributes);
+    b[0x16] = flags;
+    b.resize(1024, 0);
+    protect(&mut b, 0x30);
+    b
+}
+
+/// The `$INDEX_ROOT` of a folder with index blocks.
+fn index_top(entries: &[Vec<u8>]) -> Vec<u8> {
+    let mut end = vec![0; 24];
+    set(&mut end, 8, &[24, 0, 0, 0, 3]);
+    let list = [entries.concat(), end].concat();
+    let n = (16 + list.len()) as u32;
+    let mut v = [0x30u32, 1, 4096, 1, 16, n, n, 1]
+        .iter()
+        .flat_map(|x| x.to_le_bytes())
+        .collect::<Vec<u8>>();
+    v.extend(list);
+    // the attribute is named, so its value starts eight bytes later
+    let mut b = attribute(0x90, &[&[0; 8], &v[..]].concat());
+    b[9] = 4;
+    set(&mut b, 0x0A, &0x18u16.to_le_bytes());
+    set(&mut b, 0x10, &(v.len() as u32).to_le_bytes());
+    set(&mut b, 0x14, &0x20u16.to_le_bytes());
+    set(&mut b, 0x18, b"$\0I\x003\x000\0");
+    b
+}
+
+/// The names at the top of a large index are in the folder's `$MFT` record,
+/// not in a block: with the `$MFT`, a left-over copy of one is no deleted
+/// name, and without it nothing is said about them.
+#[test]
+fn the_top_of_an_index_is_read_from_the_mft() {
+    let base = tmp("ntfs-index-top");
+    let (root, folder) = (reference(5, 5), reference(40, 3));
+    let mut standard = times(T);
+    standard.extend([0; 16]);
+    let standard = attribute(0x10, &standard);
+    let name = |of, n: &str| attribute(0x30, &file_name(of, n, T));
+    let top = index_top(&[
+        entry(
+            reference(60, 1),
+            &file_name(folder, "gone.txt", T + 9000 * S),
+        ),
+        entry(
+            reference(53, 1),
+            &file_name(folder, "half gone.txt", T + 5300 * S),
+        ),
+    ]);
+    let mft: Vec<u8> = (0..64)
+        .flat_map(|i| match i {
+            0 => mft_record(1, 1, &[standard.clone(), name(root, "$MFT")]),
+            5 => mft_record(5, 3, &[standard.clone(), name(root, ".")]),
+            40 => mft_record(3, 3, &[standard.clone(), name(root, "docs"), top.clone()]),
+            _ => mft_record(1, 0, &[]),
+        })
+        .collect();
+    let state = |with: bool| {
+        let inp = base.join(format!("in-{with}"));
+        put(&inp, "C/docs/$I30", &index());
+        if with {
+            put(&inp, "C/$MFT", &mft);
+        }
+        let out = base.join(format!("out-{with}"));
+        let o = run(&inp, &out, &[]);
+        assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+        let mut got: Vec<(String, Value, Value)> = events(&out, "ntfs_index")
+            .into_iter()
+            .map(|e| e["ntfs_index"].clone())
+            .filter(|x| x["found_in"] == "slack")
+            .map(|x| {
+                let name = x["name"].as_str().unwrap().to_string();
+                (name, x["path"].clone(), x["name_still_listed"].clone())
+            })
+            .collect();
+        got.dedup();
+        got
+    };
+    let is = |n: &str, path: &str, listed: Value| (n.to_string(), json!(path), listed);
+    assert_eq!(
+        state(true),
+        [
+            is("gone.txt", "\\docs\\gone.txt", json!(true)),
+            is(
+                "Übersicht 日本.txt",
+                "\\docs\\Übersicht 日本.txt",
+                json!(false)
+            ),
+        ]
+    );
+    let unknown = |n: &str| is(n, &format!("<unresolved:40-3>\\{n}"), Value::Null);
+    assert_eq!(
+        state(false),
+        ["gone.txt", "half gone.txt", "Übersicht 日本.txt"].map(unknown)
+    );
+    fs::remove_dir_all(&base).unwrap();
+}
+
 /// One log record: operation, undo operation, and their data.
 struct Rec<'a> {
     transaction: u32,
@@ -464,6 +564,71 @@ fn changes_are_read_from_the_log() {
     let between = ev[1]["ntfs_log"]["between"].as_array().unwrap();
     assert_eq!(between.len(), 2);
     assert!(between.iter().all(Value::is_string), "{between:?}");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// When a full index block is split, one entry moves up in the index: that
+/// changes no file. Taking back the creation of a file deletes none.
+#[test]
+fn work_inside_ntfs_is_not_taken_for_a_change() {
+    let base = tmp("ntfs-log-inside");
+    let inp = base.join("in");
+    let folder = reference(5, 5);
+    let key = |n: &str| file_name(folder, n, T);
+    let mut standard = times(T);
+    standard.extend([0; 16]);
+    let created = file_record(
+        1,
+        &[attribute(0x10, &standard), attribute(0x30, &key("new.txt"))],
+    );
+    let added = entry(reference(65, 1), &key("new.txt"));
+    // with the number of the block below it
+    let mut moved = entry(reference(64, 2), &key("old.txt"));
+    moved.extend(3u64.to_le_bytes());
+    let len = moved.len() as u8;
+    moved[8] = len;
+    moved[12] = 1;
+    let r = |redo, undo, redo_data, at, record| Rec {
+        transaction: 0x18,
+        redo,
+        undo,
+        redo_data,
+        undo_data: &[],
+        at,
+        record,
+    };
+    let none: &[u8] = &[];
+    put(
+        &inp,
+        "C/$LogFile",
+        &log_file(&[
+            r(0x00, 0x03, none, (0, 0), 65),
+            r(0x0E, 0x0F, &added, (0x40, 0), 0),
+            r(0x0E, 0x0F, &moved, (0x40, 0), 0),
+            r(0x02, 0x00, &created, (0, 0), 65),
+            r(FORGET, 0x01, none, (0, 0), 0),
+            r(0x00, 0x03, none, (0, 0), 66),
+            r(0x03, 0x01, none, (0, 0), 66),
+            r(FORGET, 0x01, none, (0, 0), 0),
+        ]),
+    );
+    let out = base.join("out");
+    let o = run(&inp, &out, &[]);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let got: Vec<_> = events(&out, "ntfs_log")
+        .iter()
+        .map(|e| {
+            let x = &e["ntfs_log"];
+            (x["operation"].clone(), x["name"].clone())
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (json!("file_created"), json!("new.txt")),
+            (json!("index_entry_moved"), json!("old.txt")),
+        ]
+    );
     fs::remove_dir_all(&base).unwrap();
 }
 

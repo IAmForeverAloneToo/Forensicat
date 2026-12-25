@@ -155,15 +155,18 @@ def cancel(add, rem):
     return keep, rem
 
 
+ENDS = (L.Noop, L.EndTopLevelAction, L.PrepareTransaction, L.CommitTransaction, L.ForgetTransaction)
+
+
 class Change:
     def __init__(self):
         self.seq, self.created, self.deleted, self.si = None, False, False, None
-        self.add, self.rem, self.iadd, self.irem, self.times, self.lsns = [], [], [], [], [], []
+        self.add, self.rem, self.iadd, self.irem, self.times, self.lsns, self.imoved = [], [], [], [], [], [], []
 
 
 def transaction(recs):
     """What a transaction did, as comparable tuples."""
-    by_file, owners, usns = {}, [], []
+    by_file, owners, usns, allocated = {}, [], [], set()
     decoded = []
     for r in recs:
         redo, undo = r.get_redo_operation(), r.get_undo_operation()
@@ -187,7 +190,7 @@ def transaction(recs):
         return next((f for f in hits if f[0] == entry), hits[0] if hits else (entry, None))
 
     for r, redo, add, rem in decoded:
-        entry = r.calculate_mft_target_number()
+        entry, undo = r.calculate_mft_target_number(), r.get_undo_operation()
         if redo == L.InitializeFileRecordSegment:
             x = record(r.get_redo_data(), r.get_target_block_size() * 512 or 1024)
             if x and x[2]:
@@ -205,10 +208,17 @@ def transaction(recs):
             t = si_update(r)
             if t:
                 of(entry, r.lsn).times.append((r.lsn,) + t)
+        elif redo == L.Noop and undo == L.DeallocateFileRecordSegment:
+            allocated.add(entry)
         if add:
-            of(add[0][0], r.lsn, add[0][1]).iadd.append(add[1])
+            # an entry with a block below it (flag 1): moved up by a split, not new
+            c = of(add[0][0], r.lsn, add[0][1])
+            (c.imoved if r.get_redo_data()[12] & 1 else c.iadd).append(add[1])
         if rem and redo in (L.DeleteIndexEntryRoot, L.DeleteIndexEntryAllocation):
             of(rem[0][0], r.lsn, rem[0][1]).irem.append(rem[1])
+
+    # compensation records that do more than end the transaction
+    undone = any(r.get_undo_operation() == L.CompensationLogRecord and redo not in ENDS for r, redo, _, _ in decoded)
 
     def usn_time(entry, reason):
         mine = [u for u in usns if u[1][0] == entry]
@@ -222,10 +232,11 @@ def transaction(recs):
         def op(kind, new, old, time, times=None, lsns=None):
             out.append((kind, entry, c.seq, tuple(lsns or c.lsns), names(new), names(old), iso(time), times))
         c.iadd, c.irem = cancel(c.iadd, c.irem)
+        c.imoved, c.irem = cancel(c.imoved, c.irem)
         if c.created:
             op("file_created", c.add, [], usn_time(entry, 0x100) or (c.si and c.si[2]),
                ({}, dict(zip(KEYS, map(iso, c.si)))) if c.si else None)
-        if c.deleted:
+        if c.deleted and not (undone and (c.created or entry in allocated)):
             op("file_deleted", c.irem + [r for r in c.rem if not any(same(r, i) for i in c.irem)], [],
                usn_time(entry, 0x200))
         elif not c.created:
@@ -237,6 +248,8 @@ def transaction(recs):
             if kind:
                 reason = 0x2000 if kind == "file_renamed" else 0x10000 if own else 0
                 op(kind, new, old, usn_time(entry, reason) or written)
+            elif c.imoved:
+                op("index_entry_moved", c.imoved, [], usn_time(entry, 0) or written)
         for lsn, old, new in c.times:
             if old == new:
                 continue
@@ -408,6 +421,8 @@ for f in manifest["files"]:
         report("USN records left out do not add up", len(left), s["usn_records_also_in_journal"])
     if left:
         j = os.path.join(args.input, s["journal"]["relative_path"])
+        if not os.path.exists(j):  # a file as extract.py names it
+            j = os.path.join(args.input, rel.split("/")[0], "$UsnJrnl_$J")
         data = open(j, "rb").read()
         for u in left:
             # version 2 and 3 records: the USN, right behind the parent reference

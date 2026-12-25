@@ -180,7 +180,7 @@ def compare(forensicat_path, plaso_path, root):
             return (rel, fr.group(1) if fr else None, at.group(1) if at else None,
                     r["date"], r["time"], r["MACB"])
         # Plaso does not read the unused end of a record
-        mine = [r for r in forensicat.get("forensicat/mft", []) if "$FILE_NAME (slack)" not in r["short"]]
+        mine = [r for r in forensicat.get("forensicat/mft", []) if "$FILE_NAME (slack)" not in r["desc"]]
         cat["mft_names_in_slack_only_in_forensicat"] += len(forensicat.get("forensicat/mft", [])) - len(mine)
         a = collections.Counter(key(r, r["filename"]) for r in mine)
         b = collections.Counter()

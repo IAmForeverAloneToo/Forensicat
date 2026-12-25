@@ -292,6 +292,28 @@ impl Volume {
         found
     }
 
+    /// The entries of the folder's index that are in its `$MFT` record: the
+    /// small index, or the top of a large one, whose names are in no block.
+    /// `None` when the `$MFT` does not say.
+    pub fn index_root(&mut self, folder: FileRef) -> Option<Vec<index::Entry>> {
+        let p = self.paths.as_mut()?;
+        let e = p.parser.get_entry(folder.entry).ok()?;
+        if !e.header.is_valid() || !e.is_allocated() || !e.is_dir() {
+            return None;
+        }
+        let root = |e: &mft::MftEntry| {
+            e.iter_attribute_records_matching(Some(vec![MftAttributeType::IndexRoot]))
+                .filter_map(Result::ok)
+                .find_map(|(h, rec)| match &h.residential_header {
+                    ResidentialHeader::Resident(r) if h.name == "$I30" => {
+                        r.value(rec).ok().map(index::root_entries)
+                    }
+                    _ => None,
+                })
+        };
+        root(&e).or_else(|| p.parser.get_extension_entries(&e).iter().find_map(root))
+    }
+
     /// Bytes per record of the paired `$MFT`.
     pub fn record_size(&mut self) -> Option<u32> {
         let p = self.paths.as_mut()?;

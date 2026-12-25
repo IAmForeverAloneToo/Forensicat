@@ -47,6 +47,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
+  # names on the test volume are not in the Windows console's code page
+  PYTHONUTF8: "1"
   # dfir_ntfs 1.1.20 (GPL-3.0), a test reference only: fetched here, never shipped
   DFIR_NTFS: ec3ae0884048ade106c91a68dab7c9fb3af393bf
 

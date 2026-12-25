@@ -845,7 +845,8 @@ pub fn open(
                 },
             );
         }
-        // the volume's folder indexes, as one file
+        // the volume's folder indexes, as one file of Forensicat's making,
+        // which is not among the volume's files counted here
         let mut indexes = match o.folder_indexes() {
             Ok(l) => l,
             Err(e) => {
@@ -871,8 +872,6 @@ pub fn open(
                 e.path = Vec::new();
                 size += e.size + ntfs_index::FRAME_LEN;
             }
-            selected += 1;
-            by_rule.insert("folder_index", 1);
             found.push(Discovered {
                 rel: rel.clone(),
                 abs: spool_dir.join(format!("i{}", members.len())),

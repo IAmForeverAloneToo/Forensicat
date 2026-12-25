@@ -1382,7 +1382,6 @@ fn left_names<S: Sink, R: io::Read + io::Seek>(
             }
             let mut event = serde_json::json!({
                 "attribute": record_slack::FIELD,
-                "record_offset": e.offset,
                 "mft_state": l.state.as_str(),
                 "macb": macb,
                 "timestamps": names,
@@ -1421,6 +1420,8 @@ fn left_names<S: Sink, R: io::Read + io::Seek>(
                 },
                 "event": event,
             });
+            // two of them in one record can have the same name and times
+            line["locator"]["record_offset"] = e.offset.into();
             if !n.is_empty() {
                 line["notes"] = n.into();
             }
@@ -1496,7 +1497,7 @@ mod tests {
         assert!(p.is_file(), "samples missing: run scripts/fetch-samples.sh");
         let a = decode(&p, CACHE_ENTRIES, CACHE_BYTES);
         let b = decode(&p, 16, 4096);
-        assert_eq!(a.0.len(), 57020);
+        assert_eq!(a.0.len(), 58984);
         assert!(a.0 == b.0 && a.1 == b.1);
     }
 

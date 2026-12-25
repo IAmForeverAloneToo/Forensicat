@@ -381,7 +381,7 @@ def check_mft_event(h, o, f):
     tf = o["time"]
     got = tf["filetime"] if tf["status"] == "valid" else int(tf["raw"])
     if ev["attribute"] == "$FILE_NAME (slack)":
-        at = ev["record_offset"]
+        at = loc["record_offset"]
         used = struct.unpack_from("<I", r, 0x18)[0]
         if at < used:
             return probs + ["a name in the record's unused end is at %d, before its end %d" % (at, used)]

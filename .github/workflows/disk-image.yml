@@ -99,7 +99,7 @@ jobs:
           # ntfs-3g mounts through FUSE, which needs root on the runner
           sudo bash tools/disk-image/make-disk.sh .samples-image-tree "$D"
           sudo chown -R "$(id -u):$(id -g)" "$D"
-          { grep -v '^#' tests/fixtures/image-tree.lock | cut -f1 | sed 's|^|p2/|'; echo 'p2/$MFT'; echo 'p1/Collected/System.evtx'; } > "$RUNNER_TEMP/want.txt"
+          { grep -v '^#' tests/fixtures/image-tree.lock | cut -f1 | sed 's|^|p2/|'; printf 'p2/%s\n' '$MFT' '$LogFile' '$I30'; echo 'p1/Collected/System.evtx'; } > "$RUNNER_TEMP/want.txt"
           python3 -I tools/disk-image/reference_tree.py "$D/disk.raw" "$RUNNER_TEMP/ref/disk" "$RUNNER_TEMP/want.txt"
           set +e
           ./target/release/forensicat timeline "$RUNNER_TEMP/ref/disk" --out "$RUNNER_TEMP/out-ref"

@@ -129,6 +129,9 @@ fn primary(names: &[Name]) -> Option<&Name> {
     names.iter().min_by_key(|n| n.rank())
 }
 
+/// Flag of an index entry that has a block of entries below it.
+const HAS_SUBNODE: u8 = 0x01;
+
 /// Where the first attribute of a record is, which is the file's
 /// `$STANDARD_INFORMATION`: in records of 1024 and 4096 bytes, and in the
 /// format of Windows 2000.
@@ -178,12 +181,18 @@ struct FileChange {
     sequence: Option<u16>,
     created: bool,
     deleted: bool,
+    /// A record was taken for a new file, but nothing written into it yet.
+    allocated: bool,
     /// `$FILE_NAME` attributes added and removed.
     added: Vec<Name>,
     removed: Vec<Name>,
     /// Folder index entries added and removed.
     index_added: Vec<Name>,
     index_removed: Vec<Name>,
+    /// Index entries added above others. A new name always goes into a block
+    /// at the bottom of the index; one is put higher only when NTFS splits
+    /// a full block or fills the place of a deleted entry.
+    index_moved: Vec<Name>,
     /// Times the new file record was written with.
     record_times: Option<StandardTimes>,
     /// `$STANDARD_INFORMATION` time updates: record index, old, new.
@@ -422,11 +431,14 @@ impl Log<'_> {
                     }
                 }
                 Operation::AddIndexEntryRoot | Operation::AddIndexEntryAllocation => {
+                    let above = u.redo_data.get(12).is_some_and(|f| f & HAS_SUBNODE != 0);
                     for n in &u.redo_names {
                         if let Some(f) = n.file {
-                            touch(&mut by_file, i, f.entry(), Some(f.sequence()))
-                                .index_added
-                                .push(Name::of(n));
+                            let c = touch(&mut by_file, i, f.entry(), Some(f.sequence()));
+                            match above {
+                                true => c.index_moved.push(Name::of(n)),
+                                false => c.index_added.push(Name::of(n)),
+                            }
                         }
                     }
                 }
@@ -452,9 +464,15 @@ impl Log<'_> {
                         ));
                     }
                 }
+                Operation::Noop if u.undo == Operation::DeallocateFileRecordSegment => {
+                    if let Some(entry) = u.mft_record {
+                        by_file.entry(entry).or_default().allocated = true;
+                    }
+                }
                 _ => {}
             }
         }
+        by_file.retain(|_, c| !c.records.is_empty());
         by_file
     }
 
@@ -993,8 +1011,10 @@ fn describe(
     };
     let moved = c.index_added.len();
     cancel(&mut c.index_added, &mut c.index_removed);
+    let above = c.index_moved.len();
+    cancel(&mut c.index_moved, &mut c.index_removed);
     if c.added.is_empty() && c.removed.is_empty() && !c.created && !c.deleted {
-        n.moved += (moved - c.index_added.len()) as u64;
+        n.moved += (moved - c.index_added.len() + above - c.index_moved.len()) as u64;
     }
     if c.created {
         let own = c.record_times.and_then(|t| t.changed.and_then(ticks));
@@ -1014,7 +1034,8 @@ fn describe(
                 names.push(r);
             }
         }
-        if !c.created || !tx.rolled_back {
+        // undoing the creation of a file deletes none
+        if !(c.created || c.allocated) || !tx.rolled_back {
             ops.push(op(
                 "file_deleted",
                 names,
@@ -1030,17 +1051,20 @@ fn describe(
             (false, true) => ("name_added", &["HARD_LINK_CHANGE"]),
             (true, false) => ("name_removed", &["HARD_LINK_CHANGE"]),
             // the index entry without the file's own attribute: the rest of
-            // the transaction is lost, or NTFS split an index block
+            // the transaction is lost
             (true, true) => match (c.index_added.is_empty(), c.index_removed.is_empty()) {
                 (false, true) => ("index_entry_added", &[]),
                 (true, false) => ("index_entry_removed", &[]),
                 (false, false) => ("file_renamed", &["RENAME_NEW_NAME"]),
+                (true, true) if !c.index_moved.is_empty() => ("index_entry_moved", &[]),
                 (true, true) => ("", &[]),
             },
         };
         if !kind.is_empty() {
             let (new, old) = if changed {
                 (c.added, c.removed)
+            } else if kind == "index_entry_moved" {
+                (c.index_moved, Vec::new())
             } else {
                 (c.index_added, c.index_removed)
             };
@@ -1298,6 +1322,7 @@ pub fn row(v: &Value, row: &mut Row) {
         "name_removed" => "Name removed",
         "index_entry_added" => "Folder index entry added",
         "index_entry_removed" => "Folder index entry removed",
+        "index_entry_moved" => "Folder index entry moved (the file did not change)",
         "times_changed" => "Times changed",
         "usn_record" => "Change journal record",
         o => o,

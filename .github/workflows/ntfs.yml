@@ -20,6 +20,7 @@ on:
       - '!tools/browser-eval/**'
       - '!tools/collection/**'
       - '!tools/disk-image/**'
+      - '!tools/ese-log-eval/**'
       - '!tools/etl-eval/**'
       - '!tools/journal-eval/**'
       - '!tools/linux-collector/**'

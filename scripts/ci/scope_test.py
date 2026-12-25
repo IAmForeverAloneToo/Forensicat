@@ -50,6 +50,7 @@ CASES = [
     # the tools only one workflow uses
     (["tools/applog-eval/run.sh"], ALL - {"app-logs"}),
     (["tools/windb-eval/run.sh"], ALL - {"windb", "browser-files"}),  # browser-eval uses its common.py
+    (["tools/ese-log-eval/make_dirty.py"], ALL),  # ese-logs.yml, which names the sources it reads, runs it
     (["tools/etl-eval/compare_dissect.py"], ALL - {"etl"}),
     (["tools/live-eval/compare.py"], ALL - {"live-data"}),
     (["tools/memory-eval/check.py"], ALL - {"memory"}),

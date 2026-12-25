@@ -354,6 +354,11 @@ pub fn from_event(v: &Value) -> Result<Row, String> {
         a if crate::browser::ARTIFACTS.contains(&a) => webhist(v, a, &mut row),
         _ => generic(v, &mut row),
     }
+    if let Some(view) = v["locator"]["view"].as_str() {
+        if v[&artifact]["ese_view"].is_string() {
+            row.desc = format!("{} [ESE view: {view}]", row.desc);
+        }
+    }
     if !row.time.is_valid() {
         // As Plaso writes an event without a time: MACB "....", type
         // "Not a time". What the time would have been stays in `extra`.

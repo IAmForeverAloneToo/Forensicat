@@ -23,6 +23,7 @@ on:
       - '!tools/linux-vm/**'
       - '!tools/live-eval/**'
       - '!tools/memory-eval/**'
+      - '!tools/ese-log-eval/**'
       - '!tools/ntfs-eval/**'
       - '!tools/task-bits-eval/**'
       - '!tools/windb-eval/**'

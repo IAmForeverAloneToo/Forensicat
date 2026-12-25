@@ -561,6 +561,31 @@ hash Windows gave it. How each is checked, with the local results, and the known
 (it needs diskpart and the Volume Shadow Copy service).
 
 <a id="ci-layout"></a>
+## Speed
+
+Once `timeline.jsonl` is written, the exports, the pivots, the Sigma hits, the table of programs, the
+joins of running processes and the checks that read them back work on every core. The bytes written
+are the same as when one core did it. Measured on a cloud machine with 4 cores (Intel Xeon, 2.1 GHz) with
+public samples only, the program before this change (commit 3e81ab2) against the one after it:
+
+| Input | Events | Before | After |
+|---|---:|---:|---:|
+| 24 copies of the largest `$MFT` sample and three of the EVTX samples, 550 MB (`tools/speed.py`) | 1,677,957 | 141 s | 46 s |
+| the part of that after `timeline.jsonl` was written | | 128 s | 34 s |
+| 13 sample sets in one input, 1,716 files, 1.1 GB | 1,891,491 | 158 s | 64 s |
+| 3,769 SigmaHQ rule files over 278 attack logs, the whole run | 37,364 | 12.6 s | 3.8 s |
+
+- **Same output.** `tools/compare_runs.py` found every file equal between the two versions, with 1,
+  4 and 13 workers, on 20 sample sets (EVTX, `$MFT`, USN, registry, shell items, browsers, SRUM, text
+  logs, ETL, PST, Timeline and WebCache, tasks and BITS, Linux logs, journals, support logs, attack
+  logs and others), on the Sigma run above with 1 and 4 workers, and on the collections of
+  `tools/live-eval/samples.sh` (1,201 processes).
+- **Memory.** A 128 MB `$MFT` with `--sort-memory-mb 8`: 20.6 MiB with 1 worker, as before, 29.9 MiB
+  with 4 and 73.7 MiB with 16 (20 MiB before). With the default sort budget the peak did not change.
+- **Again.** `python3 -I tools/speed.py <old forensicat> <new forensicat> .samples <new directory>`
+  makes the first input from the pinned samples, times both and compares what they wrote.
+- `src/lines.rs` has the shared code and the tests of its order, its errors and its bound on memory.
+
 ## How CI is laid out
 
 `.github/workflows/ci.yml` runs the checks of `forensicat`. Linux and Windows run at the same time,

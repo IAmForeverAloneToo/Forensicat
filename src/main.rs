@@ -30,16 +30,17 @@ seconds in UTC and keep the full time in a text column.
 
 options:
   --out <dir>                  output directory (required)
-  --workers <n>                files decoded in parallel (default: CPU count, max 16)
+  --workers <n>                threads that decode files, write the exports and
+                               build the pivots (default: CPU count, max 16)
   --evidence-instance <label>  label stored on every event and error
                                (default: the input directory's name, or the
                                ZIP's or image's name without its extension)
   --sort-memory-mb <n>         memory for sorting before spilling to disk (default 256)
   --no-l2tcsv                  do not write timeline.l2t.csv (Plaso l2tcsv, UTC)
   --bodyfile                   also write timeline.body (TSK 3 body file, UTC seconds)
-  --image-files <artifacts|all>  from a disk image, read only the files Forensicat
-                               decodes, chosen by path (default), or every
-                               allocated file
+  --image-files <artifacts|all>  from a disk image, read the files pounce would
+                               collect and those Forensicat decodes, chosen by
+                               path (default), or every allocated file
   --identity <key-file>        the private key that opens an encrypted pounce
                                collection, as age-keygen wrote it (repeatable)
   --no-vss                     from a disk image, do not read shadow copies

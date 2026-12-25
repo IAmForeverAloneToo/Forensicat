@@ -312,7 +312,8 @@ The manifest's `sensitive_files` lists each secret, in both modes, with its
 path, owner, size, times and SHA-256, and `stored_as` when its contents were
 taken. The target's status is `recorded`, and the log says how many were
 left out. A file with a public name that contains a private key (an OpenSSH,
-PEM or PuTTY one) is treated as a secret.
+PEM or PuTTY one) is treated as a secret. So is a database file (`-wal`,
+`-shm`, `-journal`) or registry log beside a secret.
 
 The owner is the SID in the file's security descriptor, so it is there on a
 Windows run only. It gets a name when the user has a profile on the host or
@@ -623,6 +624,11 @@ A list can also start with `secrets:`, rules that apply to every target: a
 `path` pattern (`~/` is any user's home) and optional `public` globs of names
 that hold no secret. The first rule that matches a path decides. Case matters
 on Linux only.
+
+And with `anywhere:`, rules for `forensicat` alone, which takes the files the
+targets name out of a disk image too ([disk-images.md](disk-images.md#which-files-are-read)):
+an `id`, `paths` that match wherever a file lies, and optional `not` globs of
+names that a rule leaves out. pounce does not use them.
 
 Placeholders are listed at the top of `windows.yaml`.
 

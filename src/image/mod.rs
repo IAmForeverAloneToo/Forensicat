@@ -22,12 +22,14 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use forensicat_core::ntfs::hard_links;
 use serde_json::{json, Value};
 use sootmark_disk::{FatVolume, FileEntry as FsEntry, Filesystem, NtfsVolume, StreamKind};
 
 use crate::discover::{DiscoverError, Discovered, Kind};
 use crate::model::Severity;
 use crate::zip_input::{SpoolError, SpoolUsage};
+use targets::By;
 
 /// The libraries that read each layer, for the manifest and `--version`.
 pub const READERS: [(&str, &str); 6] = [
@@ -291,6 +293,13 @@ impl Open {
         match &self.fs {
             Fs::Ntfs(v) => v.files(&mut self.src),
             Fs::Fat(v) => Ok(v.files()),
+        }
+    }
+    /// The further names of files with hard links, each as an entry.
+    fn hard_links(&mut self, files: &[FsEntry]) -> io::Result<Vec<FsEntry>> {
+        match &self.fs {
+            Fs::Ntfs(v) => hard_links(v, &mut self.src, files),
+            Fs::Fat(_) => Ok(Vec::new()),
         }
     }
     /// The folder indexes that are not wholly inside their `$MFT` record.
@@ -779,6 +788,7 @@ pub fn open(
     }
 
     // ---- list each volume, one at a time, and choose its files ----
+    let chooser = targets::Chooser::new()?;
     let mut members: BTreeMap<String, Member> = BTreeMap::new();
     let mut found = Vec::new();
     let mut counts: Vec<Value> = Vec::new();
@@ -791,7 +801,15 @@ pub fn open(
                 continue;
             }
         };
-        let list = match o.files() {
+        let listing = o.files().and_then(|mut l| {
+            let listed = l.iter().filter(|e| e.kind == StreamKind::Data).count();
+            if !opts.all_files {
+                let more = o.hard_links(&l)?;
+                l.extend(more);
+            }
+            Ok((l, listed))
+        });
+        let (list, listed) = match listing {
             Ok(l) => l,
             Err(e) => {
                 run_level.push(error(
@@ -805,19 +823,21 @@ pub fn open(
                 continue;
             }
         };
-        let (mut listed, mut selected, mut dup) = (0u64, 0u64, 0u64);
-        let mut by_rule: BTreeMap<&'static str, u64> = BTreeMap::new();
-        for e in list {
-            if e.kind != StreamKind::Data {
-                continue;
-            }
-            listed += 1;
-            let rule = if opts.all_files {
-                Some("all")
-            } else {
-                targets::select(&e.path, e.stream.as_deref())
+        let (mut selected, mut dup) = (0u64, 0u64);
+        let mut by_target: BTreeMap<&str, u64> = BTreeMap::new();
+        let mut by_rule: BTreeMap<&str, u64> = BTreeMap::new();
+        let chosen = if opts.all_files {
+            BTreeMap::new()
+        } else {
+            chooser.choose(&list, v.fs == FsKind::Ntfs)
+        };
+        for (i, e) in list.into_iter().enumerate() {
+            let (counts, id) = match chosen.get(&i) {
+                Some(By::Target(id)) => (&mut by_target, *id),
+                Some(By::Anywhere(id)) => (&mut by_rule, *id),
+                None if opts.all_files && e.kind == StreamKind::Data => (&mut by_rule, "all"),
+                None => continue,
             };
-            let Some(rule) = rule else { continue };
             let rel = rel_of(&v.label, &e);
             if members.contains_key(&rel) {
                 dup += 1;
@@ -828,7 +848,7 @@ pub fn open(
             let want = HEAD_LEN.min(e.size);
             let _ = o.read(&e, &mut |r| r.take(want).read_to_end(&mut head).map(|_| ()));
             selected += 1;
-            *by_rule.entry(rule).or_default() += 1;
+            *counts.entry(id).or_default() += 1;
             found.push(Discovered {
                 rel: rel.clone(),
                 abs: spool_dir.join(format!("i{}", members.len())),
@@ -894,7 +914,8 @@ pub fn open(
         }
         counts.push(json!({
             "label": v.label, "evidence_instance": v.evidence_instance,
-            "files_listed": listed, "files_selected": selected, "selected_by_rule": by_rule,
+            "files_listed": listed, "files_selected": selected,
+            "selected_by_target": by_target, "selected_by_rule": by_rule,
             "folder_indexes": folder_indexes,
         }));
         // memory: the listing is rebuilt when the volume is next needed
@@ -921,7 +942,7 @@ pub fn open(
         "partition_scheme": format!("{scheme:?}").to_lowercase(),
         "volumes": vol_meta,
         "listing": counts,
-        "selection": if opts.all_files { "all allocated files (--image-files all)" } else { "the files Forensicat decodes, chosen by path (docs/disk-images.md)" },
+        "selection": if opts.all_files { "all allocated files (--image-files all)" } else { "those pounce collects from a running system in its standard profile, and wherever else they lie the kinds Forensicat decodes (docs/disk-images.md)" },
         "readers": READERS.iter().map(|(what, lib)| json!({"reads": what, "library": lib})).collect::<Vec<_>>(),
     });
     Ok(Opened {
@@ -1397,7 +1418,7 @@ pub fn report_section(input: &Value) -> String {
             );
         }
     }
-    let _ = writeln!(o, "\nA file's relative path starts with its volume: `p<N>/` for partition N, `volume/` for a disk with no partition table, and `p<N>-vss<M>/` for the volume as shadow copy M recorded it (1 is the oldest). An alternate data stream is `<path>:<stream>`. Each shadow copy is its own evidence instance, so its events are never merged with the live volume's. The image is opened read-only and is checked for change by the size and modification time of its files, before and after the run (not by hashing it). A hard link is listed under one of its names only. Differencing VHD and VHDX disks, Ex01 and L01 files, and encrypted volumes are not read. See docs/disk-images.md.\n");
+    let _ = writeln!(o, "\nA file's relative path starts with its volume: `p<N>/` for partition N, `volume/` for a disk with no partition table, and `p<N>-vss<M>/` for the volume as shadow copy M recorded it (1 is the oldest). An alternate data stream is `<path>:<stream>`. Each shadow copy is its own evidence instance, so its events are never merged with the live volume's. The image is opened read-only and is checked for change by the size and modification time of its files, before and after the run (not by hashing it). With --image-files all, a hard link is listed under one of its names only. Differencing VHD and VHDX disks, Ex01 and L01 files, and encrypted volumes are not read. See docs/disk-images.md.\n");
     o
 }
 

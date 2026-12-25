@@ -39,6 +39,9 @@ CASES = [
     # one file left in is enough
     (["crates/pounce/src/main.rs", "src/run.rs"], set()),
     (["crates/pounce/src/main.rs", "docs/pounce.md"], ALL - COLLECTOR),
+    # forensicat takes the files these name out of disk images
+    (["crates/pounce/targets/windows.yaml"], ALL - COLLECTOR - {"disk-image"}),
+    (["crates/pounce/src/engine.rs"], ALL - COLLECTOR - {"disk-image"}),
     (["docs/pivots.md"], ALL - {"ci"}),
     (["docs/live-data-format.md"], ALL - {"live-data"}),
     (["docs/usn.md", "README.md"], ALL),

@@ -118,8 +118,8 @@ forensicat timeline <input-directory | collection.zip | disk image | pounce coll
   --sort-memory-mb <n>         memory for sorting before spilling to disk (default 256)
   --no-l2tcsv                  do not write timeline.l2t.csv
   --bodyfile                   also write timeline.body (TSK body file, UTC)
-  --image-files <artifacts|all> from a disk image, read the files Forensicat decodes (default)
-                               or every allocated file
+  --image-files <artifacts|all> from a disk image, read the files pounce would collect and
+                               those Forensicat decodes (default), or every allocated file
   --identity <key-file>        the private key that opens an encrypted pounce collection (repeatable)
   --no-vss                     from a disk image, do not read Volume Shadow Copies
   --sigma <file-or-directory>  run the Sigma rules there over the event log records

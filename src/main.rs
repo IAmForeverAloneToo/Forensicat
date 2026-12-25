@@ -38,9 +38,9 @@ options:
   --sort-memory-mb <n>         memory for sorting before spilling to disk (default 256)
   --no-l2tcsv                  do not write timeline.l2t.csv (Plaso l2tcsv, UTC)
   --bodyfile                   also write timeline.body (TSK 3 body file, UTC seconds)
-  --image-files <artifacts|all>  from a disk image, read only the files Forensicat
-                               decodes, chosen by path (default), or every
-                               allocated file
+  --image-files <artifacts|all>  from a disk image, read the files pounce would
+                               collect and those Forensicat decodes, chosen by
+                               path (default), or every allocated file
   --identity <key-file>        the private key that opens an encrypted pounce
                                collection, as age-keygen wrote it (repeatable)
   --no-vss                     from a disk image, do not read shadow copies

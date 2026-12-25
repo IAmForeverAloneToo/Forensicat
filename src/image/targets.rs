@@ -1,315 +1,334 @@
 //! Which files of a volume in a disk image Forensicat reads.
 //!
 //! A Windows system volume holds hundreds of thousands of files and Forensicat
-//! decodes a few dozen kinds, so by default only the files those decoders
-//! read are taken from an image, chosen by path and name the way a triage
-//! collector chooses them (the same files the DFIR collector and KAPE's
-//! public target lists copy). Each rule names the decoder it feeds. The
-//! decoders still check every selected file's content, so a file selected
-//! by name that is not what its name says is reported as unsupported, as in
-//! a collected directory. `--image-files all` takes every allocated file
-//! instead (see docs/disk-images.md).
+//! decodes a few dozen kinds. From an image it reads
 //!
-//! Matching ignores letter case, as Windows does. A new decoder that reads a
-//! file kind from collections needs a rule here to read it from images too.
+//! - the files that `pounce` takes from a running system in its `standard`
+//!   profile, by the same target list and the same code
+//!   (`forensicat_core::pick`), so that an image and a collection of one
+//!   system give the same files;
+//! - and, because an image is searched whole, the files its decoders read
+//!   wherever else they lie: the list's `anywhere` rules.
+//!
+//! Both are in `crates/pounce/targets/windows.yaml`. The decoders check every
+//! file's content, so one that is not what its name says is reported as
+//! unsupported, as in a collected folder. `--image-files all` takes every
+//! allocated file instead (docs/disk-images.md).
 
-/// The rule that selects a file at `path` (components from the volume root)
-/// and data stream `stream` (`None`: the file's content), or `None`.
-pub fn select(path: &[String], stream: Option<&str>) -> Option<&'static str> {
-    let lower: Vec<String> = path.iter().map(|c| c.to_lowercase()).collect();
-    let l: Vec<&str> = lower.iter().map(String::as_str).collect();
-    if let Some(s) = stream {
-        // The USN change journal's records are the $J stream of
-        // $Extend\$UsnJrnl; no other alternate data stream is decoded.
-        return (l == ["$extend", "$usnjrnl"] && s.eq_ignore_ascii_case("$J"))
-            .then_some("usn_journal");
-    }
-    let name = *l.last()?;
-    let parent = if l.len() >= 2 { l[l.len() - 2] } else { "" };
-    if l == ["$mft"] {
-        return Some("mft");
-    }
-    if name.ends_with(".evtx") {
-        return Some("event_log");
-    }
-    if is_hive_or_log(name, parent) {
-        return Some("registry");
-    }
-    if name.ends_with(".pf") {
-        return Some("prefetch");
-    }
-    if name.ends_with(".lnk") {
-        return Some("lnk");
-    }
-    if name.ends_with(".automaticdestinations-ms") || name.ends_with(".customdestinations-ms") {
-        return Some("jump_list");
-    }
-    // Explorer writes a custom jump list to a temporary file in the same
-    // folder before renaming it; the decoder recognises one by content.
-    if parent == "customdestinations" {
-        return Some("jump_list");
-    }
-    if l.len() == 3 && l[0] == "$recycle.bin" && name.starts_with("$i") {
-        return Some("recycle_bin");
-    }
-    if name == "info2" && l.iter().any(|c| *c == "recycler" || *c == "recycled") {
-        return Some("recycle_bin");
-    }
-    if matches!(
-        name,
-        "pcaapplaunchdic.txt" | "pcageneraldb0.txt" | "pcageneraldb1.txt"
-    ) {
-        return Some("pca");
-    }
-    if name.starts_with("setupapi") && name.ends_with(".log") {
-        return Some("setupapi");
-    }
-    if name.starts_with("pfirewall.log") || (parent == "firewall" && name.contains(".log")) {
-        return Some("firewall_log");
-    }
-    if name.starts_with("powershell_transcript.") && name.ends_with(".txt") {
-        return Some("powershell_transcript");
-    }
-    const DETECTION: [&str; 5] = [
-        "windows defender",
-        "scans",
-        "history",
-        "service",
-        "detectionhistory",
-    ];
-    if l.windows(DETECTION.len()).any(|w| w == DETECTION) {
-        return Some("defender_detection_history");
-    }
-    if is_browser_file(&l, name) {
-        return Some("browser");
-    }
-    if parent == "sru" {
-        return Some("srum");
-    }
-    // The Windows Timeline (ConnectedDevicesPlatform\<account>\ActivitiesCache.db)
-    // and the push notification database (Windows\Notifications\wpndatabase.db),
-    // with their -wal and -shm files
-    let sqlite_base = ["-wal", "-shm", "-journal"]
-        .iter()
-        .find_map(|s| name.strip_suffix(s))
-        .unwrap_or(name);
-    if sqlite_base == "activitiescache.db" && l.contains(&"connecteddevicesplatform") {
-        return Some("windows_timeline");
-    }
-    if sqlite_base == "wpndatabase.db" && parent == "notifications" {
-        return Some("windows_push_notifications");
-    }
-    // WebCacheV01.dat and the ESE files beside it (V01*.log, V01.chk,
-    // V01res*.jrs, WebCacheV01.jfm), which the decoder lists
-    if parent == "webcache" && (name.starts_with("webcachev") || name.starts_with("v01")) {
-        return Some("webcache");
-    }
-    // User Access Logging: the databases of LogFiles\Sum with the ESE files
-    // beside them
-    if parent == "sum" && l.contains(&"logfiles") {
-        return Some("user_access_logging");
-    }
-    // The diagnostic events, the record of camera and microphone use, and
-    // Recall's window database (CoreAIPlatform.00\UKP\{GUID}\ukg.db)
-    if sqlite_base == "eventtranscript.db" {
-        return Some("windows_event_transcript");
-    }
-    if sqlite_base == "capabilityaccessmanager.db" {
-        return Some("windows_app_permissions");
-    }
-    if sqlite_base == "ukg.db" && l.contains(&"ukp") {
-        return Some("windows_recall");
-    }
-    // Windows Error Reporting's reports and Notepad's tabs and windows
-    if name.ends_with(".wer") {
-        return Some("windows_error_report");
-    }
-    if name.ends_with(".bin")
-        && matches!(parent, "tabstate" | "windowstate")
-        && l.iter().any(|c| c.starts_with("microsoft.windowsnotepad_"))
-    {
-        return Some("windows_notepad");
-    }
-    // Scheduled tasks: the XML files under System32\Tasks (SysWOW64\Tasks for
-    // 32-bit) in the task folders, and Windows\Tasks\*.job
-    if l.windows(2)
-        .any(|w| w[1] == "tasks" && matches!(w[0], "system32" | "syswow64"))
-        || (parent == "tasks" && name.ends_with(".job"))
-    {
-        return Some("scheduled_task");
-    }
-    // BITS: qmgr.db with the ESE files beside it, qmgr0.dat and qmgr1.dat
-    // (ProgramData, or All Users\Application Data on Windows XP)
-    if parent == "downloader"
-        && (name.starts_with("qmgr") || name.starts_with("edb"))
-        && l.contains(&"network")
-    {
-        return Some("bits");
-    }
-    if let Some(r) = application_log(&l, name, sqlite_base) {
-        return Some(r);
-    }
-    // Outlook data files are usually under AppData\Local\Microsoft\Outlook
-    // or Documents\Outlook Files, but a PST can be saved anywhere, so the
-    // extension decides wherever the file is. In a
-    // folder the decoder recognises a store by its !BDN header whatever its
-    // name; from an image only these names are taken by default.
-    if name.ends_with(".pst") || name.ends_with(".ost") {
-        return Some("outlook_pst");
-    }
-    // Event trace logs sit in many folders (the WDI boot and shutdown
-    // traces, ReadyBoot's beside Prefetch, Windows Error Reporting's, and
-    // any an administrator or a tool recorded), so the extension decides
-    // wherever the file is. The decoder still checks each one's content.
-    if name.ends_with(".etl") {
-        return Some("etl");
-    }
-    None
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use forensicat_core::pick::{self, Decision, Place, Tree, User, NTFS_METADATA};
+use forensicat_core::targets::{self, any_case, Cached, Kind, Lister, Meta, Scope, Target};
+use sootmark_disk::{FileEntry, StreamKind};
+
+/// The profile whose files an image gives.
+const PROFILE: &str = "standard";
+
+/// What chose a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum By<'a> {
+    /// A target of the collector's.
+    Target(&'a str),
+    /// A rule for files wherever they lie.
+    Anywhere(&'a str),
 }
 
-/// A hive Windows keeps (`config\SYSTEM` and its siblings, `NTUSER.DAT`,
-/// `UsrClass.dat`, `Amcache.hve`), or one of its transaction logs
-/// (`.LOG`, `.LOG1`, `.LOG2`) beside it.
-fn is_hive_or_log(name: &str, parent: &str) -> bool {
-    let base = ["", ".log", ".log1", ".log2"]
-        .iter()
-        .rev()
-        .find_map(|suffix| {
-            if suffix.is_empty() {
-                Some(name)
-            } else {
-                name.strip_suffix(suffix)
+/// The target list, ready for the volumes of an image.
+pub struct Chooser {
+    list: targets::List,
+}
+
+impl Chooser {
+    pub fn new() -> Result<Chooser, String> {
+        let list = targets::parse_list(targets::WINDOWS)
+            .map_err(|e| format!("built-in target list: {e}"))?;
+        Ok(Chooser { list })
+    }
+
+    /// The files of a volume to read, as positions in `entries`, each with
+    /// what chose it. `ntfs`: the volume has NTFS metadata.
+    pub fn choose(&self, entries: &[FileEntry], ntfs: bool) -> BTreeMap<usize, By<'_>> {
+        let mut out = BTreeMap::new();
+        let mut tree = Tree::new();
+        let mut at: HashMap<String, usize> = HashMap::new();
+        for (i, e) in entries.iter().enumerate() {
+            if e.kind != StreamKind::Data || e.stream.is_some() {
+                continue;
             }
-        })
-        .unwrap_or(name);
-    match base {
-        "ntuser.dat" | "usrclass.dat" | "amcache.hve" => true,
-        "system" | "software" | "sam" | "security" | "default" => {
-            parent == "config" || parent == "regback"
+            let meta = Meta {
+                mtime_unix: e
+                    .times
+                    .modified
+                    .and_then(|t| t.ticks())
+                    .map(|t| t.div_euclid(10_000_000)),
+                ..Meta::default()
+            };
+            tree.file(&e.path, e.size, meta);
+            at.entry(pick::key(&e.path)).or_insert(i);
         }
-        _ => false,
+        tree.sort();
+        let system = System::of(&tree, entries);
+        let cache = Cached::new(&tree);
+        let place = system.place(&cache);
+        for t in self.targets(&system) {
+            if t.kind == Kind::NtfsMetadata && ntfs {
+                let metadata = entries.iter().enumerate().filter(|(_, e)| is_metadata(e));
+                for (i, _) in metadata {
+                    out.entry(i).or_insert(By::Target(&t.id));
+                }
+            }
+            for path in pick::files(&place, t) {
+                if let Some(&i) = at.get(&path.to_lowercase()) {
+                    out.entry(i).or_insert(By::Target(&t.id));
+                }
+            }
+        }
+        for (i, e) in entries.iter().enumerate() {
+            if e.kind != StreamKind::Data || e.stream.is_some() || out.contains_key(&i) {
+                continue;
+            }
+            if let Some(rule) = self.anywhere(&e.path) {
+                out.insert(i, By::Anywhere(rule));
+            }
+        }
+        out
+    }
+
+    /// The targets a run of `pounce` in the standard profile works through
+    /// on this volume: those of the system's own drive, or those of any
+    /// other drive and of the profiles that lie there.
+    fn targets(&self, system: &System) -> impl Iterator<Item = &Target> {
+        let none = BTreeSet::new();
+        let choice = pick::Choice {
+            profile: PROFILE,
+            includes: &none,
+            skips: &none,
+            // a secret that the collector records with its hash and without
+            // its contents is read here for no more than that either
+            sensitive: false,
+            priority: false,
+        };
+        let windows = system.windows;
+        self.list
+            .targets
+            .iter()
+            .filter(move |t| match t.scope {
+                Scope::User => true,
+                Scope::OtherVolume => !windows,
+                _ => windows,
+            })
+            .filter(|t| !matches!(pick::decide(t, &choice), Decision::Skip(_)))
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+
+    /// The rule that takes a file wherever it lies.
+    fn anywhere(&self, path: &[String]) -> Option<&str> {
+        let path: Vec<Vec<char>> = path.iter().map(|c| any_case(c)).collect();
+        let rule = self.list.anywhere.iter().find(|r| r.takes(&path))?;
+        Some(&rule.id)
     }
 }
 
-/// The logs `crate::applogs` reads, in the folders their programs keep them.
-fn application_log(l: &[&str], name: &str, sqlite_base: &str) -> Option<&'static str> {
-    let within = |folder: &str| l[..l.len() - 1].contains(&folder);
-    if within("windows defender")
-        && (name.starts_with("mplog-") || name.starts_with("mpdetection-"))
-        && name.ends_with(".log")
-        || name == "mpcmdrun.log"
-    {
-        return Some("defender_log");
-    }
-    if within("anydesk")
-        && (name.ends_with(".trace")
-            || matches!(name, "connection_trace.txt" | "file_transfer_trace.txt"))
-    {
-        return Some("anydesk");
-    }
-    if within("teamviewer")
-        && (name.starts_with("connections") && name.ends_with(".txt")
-            || name.starts_with("teamviewer") && name.contains("_logfile"))
-    {
-        return Some("teamviewer");
-    }
-    if within("screenconnect") && (sqlite_base == "session.db" || name == "user.xml")
-        || name == "user.config" && l.iter().any(|c| c.starts_with("screenconnect client"))
-    {
-        return Some("screenconnect");
-    }
-    if within("psreadline") && name.ends_with("_history.txt") {
-        return Some("powershell_history");
-    }
-    if within("intunemanagementextension") && name.contains(".log") {
-        return Some("intune_log");
-    }
-    None
+fn is_metadata(e: &FileEntry) -> bool {
+    e.kind == StreamKind::Data
+        && NTFS_METADATA.iter().any(|(_, path, stream)| {
+            e.stream.as_deref() == *stream
+                && e.path.len() == path.len()
+                && e.path.iter().zip(*path).all(|(a, b)| a == b)
+        })
 }
 
-/// The files of a Chromium browser's profile under a `User Data` or
-/// `Opera Software` folder, and of Firefox's under `Profiles`, that
-/// Forensicat reads (docs/browser.md, docs/browser-profile.md), databases with
-/// their `-wal`, `-journal` and `-shm` files. A cache's `f_xxxxxx` files are
-/// bodies alone, which are not read.
-fn is_browser_file(l: &[&str], name: &str) -> bool {
-    let base = ["-wal", "-journal", "-shm"]
-        .iter()
-        .find_map(|s| name.strip_suffix(s))
-        .unwrap_or(name);
-    let parent = l.len().checked_sub(2).map_or("", |i| l[i]);
-    if l.contains(&"user data") || l.contains(&"opera software") {
-        return matches!(
-            base,
-            "history"
-                | "cookies"
-                | "web data"
-                | "extension activity"
-                | "login data"
-                | "login data for account"
-                | "top sites"
-                | "shortcuts"
-                | "favicons"
-                | "media history"
-                | "network action predictor"
-                | "dips"
-                | "collectionssqlite"
-        ) || matches!(
-            name,
-            "preferences"
-                | "secure preferences"
-                | "bookmarks"
-                | "bookmarks.bak"
-                | "accountbookmarks"
-                | "current session"
-                | "current tabs"
-                | "last session"
-                | "last tabs"
-        ) || parent == "sessions"
-            || matches!(parent, "cache" | "cache_data") && !name.starts_with("f_");
+/// What the target list needs to know of a volume.
+struct System {
+    /// The volume has a Windows folder.
+    windows: bool,
+    windir: String,
+    users: Vec<User>,
+    old_users: Vec<User>,
+}
+
+impl System {
+    fn of(tree: &Tree, entries: &[FileEntry]) -> System {
+        let root = tree.list("").unwrap_or_default();
+        let find = |n: &str| {
+            root.iter()
+                .find(|e| e.is_dir && e.name.eq_ignore_ascii_case(n))
+                .map(|e| e.name.clone())
+        };
+        let windir = find("Windows");
+        // The collector knows the profiles from the registry. Here they are
+        // the folders in Users, and every other folder that holds a user
+        // hive: a profile can lie anywhere.
+        let mut users = find("Users").map_or(Vec::new(), |u| pick::folder_users(tree, &u));
+        let mut known: BTreeSet<String> = users.iter().map(|u| u.rel.to_lowercase()).collect();
+        for e in entries {
+            let Some((name, folder)) = e.path.split_last() else {
+                continue;
+            };
+            let hive = name.eq_ignore_ascii_case("NTUSER.DAT")
+                && e.kind == StreamKind::Data
+                && e.stream.is_none();
+            if hive && !of_windows(folder) && known.insert(pick::key(folder)) {
+                users.push(User {
+                    name: folder.last().cloned().unwrap_or_default(),
+                    rel: folder.join("/"),
+                    sid: None,
+                });
+            }
+        }
+        System {
+            windows: windir.is_some(),
+            windir: windir.unwrap_or_else(|| "Windows".into()),
+            users,
+            old_users: find("Windows.old").map_or(Vec::new(), |o| {
+                pick::folder_users(tree, &format!("{o}/Users"))
+            }),
+        }
     }
-    if l.contains(&"profiles") {
-        return matches!(
-            base,
-            "places.sqlite"
-                | "cookies.sqlite"
-                | "downloads.sqlite"
-                | "formhistory.sqlite"
-                | "permissions.sqlite"
-                | "favicons.sqlite"
-                | "content-prefs.sqlite"
-                | "logins.db"
-        ) || matches!(
-            name,
-            "logins.json"
-                | "logins-backup.json"
-                | "extensions.json"
-                | "sessionstore.js"
-                | "sessionstore.jsonlz4"
-        ) || parent == "sessionstore-backups"
-            || parent == "entries" && l.contains(&"cache2");
+
+    fn place<'a>(&'a self, src: &'a Cached<'a>) -> Place<'a> {
+        Place {
+            src,
+            users: &self.users,
+            old_users: &self.old_users,
+            web_roots: &[],
+            docker_roots: &[],
+            vars: BTreeMap::from([("windir", self.windir.clone()), ("volume", "C:".into())]),
+        }
     }
-    false
+}
+
+/// A folder with a user hive that is no user's profile: the volume's root,
+/// the templates for new profiles, and what belongs to Windows itself or to
+/// the one before it.
+fn of_windows(folder: &[String]) -> bool {
+    let is = |c: &String, names: &[&str]| names.iter().any(|n| n.eq_ignore_ascii_case(c));
+    match (folder.first(), folder.last()) {
+        (Some(first), Some(last)) => {
+            is(first, &["Windows", "Windows.old"])
+                || is(last, &["Default", "Default User", "Public", "All Users"])
+        }
+        _ => true,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The `anywhere` rule for a path. The browsers' rules count as one.
     fn s(p: &str) -> Option<&'static str> {
-        let (p, stream) = match p.split_once(':') {
-            Some((a, b)) => (a, Some(b)),
-            None => (p, None),
-        };
+        static CHOOSER: std::sync::OnceLock<Chooser> = std::sync::OnceLock::new();
+        let c = CHOOSER.get_or_init(|| Chooser::new().unwrap());
         let v: Vec<String> = p.split('/').map(String::from).collect();
-        select(&v, stream)
+        match c.anywhere(&v) {
+            Some(r) if r.starts_with("browser") => Some("browser"),
+            r => r,
+        }
+    }
+
+    fn file(path: &str) -> FileEntry {
+        let (path, stream) = match path.split_once(':') {
+            Some((a, b)) => (a, Some(b.to_string())),
+            None => (path, None),
+        };
+        FileEntry {
+            path: path.split('/').map(String::from).collect(),
+            record: 0,
+            stream,
+            kind: StreamKind::Data,
+            size: 1,
+            times: Default::default(),
+        }
+    }
+
+    /// What is chosen of these files, each as `path by`.
+    fn chosen(paths: &[&str]) -> Vec<String> {
+        let entries: Vec<FileEntry> = paths.iter().map(|p| file(p)).collect();
+        let c = Chooser::new().unwrap();
+        c.choose(&entries, true)
+            .into_iter()
+            .map(|(i, by)| match by {
+                By::Target(id) => format!("{} target {id}", paths[i]),
+                By::Anywhere(id) => format!("{} anywhere {id}", paths[i]),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_system_volume_gives_what_a_live_run_takes() {
+        assert_eq!(
+            chosen(&[
+                "$MFT",
+                "$LogFile",
+                "$Bitmap",
+                "$Extend/$UsnJrnl:$J",
+                "$Extend/$UsnJrnl:$Max",
+                "$Secure:$SDS",
+                "Windows/System32/config/SYSTEM",
+                "Windows/System32/config/SYSTEM.LOG1",
+                "Windows/System32/drivers/etc/hosts",
+                "Windows/System32/notepad.exe",
+                "Users/alice/NTUSER.DAT",
+                "Users/alice/.ssh/id_ed25519",
+                "Users/alice/OneDrive - Example/Desktop/tool.lnk",
+                "Users/alice/Downloads/tool.lnk",
+                "Users/alice/Downloads/photo.jpg",
+                "Users/Default/AppData/Local/IconCache.db",
+                // a profile outside Users
+                "Profiles/bob/NTUSER.DAT",
+                "Profiles/bob/AppData/Local/IconCache.db",
+                "Windows.old/Windows/SchedLgU.txt",
+                "Windows.old/Users/carol/NTUSER.DAT",
+                "hiberfil.sys",
+            ]),
+            [
+                "$MFT target filesystem.ntfs_metadata",
+                "$LogFile target filesystem.ntfs_metadata",
+                "$Extend/$UsnJrnl:$J target filesystem.ntfs_metadata",
+                "$Extend/$UsnJrnl:$Max target filesystem.ntfs_metadata",
+                "Windows/System32/config/SYSTEM target credential_hives.system",
+                "Windows/System32/config/SYSTEM.LOG1 target credential_hives.system",
+                "Windows/System32/drivers/etc/hosts target persistence.hosts",
+                "Users/alice/NTUSER.DAT target registry.ntuser",
+                "Users/alice/.ssh/id_ed25519 target userdata.ssh",
+                "Users/alice/OneDrive - Example/Desktop/tool.lnk target userdata.desktop_lnk",
+                "Users/alice/Downloads/tool.lnk anywhere lnk",
+                "Profiles/bob/NTUSER.DAT target registry.ntuser",
+                "Profiles/bob/AppData/Local/IconCache.db target userdata.iconcache_legacy",
+                "Windows.old/Windows/SchedLgU.txt target windows_old.schedlgu",
+                "Windows.old/Users/carol/NTUSER.DAT target windows_old.user_hives",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_volume_without_windows_is_another_drive() {
+        assert_eq!(
+            chosen(&[
+                "$MFT",
+                "$Recycle.Bin/S-1-5-21-1-2-3-1001/$RABC123.docx",
+                "inetpub/logs/LogFiles/W3SVC1/u_ex260101.log",
+                "ProgramData/Tailscale/tailscaled.log",
+                "Users/alice/NTUSER.DAT",
+                "Users/alice/AppData/Local/IconCache.db",
+                "Backup/Security.evtx",
+                "Backup/notes.txt",
+            ]),
+            [
+                "$MFT target other_volumes.ntfs_metadata",
+                "$Recycle.Bin/S-1-5-21-1-2-3-1001/$RABC123.docx target other_volumes.recycle_bin",
+                "inetpub/logs/LogFiles/W3SVC1/u_ex260101.log target other_volumes.iis_logs",
+                "Users/alice/NTUSER.DAT target registry.ntuser",
+                "Users/alice/AppData/Local/IconCache.db target userdata.iconcache_legacy",
+                "Backup/Security.evtx anywhere event_log",
+            ]
+        );
     }
 
     #[test]
     fn selects_the_decoded_artifacts() {
-        assert_eq!(s("$MFT"), Some("mft"));
-        assert_eq!(s("$Extend/$UsnJrnl:$J"), Some("usn_journal"));
-        assert_eq!(s("$Extend/$UsnJrnl:$Max"), None);
         assert_eq!(
             s("Windows/System32/winevt/Logs/Security.evtx"),
             Some("event_log")

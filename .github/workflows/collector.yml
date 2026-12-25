@@ -8,6 +8,7 @@
 #            snapshot self-test, other drives (NTFS, a Dev Drive, exFAT), a detached run, verify, and forensicat on the result.
 #            GitHub's runner refuses CREATE_BREAKAWAY_FROM_JOB (access denied), so
 #            the detached run here takes the fallback that stays in the job.
+#            pounce --parse with the real parser, against parsing a copy of the collection.
 #            Then pounce killed in one phase after the other, the snapshot's
 #            making included, with nothing left once cleanup has run.
 # Kept out of ci.yml so other threads' CI changes do not collide.
@@ -125,7 +126,7 @@ jobs:
   windows:
     name: A live collection of the runner (Windows Server, shadow copy, detach)
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
@@ -285,6 +286,13 @@ jobs:
               --out "$(cygpath -w "$O")" || test $? -eq 3
             python -I tools/collection/parts.py target/release/pounce.exe "$(cygpath -w "$(ls "$O"/*.tar.zst.0001*)")" ${more:+"$K"}
           done
+
+      - name: Collected and parsed in one run, against parsing a copy; and what goes wrong on the way
+        if: "!cancelled()"
+        run: |
+          mkdir "$RUNNER_TEMP/parse"
+          python -I tools/collection/parse.py target/release/pounce.exe target/release/forensicat.exe \
+            "$(cygpath -w "$RUNNER_TEMP/parse")" --live
 
       - name: Killed in every phase, stopped with Ctrl-Break, the clock, and --cleanup
         if: "!cancelled()"

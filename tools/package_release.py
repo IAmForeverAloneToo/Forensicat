@@ -6,8 +6,8 @@
   package_release.py check <package file> [--extract <dir>]
   package_release.py check-dir <extracted-folder>
 
-The packages (PACKAGES below): forensicat for Windows x64, pounce for Windows x64, and pounce
-for Linux on x86_64 and aarch64. build writes dist/<product>-<version>-<platform>.zip (or
+The packages (PACKAGES below): forensicat and pounce, each for Windows x64 and for Linux on
+x86_64 and aarch64. build writes dist/<product>-<version>-<platform>.zip (or
 .tar.gz for Linux) and a .sha256 file beside it (`<hash>  <file name>`, the format of sha256sum
 and of Get-FileHash's hash). A package holds one folder, <product>-<version>-<platform>/, with
 the program, README.md, LICENSE, docs/*.md, THIRD-PARTY-LICENSES.txt, BUILD-INFO.txt and
@@ -35,6 +35,8 @@ from datetime import datetime, timezone
 # name -> (the program's file name, the archive's extension, the machine in the program's header)
 PACKAGES = {
     "forensicat-windows-x64": ("forensicat.exe", ".zip", "PE x64"),
+    "forensicat-linux-x86_64": ("forensicat", ".tar.gz", "ELF x86_64"),
+    "forensicat-linux-aarch64": ("forensicat", ".tar.gz", "ELF aarch64"),
     "pounce-windows-x64": ("pounce.exe", ".zip", "PE x64"),
     "pounce-linux-x86_64": ("pounce", ".tar.gz", "ELF x86_64"),
     "pounce-linux-aarch64": ("pounce", ".tar.gz", "ELF aarch64"),
@@ -181,7 +183,7 @@ def entries_of(path, data):
     for name, body, mode in found:
         if name in out:
             raise SystemExit(f"package_release: {name} is there twice")
-        if mode is not None and mode != (0o755 if name.count("/") == 1 and name.endswith("/pounce") else 0o644):
+        if mode is not None and mode != (0o755 if name.count("/") == 1 and name.endswith(("/pounce", "/forensicat")) else 0o644):
             raise SystemExit(f"package_release: {name} has mode {mode:o}")
         out[name] = body
     return out

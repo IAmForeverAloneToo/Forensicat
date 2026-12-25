@@ -32,7 +32,8 @@ pounce_<HOST>_<yyyymmddThhmmssZ>.log                the chain-of-custody log
 
 `pounce status [file-or-folder]` prints the newest status file in a folder
 (default: `out` in `pounce.toml`, or pounce's own) and returns 0 complete, 3 complete with partial or
-failed files or targets, 5 still running, 1 failed or interrupted. A run that was
+failed files or targets, 5 still running, 1 failed or interrupted, and, with `--parse`,
+6 when the collection is finished and good but has no [timeline](#collect-and-parse). A run that was
 killed is reported as interrupted; see [Interrupted runs](#interrupted-runs-and-cleanup).
 
 `pounce verify <collection>` checks a collection against its manifest and
@@ -62,6 +63,7 @@ what a test or a script that waits for the result wants.
 | `--priority`, `--low-impact` | How hard the run works the host; see [Pace](#pace). |
 | `--min-free-space <size>` | How much stays free on the disk the collection goes to (default 1 GiB, `0` turns it off); see [Free space](#free-space). |
 | `--time-server <host[:port]>` | Ask this time server once how far off the host's clock is; see [Clock](#clock). |
+| `--parse` | When the collection is finished, have the `forensicat` beside pounce make its timeline; see [Collect and parse](#collect-and-parse). |
 | `--cleanup` | Delete pounce and what was put beside it once the run has succeeded; see [Interrupted runs and cleanup](#interrupted-runs-and-cleanup). |
 | `--config <file>`, `--no-config` | Read this settings file, or none; see [Settings file](#settings-file). |
 | `--skip <group>` | Leave out `windows_old`, `credential_hives`, `other_volumes` ([Other drives](#other-drives)) or `live_data` (the lists in [Live data](#live-data-windows)). |
@@ -94,8 +96,8 @@ cleanup = true
 - The keys are the options' names with underscores: `profile`, `out`,
   `memory`, `memory_tool`, `memory_tool_args`, `memory_tool_sha256`, `lsass`,
   `sensitive`, `compression`, `part_size`, `encrypt_to`, `case`, `operator`, `include`, `skip`,
-  `targets`, `no_vss`, `foreground`, `time_server`, `min_free_space` and
-  `cleanup`. `pace` is `"priority"` or `"low-impact"`. What belongs to one run
+  `targets`, `no_vss`, `foreground`, `time_server`, `min_free_space`,
+  `parse` and `cleanup`. `pace` is `"priority"` or `"low-impact"`. What belongs to one run
   (`--source`, `--source-volume`, `--os`, `--volume`) is for the command line only.
 - An option on the command line wins over the file. The manifest's `settings`
   say for each value whether it came from a `flag`, `pounce.toml`, the
@@ -108,7 +110,7 @@ cleanup = true
   used only when it belongs to an administrator or root, to whoever runs
   pounce or to the owner of pounce itself, and, on Linux, when nobody else can
   write it. Otherwise the run stops and says so. `--config` uses it all the
-  same. The same rule decides whether a WinPmem found beside pounce is run.
+  same. The same rule decides whether a WinPmem or a `forensicat` found beside pounce is run.
 
 ### Parts and encryption
 
@@ -144,6 +146,60 @@ What a lost part costs, how to join and decrypt with standard tools, and what
 stays readable in the log and the status file are in
 [collection-format.md](collection-format.md#parts). Files with the same content are
 stored once in every collection; there is no option for it.
+
+### Collect and parse
+
+pounce collects and nothing more, unless you ask for more. With `--parse`, and
+the parser of the same release beside it (`forensicat.exe`, on Linux
+`forensicat`), it goes on once the collection is finished:
+
+```
+pounce.exe --profile quick --parse
+
+pounce_<HOST>_<yyyymmddThhmmssZ>.timeline\          what forensicat timeline writes: timeline.jsonl, report.md and so on
+```
+
+The timeline is the one `forensicat timeline` makes of the same collection on
+any other machine, file for file; only the manifest's run metadata (paths,
+times, workers) differ. `--parse` is a convenience, for a host that is the
+analyst's to use or a line that is too slow for the collection. When that is
+not so, collect only and parse elsewhere, because parsing changes the host far
+more than collecting does:
+
+- **Disk.** The parser unpacks the collection next to it and sorts events on
+  the same disk. Expect several times the size of the collection. All of it overwrites free space,
+  where deleted files may still be: give `--out` another drive when there is one.
+- **Time and load.** On a GitHub Windows Server machine a quick collection
+  gives 5 to 9 million events, which take the parser 14 to 21 minutes. A
+  low-impact run gives it one worker and, on Windows, the lowest CPU priority
+  (its disk use has normal priority there); on Linux it has the run's own nice 19 and idle
+  disk class. With `--priority` it uses what it wants.
+- **Virus scanners.** Unpacked evidence can hold what a scanner knows. A file
+  that a scanner takes away before it is read would be missing from the
+  timeline, so the run then says that no timeline was made.
+
+**The collection comes first.** It is closed, verified and has its final state
+and exit code in the status file before the parser starts, and from then on it
+can be fetched: `pounce status` says so and returns 5 until the parser is done.
+Whatever happens to the parser changes nothing about that. The status file's
+`parse` says what became of it, the log has its version, SHA-256 and last
+lines, and the exit code of the run and of `pounce status` is
+
+| Exit code | Collection | Timeline |
+|---|---|---|
+| 0 or 3 | As without `--parse` | Made. That the parser met damaged evidence files (its own exit status 3) is `complete_with_problems` in `parse` |
+| 6 | Finished, and verifies | None: the parser failed, was killed or stopped, or the disk was getting full |
+| 1 or 2 | Failed, interrupted, or does not verify | None: it was not started |
+
+- The parser has to be there and to answer before anything is collected.
+  Otherwise the run does not start (exit 64).
+- `--parse` and `--encrypt-to` exclude each other: only the private key opens
+  the collection, and it has no place on the host.
+- [Free space](#free-space) is kept here too. The parser is not started when
+  the collection would not fit unpacked, and is stopped when less than
+  `--min-free-space` is left.
+- Half a timeline is deleted. The parser ends when pounce does, even when
+  pounce is killed; `pounce cleanup` then deletes what it had written.
 
 ### Pace
 
@@ -206,13 +262,13 @@ A run that is killed, or that ends with the host, cannot do that. Then:
   byte. Each is a complete zstd or xz stream, so `zstd -dc` or `xz -dc` and
   `tar` read them up to there.
 - `pounce cleanup` removes what the run left on the host: its snapshot, its
-  memory driver with the service and the file, its work folder. It keeps what
-  was collected and writes what it did to the run's log.
+  memory driver with the service and the file, its work folder, and a timeline
+  that was not finished. It keeps what was collected and writes what it did to the run's log.
 
 ```
 pounce cleanup                                 every run where runs go by default
 pounce cleanup <folder|status file|collection>
-pounce cleanup <status file> --output          delete the collection, manifest, log and status file too
+pounce cleanup <status file> --output          delete the collection, timeline, manifest, log and status file too
 pounce cleanup --tools                         delete pounce and what was put beside it
 ```
 
@@ -231,7 +287,9 @@ going, 1 an error, 64 wrong usage.
 
 `--tools`, or `--cleanup` on the run itself once it has succeeded, deletes
 `pounce.toml`, a WinPmem, the `--memory-tool` and `--targets` files when they
-are in pounce's own folder, and pounce. A running program cannot delete itself
+are in pounce's own folder, the parser beside it (`--cleanup` only with
+`--parse`), and pounce. With `--parse`, a run without a timeline still counts
+as a success here: the collection is good, and can be parsed anywhere. A running program cannot delete itself
 on Windows: there pounce is marked for deletion at the next start of Windows,
 and the log says so. To have it gone at once, delete it by hand.
 
@@ -635,6 +693,13 @@ What the tests show, and on what:
 - `tools/collection/parts.py`, on the Linux and Windows runners' own
   collections and made-up ones: each part removed and damaged in turn, against what `age`, zstd and
   Python's `tarfile` still give back.
+- `crates/pounce/tests/parse.rs`: `--parse` with stand-ins for the parser that
+  fail, hang, leave files out or are not the parser at all. The collection's own
+  state, exit code and files must be the same each time.
+- `tools/collection/parse.py`, with the real parser, on Windows and on Linux
+  (x86_64 and arm64): the timeline made in the run against the one made of a
+  copy of the collection in another folder, for one file, for parts, for a
+  detached run, and for the machine itself; then the parser killed, pounce killed, and a stop.
 - `tests/collection.rs` (forensicat): a collection gives the same outputs as the
   folder it unpacks to; recorded problems and damage are reported.
 

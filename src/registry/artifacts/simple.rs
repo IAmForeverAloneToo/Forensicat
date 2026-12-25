@@ -162,7 +162,7 @@ pub fn rot13(s: &str) -> String {
 }
 
 /// A leading `{known folder GUID}` replaced by its default path.
-fn known_folder(name: &str) -> Option<(String, &'static str, &'static str)> {
+pub(crate) fn known_folder(name: &str) -> Option<(String, &'static str, &'static str)> {
     let rest = name.strip_prefix('{')?;
     let (g, tail) = rest.split_once('}')?;
     let g = g.to_ascii_lowercase();

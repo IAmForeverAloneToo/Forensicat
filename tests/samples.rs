@@ -317,6 +317,8 @@ fn outputs_identical_across_workers_memory_and_working_directory() {
             "pivots/network.jsonl",
             "pivots/persistence.jsonl",
             "pivots/powershell.jsonl",
+            "programs/programs.csv",
+            "programs/programs.jsonl",
             "report.md",
             "timeline.jsonl",
             "timeline.l2t.csv"

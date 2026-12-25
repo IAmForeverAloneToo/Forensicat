@@ -103,4 +103,7 @@ par "browsers, synthetic: ground truth, output, exports, pivots" browser_synthet
 par "Timeline and WebCache: output, exports, pivots" winact_checks
 par "Timeline, synthetic: ground truth, output, exports" winact_synthetic
 par "PST: output, exports, pivots" pst_checks
+for o in samples pivots reg art shell logs srum winact winsyn usn:none br:none brsyn:none pst:none; do
+  par "one row per program: ${o%%:*}" verify_programs "$WORK/out-${o%%:*}-win" "${o#*:}"
+done
 par_wait

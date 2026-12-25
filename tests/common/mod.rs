@@ -85,7 +85,7 @@ pub fn comparable_outputs(out: &Path) -> BTreeMap<String, Vec<u8>> {
     for e in fs::read_dir(out).unwrap() {
         let e = e.unwrap();
         let name = e.file_name().to_string_lossy().into_owned();
-        if name == "pivots" || name == "live" {
+        if name == "pivots" || name == "live" || name == "programs" {
             for p in fs::read_dir(e.path()).unwrap() {
                 let p = p.unwrap();
                 let n = format!("{name}/{}", p.file_name().to_string_lossy());

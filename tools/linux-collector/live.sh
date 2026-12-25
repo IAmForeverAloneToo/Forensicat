@@ -113,4 +113,5 @@ PY
 test $code = 3
 echo "== the running processes and their log lines"
 python3 "$here/../verify_live.py" "$res/timeline" --require 50
+python3 "$here/../verify_programs.py" "$res/timeline"
 python3 "$here/joins.py" check "$res/joins.json" "$res/timeline"

@@ -201,6 +201,7 @@ plaso_usn_image() {
 }
 
 group_files() {
+  local o
   par "run: EVTX and MFT samples (expect exit 3)" run_report $F 3 .samples "$WORK/out-linux" samples --bodyfile
   par "run: synthetic MFT" run_synth
   par "run: USN samples" run_report $F 0 .usn-samples/tree "$WORK/out-usn-linux" usn-samples --bodyfile
@@ -229,6 +230,9 @@ group_files() {
   par "USN: l2tcsv against Plaso on its own image" plaso_usn_image
   par "attack samples: independent output, pivot and export checks" attack_checks
   par "EVTX: Windows' own rendering" windows_rendering
+  for o in linux:samples pivots-linux:pivots usn-linux:none synth:none; do
+    par "one row per program: ${o%%:*}" verify_programs "$WORK/out-${o%%:*}" "${o#*:}"
+  done
   par "MFT: libfsntfs and fiwalk DFXML" libfsntfs
   par "synthetic MFT: libfsntfs and ground truth" libfsntfs_synth
   par "synthetic MFT: exports and mactime" exports_mactime out-synth
@@ -319,11 +323,13 @@ damaged() { # <mutated tree> <output> <expected exit> <evidence instance> [comma
   echo "forensicat exit status: $rc"
   test "$rc" -eq "$want"
   verify_output "$out" "$tree" > "$out-check.json" || { cat "$out-check.json"; return 1; }
+  verify_programs "$out"
   python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["status"], m["totals"])' "$out/manifest.json"
 }
 shell_damaged() {
   python3 -I tools/shell-eval/mutate.py .samples-shell "$WORK/shell-mutated" 12
   damaged "$WORK/shell-mutated" "$WORK/out-shell-mutated" 3 mutated
+  verify_programs "$WORK/out-shell-mutated" shell-damaged
 }
 # CRC-valid damage included
 pst_damaged() {
@@ -512,6 +518,11 @@ group_hives() {
   par "PST: damaged copies end in bounded time and memory" pst_damaged
   par "PST: ZIP equals the directory" zip_tree .samples-pst pst 0 out-pst-linux out-pst-zip pst-samples
 
+  for o in reg art shell logs srum winact winsyn br:none brsyn:none pst:none; do
+    par "one row per program: ${o%%:*}" verify_programs "$WORK/out-${o%%:*}-linux" "${o#*:}"
+  done
+  par "one row per program: registry, no logs" verify_programs "$WORK/out-regp-linux" regp
+  par "one row per program: logs, no SYSTEM hive" verify_programs "$WORK/out-logs-nozone" logs-nozone
   for o in reg art shell logs br brsyn pst; do par "$o: exports and mactime" exports_mactime out-$o-linux; done
   par "logs, no SYSTEM hive: exports and mactime" exports_mactime out-logs-nozone
   for o in art shell logs br brsyn; do par "$o: body file read by Plaso" plaso_body out-$o-linux; done

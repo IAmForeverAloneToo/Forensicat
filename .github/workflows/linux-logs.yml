@@ -109,6 +109,8 @@ jobs:
             set -- $x
             (cd "$RUNNER_TEMP/linux-eval" && python3 -I "$GITHUB_WORKSPACE/tools/verify_output.py" "$1" "$2" && python3 -I "$GITHUB_WORKSPACE/tools/verify_exports.py" "$1" --require l2tcsv,bodyfile)
           done
+          python3 -I tools/verify_programs.py "$RUNNER_TEMP/linux-eval/out-made"
+          python3 -I tools/verify_programs.py "$RUNNER_TEMP/linux-eval/out-samples" --expect tests/fixtures/programs-expected.json linux
 
   windows:
     name: Linux logs read on Windows
@@ -148,4 +150,5 @@ jobs:
           rc=0; ./target/release/forensicat.exe timeline .samples-linux --out "$RUNNER_TEMP/out-linux" --bodyfile || rc=$?
           test "$rc" = 3 # damaged samples among them
           python -I tools/verify_output.py "$RUNNER_TEMP/out-linux" .samples-linux
+          python -I tools/verify_programs.py "$RUNNER_TEMP/out-linux" --expect tests/fixtures/programs-expected.json linux
           python -I tools/verify_exports.py "$RUNNER_TEMP/out-linux" --require l2tcsv,bodyfile

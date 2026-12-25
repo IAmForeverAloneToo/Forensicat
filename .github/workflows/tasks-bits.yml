@@ -91,6 +91,7 @@ jobs:
           cat "$O/report.md"
           python3 -I tools/verify_output.py "$O" .samples-task-bits
           python3 -I tools/verify_pivots.py "$O" src/pivots/rules.json
+          python3 -I tools/verify_programs.py "$O" --expect tests/fixtures/programs-expected.json none
           python3 -I tools/verify_exports.py "$O" --require l2tcsv,bodyfile > "$RUNNER_TEMP/exports.json" || { cat "$RUNNER_TEMP/exports.json"; exit 1; }
           python3 -I tools/export-eval/mactime_check.py "$O/timeline.body"
 
@@ -182,6 +183,7 @@ jobs:
           rc=0
           python -I tools/verify_output.py "$O" "$F/input" || rc=1
           python -I tools/verify_pivots.py "$O" src/pivots/rules.json || rc=1
+          python -I tools/verify_programs.py "$O" || rc=1
           python -I tools/task-bits-eval/compare_windows.py "$O" "$F/truth" --min-tasks 100 --min-jobs 5 || rc=1
           exit $rc
 
@@ -196,6 +198,7 @@ jobs:
           O="$RUNNER_TEMP/out-tasks-bits"
           ./target/release/forensicat.exe timeline .samples-task-bits --out "$O" --evidence-instance task-bits-samples --bodyfile
           python -I tools/verify_output.py "$O" .samples-task-bits
+          python -I tools/verify_programs.py "$O" --expect tests/fixtures/programs-expected.json none
 
       - name: Keep the output for the comparison with Linux
         uses: actions/upload-artifact@v4

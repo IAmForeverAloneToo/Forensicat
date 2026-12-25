@@ -23,6 +23,12 @@ run_tree() {
 verify_output() { "$PY" -I tools/verify_output.py "$1" "$2"; }
 verify_pivots() { "$PY" -I tools/verify_pivots.py "$1" "$RULES"; }
 
+# verify_programs <output> [name in the fixture]: one row per program, made again. "none"
+# is for trees without any record that a program ran.
+verify_programs() {
+  "$PY" -I tools/verify_programs.py "$1" ${2:+--expect tests/fixtures/programs-expected.json "$2"}
+}
+
 # verify_exports <output> <exports>: the whole result only when it fails
 verify_exports() {
   "$PY" -I tools/verify_exports.py "$1" --require "$2" > "$1-exports.json" || { cat "$1-exports.json"; return 1; }

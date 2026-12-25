@@ -109,6 +109,8 @@ jobs:
             python3 -I tools/verify_output.py "$1" "$2"
             python3 -I tools/verify_exports.py "$1" --require l2tcsv,bodyfile
           done
+          python3 -I tools/verify_programs.py "$RUNNER_TEMP/out-made" --expect tests/fixtures/programs-expected.json applogs-made
+          python3 -I tools/verify_programs.py "$RUNNER_TEMP/applog-eval/out" --expect tests/fixtures/programs-expected.json applogs
 
   windows:
     name: Application logs read on Windows
@@ -148,6 +150,7 @@ jobs:
           rc=0; ./target/release/forensicat.exe timeline .samples-applog --out "$RUNNER_TEMP/out-applogs" --bodyfile || rc=$?
           test "$rc" = 3 # damaged samples among them
           python -I tools/verify_output.py "$RUNNER_TEMP/out-applogs" .samples-applog
+          python -I tools/verify_programs.py "$RUNNER_TEMP/out-applogs" --expect tests/fixtures/programs-expected.json applogs
           python -I tools/verify_exports.py "$RUNNER_TEMP/out-applogs" --require l2tcsv,bodyfile
 
       - name: Made-up files, read again independently
@@ -156,4 +159,5 @@ jobs:
           rc=0; ./target/release/forensicat.exe timeline "$RUNNER_TEMP/made" --out "$RUNNER_TEMP/out-made" --bodyfile || rc=$?
           test "$rc" = 3 # damaged files among them
           python -I tools/verify_output.py "$RUNNER_TEMP/out-made" "$RUNNER_TEMP/made"
+          python -I tools/verify_programs.py "$RUNNER_TEMP/out-made" --expect tests/fixtures/programs-expected.json applogs-made
           python -I tools/verify_exports.py "$RUNNER_TEMP/out-made" --require l2tcsv,bodyfile

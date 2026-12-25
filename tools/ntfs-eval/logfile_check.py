@@ -240,9 +240,12 @@ def transaction(recs):
         if c.created:
             op("file_created", c.add, [], usn_time(entry, 0x100) or (c.si and c.si[2]),
                ({}, dict(zip(KEYS, map(iso, c.si)))) if c.si else None)
-        if c.deleted and not (undone and (c.created or entry in allocated)):
-            op("file_deleted", c.irem + [r for r in c.rem if not any(same(r, i) for i in c.irem)], [],
-               usn_time(entry, 0x200))
+        if c.deleted:
+            # giving back a file record that the transaction itself took is no deletion, and the
+            # index entry added before that is taken back with it: nothing has changed
+            if not (undone and (c.created or entry in allocated)):
+                op("file_deleted", c.irem + [r for r in c.rem if not any(same(r, i) for i in c.irem)], [],
+                   usn_time(entry, 0x200))
         elif not c.created:
             c.add, c.rem = cancel(c.add, c.rem)
             new, old = (c.add, c.rem) if c.add or c.rem else (c.iadd, c.irem)

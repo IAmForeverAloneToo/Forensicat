@@ -271,12 +271,95 @@ pub struct Secret {
     pub public: Vec<String>,
 }
 
+/// A rule of a list's `anywhere`: files that the parser reads wherever they
+/// lie in a disk image, besides those the targets take.
+#[derive(Debug, Clone)]
+pub struct Anywhere {
+    pub id: String,
+    paths: Vec<Pattern>,
+    /// Globs of file names the rule leaves out.
+    not: Vec<Vec<char>>,
+}
+
+impl Anywhere {
+    /// Whether the rule takes the file at `path` (its components, each as
+    /// [`any_case`] makes it).
+    pub fn takes(&self, path: &[Vec<char>]) -> bool {
+        path.last().is_some_and(|name| {
+            self.paths.iter().any(|p| p.matches(path))
+                && !self.not.iter().any(|g| glob_chars(g, name))
+        })
+    }
+}
+
+/// A path pattern made ready to be compared with many paths, whatever their
+/// case.
+#[derive(Debug, Clone)]
+struct Pattern(Vec<Part>);
+
+#[derive(Debug, Clone)]
+enum Part {
+    AnyDepth,
+    /// Any of these globs.
+    Name(Vec<Vec<char>>),
+}
+
+impl Part {
+    fn matches(&self, name: &[char]) -> bool {
+        match self {
+            Part::AnyDepth => true,
+            Part::Name(alts) => alts.iter().any(|a| glob_chars(a, name)),
+        }
+    }
+}
+
+impl Pattern {
+    fn new(pattern: &str) -> Pattern {
+        let part = |c: &str| match parse_comp(c) {
+            Comp::AnyDepth => Part::AnyDepth,
+            Comp::Literal(l) => Part::Name(vec![any_case(&l)]),
+            Comp::Glob(alts) => Part::Name(alts.iter().map(|a| any_case(a)).collect()),
+        };
+        Pattern(pattern.split('/').map(part).collect())
+    }
+
+    /// As [`path_match`] does.
+    fn matches(&self, path: &[Vec<char>]) -> bool {
+        fn go(pat: &[Part], path: &[Vec<char>]) -> bool {
+            match pat.split_first() {
+                None => path.is_empty(),
+                Some((Part::AnyDepth, [])) => !path.is_empty(),
+                Some((Part::AnyDepth, rest)) => (0..=path.len()).any(|i| go(rest, &path[i..])),
+                Some((name, rest)) => {
+                    path.first().is_some_and(|n| name.matches(n)) && go(rest, &path[1..])
+                }
+            }
+        }
+        // the name tells most files apart at once
+        match (self.0.last(), path.last()) {
+            (Some(p), Some(name)) => p.matches(name) && go(&self.0, path),
+            _ => false,
+        }
+    }
+}
+
+/// A name as comparisons that ignore case see it.
+pub fn any_case(name: &str) -> Vec<char> {
+    name.chars().flat_map(char::to_lowercase).collect()
+}
+
 /// A parsed target file.
 #[derive(Debug, Clone, Default)]
 pub struct List {
     pub targets: Vec<Target>,
     pub secrets: Vec<Secret>,
+    pub anywhere: Vec<Anywhere>,
 }
+
+/// The built-in list for Windows. The collector works through its targets;
+/// the parser takes the same files out of a disk image, and its `anywhere`
+/// rules besides.
+pub const WINDOWS: &str = include_str!("../../pounce/targets/windows.yaml");
 
 impl List {
     /// The secret rule covering `path` (relative to the source root), given
@@ -870,12 +953,37 @@ fn parse_secret(y: &Yaml) -> Result<Secret, TargetError> {
     })
 }
 
+fn parse_anywhere(y: &Yaml) -> Result<Anywhere, TargetError> {
+    let bad = |m: String| TargetError(format!("anywhere: {m}"));
+    let Yaml::Hash(h) = y else {
+        return Err(bad("each rule is a mapping with id and paths".into()));
+    };
+    for k in h.keys() {
+        let k = as_str(k).unwrap_or_default();
+        if !["id", "paths", "not"].contains(&k.as_str()) {
+            return Err(bad(format!("unknown key {k:?}")));
+        }
+    }
+    let id = as_str(&y["id"]).ok_or_else(|| bad("a rule has no id".into()))?;
+    let paths = str_list(&id, "paths", &y["paths"])?;
+    if paths.is_empty() || paths.iter().any(|p| p.is_empty() || p.starts_with('/')) {
+        return Err(bad(format!("{id}: give paths relative to the root")));
+    }
+    let not = str_list(&id, "not", &y["not"])?;
+    Ok(Anywhere {
+        id,
+        paths: paths.iter().map(|p| Pattern::new(p)).collect(),
+        not: not.iter().map(|g| any_case(g)).collect(),
+    })
+}
+
 /// Parse a target list (a mapping with a `targets` list) for its targets.
 pub fn parse(text: &str) -> Result<Vec<Target>, TargetError> {
     parse_list(text).map(|l| l.targets)
 }
 
-/// Parse a target file: `targets`, and the `secrets` rules if it has any.
+/// Parse a target file: `targets`, and the `secrets` and `anywhere` rules if
+/// it has any.
 pub fn parse_list(text: &str) -> Result<List, TargetError> {
     let docs = YamlLoader::load_from_str(text).map_err(|e| TargetError(e.to_string()))?;
     let [doc] = docs.as_slice() else {
@@ -885,9 +993,12 @@ pub fn parse_list(text: &str) -> Result<List, TargetError> {
     };
     if let Yaml::Hash(h) = doc {
         for k in h.keys() {
-            if !matches!(as_str(k).as_deref(), Some("targets" | "secrets")) {
+            if !matches!(
+                as_str(k).as_deref(),
+                Some("targets" | "secrets" | "anywhere")
+            ) {
                 return Err(TargetError(format!(
-                    "unknown top-level key {k:?}; the file holds `targets:` and `secrets:`"
+                    "unknown top-level key {k:?}; the file holds `targets:`, `secrets:` and `anywhere:`"
                 )));
             }
         }
@@ -904,14 +1015,21 @@ pub fn parse_list(text: &str) -> Result<List, TargetError> {
         }
         out.push(t);
     }
-    let secrets = match &doc["secrets"] {
-        Yaml::Array(a) => a.iter().map(parse_secret).collect::<Result<_, _>>()?,
-        Yaml::BadValue => Vec::new(),
-        _ => return Err(TargetError("secrets must be a list".into())),
+    let list = |key: &str| match &doc[key] {
+        Yaml::Array(a) => Ok(&a[..]),
+        Yaml::BadValue => Ok(&[][..]),
+        _ => Err(TargetError(format!("{key} must be a list"))),
     };
     Ok(List {
         targets: out,
-        secrets,
+        secrets: list("secrets")?
+            .iter()
+            .map(parse_secret)
+            .collect::<Result<_, _>>()?,
+        anywhere: list("anywhere")?
+            .iter()
+            .map(parse_anywhere)
+            .collect::<Result<_, _>>()?,
     })
 }
 
@@ -1119,9 +1237,7 @@ fn parse_comp(c: &str) -> Comp {
 
 /// Case-insensitive glob match of `*` and `?` (ASCII and Unicode simple case).
 pub fn glob_match(pat: &str, name: &str) -> bool {
-    let p: Vec<char> = pat.chars().flat_map(char::to_lowercase).collect();
-    let n: Vec<char> = name.chars().flat_map(char::to_lowercase).collect();
-    glob_chars(&p, &n)
+    glob_chars(&any_case(pat), &any_case(name))
 }
 
 /// The same, telling case apart.
@@ -1903,5 +2019,46 @@ mod tests {
             .contains("relative to the root"));
         let y = "targets:\n  - {id: a, phase: registry, scope: user, kind: file, path: \"{A,B/C}\", dest: y}\n";
         assert!(parse(y).unwrap_err().0.contains("spans a /"));
+    }
+
+    #[test]
+    fn anywhere_rules_match_wherever_a_file_lies() {
+        let list = parse_list(
+            "targets: []\nanywhere:\n  - id: a\n    paths: [\"**/Tasks/**\", \"**/{x*,Y}.log{,.LOG1}\"]\n    not: [\"xx*\"]\n",
+        )
+        .unwrap();
+        let takes = |path: &str| {
+            let path: Vec<Vec<char>> = path.split('/').map(any_case).collect();
+            list.anywhere[0].takes(&path)
+        };
+        for yes in [
+            "tasks/a",
+            "a/b/TASKS/c/d",
+            "x.LOG",
+            "d/x1.log.log1",
+            "d/y.log",
+        ] {
+            assert!(takes(yes), "{yes}");
+        }
+        for no in [
+            "tasks",
+            "a/tasks2/b",
+            "xx.log",
+            "d/y1.log",
+            "y.log/z",
+            "x.log.log2",
+        ] {
+            assert!(!takes(no), "{no}");
+        }
+        for bad in [
+            "targets: []\nanywhere: [{paths: [a]}]",
+            "targets: []\nanywhere: [{id: a}]",
+            "targets: []\nanywhere: [{id: a, paths: [/a]}]",
+            "targets: []\nanywhere: [{id: a, paths: [a], more: b}]",
+            "targets: []\nanywhere: a",
+        ] {
+            assert!(parse_list(bad).is_err(), "{bad}");
+        }
+        assert!(parse_list(WINDOWS).unwrap().anywhere.len() > 20);
     }
 }

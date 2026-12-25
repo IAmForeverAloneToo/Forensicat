@@ -1,7 +1,7 @@
 //! `forensicat timeline`: discover, decode in parallel, sort, write, read back and
 //! reconcile, then write the report and (last) the manifest.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::discover::{self, Discovered, Kind};
 use crate::ese_log::{Sidecar, Uses};
 use crate::evtx_source::{self, FileStats, Sink};
+use crate::lines::{self, Batch, Head};
 use crate::mft_source::{self, MftStats};
 use crate::model::*;
 use crate::output::{self, OutFile, Written};
@@ -1202,13 +1203,16 @@ fn run_inner(
     fs::remove_dir(work).map_err(|e| format!("removing work directory: {e}"))?;
 
     // ---- exports derived from timeline.jsonl (l2tcsv, body file) ----
-    let exported = crate::export::write(out, &tl_w, opts.exports)?;
+    let exported = crate::export::write(out, &tl_w, opts.exports, opts.workers)?;
 
     // ---- independent read-back and reconciliation ----
-    let mut verification = reconcile(out, &files, &tl_w, &er_w, run_level_errors);
-    verification
-        .problems
-        .extend(crate::export::reconcile(out, &files, &exported));
+    let mut verification = reconcile(out, &files, &tl_w, &er_w, run_level_errors, opts.workers);
+    verification.problems.extend(crate::export::reconcile(
+        out,
+        &files,
+        &exported,
+        opts.workers,
+    ));
     let mut problems = verification.problems.clone();
     for p in &input_changed {
         problems.push(format!(
@@ -1217,16 +1221,17 @@ fn run_inner(
     }
 
     // ---- analyst pivots: filtered views of the timeline on disk, read back ----
-    let pivots = crate::pivots::build(out, &tl_w).map_err(|e| format!("pivots: {e}"))?;
-    let pivot_problems = crate::pivots::reconcile(out, &pivots);
+    let pivots =
+        crate::pivots::build(out, &tl_w, opts.workers).map_err(|e| format!("pivots: {e}"))?;
+    let pivot_problems = crate::pivots::reconcile(out, &pivots, opts.workers);
     problems.extend(pivot_problems.iter().cloned());
 
     // ---- running processes joined to their records, read back ----
-    let live = crate::live::join::build(out, &files, &tl_w)
+    let live = crate::live::join::build(out, &files, &tl_w, opts.workers)
         .map_err(|e| format!("live-data joins: {e}"))?;
     let live_problems = live
         .as_ref()
-        .map(|j| crate::live::join::reconcile(out, j))
+        .map(|j| crate::live::join::reconcile(out, j, opts.workers))
         .unwrap_or_default();
     problems.extend(live_problems.iter().cloned());
 
@@ -1240,8 +1245,9 @@ fn run_inner(
     let mut sigma_problems = Vec::new();
     let sigma_run = match sigma.as_mut() {
         Some(rs) => {
-            let r = crate::sigma::build(out, &tl_w, rs).map_err(|e| format!("sigma: {e}"))?;
-            sigma_problems = crate::sigma::reconcile(out, rs, &r);
+            let r = crate::sigma::build(out, &tl_w, rs, opts.workers)
+                .map_err(|e| format!("sigma: {e}"))?;
+            sigma_problems = crate::sigma::reconcile(out, rs, &r, opts.workers);
             problems.extend(sigma_problems.iter().cloned());
             Some(r)
         }
@@ -2383,6 +2389,191 @@ pub struct Verification {
     pub codes: BTreeMap<(String, String), u64>,
 }
 
+/// What reading a batch of `timeline.jsonl` back gave.
+#[derive(Default)]
+struct CheckedEvents<'a> {
+    /// The first event's line and sort key, and the last event's key.
+    first: Option<(u64, Vec<u8>)>,
+    last: Option<Vec<u8>>,
+    /// Events per source ID.
+    per_source: HashMap<&'a str, u64>,
+}
+
+impl<'a> CheckedEvents<'a> {
+    fn of(b: &Batch, known: &HashMap<&'a str, &'a FileEntry>) -> (Self, Option<String>) {
+        let mut c = CheckedEvents::default();
+        let error = b.each(|n, line| {
+            let (f, key) = check_event(n, line, known)?;
+            match &c.last {
+                None => c.first = Some((n, key.clone())),
+                Some(p) if key < *p => {
+                    return Err(format!("timeline.jsonl line {n}: out of order"));
+                }
+                _ => {}
+            }
+            c.last = Some(key);
+            *c.per_source.entry(&f.source_id).or_default() += 1;
+            Ok(())
+        });
+        (c, error)
+    }
+}
+
+/// Check one line of `timeline.jsonl` on its own and against the file it is
+/// from. Gives that file and the line's sort key.
+fn check_event<'a>(
+    n: u64,
+    line: &[u8],
+    known: &HashMap<&'a str, &'a FileEntry>,
+) -> Result<(&'a FileEntry, Vec<u8>), String> {
+    let v = Head::of(line).map_err(|e| format!("timeline.jsonl line {n}: not JSON: {e}"))?;
+    if v.forensicat_schema != EVENT_SCHEMA {
+        return Err(format!("timeline.jsonl line {n}: wrong schema"));
+    }
+    let sid = v.source["source_id"]
+        .as_str()
+        .ok_or(format!("timeline.jsonl line {n}: no source_id"))?;
+    let rel = v.source["relative_path"]
+        .as_str()
+        .ok_or(format!("timeline.jsonl line {n}: no relative_path"))?;
+    if v.source["evidence_instance"].as_str().is_none() {
+        return Err(format!("timeline.jsonl line {n}: no evidence_instance"));
+    }
+    let f = known
+        .get(sid)
+        .ok_or(format!("timeline.jsonl line {n}: unknown source_id {sid}"))?;
+    if f.relative_path != rel {
+        return Err(format!(
+            "timeline.jsonl line {n}: source_id/relative_path mismatch"
+        ));
+    }
+    if v.source["artifact"].as_str() != f.artifact {
+        return Err(format!(
+            "timeline.jsonl line {n}: artifact differs from the manifest"
+        ));
+    }
+    let mut off = v.locator["file_offset"].as_u64();
+    // Each artifact type has its own record locator, and an event's
+    // artifact must be the one the manifest gives its file.
+    let artifact = v.source["artifact"].as_str().unwrap_or("");
+    if f.artifact != Some(artifact) {
+        return Err(format!(
+            "timeline.jsonl line {n}: artifact {artifact:?} but the manifest says {:?}",
+            f.artifact
+        ));
+    }
+    let loc = &v.locator;
+    let located = match artifact {
+        "evtx" => loc["record_number"].as_u64().is_some(),
+        "usn" => loc["usn"].as_u64().is_some(),
+        "mft" => loc["mft_entry"].as_u64().is_some() && loc["mft_sequence"].as_u64().is_some(),
+        "registry_hive" => loc["cell_offset"].as_u64().is_some() && loc["image"].as_str().is_some(),
+        // The event's index in its file is the tie-breaker; a file
+        // offset is given only where the record has one place.
+        a if crate::artifacts::ARTIFACTS.contains(&a)
+            || crate::linux::ARTIFACTS.contains(&a)
+            || crate::applogs::ARTIFACTS.contains(&a) =>
+        {
+            off = loc["item"].as_u64();
+            off.is_some()
+        }
+        // SRUM, WebCache and User Access Logging: the table, the row's position in it and
+        // its leaf page
+        crate::srum::ARTIFACT | crate::webcache::ARTIFACT | crate::ual::ARTIFACT => {
+            off = loc["item"].as_u64();
+            off.is_some()
+                && loc["table"].as_str().is_some()
+                && loc["row"].as_u64().is_some()
+                && loc["page"].as_u64().is_some()
+        }
+        // BITS: a row of the database, or a record's place in the file
+        crate::bits::ARTIFACT => {
+            off = loc["item"].as_u64();
+            off.is_some()
+                && (loc["file_offset"].as_u64().is_some()
+                    || (loc["table"].as_str().is_some()
+                        && loc["row"].as_u64().is_some()
+                        && loc["page"].as_u64().is_some()))
+        }
+        crate::ntfs::ARTIFACT_INDEX => {
+            off = loc["item"].as_u64();
+            off.is_some()
+                && (loc["file_offset"].as_u64().is_some() || loc["index_offset"].as_u64().is_some())
+        }
+        crate::ntfs::ARTIFACT_LOG => {
+            off = loc["item"].as_u64();
+            off.is_some() && loc["lsn"].as_u64().is_some()
+        }
+        // ETL: the buffer and the record's offset in it (and its file
+        // offset when the buffer is not compressed)
+        crate::etl::ARTIFACT => {
+            off = loc["item"].as_u64();
+            off.is_some()
+                && loc["buffer"].as_u64().is_some()
+                && loc["buffer_offset"].as_u64().is_some()
+                && loc["record_offset"].as_u64().is_some()
+        }
+        // Outlook PST/OST: the message's node ID (unique in its file)
+        crate::pst::ARTIFACT => {
+            off = loc["item"].as_u64();
+            off.is_some() && loc["node_id"].as_str().is_some()
+        }
+        // systemd journal: the entry object's offset
+        crate::journal::ARTIFACT => {
+            off = loc["item"].as_u64();
+            off.is_some() && loc["file_offset"].as_u64().is_some()
+        }
+        // live data: the line of the list
+        crate::live::ARTIFACT => {
+            off = loc["item"].as_u64();
+            off.is_some() && loc["line"].as_u64().is_some()
+        }
+        // browser files: the place in the file, or in its JSON
+        a if crate::browser::FILE_ARTIFACTS.contains(&a) && loc["table"].is_null() => {
+            off = loc["item"].as_u64();
+            off.is_some() && (loc["file_offset"].as_u64().is_some() || loc["json_path"].is_string())
+        }
+        // browser databases: the table and rowid, and which view
+        a if crate::browser::ARTIFACTS.contains(&a)
+            || crate::browser::FILE_ARTIFACTS.contains(&a) =>
+        {
+            off = loc["item"].as_u64();
+            off.is_some()
+                && loc["table"].as_str().is_some()
+                && !loc["rowid"].is_null()
+                && loc["view"].as_str().is_some()
+        }
+        _ => {
+            return Err(format!(
+                "timeline.jsonl line {n}: unknown artifact {artifact:?}"
+            ))
+        }
+    };
+    if off.is_none() || !located {
+        return Err(format!(
+            "timeline.jsonl line {n}: incomplete record locator"
+        ));
+    }
+    let status = v.time["status"].as_str().unwrap_or("");
+    let tf = crate::timefmt::TimeField {
+        status: if status == "valid" {
+            TimeStatus::Valid
+        } else {
+            TimeStatus::Invalid
+        },
+        value: None,
+        filetime: v.time["filetime"].as_i64(),
+        raw: None,
+        reason: None,
+        field: "",
+        local: None,
+    };
+    if status == "valid" && (tf.filetime.is_none() || v.time["value"].as_str().is_none()) {
+        return Err(format!("timeline.jsonl line {n}: valid time without value"));
+    }
+    Ok((f, event_sort_key(&tf, rel, off.unwrap())))
+}
+
 /// Read both exports back from disk, independently of the code that wrote
 /// them, and reconcile them with the per-file counts.
 fn reconcile(
@@ -2391,173 +2582,30 @@ fn reconcile(
     tl: &Written,
     er: &Written,
     run_level_errors: u64,
+    workers: usize,
 ) -> Verification {
     let mut problems = Vec::new();
-    let mut ev_count: BTreeMap<String, u64> = BTreeMap::new();
-    let mut prev_key: Option<Vec<u8>> = None;
-    let known: BTreeMap<&str, &FileEntry> =
+    let known: HashMap<&str, &FileEntry> =
         files.iter().map(|f| (f.source_id.as_str(), f)).collect();
-    let r = output::read_lines(&out.join("timeline.jsonl"), |n, line| {
-        let v: Value = serde_json::from_slice(line)
-            .map_err(|e| format!("timeline.jsonl line {n}: not JSON: {e}"))?;
-        if v["forensicat_schema"] != EVENT_SCHEMA {
-            return Err(format!("timeline.jsonl line {n}: wrong schema"));
-        }
-        let sid = v["source"]["source_id"]
-            .as_str()
-            .ok_or(format!("timeline.jsonl line {n}: no source_id"))?;
-        let rel = v["source"]["relative_path"]
-            .as_str()
-            .ok_or(format!("timeline.jsonl line {n}: no relative_path"))?;
-        if v["source"]["evidence_instance"].as_str().is_none() {
-            return Err(format!("timeline.jsonl line {n}: no evidence_instance"));
-        }
-        let f = known
-            .get(sid)
-            .ok_or(format!("timeline.jsonl line {n}: unknown source_id {sid}"))?;
-        if f.relative_path != rel {
-            return Err(format!(
-                "timeline.jsonl line {n}: source_id/relative_path mismatch"
-            ));
-        }
-        if v["source"]["artifact"].as_str() != f.artifact {
-            return Err(format!(
-                "timeline.jsonl line {n}: artifact differs from the manifest"
-            ));
-        }
-        let mut off = v["locator"]["file_offset"].as_u64();
-        // Each artifact type has its own record locator, and an event's
-        // artifact must be the one the manifest gives its file.
-        let artifact = v["source"]["artifact"].as_str().unwrap_or("");
-        if f.artifact != Some(artifact) {
-            return Err(format!(
-                "timeline.jsonl line {n}: artifact {artifact:?} but the manifest says {:?}",
-                f.artifact
-            ));
-        }
-        let loc = &v["locator"];
-        let located = match artifact {
-            "evtx" => loc["record_number"].as_u64().is_some(),
-            "usn" => loc["usn"].as_u64().is_some(),
-            "mft" => loc["mft_entry"].as_u64().is_some() && loc["mft_sequence"].as_u64().is_some(),
-            "registry_hive" => {
-                loc["cell_offset"].as_u64().is_some() && loc["image"].as_str().is_some()
+    let mut ev_count: HashMap<&str, u64> = HashMap::new();
+    let mut prev_key: Option<Vec<u8>> = None;
+    let r = lines::for_batches(
+        &out.join("timeline.jsonl"),
+        workers,
+        |b| CheckedEvents::of(&b, &known),
+        |part| {
+            if let (Some(p), Some((n, key))) = (&prev_key, &part.first) {
+                if key < p {
+                    return Err(format!("timeline.jsonl line {n}: out of order"));
+                }
             }
-            // The event's index in its file is the tie-breaker; a file
-            // offset is given only where the record has one place.
-            a if crate::artifacts::ARTIFACTS.contains(&a)
-                || crate::linux::ARTIFACTS.contains(&a)
-                || crate::applogs::ARTIFACTS.contains(&a) =>
-            {
-                off = loc["item"].as_u64();
-                off.is_some()
+            prev_key = part.last.or(prev_key.take());
+            for (id, n) in part.per_source {
+                *ev_count.entry(id).or_default() += n;
             }
-            // SRUM, WebCache and User Access Logging: the table, the row's position in it and
-            // its leaf page
-            crate::srum::ARTIFACT | crate::webcache::ARTIFACT | crate::ual::ARTIFACT => {
-                off = loc["item"].as_u64();
-                off.is_some()
-                    && loc["table"].as_str().is_some()
-                    && loc["row"].as_u64().is_some()
-                    && loc["page"].as_u64().is_some()
-            }
-            // BITS: a row of the database, or a record's place in the file
-            crate::bits::ARTIFACT => {
-                off = loc["item"].as_u64();
-                off.is_some()
-                    && (loc["file_offset"].as_u64().is_some()
-                        || (loc["table"].as_str().is_some()
-                            && loc["row"].as_u64().is_some()
-                            && loc["page"].as_u64().is_some()))
-            }
-            crate::ntfs::ARTIFACT_INDEX => {
-                off = loc["item"].as_u64();
-                off.is_some()
-                    && (loc["file_offset"].as_u64().is_some()
-                        || loc["index_offset"].as_u64().is_some())
-            }
-            crate::ntfs::ARTIFACT_LOG => {
-                off = loc["item"].as_u64();
-                off.is_some() && loc["lsn"].as_u64().is_some()
-            }
-            // ETL: the buffer and the record's offset in it (and its file
-            // offset when the buffer is not compressed)
-            crate::etl::ARTIFACT => {
-                off = loc["item"].as_u64();
-                off.is_some()
-                    && loc["buffer"].as_u64().is_some()
-                    && loc["buffer_offset"].as_u64().is_some()
-                    && loc["record_offset"].as_u64().is_some()
-            }
-            // Outlook PST/OST: the message's node ID (unique in its file)
-            crate::pst::ARTIFACT => {
-                off = loc["item"].as_u64();
-                off.is_some() && loc["node_id"].as_str().is_some()
-            }
-            // systemd journal: the entry object's offset
-            crate::journal::ARTIFACT => {
-                off = loc["item"].as_u64();
-                off.is_some() && loc["file_offset"].as_u64().is_some()
-            }
-            // live data: the line of the list
-            crate::live::ARTIFACT => {
-                off = loc["item"].as_u64();
-                off.is_some() && loc["line"].as_u64().is_some()
-            }
-            // browser files: the place in the file, or in its JSON
-            a if crate::browser::FILE_ARTIFACTS.contains(&a) && loc["table"].is_null() => {
-                off = loc["item"].as_u64();
-                off.is_some()
-                    && (loc["file_offset"].as_u64().is_some() || loc["json_path"].is_string())
-            }
-            // browser databases: the table and rowid, and which view
-            a if crate::browser::ARTIFACTS.contains(&a)
-                || crate::browser::FILE_ARTIFACTS.contains(&a) =>
-            {
-                off = loc["item"].as_u64();
-                off.is_some()
-                    && loc["table"].as_str().is_some()
-                    && !loc["rowid"].is_null()
-                    && loc["view"].as_str().is_some()
-            }
-            _ => {
-                return Err(format!(
-                    "timeline.jsonl line {n}: unknown artifact {artifact:?}"
-                ))
-            }
-        };
-        if off.is_none() || !located {
-            return Err(format!(
-                "timeline.jsonl line {n}: incomplete record locator"
-            ));
-        }
-        let status = v["time"]["status"].as_str().unwrap_or("");
-        let tf = crate::timefmt::TimeField {
-            status: if status == "valid" {
-                TimeStatus::Valid
-            } else {
-                TimeStatus::Invalid
-            },
-            value: None,
-            filetime: v["time"]["filetime"].as_i64(),
-            raw: None,
-            reason: None,
-            field: "",
-            local: None,
-        };
-        if status == "valid" && (tf.filetime.is_none() || v["time"]["value"].as_str().is_none()) {
-            return Err(format!("timeline.jsonl line {n}: valid time without value"));
-        }
-        let key = event_sort_key(&tf, rel, off.unwrap());
-        if let Some(p) = &prev_key {
-            if &key < p {
-                return Err(format!("timeline.jsonl line {n}: out of order"));
-            }
-        }
-        prev_key = Some(key);
-        *ev_count.entry(sid.to_string()).or_default() += 1;
-        Ok(())
-    });
+            Ok(())
+        },
+    );
     match r {
         Ok(w) => {
             if w.lines != tl.lines || w.sha256 != tl.sha256 {
@@ -2619,7 +2667,7 @@ fn reconcile(
         ));
     }
     for f in files {
-        let got = ev_count.get(&f.source_id).copied().unwrap_or(0);
+        let got = ev_count.get(f.source_id.as_str()).copied().unwrap_or(0);
         if got != f.events {
             problems.push(format!(
                 "{}: {} event line(s) in timeline.jsonl, manifest says {}",

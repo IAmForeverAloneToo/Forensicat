@@ -16,6 +16,7 @@ pub mod export;
 pub mod guard;
 pub mod image;
 pub mod journal;
+pub mod lines;
 pub mod linux;
 pub mod live;
 pub mod localtime;

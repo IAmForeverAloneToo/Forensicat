@@ -29,7 +29,7 @@ print(r.get("program", "parser"), r["max"])' "$here/readers.json" "$r") || { ech
     -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1 -max_total_time="$seconds") >"$finds/$r.log" 2>&1
   n=$(find "$finds/$r" -type f | wc -l)
   # a program that did not run at all found nothing either
-  if ! grep -qaE '^#[0-9]+: cov' "$finds/$r.log"; then
+  if ! grep -qaE '^#[0-9]+: cov: [1-9]' "$finds/$r.log"; then
     echo "$r: did not run"; tail -20 "$finds/$r.log"; return 1
   fi
   echo "$r: $n find(s); $(grep -aE '^#[0-9]+: cov' "$finds/$r.log" | tail -1)"

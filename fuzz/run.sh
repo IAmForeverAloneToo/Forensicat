@@ -25,14 +25,21 @@ print(r.get("program", "parser"), r["max"])' "$here/readers.json" "$r") || { ech
   mkdir -p "$finds/$r" "$corpus/$r" "$dir"
   export FUZZ_READER=$r FUZZ_DIR=$dir TMPDIR=$dir
   local limits=(-max_len="$max" -timeout=20 -rss_limit_mb=2048 -artifact_prefix="$finds/$r/")
-  (cd "$dir" && "$programs/$program" "$corpus/$r" "${limits[@]}" -fork=1 \
-    -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1 -max_total_time="$seconds") >"$finds/$r.log" 2>&1
+  # One process tries hundreds of inputs a second but ends with its first find. The rest of the
+  # time then goes to processes that are started again and again, and read the corpus each time.
+  local end=$((SECONDS + seconds)) left tries=0
+  if ! (cd "$dir" && "$programs/$program" "$corpus/$r" "${limits[@]}" -max_total_time="$seconds") >"$finds/$r.log" 2>&1; then
+    left=$((end - SECONDS))
+    [ "$left" -lt 10 ] || (cd "$dir" && "$programs/$program" "$corpus/$r" "${limits[@]}" -fork=1 \
+      -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1 -max_total_time="$left") >>"$finds/$r.log" 2>&1
+  fi
   n=$(find "$finds/$r" -type f | wc -l)
+  tries=$(grep -aoE '^#[0-9]+:?\s.*cov: [1-9]' "$finds/$r.log" | grep -oE '^#[0-9]+' | tr -d '#' | sort -n | tail -1)
   # a program that did not run at all found nothing either
-  if ! grep -qaE '^#[0-9]+: cov: [1-9]' "$finds/$r.log"; then
+  if [ -z "$tries" ]; then
     echo "$r: did not run"; tail -20 "$finds/$r.log"; return 1
   fi
-  echo "$r: $n find(s); $(grep -aE '^#[0-9]+: cov' "$finds/$r.log" | tail -1)"
+  echo "$r: $n find(s) in $tries inputs; $(grep -aoE 'cov: [0-9]+ ft: [0-9]+' "$finds/$r.log" | tail -1)"
   if [ "${MERGE:-0}" = 1 ]; then
     mkdir "$corpus/$r.new"
     if (cd "$dir" && timeout 900 "$programs/$program" -merge=1 "$corpus/$r.new" "$corpus/$r" \

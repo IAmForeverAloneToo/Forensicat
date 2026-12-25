@@ -27,9 +27,13 @@ fn name(p: &Path) -> String {
     p.file_name().unwrap().to_string_lossy().into_owned()
 }
 
-/// The databases of a folder: files that start as ESE databases do.
+/// The databases of a folder: files that start as ESE databases do. Not
+/// ESE's temporary one, which has no logs and is made new at every start.
 fn databases(dir: &Path) -> Vec<PathBuf> {
     let is = |p: &PathBuf| {
+        if name(p).eq_ignore_ascii_case("tmp.edb") {
+            return false;
+        }
         let b = std::fs::read(p).unwrap_or_default();
         let database = b.get(4..8) == Some(&[0xef, 0xcd, 0xab, 0x89]);
         database && b.get(12..16) == Some(&[0; 4])

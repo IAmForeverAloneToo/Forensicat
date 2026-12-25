@@ -1,0 +1,57 @@
+# Fuzzing of the readers (docs/hostile-input.md). Outside the workspace, so that
+# nothing here is built with the two programs.
+[package]
+name = "forensicat-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+forensicat = { path = ".." }
+forensicat-core = { path = "../crates/forensicat-core" }
+# crates/pounce as a library; build.sh writes its Cargo.toml
+pounce = { path = "pounce" }
+libfuzzer-sys = { version = "=0.4.13", default-features = false, features = ["link_libfuzzer"] }
+serde_json = "1"
+
+[[bin]]
+name = "parser"
+path = "fuzz_targets/parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pounce"
+path = "fuzz_targets/pounce.rs"
+test = false
+doc = false
+bench = false
+
+# The same changed crates as in the root Cargo.toml.
+[patch.crates-io]
+sootmark-shell = { path = "../vendor/sootmark-shell" }
+outlook-pst-ost = { path = "../vendor/outlook-pst-ost" }
+[patch."https://github.com/strozfriedberg/notatin"]
+notatin = { path = "../vendor/notatin" }
+
+[profile.release]
+debug = 1
+codegen-units = 16
+# Forensicat's own arithmetic must not overflow. Other crates are built as they
+# are in a release, where it wraps.
+[profile.release.package.forensicat]
+overflow-checks = true
+debug-assertions = true
+[profile.release.package.forensicat-core]
+overflow-checks = true
+debug-assertions = true
+[profile.release.package.pounce]
+overflow-checks = true
+debug-assertions = true

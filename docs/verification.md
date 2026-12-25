@@ -614,6 +614,10 @@ Secure Boot for its memory capture ([pounce-linux.md](pounce-linux.md#virtual-ma
 reads: it runs when a change touches the Linux part of `pounce` or these tests, on `main` when any
 crate changes, and every week. When a pull request does not run it, the `scope` table leaves it out.
 
+`fuzz.yml` gives random input to every reader of both programs each night
+([hostile-input.md](hostile-input.md)). It names what it reads too: a pull request runs it only when
+it changes the fuzzing itself.
+
 To add a check, write it as a shell function in the script of its artifact and start it with
 `par "name" function` next to the others. `scripts/ci/par.sh` runs as many at once as the runner has
 processors, prints each one's output and exit status, and fails the step when any of them failed,

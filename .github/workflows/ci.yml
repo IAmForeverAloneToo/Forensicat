@@ -255,6 +255,7 @@ jobs:
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets --release -- -D warnings
+          fuzz/build.sh --check
 
       - name: Unit and CLI tests
         run: cargo test --locked --release

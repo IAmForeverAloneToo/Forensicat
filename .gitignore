@@ -28,3 +28,4 @@ image_export-*.log.gz
 .samples-windb/
 .samples-browser-files/
 .samples-browser-profile-schema/
+fuzz/pounce/

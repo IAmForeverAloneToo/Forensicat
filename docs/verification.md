@@ -180,11 +180,11 @@ during development, and CI repeats it.
 | `$MFT` tests | `cargo test --release --test mft` | 5 pass (below) |
 | Path cache bound | unit tests `path_cache_bound_changes_nothing` (synthetic) and `..._on_public_sample` (`samples/MFT`) | byte-identical events and errors with a 1-entry or 16-entry cache |
 | Attribute-by-attribute comparison with libfsntfs | `python -I tools/mft_check.py out .samples --dfxml omerbenamram-mft/samples/ntfs1-gen2.MFT=…/ntfs1-gen2.xml` | 21 `$MFT` files; **31,755 of 31,755** `$SI`/`$FN` attributes match on all four raw FILETIMEs and, for `$FN`, name, namespace and parent reference; 0 on either side unmatched; **57,293 of 57,293** paths and path statuses equal a rebuild from libfsntfs data; record sequence numbers and allocation agree; fiwalk DFXML 19 of 19 files (path and four `$SI` times) |
-| Synthetic volume against libfsntfs and its generator | `forensicat timeline synth --out o` then `mft_check.py o synth --truth 'C/$MFT=tests/fixtures/mft/synth-truth.json'` | 810 of 810 attributes, 2,970 of 2,970 paths; ground truth 322 of 322 files (path, `$SI` created, modified and accessed to 100 ns), 121 of 121 hard-link paths, the deleted file found with its path |
+| Synthetic volume against libfsntfs and its generator | `forensicat timeline synth --out o` then `mft_check.py o synth --truth 'C/$MFT=tests/fixtures/mft/synth-truth.json'` | 810 of 810 attributes, 2,975 of 2,975 paths; ground truth 322 of 322 files (path, `$SI` created, modified and accessed to 100 ns), 121 of 121 hard-link paths, the deleted file found with its path |
 | Independent output check, now with raw `$MFT` bytes | `python3 -I tools/verify_output.py out .samples` | ok. For every `$MFT` event it reads the record at the locator, applies the fixups itself, finds the attribute by type and instance and checks every FILETIME the event names (and that no other one has the event's value), the sequence number and the base reference |
 | EVTX unchanged | `fixture_check.py` (python-evtx) and `windows_check.py` on the same full run | same results as before (see above) |
 | Crafted directory cycle | `cargo test --release --test mft mft_directory_cycle_is_reported_and_bounded`; by hand, cycles of 2,000 and 4,000 directories added to the synthetic MFT | every event on the cycle is `loop`; 4,000: 14.5 s, against 73 s before parsed directory records were cached and the loop check became a set lookup, with byte-identical output; the 882 MB timeline is quadratic in the cycle length because paths are written in full ([mft.md](mft.md#paths)) |
-| Bounded memory | `peak_rss.py 64 -- forensicat timeline bigmft --out o --sort-memory-mb 8 --workers 1` | a 128 MB `$MFT` (130,880 records, the public sample 10 times end to end), 570,200 events, 443 MB timeline: peak RSS 14.4 MiB; 172.5 MiB with the default budget and an identical timeline. 3 × 13 MB: 15.2 MiB |
+| Bounded memory | `peak_rss.py 64 -- forensicat timeline bigmft --out o --sort-memory-mb 8 --workers 1` | a 128 MB `$MFT` (130,880 records, the public sample 10 times end to end), 589,840 events, 472 MB timeline: peak RSS 26.2 MiB; 178.3 MiB with the default budget and an identical timeline. 3 × 13 MB: 22.9 MiB |
 
 libfsntfs (`libfsntfs-python` 20260827, built from its sdist, SHA-256
 `1603c9c842157ea963e149312c93f4fe011f840a8edb3f7446f03ee5fef21eca`, LGPL-3.0) is Joachim Metz's NTFS
@@ -212,7 +212,7 @@ resolver, whose sequence rule Forensicat adopts.
   name length past its value (record 76); a record signature overwritten and another marked
   `BAAD`; a directory's record made unreadable; all-zero, random, empty and 100-byte files named
   `$MFT`; a text file starting with "FILE"; and a `$MFTMirr`. Exit 3. The healthy file is
-  `parsed_with_events` with 2,970 events. Each damaged copy is `partial` (or `parsed_with_events`
+  `parsed_with_events` with 2,975 events. Each damaged copy is `partial` (or `parsed_with_events`
   for the torn write, with a warning) with exactly one located error per damage (file offset and
   MFT entry), and the events of every record the damage did not touch are byte-identical to the
   healthy file's. The torn record's events carry a note; the damaged `$FN` leaves the record's
@@ -236,14 +236,16 @@ resolver, whose sequence rule Forensicat adopts.
 
 | File | Disposition | Records | Events | `$SI`+`$FN` | In use / not / extension | Never used or blank | Invalid times | Unresolved paths |
 |---|---|---:|---:|---:|---|---:|---:|---:|
-| `samples/MFT` | parsed_with_events | 13,088 | 57,020 | 31,570 | 11,837 / 1,227 / 4 | 20 | 4 | 1,149 |
-| `samples/ntfs1-gen2.MFT` | parsed_with_events | 96 | 147 | 99 | 42 / 0 / 36 | 18 | 0 | 4 |
-| `testdata/win11/system.MFT` | parsed_with_events | 34 | 55 | 48 | 26 / 0 / 0 | 8 | 0 | 4 |
+| `samples/MFT` | parsed_with_events | 13,088 | 58,984 | 31,570 | 11,837 / 1,227 / 4 | 20 | 4 | 1,155 |
+| `samples/ntfs1-gen2.MFT` | parsed_with_events | 96 | 172 | 99 | 42 / 0 / 36 | 18 | 0 | 4 |
+| `testdata/win11/system.MFT` | parsed_with_events | 34 | 57 | 48 | 26 / 0 / 0 | 8 | 0 | 4 |
 | 16 single records (`entry_*`) | parsed_with_events | 1 each | 71 | 38 | | 0 | 0 | 71 |
 | `samples/entry_77871_deleted_extension`, `samples/entry_data_run_at_offset` | parsed_no_events | 1 each | 0 | 0 | 0 / 0 / 1 each | 0 | 0 | 0 |
 
 - The 4 invalid times in `samples/MFT` are the zero `$FN` times of record 9 (`$Secure`).
-- Unresolved paths: in `samples/MFT`, 1,145 events of deleted files whose parent directory's
+- The events include names left in the unused end of records ([ntfs-deep.md](ntfs-deep.md)): 1,964, 25 and 2
+  in the first three files.
+- Unresolved paths: in `samples/MFT`, 1,151 events of deleted files whose parent directory's
   record was reused (`parent_reused`), and the 4 `no_name` events of reserved records 12 to 15
   (also the 4 in each of the other two); every single record's parent is outside the file
   (`parent_unreadable`). libfsntfs data gives the same statuses.

@@ -14,8 +14,10 @@ import os, random, sys
 src, dst, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
 rng = random.Random(20261210)
 count = 0
-for root, _, files in os.walk(src):
-    for f in files:
+for root, dirs, files in os.walk(src):
+    # the order of a directory listing differs between file systems
+    dirs.sort()
+    for f in sorted(files):
         p = os.path.join(root, f)
         data = open(p, 'rb').read()
         if not data:

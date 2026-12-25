@@ -31,6 +31,9 @@ with `--encrypt-to` it and the manifest are encrypted:
 with `<name>.manifest.json`, or `<name>.manifest.json.age` when encrypted.
 Every command that takes a collection takes any one of its parts.
 
+While an upload to Google goes on, `<name>.upload` holds the address it goes on with. It is
+secret, and gone when the file is sent.
+
 With `--parse` there is a folder too, `<name>.timeline`, with what `forensicat
 timeline` made of the collection. It is not part of the collection.
 
@@ -364,6 +367,19 @@ what became of the timeline:
 | `output` | The folder it writes to; absent when there is none, or none any more |
 | `said` | The last line it printed; the log has the last ten |
 | `error` | Why there is no timeline |
+
+`upload` is there when the run was started with `--upload`, or `pounce send` was
+used ([upload.md](upload.md)). It says nothing about whether the collection is good:
+
+| Field | Meaning |
+|---|---|
+| `state` | `waiting`, `running`, `complete`, `failed`, `interrupted` or `not_run` |
+| `service`, `to` | Where to, without what is secret in the link |
+| `files` | Of each file: `file_name`, `size`, `sha256`, `sent` (the bytes the service has confirmed), `complete`, `confirmed_by`, `finished_utc`, and `object`, a hash of its address, by which `pounce send` knows whether a new link is for the same place |
+| `pid`, `pid_start` | The process of `pounce send`, when that sends |
+| `started_utc`, `finished_utc` | When it was sent |
+| `trouble` | What the last try failed with, while it goes on trying |
+| `error` | Why not everything was sent |
 
 `made` lists what the run makes on the host and has to remove: a `snapshot`
 (`volume`, `id`, and in `before` the IDs of those that were there already) or a

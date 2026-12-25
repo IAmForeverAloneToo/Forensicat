@@ -13,6 +13,7 @@ use forensicat_core::status::{tmp_path, Made, MadeKind, MadeState, State, Status
 
 use crate::engine::write_status;
 use crate::log::{now_utc, Log};
+use crate::upload::{self, SESSIONS};
 use crate::windows::ShadowInfo;
 use crate::{config, exe_dir, memory, os, parse_opts, results_dir, usage_err, Opts};
 
@@ -24,8 +25,9 @@ pub enum Now {
     Unknown,
     /// It ended without saying so, and how that shows.
     Gone(String),
-    /// The collection is finished, but the run ended before its parser did.
-    Unparsed(String),
+    /// The collection is finished, but the run ended before its upload or
+    /// its parser did.
+    Unfinished(String),
     Finished,
 }
 
@@ -40,10 +42,16 @@ fn age(utc: &str) -> Option<Duration> {
 
 pub fn now(st: &Status) -> Now {
     let collected = !matches!(st.state, State::Starting | State::Running);
-    if collected && !st.parse.as_ref().is_some_and(|p| p.state.pending()) {
+    let sending = st.upload.as_ref().filter(|u| u.state.pending());
+    if collected && sending.is_none() && !st.parse.as_ref().is_some_and(|p| p.state.pending()) {
         return Now::Finished;
     }
-    let Some(pid) = st.pid else {
+    // `pounce send` is a process of its own
+    let (pid, start) = match sending {
+        Some(u) if u.pid.is_some() => (u.pid, &u.pid_start),
+        _ => (st.pid, &st.pid_start),
+    };
+    let Some(pid) = pid else {
         return match age(&st.updated_utc) {
             Some(a) if a > START => Now::Gone("the collector never started".into()),
             _ => Now::Running,
@@ -62,8 +70,13 @@ pub fn now(st: &Status) -> Now {
                 {
                     Now::Running
                 }
-                _ => Now::Unparsed(format!(
-                    "the collector (pid {pid}) {how} before the parser was done"
+                _ => Now::Unfinished(format!(
+                    "pounce (pid {pid}) {how} before the {} was done",
+                    if sending.is_some() {
+                        "upload"
+                    } else {
+                        "parser"
+                    }
                 )),
             };
         }
@@ -74,7 +87,7 @@ pub fn now(st: &Status) -> Now {
     match os::pid_alive(pid) {
         Some(false) => gone("ended"),
         // another process can have its number by now
-        Some(true) => match (&st.pid_start, os::pid_start(pid)) {
+        Some(true) => match (start, os::pid_start(pid)) {
             (Some(a), Some(b)) if *a != b => gone("ended"),
             _ => Now::Running,
         },
@@ -131,6 +144,7 @@ pub fn leaves(status: &Path, st: &Status) -> bool {
         || Run::of(status).is_some_and(|r| {
             there(&r.file(".work"))
                 || there(&tmp_path(&r.status))
+                || (there(&r.file(SESSIONS)) && !upload::resumable(st))
                 || (half_parsed(st) && there(&r.file(TIMELINE)))
         })
 }
@@ -409,7 +423,7 @@ fn one(run: &Run, o: &Opts, host: &dyn Host) -> i32 {
             println!("whether the run (pid {pid}) is still going cannot be told from this account; nothing was touched");
             return STILL_RUNNING;
         }
-        Now::Gone(_) | Now::Unparsed(_) | Now::Finished => {}
+        Now::Gone(_) | Now::Unfinished(_) | Now::Finished => {}
     }
     let mut say = Say(match Log::append(&run.file(".log")) {
         Ok(l) => Some(l),
@@ -423,11 +437,14 @@ fn one(run: &Run, o: &Opts, host: &dyn Host) -> i32 {
         st.state = State::Interrupted;
         st.error = Some(why.clone());
     }
-    if let Now::Unparsed(why) = &state {
-        say.info(&format!("its timeline was not finished: {why}"));
+    if let Now::Unfinished(why) = &state {
+        say.info(&format!(
+            "what it does with the collection was not finished: {why}"
+        ));
     }
-    if let Now::Gone(why) | Now::Unparsed(why) = &state {
+    if let Now::Gone(why) | Now::Unfinished(why) = &state {
         crate::parse::gone(&mut st, why);
+        upload::gone(&mut st, why);
         st.updated_utc = now_utc();
         // from here on it counts as ended, whoever gets its process ID
         let _ = write_status(&st, &run.status);
@@ -444,6 +461,10 @@ fn one(run: &Run, o: &Opts, host: &dyn Host) -> i32 {
     for p in [run.file(".work"), tmp_path(&run.status)] {
         clean &= delete(&p, &mut say);
     }
+    // the addresses of started uploads, unless pounce send can use them
+    if !upload::resumable(&st) {
+        clean &= delete(&run.file(SESSIONS), &mut say);
+    }
     if half_parsed(&st) {
         let gone = delete(&run.file(TIMELINE), &mut say);
         clean &= gone;
@@ -457,8 +478,7 @@ fn one(run: &Run, o: &Opts, host: &dyn Host) -> i32 {
         clean = false;
     }
     if o.output {
-        let parsed = st.parse.is_some_and(|p| p.output.is_some());
-        clean &= output(run, parsed, o.force, clean, say);
+        clean &= output(run, &st, o.force, clean, say);
     } else if let (State::Interrupted, Some(c)) = (st.state, run.collection().first()) {
         say.info(&format!(
             "what was collected is kept: {} ({} finished segment(s); pounce verify checks them)",
@@ -478,13 +498,18 @@ fn one(run: &Run, o: &Opts, host: &dyn Host) -> i32 {
 }
 
 /// Delete what the run was for. True when it is gone.
-fn output(run: &Run, parsed: bool, force: bool, clean: bool, mut say: Say) -> bool {
+fn output(run: &Run, st: &Status, force: bool, clean: bool, mut say: Say) -> bool {
+    let parsed = st.parse.as_ref().is_some_and(|p| p.output.is_some());
     if !clean {
         say.warn("the output is kept until the rest is gone: its status file says what to remove");
         return false;
     }
     let c = run.collection();
     if !force {
+        if upload::missing(st) {
+            say.warn("not all of the collection was uploaded, so it is kept (pounce send goes on with the upload; --force deletes it all the same)");
+            return false;
+        }
         // an encrypted one cannot be opened here: then it has to be as it was
         // when it was written
         let ok = c.first().is_some_and(|c| {
@@ -499,7 +524,13 @@ fn output(run: &Run, parsed: bool, force: bool, clean: bool, mut say: Say) -> bo
     let mut gone = true;
     let manifests = [run.file(".manifest.json"), run.file(".manifest.json.age")];
     let timeline = parsed.then(|| run.file(TIMELINE));
-    for p in timeline.into_iter().chain(c).chain(manifests) {
+    let sessions = Some(run.file(SESSIONS));
+    for p in timeline
+        .into_iter()
+        .chain(sessions)
+        .chain(c)
+        .chain(manifests)
+    {
         gone &= delete(&p, &mut say);
     }
     // the log last but one, and nothing is written to it any more
@@ -548,6 +579,11 @@ fn lone_tmp(dir: &Path) -> Vec<PathBuf> {
 /// The run an argument names: its status file or its collection.
 fn named(p: &Path) -> Option<Run> {
     Run::of(p).or_else(|| Run::of(&forensicat_core::status::status_path(p)?))
+}
+
+/// The status file of the run that `p` is a file of.
+pub fn status_of(p: &Path) -> Option<PathBuf> {
+    named(p).map(|r| r.status)
 }
 
 pub fn cmd_cleanup(args: &[String]) -> i32 {
@@ -620,6 +656,7 @@ pub fn cmd_cleanup(args: &[String]) -> i32 {
         if code == NOTHING_LEFT {
             // what the settings file names beside pounce was given to it too
             let mut with = config::apply(&[], Opts::default(), &exe_dir()).unwrap_or_default();
+            upload::note_files(&mut with);
             with.parse = true;
             if !tools(&with, None) {
                 code = worse(code, SOMETHING_LEFT);
@@ -632,7 +669,7 @@ pub fn cmd_cleanup(args: &[String]) -> i32 {
 }
 
 /// Delete pounce and what was put beside it for it: its settings file, the
-/// memory tool, the target list and, if it was to parse, the parser. True when all of it is gone, or will be
+/// memory tool, the target list, the file with the upload link and, if it was to parse, the parser. True when all of it is gone, or will be
 /// at the next start of Windows.
 pub fn tools(o: &Opts, log: Option<Log>) -> bool {
     let mut say = Say(log);
@@ -663,6 +700,7 @@ pub fn tools(o: &Opts, log: Option<Log>) -> bool {
         [&o.memory.tool, &o.targets]
             .into_iter()
             .flatten()
+            .chain(&o.upload_files)
             .filter(|p| same(p))
             .cloned(),
     );

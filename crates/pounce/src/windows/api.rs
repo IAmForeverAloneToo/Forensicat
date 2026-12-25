@@ -23,9 +23,9 @@ mod imp {
         FindClose, FindFirstFileW, GetDiskFreeSpaceExW, WIN32_FIND_DATAW,
     };
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE,
-        HKEY_USERS, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_MULTI_SZ,
-        RRF_RT_REG_SZ,
+        RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
+        HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ,
+        RRF_RT_REG_MULTI_SZ, RRF_RT_REG_SZ,
     };
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, GetCurrentThread, GetExitCodeProcess, OpenProcess, OpenProcessToken,
@@ -405,6 +405,14 @@ mod imp {
             }
         }
         Some(v)
+    }
+
+    /// The proxy of the account's Internet settings, as written there: one
+    /// `host:port` for everything, or `https=host:port;...`.
+    pub fn internet_proxy() -> Option<String> {
+        const IS: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+        let on = dword_value(HKEY_CURRENT_USER, IS, "ProxyEnable") == Some(1);
+        on.then(|| string_value(HKEY_CURRENT_USER, IS, "ProxyServer"))?
     }
 
     /// ProfileList: (SID, ProfileImagePath expanded).

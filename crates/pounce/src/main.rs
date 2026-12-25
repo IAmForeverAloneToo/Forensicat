@@ -1,10 +1,15 @@
 //! pounce: the Forensicat collector. See docs/pounce.md.
 
+// a library then, whose program part nothing calls
+#![cfg_attr(fuzzing, allow(dead_code))]
+
 mod cleanup;
 mod clock;
 mod command;
 mod config;
 mod engine;
+#[cfg(fuzzing)]
+pub mod fuzz;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(any(windows, target_os = "linux"))]
@@ -14,7 +19,7 @@ mod log;
 mod memory;
 mod os;
 mod parse;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, test, fuzzing))]
 mod pe_version;
 mod reserve;
 mod run;
@@ -151,6 +156,9 @@ send: 7, it is finished and good here, but not all of it is at the storage servi
 left, 3 something is, 5 a run is still going.";
 
 fn main() -> ExitCode {
+    // before anything asks where Windows is, or loads a library
+    #[cfg(windows)]
+    windows::api::own_ground();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
         Some("-h" | "--help" | "help") => {

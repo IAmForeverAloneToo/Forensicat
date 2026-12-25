@@ -171,11 +171,7 @@ impl Sessions {
             return;
         }
         // that it cannot be written costs a restart of the file, at worst
-        let mut o = File::options();
-        o.create(true).write(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        if let Ok(f) = o.open(&self.path) {
+        if let Ok(f) = forensicat_core::private::again(&self.path) {
             let _ = serde_json::to_writer(f, &self.of);
         }
     }

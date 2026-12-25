@@ -39,7 +39,10 @@ fn maps(text: &[u8]) -> Vec<Map> {
         };
         let hex = |s: &str| u64::from_str_radix(s, 16).ok();
         let range = word(0).split_once('-');
-        if let Some((start, end)) = range.and_then(|(a, z)| Some((hex(a)?, hex(z)?))) {
+        if let Some((start, end)) = range
+            .and_then(|(a, z)| Some((hex(a)?, hex(z)?)))
+            .filter(|(a, z)| a <= z)
+        {
             let (perms, path) = (word(1), l.iter().position(|c| matches!(c, b'/' | b'[')));
             v.push(Map {
                 start,
@@ -431,6 +434,12 @@ impl Read for Core {
         self.at += n;
         Ok(n)
     }
+}
+
+/// What `fuzz.rs` gives random bytes to.
+#[cfg(fuzzing)]
+pub fn fuzz(b: &[u8]) {
+    maps(b);
 }
 
 #[cfg(test)]

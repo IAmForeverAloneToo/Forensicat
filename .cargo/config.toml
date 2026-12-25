@@ -1,7 +1,10 @@
 # Link the C runtime statically on Windows so forensicat.exe runs on a stock Windows
 # host with no Visual C++ redistributable installed.
+# DEPENDENTLOADFLAG 0x800 (LOAD_LIBRARY_SEARCH_SYSTEM32): the system libraries the
+# programs start with come from System32, and not from the folder the program lies in,
+# where somebody may have put one of the same name.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]
 
 [target.x86_64-pc-windows-gnu]
 rustflags = ["-C", "target-feature=+crt-static"]

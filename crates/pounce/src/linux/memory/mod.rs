@@ -2,6 +2,8 @@
 //! of each process a rule picks. pounce reads both itself.
 
 mod core;
+#[cfg(fuzzing)]
+pub use core::fuzz;
 mod image;
 
 use std::path::Path;

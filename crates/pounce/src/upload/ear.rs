@@ -167,6 +167,14 @@ fn parse(raw: &[u8]) -> Option<(u16, HeaderMap, String)> {
     Some((status, headers, text))
 }
 
+/// What `fuzz.rs` gives random bytes to.
+#[cfg(fuzzing)]
+pub fn fuzz(b: &[u8]) {
+    if whole(b) {
+        parse(b);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

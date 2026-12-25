@@ -642,6 +642,22 @@ pub fn hide_links(text: &str) -> String {
     out
 }
 
+/// What `fuzz.rs` gives random bytes to.
+#[cfg(fuzzing)]
+pub fn fuzz(b: &[u8]) {
+    let text = String::from_utf8_lossy(b);
+    // `read` refuses a text without any
+    if let Some(list) = links_of(&text).ok().filter(|l| !l.is_empty()) {
+        let l = Links {
+            list,
+            files: Vec::new(),
+        };
+        (l.safe(), l.remarks(), l.to_lines());
+        l.secrets().hide(&text);
+    }
+    hide_links(&text);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

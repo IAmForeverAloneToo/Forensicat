@@ -262,6 +262,12 @@ fn merge(args: &[String], flags: Opts, file: Vec<Item>, used: Used) -> Result<Op
     Ok(o)
 }
 
+/// What `fuzz.rs` gives random bytes to.
+#[cfg(fuzzing)]
+pub fn fuzz(b: &[u8]) {
+    let _ = items(b, Path::new("/x"));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

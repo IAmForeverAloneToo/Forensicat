@@ -545,6 +545,17 @@ pub fn containers(at: &Places, known: &BTreeMap<u32, Known>) -> Option<Taken<Con
     any.then_some(t)
 }
 
+/// What `fuzz.rs` gives random bytes to.
+#[cfg(fuzzing)]
+pub fn fuzz(b: &[u8]) {
+    let Ok(v) = serde_json::from_slice::<Value>(b) else {
+        return;
+    };
+    if let Some(mut c) = docker(&v[0], &v[1], &BTreeMap::new()) {
+        runtime_spec(&v[2], &mut c);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

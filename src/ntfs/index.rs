@@ -286,9 +286,10 @@ pub(crate) fn carve(b: &[u8], base: usize, folder: Option<u64>) -> Vec<Entry> {
         match found {
             Some((mut e, n)) => {
                 e.offset += base + at;
-                // no file has the sequence number 0: something else was
-                // written over the reference
-                let whole = |r: &FileRef| r.sequence != 0;
+                // no file has the sequence number 0, and no volume has more
+                // than 2^32 - 1 files: something else was written over the
+                // reference
+                let whole = |r: &FileRef| r.sequence != 0 && r.entry < u64::from(u32::MAX);
                 e.file = e.file.filter(whole);
                 e.parent = e.parent.filter(whole);
                 out.push(e);
@@ -480,7 +481,9 @@ struct Found {
     torn: Vec<usize>,
     copies: u64,
     /// For a left-over name: whether the folder still lists a file of that
-    /// name. `None` when only part of the index was looked at.
+    /// name. `None` when only part of the index was looked at, which is so
+    /// for a missing name when there is no `$MFT` to read the top of the
+    /// index from.
     still_listed: Option<bool>,
 }
 
@@ -831,8 +834,16 @@ fn read_part<S: Sink>(
             place(base + (part_len - part_len % size) as u64),
         )?;
     }
-    // Left-over copies of what the index still lists say nothing new.
-    let now: HashSet<u128> = listed.iter().map(|f| f.entry.identity()).collect();
+    // Left-over copies of what the index still lists say nothing new. The
+    // names at the top of the index are in the folder's $MFT record.
+    let top = folder.and_then(|f| vol.index_root(f));
+    let in_top = || top.iter().flatten();
+    let now: HashSet<u128> = listed
+        .iter()
+        .map(|f| &f.entry)
+        .chain(in_top())
+        .map(Entry::identity)
+        .collect();
     let mut kept: Vec<Found> = Vec::new();
     let mut at: HashMap<u128, usize> = HashMap::new();
     for f in other {
@@ -862,9 +873,16 @@ fn read_part<S: Sink>(
     n.listed += listed.len() as u64;
     n.recovered += kept.len() as u64;
     if base == 0 && (part_len as u64) < PART {
-        let names: HashSet<&[u8]> = listed.iter().map(|f| &f.entry.raw_name[..]).collect();
+        let names: HashSet<&[u8]> = listed
+            .iter()
+            .map(|f| &f.entry)
+            .chain(in_top())
+            .map(|e| &e.raw_name[..])
+            .collect();
         for f in &mut kept {
-            f.still_listed = Some(names.contains(&f.entry.raw_name[..]));
+            // without the record, a name in no block may still be at the top
+            f.still_listed = Some(names.contains(&f.entry.raw_name[..]))
+                .filter(|&listed| listed || top.is_some());
         }
     }
     // In a volume's file the listed names are the files the $MFT already

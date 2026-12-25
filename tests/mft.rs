@@ -271,8 +271,15 @@ fn mft_tree_healthy_complete_damage_located() {
     let ev = events_by_file(&out);
     let healthy = &ev["HOST1/C/$MFT"];
     for (rel, t) in &touched {
-        let got: Vec<&Value> = ev[*rel].iter().filter(|v| !t.contains(&rec(v))).collect();
-        let want: Vec<&Value> = healthy.iter().filter(|v| !t.contains(&rec(v))).collect();
+        // a left-over name says what the record of its file holds now
+        let whole = |v: &&Value| {
+            !t.contains(&rec(v))
+                && v["event"]["file"]["entry"]
+                    .as_u64()
+                    .is_none_or(|f| !t.contains(&f))
+        };
+        let got: Vec<&Value> = ev[*rel].iter().filter(whole).collect();
+        let want: Vec<&Value> = healthy.iter().filter(whole).collect();
         if *rel == "damaged/torn.mft" {
             // the torn record keeps its events, with a note
             let torn: Vec<_> = ev[*rel].iter().filter(|v| t.contains(&rec(v))).collect();

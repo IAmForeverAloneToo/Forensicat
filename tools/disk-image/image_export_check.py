@@ -28,6 +28,8 @@ check otherwise:
   hard_link      a second name of a hard-linked file: image_export exports
                  every name, sootmark-disk lists one (Forensicat must have the same
                  content under another name; tsk_check.py checks the inode)
+  folder_indexes Forensicat's own <volume>/$I30, made of the folders' indexes, which
+                 image_export does not export (tsk_check.py compares its bytes)
 """
 import hashlib
 import json
@@ -88,6 +90,10 @@ def main():
         elif k in forensicat:
             rel, digest, size = forensicat[k]
             name = k.rsplit("/", 1)[-1]
+            if rel.count("/") == 1 and name == "_I30":
+                print("folder_indexes %s (%d bytes)" % (rel, size))
+                known += 1
+                continue
             if re.fullmatch(r"vss\d+", k) and any(p.startswith(k + "/") for p in plaso):
                 print("name_taken  %s (image_export's %s/ folder is in its place)" % (rel, k))
                 known += 1

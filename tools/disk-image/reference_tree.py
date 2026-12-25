@@ -5,7 +5,8 @@ usage: python -I tools/disk-image/reference_tree.py <disk.raw> <out-dir> <list-f
 <list-file> holds one path per line in Forensicat's image naming: p<N>/<path in the
 volume> for partition N (the Nth partition mmls lists, counting from 1), or
 volume/<path> for a disk without a partition table; an alternate data stream
-is <path>:<stream>, as in p2/$Extend/$UsnJrnl:$J. Each file is read with
+is <path>:<stream>, as in p2/$Extend/$UsnJrnl:$J. p<N>/$I30 is the one file
+Forensicat makes of the volume's folder indexes (folder_indexes.py). Each other file is read with
 `icat` from the inode `fls -r -p` gives for that path (allocated entries
 only) and written to <out-dir>/<the same path>, so a Forensicat run on <out-dir> sees
 the relative paths a Forensicat run on the image does. Forensicat's own image reader is not
@@ -17,6 +18,9 @@ import os
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import folder_indexes
 
 
 def run(*args):
@@ -64,12 +68,23 @@ def main():
             offset = starts[n - 1]
         if offset not in cache:
             cache[offset] = listing(disk, offset)
+        out = os.path.join(dest, *rel.split("/"))
+        if path == "$I30":
+            data = folder_indexes.volume_file(disk, offset)
+            if data is None:
+                print("MISSING", rel)
+                missing += 1
+                continue
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, "wb") as f:
+                f.write(data)
+            print("%-12s %s" % ("(folders)", rel))
+            continue
         inode = cache[offset].get(path)
         if inode is None:
             print("MISSING", rel)
             missing += 1
             continue
-        out = os.path.join(dest, *rel.split("/"))
         os.makedirs(os.path.dirname(out), exist_ok=True)
         with open(out, "wb") as f:
             subprocess.run(["icat", "-o", str(offset), disk, inode], check=True, stdout=f)

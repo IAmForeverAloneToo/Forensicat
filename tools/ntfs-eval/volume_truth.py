@@ -8,7 +8,8 @@ usage: python -I tools/ntfs-eval/volume_truth.py make <volume root> <truth.json>
 `check` wants every name Forensicat recovered (from the unused parts of folder indexes and
 $MFT records) to be one the folder really had, with the right state in the $MFT: no name is
 made up, none that is still in use is called deleted. With --log every action must be in
-$LogFile's events too, in order, at the time it was done, and nothing else may be: that needs
+$LogFile's events too, in order, at the time it was done, and nothing else may be, except the
+entries NTFS moved inside an index, which must be of files that were made: that needs
 a volume Windows wrote, because ntfs-3g writes no log. A log is a ring, so the first actions
 may be gone from it; the ones after the first that is there must all be. --at-least is the
 smallest share, in percent, of the deleted files whose name must be found somewhere.
@@ -180,7 +181,10 @@ def check(out, truth, log, at_least):
         rest = collections.Counter(o[1] for i, o in enumerate(ops) if i not in used and o[1] != "times_changed")
         print("%d of %d actions are in the log, from action %s on; %d of them without a time"
               % (len(used), len(t["acts"]), first, len(dropped)))
+        made = {p for a in t["acts"] for p in (a["path"], a["new"])}
         for i, o in enumerate(ops):
+            if o[1] == "index_entry_moved" and o[2] in made:
+                continue
             if i not in used and o[1] not in ("times_changed", "usn_record"):
                 report("done by nobody", o[1], o[2], o[3])
         print("  events without an action:", dict(rest))

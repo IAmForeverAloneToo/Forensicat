@@ -107,7 +107,8 @@ fn shadow_copies_are_separate_evidence_instances_matching_how_the_volume_was_mad
         };
         assert_eq!(f["evidence_instance"], want, "{rel}");
     }
-    // and so is every event: three $MFTs, three evidence instances
+    // and so is every event: three $MFTs with their $LogFiles, three evidence
+    // instances
     let mut by_instance = std::collections::BTreeMap::<String, u64>::new();
     for e in lines(&out.join("timeline.jsonl")) {
         let ei = e["source"]["evidence_instance"]
@@ -115,7 +116,10 @@ fn shadow_copies_are_separate_evidence_instances_matching_how_the_volume_was_mad
             .unwrap()
             .to_string();
         let rel = e["source"]["relative_path"].as_str().unwrap();
-        assert!(rel.ends_with("/$MFT"), "{rel}");
+        assert!(
+            rel.ends_with("/$MFT") || rel.ends_with("/$LogFile"),
+            "{rel}"
+        );
         *by_instance.entry(ei).or_default() += 1;
     }
     assert_eq!(
@@ -128,7 +132,8 @@ fn shadow_copies_are_separate_evidence_instances_matching_how_the_volume_was_mad
         "{report}"
     );
 
-    // the default selection: the three $MFTs only
+    // the default selection: the $MFT, the $LogFile and the folder indexes of
+    // each
     let out = root.join("out-default");
     let o = run(&tree().join("vss.raw"), &out, &[]);
     assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
@@ -140,7 +145,17 @@ fn shadow_copies_are_separate_evidence_instances_matching_how_the_volume_was_mad
         .collect();
     assert_eq!(
         rels,
-        ["volume-vss1/$MFT", "volume-vss2/$MFT", "volume/$MFT"]
+        [
+            "volume-vss1/$I30",
+            "volume-vss1/$LogFile",
+            "volume-vss1/$MFT",
+            "volume-vss2/$I30",
+            "volume-vss2/$LogFile",
+            "volume-vss2/$MFT",
+            "volume/$I30",
+            "volume/$LogFile",
+            "volume/$MFT"
+        ]
     );
 
     // --no-vss: the live volume only
@@ -148,7 +163,7 @@ fn shadow_copies_are_separate_evidence_instances_matching_how_the_volume_was_mad
     let o = run(&tree().join("vss.raw"), &out, &["--no-vss"]);
     assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
     let m = manifest(&out);
-    assert_eq!(m["files"].as_array().unwrap().len(), 1);
+    assert_eq!(m["files"].as_array().unwrap().len(), 3);
     assert!(file(&m, "volume/$MFT").is_some());
     assert_eq!(
         m["input"]["volumes"][0]["shadow_copies"],

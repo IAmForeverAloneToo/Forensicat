@@ -114,11 +114,14 @@ def index_names(path, offset):
     with open(path, "rb") as f:
         fs = MFT.FileSystemParser(f, offset)
         for rec in MFT.MasterFileTableParser(fs).file_records(True):
+            # the names at the top of a large index are in the record
+            top = [e for a in rec.attributes(True) if a.type_code == 0x90 and a.name == "$I30"
+                   for e in entries(a.value_decoded())]
             for a in rec.attributes(True):
                 if type(a) is MFT.AttributeRecordResident or a.name != "$I30" or a.type_code != 0xA0:
                     continue
                 i30 = a.value_decoded(f, offset, fs.cluster_size)
-                listed = [e for b in i30.index_buffers() for e in entries(b)]
+                listed = top + [e for b in i30.index_buffers() for e in entries(b)]
                 found = left(carve(MFT.SlackSpace(i30.get_slack())), listed)
                 if found:
                     out[rec.get_master_file_table_number()] = found
@@ -144,7 +147,7 @@ with open(os.path.join(args.out, "timeline.jsonl"), encoding="utf-8") as f:
             continue
         paths[rel.split("/")[0]].add(x["path"])
         where = x["record"]["entry"] if art == "mft" else e["locator"].get("folder_entry")
-        at = x["record_offset"] if art == "mft" else e["locator"].get("index_offset", e["locator"].get("file_offset"))
+        at = e["locator"].get("record_offset", e["locator"].get("index_offset", e["locator"].get("file_offset")))
         k = ours[rel][where, at]
         k["parent"] = (x["parent"]["entry"], x["parent"]["sequence"]) if "parent" in x else None
         # a name whose start was overwritten has its folder from the index

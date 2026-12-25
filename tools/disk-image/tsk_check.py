@@ -6,7 +6,9 @@ usage: python -I tools/disk-image/tsk_check.py <forensicat-output-dir> <raw-medi
 media as one raw file (the image itself if it is raw, otherwise as qemu-img
 convert or ewfexport wrote it). For every volume the manifest lists, the
 Sleuth Kit's `fls -r -p` lists its allocated files and data streams and
-`icat` reads each one; for every shadow copy, libvshadow (pyvshadow) writes
+`icat` reads each one; the one file Forensicat makes of the volume's folder
+indexes, <volume>/$I30, is made again from TSK's folders (folder_indexes.py)
+and compared the same way; for every shadow copy, libvshadow (pyvshadow) writes
 the volume as that snapshot recorded it to a temporary file first. Forensicat's own
 readers are not used.
 
@@ -28,6 +30,9 @@ import re
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import folder_indexes
 
 
 def fls(img, offset_sectors):
@@ -77,7 +82,7 @@ def main():
     for f in m["files"]:
         forensicat[f["relative_path"]] = (f["sha256"], f["size"])
     bad = 0
-    counts = {"same": 0, "hard_link": 0, "badclus_bad": 0}
+    counts = {"same": 0, "hard_link": 0, "badclus_bad": 0, "folder_indexes": 0}
     tmp = tempfile.mkdtemp()
     for v in m["input"]["volumes"]:
         if v.get("file_system") not in ("ntfs", "fat", "exfat"):
@@ -133,6 +138,13 @@ def main():
                 else:
                     print("DIFFERENT %s: TSK %d bytes %s, Forensicat %d bytes %s" % (rel, n, sha[:16], wn, ws[:16]))
                     bad += 1
+            made = folder_indexes.volume_file(img, off) if v["file_system"] == "ntfs" else None
+            got = mine.pop("$I30", None)
+            if got == ((hashlib.sha256(made).hexdigest(), len(made)) if made else None):
+                counts["folder_indexes"] += made is not None
+            else:
+                print("DIFFERENT %s/$I30: TSK %s bytes, Forensicat %s" % (label, len(made) if made else "no", got))
+                bad += 1
             for p in sorted(set(mine) - set(tsk)):
                 print("ONLY Forensicat  %s/%s" % (label, p))
                 bad += 1
@@ -140,7 +152,7 @@ def main():
     for f in os.listdir(tmp):
         os.remove(os.path.join(tmp, f))
     os.rmdir(tmp)
-    print("same SHA-256: %(same)d; known differences: hard link names %(hard_link)d, $BadClus:$Bad %(badclus_bad)d" % counts)
+    print("same SHA-256: %(same)d files and %(folder_indexes)d volume(s) of folder indexes; known differences: hard link names %(hard_link)d, $BadClus:$Bad %(badclus_bad)d" % counts)
     print("tsk_check:", "FAILED, %d difference(s)" % bad if bad else "passed")
     return 1 if bad else 0
 

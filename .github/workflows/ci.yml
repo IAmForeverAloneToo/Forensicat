@@ -274,6 +274,7 @@ jobs:
           bash scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock
           bash scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
           bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
+          bash scripts/fetch-samples.sh .samples-ntfs tests/fixtures/ntfs-samples.lock
           # Some SRUM samples are inside 7-Zip archives upstream (each member pinned by SHA-256)
           command -v 7z >/dev/null || bash scripts/ci/apt.sh 7zip
           bash scripts/fetch-samples.sh .samples-srum tests/fixtures/srum-samples.lock
@@ -540,6 +541,7 @@ jobs:
           bash scripts/fetch-samples.sh .samples-journal tests/fixtures/journal-samples.lock
           bash scripts/fetch-samples.sh .samples-task-bits tests/fixtures/task-bits-samples.lock
           bash scripts/fetch-samples.sh .samples-image tests/fixtures/image-samples.lock
+          bash scripts/fetch-samples.sh .samples-ntfs tests/fixtures/ntfs-samples.lock
           # Some SRUM samples are inside 7-Zip archives upstream (each member pinned by SHA-256)
           # 7-Zip ships on the Windows runner images; its folder may not be on Git Bash's PATH
           command -v 7z >/dev/null || export PATH="$PATH:/c/Program Files/7-Zip"

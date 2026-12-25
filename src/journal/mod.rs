@@ -14,7 +14,7 @@
 
 mod format;
 pub mod hash;
-mod payload;
+pub(crate) mod payload;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, Read};

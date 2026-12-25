@@ -41,8 +41,9 @@ Every Rust ESE crate on crates.io on 2026-12-10 was tried on the samples:
   names them after the instance's three-letter base name, `SRU` here: transaction logs `SRU.log` and
   `SRUXXXXX.log` (five hexadecimal digits, then eight after the 1,048,576th log; `.jtx` with the
   modern names), `SRUtmp.log`, reserved logs `SRUresXXXXX.jrs`, the checkpoint `SRU.chk` (`.jcp`)
-  and the flush map `SRUDB.jfm`. Each gets its own manifest entry, `unsupported`, with the database
-  it belongs to and the reason: Forensicat reads the database as collected and does not replay ESE logs.
+  and the flush map `SRUDB.jfm`. The logs of a database that was in use are applied on a copy in
+  memory, and `ese_view` says which events come from them ([ese-logs.md](ese-logs.md)). Each file
+  gets its own manifest entry with the database it belongs to and what was done with it.
   One with no `SRUDB.dat` beside it says that instead.
 - **Copies.** The DFIR collector copies `SRUDB.dat` twice: into `04_Execution` and, with the rest of
   the `sru` directory, into `04_Execution/SRU_Dir`. When two databases in the input are
@@ -130,9 +131,10 @@ the manifest says so. Wireless profile names (`L2ProfileId`) are not resolved.
 
 ### Dirty databases
 
-A database whose header says it was not shut down cleanly gets one `srum.dirty_database` warning:
-what is only in its transaction logs is missing, and the ESE files collected beside it (or beside
-its identical copy) are listed, or it says none was collected. Its rows are read as they are. Other
+The transaction logs of a database that was not shut down cleanly are applied first, whether they lie
+beside it or beside its identical copy ([ese-logs.md](ese-logs.md)). If one it needs is missing, the
+rows are read as they are and it gets one `srum.dirty_database` warning, which says why the logs were
+not applied and lists the ESE files collected beside it. Other
 problems `sootmark-ese` reports (a bad page, a record it cannot read) are `srum.damaged` errors, at
 most 100 per table plus a count of the rest; the rows read stay on the timeline and the file is
 `partial`.
@@ -177,8 +179,8 @@ All on the 9 pinned databases (Windows 10 builds 16299 to 19044, Windows 11 2200
   table and `Id`, every column compared, including its `!!` application split, interface type
   names, durations and the user names it reads from the same SOFTWARE hive. SrumECmd reads the
   database with Windows' own ESE through ManagedEsent, after replaying the logs beside a copy (or
-  repairing the copy with `esentutl /p` when it stays dirty), so differences on the two dirty
-  databases would be counted apart. SrumECmd 2026.11.0 on the 9 databases: all 41,239 of its rows
+  repairing the copy with `esentutl /p` when it stays dirty), so differences on a dirty
+  database whose logs are missing would be counted apart. SrumECmd 2026.11.0 on the 9 databases: all 41,239 of its rows
   joined to Forensicat events, every compared value equal, and no Forensicat event of a table it writes without
   its row. That includes the Belkasoft "Dirty" database, which SrumECmd repaired with
   `esentutl /p` ("its transaction logs could not bring it up to date"): the repaired copy gave the
@@ -211,7 +213,6 @@ All on the 9 pinned databases (Windows 10 builds 16299 to 19044, Windows 11 2200
 
 ## Not read
 
-- ESE transaction logs are not replayed, so a dirty database lacks what only its logs hold.
 - Wireless network names (`L2ProfileId` against the WLAN profiles) and interface names.
 - What SRUM keeps in the registry between database writes (Magnet: "information not yet captured
   to the database is stored in the registry"): Forensicat reads only `ProfileList` and the provider names

@@ -73,15 +73,15 @@ fn public_srum_samples_decode_with_exact_counts() {
         ),
         (
             &Value::from(11),
-            &Value::from(4),
+            &Value::from(5),
             &Value::from(1),
-            &Value::from(16),
+            &Value::from(15),
             &Value::from(1),
             &Value::from(0)
         )
     );
     assert_eq!(m["totals"]["error_lines"], 1);
-    assert_eq!(m["totals"]["warning_lines"], 2);
+    assert_eq!(m["totals"]["warning_lines"], 1);
 
     // ---- events per database ----
     let events = lines(&out.join("timeline.jsonl"));
@@ -150,28 +150,44 @@ fn public_srum_samples_decode_with_exact_counts() {
         .unwrap()
         .starts_with(&format!("byte-identical copy of {DFIR}/SRUDB.dat")));
 
-    // ---- ESE files beside a database are named, never read ----
+    // ---- the dirty database's own log is applied, though it lies beside
+    // the copy that is not read; the others are not needed ----
+    let old = |n: u32| {
+        format!("not applied: number {n} of the series, and the database holds all changes before number 92")
+    };
+    let nothing = "it holds no changes, so it is not read".to_string();
     let sidecars = [
-        ("SRU.chk", "ESE checkpoint file"),
-        ("SRU.log", "ESE transaction log"),
-        ("SRU00059.log", "ESE transaction log"),
-        ("SRU0005A.log", "ESE transaction log"),
-        ("SRU0005B.log", "ESE transaction log"),
-        ("SRUDB.jfm", "ESE flush map"),
-        ("SRUres00001.jrs", "ESE reserved transaction log"),
-        ("SRUtmp.log", "ESE temporary transaction log"),
+        ("SRU.chk", "ESE checkpoint file", nothing.clone()),
+        ("SRU00059.log", "ESE transaction log", old(89)),
+        ("SRU0005A.log", "ESE transaction log", old(90)),
+        ("SRU0005B.log", "ESE transaction log", old(91)),
+        ("SRUDB.jfm", "ESE flush map", nothing.clone()),
+        ("SRUres00001.jrs", "ESE reserved transaction log", nothing),
+        ("SRUtmp.log", "ESE temporary transaction log", old(80)),
     ];
-    for (name, kind) in sidecars {
+    for (name, kind, why) in sidecars {
         let f = file(&m, &format!("{DFIR}/SRU_Dir/{name}"));
         assert_eq!(f["disposition"], "unsupported", "{name}");
         assert_eq!(
             f["reason"].as_str().unwrap(),
-            format!("{kind} of {DFIR}/SRU_Dir/SRUDB.dat; Forensicat reads the database as collected and does not replay ESE logs, so this file is not read")
+            format!("{kind} of {DFIR}/SRU_Dir/SRUDB.dat; {why}")
         );
     }
+    let log = file(&m, &format!("{DFIR}/SRU_Dir/SRU.log"));
+    assert_eq!(log["disposition"], "parsed_no_events");
+    assert_eq!(log["artifact"], "ese_log");
+    let read = &file(&m, &format!("{DFIR}/SRUDB.dat"))["details"]["srum"];
+    assert_eq!(read["ese"]["state"], "DirtyShutdown");
+    let replay = &read["log_replay"];
+    assert_eq!(replay["state"], "applied");
+    assert_eq!(replay["first_generation"], 92);
+    assert_eq!(replay["last_generation"], 92);
+    // the service had written its last changes to the database already
+    assert_eq!(replay["changes_made"], 0);
+    assert_eq!(replay["later_changes_missing"], Value::Null);
 
-    // ---- dirty databases: one warning each, listing the logs collected
-    // beside the database or its identical copy; never reported as damage ----
+    // ---- a dirty database without its logs: one warning, never reported as
+    // damage ----
     let errors = lines(&out.join("errors.jsonl"));
     let codes: Vec<(String, String)> = errors
         .iter()
@@ -186,10 +202,6 @@ fn public_srum_samples_decode_with_exact_counts() {
         codes,
         vec![
             (
-                "srum.dirty_database".to_string(),
-                format!("{DFIR}/SRUDB.dat")
-            ),
-            (
                 "registry.dirty_hive_not_recovered".to_string(),
                 "w10-belkasoft/Dirty/SOFTWARE".to_string()
             ),
@@ -199,19 +211,12 @@ fn public_srum_samples_decode_with_exact_counts() {
             ),
         ]
     );
-    let dfir_warn = errors[0]["message"].as_str().unwrap();
-    assert!(dfir_warn.starts_with("database state DirtyShutdown: "));
-    assert!(dfir_warn.contains("8 ESE file(s) collected beside it, not read"));
-    for (name, _) in sidecars {
-        assert!(
-            dfir_warn.contains(&format!("{DFIR}/SRU_Dir/{name}")),
-            "{name}"
-        );
-    }
-    assert!(errors[2]["message"]
-        .as_str()
-        .unwrap()
-        .ends_with("no ESE log file was collected beside it"));
+    let why = errors[1]["message"].as_str().unwrap();
+    assert!(why.starts_with("database state DirtyShutdown: "), "{why}");
+    assert!(
+        why.ends_with("(no ESE transaction log was collected beside it)"),
+        "{why}"
+    );
 
     // ---- which SOFTWARE hive names each database's users ----
     let sw = |rel: &str| file(&m, rel)["details"]["srum"]["software_hive"].clone();
@@ -333,7 +338,8 @@ fn collector_zip_gives_the_same_srum_events_as_the_folder() {
             fs::read(od.join(name)).unwrap(),
             fs::read(oz.join(name)).unwrap(),
         );
-        assert!(!a.is_empty(), "{name}");
+        // the log of the dirty database is applied, so nothing is missing
+        assert_eq!(a.is_empty(), name == "errors.jsonl", "{name}");
         assert_eq!(a, b, "{name} differs between the folder and its ZIP");
     }
     let m = manifest(&oz);

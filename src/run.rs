@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::discover::{self, Discovered, Kind};
+use crate::ese_log::{Sidecar, Uses};
 use crate::evtx_source::{self, FileStats, Sink};
 use crate::mft_source::{self, MftStats};
 use crate::model::*;
@@ -1628,7 +1629,7 @@ fn process_group(
                 out.push((*k, process_with(l, &[], ev, cx, sink, mat)?));
                 continue;
             }
-            let mut r = ese_sidecar_entry(l, "", &d.rel, ev, sink)?;
+            let mut r = ese_sidecar_entry(l, "", &d.rel, &Uses::default(), ev, sink)?;
             if r.entry.disposition == Disposition::Unsupported {
                 r.entry.disposition = Disposition::ParsedNoEvents;
                 r.entry.artifact = Some(crate::browser::cache::CHROMIUM_CACHE);
@@ -1871,7 +1872,7 @@ fn process_with(
         || crate::bits::is_database_name(&d.rel)
         || crate::ual::is_database_name(&d.rel)
     {
-        let mut r = process_srum(d, &[], None, ev, cx, sink)?;
+        let mut r = process_srum(d, &[], None, &mut Uses::default(), ev, cx, sink)?;
         r.input_changed |= r.entry.sha256.as_deref() != Some(&sha_before);
         return Ok(r);
     }
@@ -1965,13 +1966,13 @@ fn process_with(
     {
         Ok(crate::ntfs::ARTIFACT_INDEX)
     } else if crate::srum::sidecar_kind(&d.rel).is_some() {
-        Err("named like an ESE transaction log, checkpoint or flush map of the SRUM database (SRU*.log, SRU.chk, SRUres*.jrs, SRUDB.jfm) with no SRUDB.dat beside it; ESE logs are not read")
+        Err("named like an ESE transaction log, checkpoint or flush map of the SRUM database (SRU*.log, SRU.chk, SRUres*.jrs, SRUDB.jfm) with no SRUDB.dat beside it; an ESE log is read only with its database")
     } else if crate::webcache::sidecar_kind(&d.rel).is_some() {
-        Err("named like an ESE transaction log, checkpoint or flush map of a WebCache database (V01*.log, V01.chk, V01res*.jrs, WebCacheV01.jfm) with no WebCacheV01.dat beside it; ESE logs are not read")
+        Err("named like an ESE transaction log, checkpoint or flush map of a WebCache database (V01*.log, V01.chk, V01res*.jrs, WebCacheV01.jfm) with no WebCacheV01.dat beside it; an ESE log is read only with its database")
     } else if crate::bits::sidecar_kind(&d.rel).is_some() {
-        Err("named like an ESE transaction log, checkpoint or flush map of the BITS database or another ESE database (edb*.log, edb.chk, edbres*.jrs, qmgr.jfm) with no qmgr.db beside it; ESE logs are not read")
+        Err("named like an ESE transaction log, checkpoint or flush map of the BITS database or another ESE database (edb*.log, edb.chk, edbres*.jrs, qmgr.jfm) with no qmgr.db beside it; an ESE log is read only with its database")
     } else if crate::ual::sidecar_kind(&d.rel).is_some() {
-        Err("named like an ESE transaction log, checkpoint or flush map of the User Access Logging databases (Svc*.log, Svc.chk, Svcres*.jrs, Current.jfm) with no such database beside it; ESE logs are not read")
+        Err("named like an ESE transaction log, checkpoint or flush map of the User Access Logging databases (Svc*.log, Svc.chk, Svcres*.jrs, Current.jfm) with no such database beside it; an ESE log is read only with its database")
     } else if let Some(why) = crate::browser::sidecar_suffix(&d.rel).and_then(|_| {
         crate::registry::format::read_head(&d.abs, 32)
             .ok()
@@ -3582,12 +3583,13 @@ impl NamedEse {
 }
 
 /// One ESE database (see `crate::srum`, `crate::webcache`, `crate::bits`,
-/// `crate::ual`); `sidecars` are the ESE files collected beside it, `roles` the
-/// role names of a server's identity database there.
+/// `crate::ual`); `sidecars` are the ESE files collected beside it, whose fate
+/// goes to `uses`, `roles` the role names of a server's identity database there.
 fn process_srum(
     d: &Discovered,
-    sidecars: &[String],
+    sidecars: &[Sidecar],
     roles: Option<&crate::ual::Roles>,
+    uses: &mut Uses,
     ev: &str,
     cx: &JobCx,
     sink: &mut WorkerSink,
@@ -3647,9 +3649,11 @@ fn process_srum(
         return fail(sink, "read.failed", format!("cannot read file: {e}"));
     }
     let choice = crate::srum::choose_software(&d.rel, &cx.software);
+    let mut used = BTreeMap::new();
     let res = catch_unwind(AssertUnwindSafe(|| {
-        crate::srum::process(&d.abs, &src, sidecars, choice, roles, &mut *sink)
+        crate::srum::process(&d.abs, &src, sidecars, choice, roles, &mut *sink, &mut used)
     }));
+    uses.add(&d.rel, used);
     let (stats, outcome) = match res {
         Ok(r) => r?,
         Err(p) => {
@@ -4254,6 +4258,7 @@ fn process_ese_group(
         .collect();
     let same_dir = |a: &str, b: &str| parent(a).eq_ignore_ascii_case(parent(b));
     let mut out = Vec::new();
+    let mut uses = Uses::default();
     let mut read: BTreeMap<String, String> = BTreeMap::new();
     // the ESE files beside a database or beside any byte-identical copy of it
     let hashes: Vec<Option<String>> = dbs
@@ -4290,10 +4295,10 @@ fn process_ese_group(
             .filter(|((_, c), h)| c.rel == db.rel || (sha.is_some() && **h == sha))
             .map(|((_, c), _)| c.rel.as_str())
             .collect();
-        let near: Vec<String> = sides
+        let near: Vec<Sidecar> = sides
             .iter()
             .filter(|(_, s)| copies.iter().any(|c| same_dir(&s.rel, c)))
-            .map(|(_, s)| s.rel.clone())
+            .map(|(_, s)| sidecar(s))
             .collect();
         let roles = if family.artifact == crate::ual::ARTIFACT {
             let all: Vec<(&str, &Path)> = dbs
@@ -4307,7 +4312,7 @@ fn process_ese_group(
         let r = if crate::bits::is_legacy_name(&db.rel) {
             process_one(db, ev, cx, sink, mat)?
         } else {
-            process_srum(db, &near, roles.as_ref(), ev, cx, sink)?
+            process_srum(db, &near, roles.as_ref(), &mut uses, ev, cx, sink)?
         };
         if r.entry.artifact == Some(family.artifact) {
             if let Some(h) = &r.entry.sha256 {
@@ -4323,32 +4328,46 @@ fn process_ese_group(
             .iter()
             .find(|(_, db)| same_dir(&db.rel, &s.rel))
             .map_or(family.label, |(_, db)| db.rel.as_str());
-        let r = ese_sidecar_entry(s, what, db, ev, sink)?;
+        let r = ese_sidecar_entry(s, what, db, &uses, ev, sink)?;
         out.push((k, r));
     }
     Ok(out)
 }
 
+fn sidecar(d: &Discovered) -> Sidecar {
+    Sidecar {
+        rel: d.rel.clone(),
+        abs: d.abs.clone(),
+    }
+}
+
 /// The entry of an ESE log, checkpoint or flush map collected beside a
-/// database (`what` it is, of database `db`): not read.
+/// database: `what` it is, of database `db`, and whether it was applied.
 fn ese_sidecar_entry(
     s: &Discovered,
     what: &str,
     db: &str,
+    uses: &Uses,
     ev: &str,
     sink: &mut WorkerSink,
 ) -> io::Result<JobResult> {
     let sha = discover::sha256_file(&s.abs);
+    let (applied, reason) = uses.reason(&s.rel, what, db);
+    let (disposition, artifact) = if applied {
+        (Disposition::ParsedNoEvents, Some(crate::ese_log::ARTIFACT))
+    } else {
+        (Disposition::Unsupported, None)
+    };
     Ok(match sha {
         Ok(h) => JobResult {
             entry: plain_entry(
                 s,
                 ev,
                 discover::source_id(&s.rel, &h),
-                Disposition::Unsupported,
-                format!("{what} of {db}; Forensicat reads the database as collected and does not replay ESE logs, so this file is not read"),
+                disposition,
+                reason,
                 Some(h.clone()),
-                None,
+                artifact,
             ),
             input_changed: discover::sha256_file(&s.abs).ok().as_ref() != Some(&h),
             collector: None,
@@ -4366,8 +4385,22 @@ fn ese_sidecar_entry(
                 stats: FileStats::default(),
             };
             let why = format!("cannot read file: {e}");
-            ctx.emit_error(Severity::Error, "read", "read.failed", why.clone(), Locator::default())?;
-            let mut e = plain_entry(s, ev, src.source_id.clone(), Disposition::Failed, why, None, None);
+            ctx.emit_error(
+                Severity::Error,
+                "read",
+                "read.failed",
+                why.clone(),
+                Locator::default(),
+            )?;
+            let mut e = plain_entry(
+                s,
+                ev,
+                src.source_id.clone(),
+                Disposition::Failed,
+                why,
+                None,
+                None,
+            );
             e.errors = 1;
             JobResult {
                 entry: e,
@@ -4389,12 +4422,13 @@ fn process_webcache_group(
     cx: &JobCx,
     sink: &mut WorkerSink,
 ) -> io::Result<Vec<(usize, JobResult)>> {
-    let near: Vec<String> = members.iter().map(|(_, s)| s.rel.clone()).collect();
-    let mut out = vec![(i, process_srum(d, &near, None, ev, cx, sink)?)];
+    let near: Vec<Sidecar> = members.iter().map(|(_, s)| sidecar(s)).collect();
+    let mut uses = Uses::default();
+    let mut out = vec![(i, process_srum(d, &near, None, &mut uses, ev, cx, sink)?)];
     for &(k, s) in members {
         sink.reset();
         let what = crate::webcache::sidecar_kind(&s.rel).map_or("ESE file", |x| x.0);
-        out.push((k, ese_sidecar_entry(s, what, &d.rel, ev, sink)?));
+        out.push((k, ese_sidecar_entry(s, what, &d.rel, &uses, ev, sink)?));
     }
     Ok(out)
 }

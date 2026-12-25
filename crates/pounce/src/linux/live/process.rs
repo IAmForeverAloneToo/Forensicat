@@ -181,8 +181,13 @@ fn read_fds(dir: &OwnedFd) -> Got<Vec<Fd>> {
         let Ok(fd) = name.parse::<u32>() else {
             continue;
         };
-        // closed since: nothing to say
-        let Ok(to) = link(&d, name) else { continue };
+        let to = match link(&d, name) {
+            Ok(to) => to,
+            // closed since: nothing to say
+            Err(Why::Gone) => continue,
+            // root without CAP_SYS_PTRACE may list them and read none
+            Err(w) => return Err(w),
+        };
         // the link's own permissions are how the file was opened
         let access = rustix::fs::statat(&d, name, AtFlags::SYMLINK_NOFOLLOW)
             .ok()

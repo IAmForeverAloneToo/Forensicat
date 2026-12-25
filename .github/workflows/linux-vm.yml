@@ -1,6 +1,7 @@
 # pounce on real, booted Linux systems (docs/pounce-linux.md, "Virtual machines"): each
 # distribution's own kernel, with SELinux or AppArmor on, xfs, btrfs, ext4 and LVM disks, and a
-# session that ends while pounce runs. tools/linux-vm/images.json has the systems.
+# session that ends while pounce runs. A second boot, with Secure Boot, has pounce take the
+# memory again, and must find a marker's pages in it. tools/linux-vm/images.json has the systems.
 #
 # This is one job. A pull request runs it only when it changes the Linux part of pounce or these
 # tests. It also runs on main when any crate changes, every week (a new runner image, or images
@@ -12,6 +13,8 @@ on:
   pull_request:
     paths:
       - crates/pounce/src/linux/**
+      - crates/pounce/src/memory.rs
+      - crates/pounce/src/memory/**
       - crates/pounce/targets/linux.yaml
       - tools/linux-vm/**
       - .github/workflows/linux-vm.yml
@@ -76,7 +79,7 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add "$TARGET"
-          bash scripts/ci/apt.sh musl-tools zstd qemu-system-x86 qemu-utils genisoimage xfsprogs btrfs-progs
+          bash scripts/ci/apt.sh musl-tools zstd qemu-system-x86 qemu-utils genisoimage ovmf xfsprogs btrfs-progs
 
       - name: Build the static pounce and forensicat, and fetch the images meanwhile
         run: |

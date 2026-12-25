@@ -30,6 +30,11 @@ pub fn pid_start(pid: u32) -> Option<String> {
     ))
 }
 
+/// The same in clock ticks alone, as the process list has it.
+pub fn start_ticks(pid: u32) -> Option<u64> {
+    stat_fields(pid).ok()?.get(19)?.parse().ok()
+}
+
 /// Whether process `pid` runs, when the system can say. One that has ended
 /// and only waits for its parent does not.
 pub fn pid_alive(pid: u32) -> Option<bool> {
@@ -68,6 +73,17 @@ pub fn trusted(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// ioprio_set(2) for this thread, which libc has no wrapper for.
+fn disk_priority(class: libc::c_int) -> io::Result<()> {
+    const WHO_PROCESS: libc::c_int = 1;
+    match unsafe { libc::syscall(libc::SYS_ioprio_set, WHO_PROCESS, 0, class << 13) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+const IDLE: libc::c_int = 3;
+
 /// Lower this thread's claim on the CPU and the disk, for the collecting it
 /// does. Threads started later inherit it.
 pub fn low_impact(log: &mut Log) {
@@ -75,18 +91,23 @@ pub fn low_impact(log: &mut Log) {
         Ok(_) => log.info("CPU priority lowered (nice 19)"),
         Err(e) => log.warn(&format!("CPU priority not lowered: {e}")),
     }
-    // ioprio_set(2): glibc has no wrapper for it
-    const WHO_PROCESS: libc::c_int = 1;
-    const CLASS_IDLE: libc::c_int = 3 << 13;
-    let r = unsafe { libc::syscall(libc::SYS_ioprio_set, WHO_PROCESS, 0, CLASS_IDLE) };
-    if r == 0 {
-        log.info("disk priority lowered (I/O class idle: served when nobody else needs the disk)");
-    } else {
-        log.warn(&format!(
-            "disk priority not lowered: {}",
-            io::Error::last_os_error()
-        ));
+    match disk_priority(IDLE) {
+        Ok(()) => log
+            .info("disk priority lowered (I/O class idle: served when nobody else needs the disk)"),
+        Err(e) => log.warn(&format!("disk priority not lowered: {e}")),
     }
+}
+
+/// Normal priority, until [`background_mode`].
+pub fn foreground_mode() -> Result<(), String> {
+    rustix::process::setpriority_process(None, 0).map_err(|e| e.to_string())?;
+    // class 0: what the CPU priority gives
+    disk_priority(0).map_err(|e| e.to_string())
+}
+
+pub fn background_mode() -> Result<(), String> {
+    rustix::process::setpriority_process(None, 19).map_err(|e| e.to_string())?;
+    disk_priority(IDLE).map_err(|e| e.to_string())
 }
 
 fn configured(file: &str, keys: &[&str], out: &mut Vec<String>) {

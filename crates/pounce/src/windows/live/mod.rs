@@ -84,6 +84,9 @@ mod imp {
                     start_utc: d.and_then(|d| d.start_utc.clone()),
                     name: e.name.clone(),
                     path: d.and_then(|d| d.image_path.clone()),
+                    deleted: false,
+                    path_denied: false,
+                    sockets_denied: false,
                     outside,
                 }
             })

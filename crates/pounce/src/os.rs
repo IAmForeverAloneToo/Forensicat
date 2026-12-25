@@ -2,12 +2,16 @@
 //! OS: Windows in `windows/api.rs`, the rest here.
 
 #[cfg(windows)]
-pub use crate::windows::api::{free_space, is_elevated, os_description, pid_alive};
+pub use crate::windows::api::{
+    background_mode, foreground_mode, free_space, is_elevated, os_description, pid_alive,
+};
 #[cfg(windows)]
 pub use crate::windows::host::{clock, pid_start, trusted};
 
 #[cfg(target_os = "linux")]
-pub use crate::linux::host::{clock, pid_alive, pid_start, trusted};
+pub use crate::linux::host::{
+    background_mode, clock, foreground_mode, pid_alive, pid_start, trusted,
+};
 #[cfg(target_os = "linux")]
 pub use crate::linux::{free_space, is_root as is_elevated, os_description};
 

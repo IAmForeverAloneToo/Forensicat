@@ -6,8 +6,8 @@ and a status file. [pounce.md](pounce.md) describes the commands and options
 both share, and [collection-format.md](collection-format.md) the format. This
 page is about what differs on Linux.
 
-It takes files, lists of what is running, and what the host's own programs
-say. Memory is a later roadmap piece (C8).
+It takes files, lists of what is running, what the host's own programs say,
+and the host's [memory](#memory).
 
 ## Running it
 
@@ -44,9 +44,10 @@ run normally ends with exit code 3, since some targets are partial or failed.
 
 | Option | On Linux |
 |---|---|
-| `--profile quick\|standard\|full` | quick runs 58 targets, standard and full 84. Quick leaves out the walk of the whole disk, the package checks, browsers, web content and the containers' output, and takes the main text logs in place of all of `/var/log`. |
+| `--profile quick\|standard\|full` | quick runs 58 targets, standard 87 and full 88, the memory's included. Quick leaves out the walk of the whole disk, the package checks, browsers, web content and the containers' output, and takes the main text logs in place of all of `/var/log`. |
 | `--skip <group>` | `filesystem_walk`, `web_content`, `containers`, `live_data` (the lists in [Live data](#live-data)), `commands` ([Commands](#commands), package checks included), `package_checks` |
 | `--priority`, `--low-impact` | [Pace](pounce.md#pace); priority leaves out the walk of the whole disk and the package checks, unless `--include filesystem_walk` or `--include package_checks` is given |
+| `--memory none\|triage\|targeted\|full` | see [Memory](#memory). The default is the profile's: quick `triage`, standard `targeted`, full `full`. `--memory-tool` and `--lsass` are for Windows. |
 | `--sensitive include\|exclude` | see [Secrets](#secrets) |
 | `--parse` | [Collect and parse](pounce.md#collect-and-parse) needs `forensicat` beside pounce, from the Linux package for the same processor. It is one static program too |
 | `--source <dir> --os linux` | Read a copied tree, or a mounted disk, as a Linux system. Without `--os` pounce works out which system the folder holds. |
@@ -144,6 +145,95 @@ The program of every process whose file has been deleted or replaced is copied
 to `09_LiveData/deleted_programs/`, programs that were only ever in memory
 (`memfd_create`) included.
 
+## Memory
+
+| Level | Takes |
+|---|---|
+| `none` | Nothing, the live lists included. |
+| `triage` | The live lists. |
+| `targeted` | And a dump of each process the target list's rules pick. |
+| `full` | And an image of the physical memory. |
+
+pounce reads the memory itself: no tool has to be brought, and no kernel
+module is loaded. It needs root, and a running host: with `--source` these
+options are refused. With `targeted` or `full` the live lists and the deleted
+programs come first, then the memory, then everything else.
+
+Everything goes to `12_Memory/`. `forensicat` verifies it with the rest of the
+collection and does not read it.
+
+**A memory image holds whatever the host was working with**: passwords, keys,
+documents, messages. So does the dump of a process. Handle the collection
+accordingly.
+
+### The full image
+
+[AVML](https://github.com/microsoft/avml) 0.22.0 (Microsoft, MIT) is built in
+as a library. It reads `/proc/kcore`, or `/dev/crash` or `/dev/mem` where that
+does not work. pounce takes the first of them that gives a page from the
+middle of the memory, and names the ones that did not.
+
+- `physical_memory.lime` is in the LiME format, which
+  [Volatility 3](https://github.com/volatilityfoundation/volatility3) has a
+  reader for: one record for each range that `/proc/iomem` calls `System RAM`.
+- `physical_memory.json` says which source it came from, when, the ranges, and
+  what could not be read. That is zeros in the image. AVML ends at the first
+  block it cannot read; pounce goes on after it, page by page. A few pages
+  missing are normal on a host started by UEFI: the kernel can list its memory
+  in parts that meet inside a page, and `/proc/kcore` leaves such pages out.
+- `kernel/` has the kernel's own types and symbols, which a memory tool needs
+  to find its way in the image: `btf_vmlinux`, `kallsyms` and `System.map`,
+  as far as the host has them. On Debian `System.map` is a file that only
+  says where to get the real one.
+
+The free space must cover the whole memory and what `--min-free-space` keeps.
+The image is read at normal priority, because memory changes for as long as
+the reading takes. For the same reason it is not a snapshot. Swap is not taken.
+
+**Secure Boot does not stop it.** Most distributions' kernels are then locked
+down in the mode `integrity` (Amazon Linux 2023's is not), which closes `/dev/mem` and refuses unsigned modules, and leaves
+`/proc/kcore` open to root. What does stop it:
+
+- the lockdown mode `confidentiality`, which none of the systems
+  [tested](#virtual-machines) turns on by itself;
+- a container, or a service without the capability `CAP_SYS_RAWIO`;
+- not being root;
+- a kernel built without `/proc/kcore`, if `/dev/mem` is restricted as usual.
+
+The target `memory.image` then ends as `failed` with "memory capture blocked:"
+and every source with its reason, the exit code is 3, and everything else is
+collected. pounce does not try to get around any of these.
+
+### Dumps of chosen processes
+
+Each is an ELF core file, `12_Memory/processes/<name>_<pid>.core`, which `gdb
+<program> <core file>` opens, with the process's memory map beside it
+(`<name>_<pid>.maps.txt`). The rules are in the target list:
+
+- its program file is gone, or was only ever in memory (`memfd_create`). One
+  that was replaced, as an update does, does not count;
+- its program lies where everyone can write (`/tmp`, `/var/tmp`, `/dev/shm`,
+  `/run/user` and a few more) or in a web root;
+- it is a shell, a script interpreter or a transfer tool (`bash`, `python3`,
+  `perl`, `nc`, `socat`, `curl` and so on) and is connected to a public
+  address.
+
+Each rule takes 10 processes, 2 GiB each and 8 GiB in all at most; what the
+limit leaves out is named in the manifest. The target's notes say which
+process was picked and why.
+
+The process is neither stopped nor traced, so it goes on changing while it is
+read. The dump has every page that is in memory or in swap; a part of a file
+that the process never touched is not read from the disk for it. Of the
+registers it has only what the kernel shows of a waiting thread: the system
+call, the stack pointer and the program counter. The others are zero.
+Where `kernel.yama.ptrace_scope` is 3 nobody can read another process's
+memory. In a container on a host with Yama, such as Ubuntu, that takes the
+capability `CAP_SYS_PTRACE`, which Docker does not give by default. The target
+then ends as `failed`, says so, and the exit code is 3. The same goes for
+processes whose program or open files could not be read, so that a rule could
+not judge them: the target says how many.
+
 ## Commands
 
 The host's own programs give a second view, and some things nothing else says:
@@ -194,6 +284,7 @@ and `pounce targets` prints it. Each target names what it was ported from.
 | Firefox, Chrome, Chromium, Edge, Brave, Vivaldi and Opera, native, snap and Flatpak | `rootfs/` |
 | Processes, sockets, open files, modules, BPF programs, containers, services, packages | `09_LiveData/live/`, see [Live data](#live-data) |
 | Programs of running processes whose file was deleted | `09_LiveData/deleted_programs/` |
+| The physical memory, and the memory of chosen processes | `12_Memory/`, see [Memory](#memory) |
 | Output of the host's programs | `01_FileSystem/`, `02_SystemConfig/`, `04_Execution/`, `07_Persistence/`, `08_Network/`, `09_LiveData/`, see [Commands](#commands) |
 | Open sockets, routes, ARP, mounts, modules from `/proc`; kernel settings and taint | `rootfs/proc/`, `rootfs/sys/` |
 
@@ -350,8 +441,8 @@ kernels, with their SELinux or AppArmor on:
 
 SLES itself needs a registration to download, so openSUSE Leap stands in for
 it. `images.json` pins every image by SHA-256 and says what the booted system
-must be; a machine with another kernel, root file system or SELinux state
-fails the test. When a publisher has replaced a pinned image, its current one
+must be; a machine with another kernel, root file system, SELinux or Secure Boot
+state fails the test. When a publisher has replaced a pinned image, its current one
 is used, checked against the publisher's own hash, and the output says so.
 
 Each machine gets two more disks: xfs, which holds a web root, and btrfs, which
@@ -380,6 +471,25 @@ every read is recorded. Then:
   `forensicat` reads that entry and gives a warning. The test accepts it, for
   the machine's own `system.journal` and up to five entries, and the warning
   that a process ended while the list was made.
+- The memory, last. A program holds 2,048 pages that are made from their number
+  and a random seed, and notes the physical address of each before and after
+  the image is taken. Every page that stayed where it was must be at that
+  address in the image, whole; the ranges must be those of `/proc/iomem`, and
+  the kernel's version text must be in it. A page that the kernel moved
+  meanwhile proves nothing; the output has their number, and a quarter must
+  have stayed. Three processes, one for each rule,
+  must be dumped, with those pages at their address in the core file.
+- Two captures must be blocked and say so, with exit code 3 and no image: one
+  by a service without `CAP_SYS_RAWIO`, and one with the kernel's lockdown set
+  to `confidentiality`, where the kernel offers it.
+- Then the system boots a second time from the untouched image, **with Secure
+  Boot**, and everything about memory is done again. The firmware must say that
+  Secure Boot is on, and the kernel that it is locked down (`integrity`; the one
+  of Amazon Linux 2023 does not do that).
+  Amazon Linux 2023 trusts only Amazon's keys, so its own `amazon-linux-sb
+  enroll` puts them in the firmware first. The images of CentOS 7 and Amazon
+  Linux 2 have no EFI system partition and cannot start this way: there it is
+  not tested, and the summary says so.
 - The test starts when the services of the boot are done. Rocky Linux's kdump
   once built its image in `/var/tmp` during the run, and pounce said, rightly,
   that it could not list folders that were gone again.
@@ -393,6 +503,7 @@ pull requests that change the Linux part of pounce or these tests, and by
 hand with `repeat` to boot each system several times.
 
 Not tested: arm64 kernels (GitHub's arm64 runners cannot start virtual
-machines), Secure Boot, network file systems, SLES and RHEL themselves, and
+machines), so also no memory image on arm64, an analysis of the image with Volatility 3
+(the tests read the image themselves), network file systems, SLES and RHEL themselves, and
 containers of CRI-O and of a Kubernetes node on a real host (a unit test has
 the layout of their files).

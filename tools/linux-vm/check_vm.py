@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """Check what guest.sh brought out of a virtual machine:
 
-  check_vm.py <out folder> --forensicat <program> --facts <JSON>
+  check_vm.py <out folder> --forensicat <program> --facts <JSON> [--memory-only]
 
-The collections themselves are checked by ../linux-collector/check.py, against the
+The memory of the machine and of its processes is checked by check_memory.py. The collections themselves are checked by ../linux-collector/check.py, against the
 machine's own find and sha256sum. Exits 1 if anything is not as it should be.
 """
 import argparse, collections, datetime, json, pathlib, subprocess, sys
 
+MEMORY = pathlib.Path(__file__).resolve().parent / "check_memory.py"
 CHECK = pathlib.Path(__file__).resolve().parent.parent / "linux-collector" / "check.py"
 ap = argparse.ArgumentParser()
 ap.add_argument("out", type=pathlib.Path)
 ap.add_argument("--forensicat", required=True)
 ap.add_argument("--facts", type=json.loads, required=True)
+ap.add_argument("--memory-only", action="store_true", help="guest.sh ran only its memory step")
 a = ap.parse_args()
 out, facts, bad = a.out, a.facts, []
 text = lambda n: (out / n).read_text(encoding="utf-8", errors="surrogateescape")
@@ -34,6 +36,35 @@ def check(folder, *args):
     print(f"== {folder}", flush=True)
     ok(subprocess.run([sys.executable, CHECK, out / folder, *args]).returncode == 0, f"check.py {folder}")
 
+
+def end():
+    print("OK" if not bad else f"{len(bad)} NOT OK: {bad}")
+    sys.exit(bool(bad))
+
+
+def memory(folder, *args):
+    print(f"== {folder}: the memory", flush=True)
+    ok(subprocess.run([sys.executable, MEMORY, out / folder, *args]).returncode == 0, f"check_memory.py {folder}")
+
+
+memory("memory", "--planted", out / "planted", "--image", "--dumps")
+ok(code("memory.rc") == 0, f"exit code with memory is {code('memory.rc')}")
+check("memory")
+unit = set(text("memory-refused.txt").split())
+memory("refused", "--blocked", "this process has no CAP_SYS_RAWIO")
+ok("ExecMainStatus=3" in unit, f"a service that may not read the memory: {sorted(unit)}")
+if "confidentiality" in facts["lockdown"]:
+    memory("locked", "--blocked", "the kernel is locked down (confidentiality)")
+    ok(code("locked.rc") == 3, f"exit code with the kernel locked down is {code('locked.rc')}")
+else:
+    print(f"--         this kernel cannot be locked down against reading its memory: {facts['lockdown']}")
+ok(not text("memory-denied.txt").strip(), f"SELinux and AppArmor refused pounce nothing here {text('memory-denied.txt')[:500]}")
+[col] = (out / "memory").glob("*.tar.zst")
+r = subprocess.run([a.forensicat, "timeline", col, "--out", out / "timeline-memory"], capture_output=True, text=True)
+told = [l for l in (out / "timeline-memory" / "errors.jsonl").read_text().splitlines() if "12_Memory" in l] if r.returncode in (0, 3) else None
+ok(told == [], f"forensicat timeline of it: exit {r.returncode}, about the memory files: {(told or [])[:3]} {r.stderr[-300:] if told is None else ''}")
+if a.memory_only:
+    end()
 
 # written to all the time on a running system
 MOVES = [x for p in ("/etc/mtab", "/var/log", "/out", "/var/lib/cloud", "/var/lib/systemd", "/var/lib/NetworkManager",
@@ -158,5 +189,4 @@ else:
 if facts["auditd"] == "active":
     ok(seen["linux_audit"], f"events from auditd's log: {seen['linux_audit']}")
 
-print("OK" if not bad else f"{len(bad)} NOT OK: {bad}")
-sys.exit(bool(bad))
+end()

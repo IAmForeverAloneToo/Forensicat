@@ -120,6 +120,9 @@ pub enum Select {
     /// Processes whose program lies in one of `items` (folders users can
     /// write to) and carries no valid signature.
     Unsigned,
+    /// Processes whose program lies in one of `items`, folders everyone can
+    /// write to. For Linux, whose programs carry no signature.
+    InFolder,
     /// Processes named in `items` with a connection to a public address.
     OutsideConnection,
     /// Processes named in `items`.
@@ -133,9 +136,10 @@ pub enum Select {
 }
 
 impl Select {
-    const NAMES: [(&'static str, Select); 7] = [
+    const NAMES: [(&'static str, Select); 8] = [
         ("image_deleted", Select::ImageDeleted),
         ("unsigned", Select::Unsigned),
+        ("in_folder", Select::InFolder),
         ("outside_connection", Select::OutsideConnection),
         ("named", Select::Named),
         ("lsass", Select::Lsass),
@@ -705,7 +709,7 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         Kind::ProcessDump if t.select.is_none_or(Select::of_files) => {
             return Err(err(
                 &id,
-                "a process_dump needs select: image_deleted, unsigned, outside_connection, named or lsass",
+                "a process_dump needs select: image_deleted, unsigned, in_folder, outside_connection, named or lsass",
             ))
         }
         Kind::ProcessDump
@@ -714,7 +718,7 @@ fn parse_target(y: &Yaml) -> Result<Target, TargetError> {
         {
             return Err(err(
                 &id,
-                "this select needs items: folders for unsigned, program names for the others",
+                "this select needs items: folders for unsigned and in_folder, program names for the others",
             ))
         }
         _ if t.select.is_some_and(|s| {

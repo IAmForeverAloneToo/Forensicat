@@ -20,6 +20,8 @@ HERE = Path(__file__).resolve().parent
 def unpack(data, names, into):
     """The files that fuzz_targets/parser.rs makes of an input."""
     n = len(names) - 1
+    if len(data) < 4 * n:
+        return False
     lens = struct.unpack(f"<{n}I", data[: 4 * n])
     data = data[4 * n:]
     for i, name in enumerate(names):
@@ -30,6 +32,7 @@ def unpack(data, names, into):
         p = into / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(part)
+    return True
 
 
 def main():
@@ -40,7 +43,9 @@ def main():
     for f in args[3:]:
         for d in ("in", "out"):
             shutil.rmtree(work / d, ignore_errors=True)
-        unpack(Path(f).read_bytes(), names, work / "in")
+        if not unpack(Path(f).read_bytes(), names, work / "in"):
+            print(f"{Path(f).name}: too short to stand for any file")
+            continue
         t = time.monotonic()
         p = subprocess.Popen([program, "timeline", work / "in" / r.get("input", ""), "--out", work / "out",
                               "--workers", "1"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

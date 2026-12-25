@@ -176,7 +176,8 @@ A `$LogFile` that was never used is `parsed_no_events`.
 3. **Against what was really done.** `volume_truth.py` makes 1,294 known changes on a new volume,
    on Linux with ntfs-3g and on Windows Server with Windows' own driver, and checks the result: no
    name may be made up and no file in use called deleted. On the Windows volume every change that
-   is still in the log must be there, in order and at its time, and nothing else. In the run of
+   is still in the log must be there, in order and at its time, and nothing else but changes that
+   NTFS itself took back and made again (`rolled_back`). In the run of
    2026-12-25, 786 of the 1,294 changes were still in the 2.7 MB log, and all were found. Of 298
    deleted files, the names of 222 (74 %) were found on the Windows volume and of 226 (76 %) on the
    Linux one, where a file's name in a free `$MFT` record counts as found; the others' names were

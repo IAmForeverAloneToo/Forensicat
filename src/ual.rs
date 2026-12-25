@@ -6,8 +6,8 @@
 //! See docs/server-access-logs.md for the tables, the times Forensicat places
 //! on the timeline and how it was checked against Plaso and dissect.
 //!
-//! The databases are ESE, read as SRUM is (`crate::srum`): as collected,
-//! without replaying their ESE logs. Their `DateTime` columns do not hold the
+//! The databases are ESE, read as SRUM is (`crate::srum`), with their
+//! shared transaction logs (`crate::ese_log`). Their `DateTime` columns do not hold the
 //! OLE dates ESE documents for that type but FILETIMEs in the same 8 bytes, as
 //! Plaso (`user_access_logging.py`) and dissect.database (`ual.py`) read them.
 
@@ -18,6 +18,7 @@ use std::path::Path;
 use serde_json::{json, Map, Value};
 
 use crate::artifacts::Emitter;
+use crate::ese_log::Beside;
 use crate::evtx_source::Sink;
 use crate::export::row::{flatten, text_of, Row, DESC_ACCESS, DESC_CREATION, DESC_START};
 use crate::model::Severity;
@@ -340,12 +341,12 @@ fn damage<S: Sink>(em: &mut Emitter<'_, S>, what: &str, problems: &[String]) -> 
     Ok(problems.len() as u64)
 }
 
-/// Read one UAL database (checked with [`is_ual`]). `beside` are the role
+/// Read one UAL database (checked with [`is_ual`]). `role_file` are the role
 /// names of the `SystemIdentity.mdb` in its folder.
 pub fn decode<S: Sink>(
     db: &ese::Database,
-    sidecars: &[String],
-    beside: Option<&Roles>,
+    beside: &Beside,
+    role_file: Option<&Roles>,
     em: &mut Emitter<'_, S>,
 ) -> io::Result<()> {
     let h = &db.header;
@@ -355,27 +356,7 @@ pub fn decode<S: Sink>(
         h.format_revision,
         h.page_size / 1024
     );
-    if h.state != ese::DatabaseState::CleanShutdown {
-        let logs = if sidecars.is_empty() {
-            "no ESE log file was collected beside it".to_string()
-        } else {
-            format!(
-                "{} ESE file(s) collected beside it, not read: {}",
-                sidecars.len(),
-                sidecars.join(", ")
-            )
-        };
-        em.error(
-            Severity::Warning,
-            "read",
-            "ual.dirty_database",
-            format!(
-                "database state {:?}: changes still only in its transaction logs are missing, because Forensicat reads the database as collected and does not replay ESE logs; {logs}",
-                h.state
-            ),
-            None,
-        )?;
-    }
+    beside.report(em, "ual.dirty_database", "ual.logs_incomplete")?;
     let header_problems: Vec<String> = db
         .problems
         .iter()
@@ -386,7 +367,7 @@ pub fn decode<S: Sink>(
 
     let own = role_names(db);
     let roles = if own.is_empty() {
-        beside.map(|r| &r.names)
+        role_file.map(|r| &r.names)
     } else {
         Some(&own)
     };
@@ -537,12 +518,12 @@ pub fn decode<S: Sink>(
             "format_revision": format!("0x{:x}", h.format_revision),
             "page_size": h.page_size,
             "pages": db.page_count(),
-            "state": format!("{:?}", h.state),
+            "state": format!("{:?}", beside.state),
             "header_from_shadow_copy": h.from_shadow,
         },
-        "ese_files_beside_it": sidecars,
-        "log_replay": "not done: the database is read as collected",
-        "role_names": match (own.is_empty(), beside) {
+        "ese_files_beside_it": beside.files,
+        "log_replay": beside.json(),
+        "role_names": match (own.is_empty(), role_file) {
             (false, _) => json!({"from": "this database", "roles": own.len()}),
             (true, Some(r)) => json!({"from": r.from, "roles": r.names.len()}),
             (true, None) => json!({"from": null, "reason": "no SystemIdentity.mdb with role names beside it, so roles are named by their GUIDs only"}),

@@ -12,8 +12,8 @@
 //!
 //! A job is a run of fields that starts with a version GUID; the files it
 //! transfers follow (older files) or are named by GUID and kept in a table
-//! of their own (the database). The database is read with `sootmark-ese`,
-//! without replaying its logs, like SRUM (`crate::srum`).
+//! of their own (the database). The database is read with `sootmark-ese`
+//! and its transaction logs, like SRUM (`crate::srum`).
 //!
 //! Finished and cancelled jobs are removed from both files, but their bytes
 //! stay until something overwrites them. Those are recovered too: Forensicat
@@ -28,6 +28,7 @@ use std::io;
 use serde_json::{json, Map, Value};
 
 use crate::artifacts::Emitter;
+use crate::ese_log::Beside;
 use crate::evtx_source::Sink;
 use crate::model::Severity;
 use crate::srum::guid_text;
@@ -1138,7 +1139,7 @@ fn row_id(v: Option<&ese::Value>) -> Option<[u8; 16]> {
 pub fn decode<S: Sink>(
     db: &ese::Database,
     data: &[u8],
-    sidecars: &[String],
+    beside: &Beside,
     em: &mut Emitter<'_, S>,
 ) -> io::Result<()> {
     let h = &db.header;
@@ -1149,27 +1150,7 @@ pub fn decode<S: Sink>(
         h.page_size / 1024
     );
     let state = |p: &&String| p.starts_with("dirty shutdown: ") || p.starts_with("database state ");
-    if h.state != ese::DatabaseState::CleanShutdown {
-        let logs = if sidecars.is_empty() {
-            "no ESE log file was collected beside it".to_string()
-        } else {
-            format!(
-                "{} ESE file(s) collected beside it, not read: {}",
-                sidecars.len(),
-                sidecars.join(", ")
-            )
-        };
-        em.error(
-            Severity::Warning,
-            "read",
-            "bits.dirty_database",
-            format!(
-                "database state {:?}: changes still only in its transaction logs are missing, because Forensicat reads the database as collected and does not replay ESE logs; {logs}",
-                h.state
-            ),
-            None,
-        )?;
-    }
+    beside.report(em, "bits.dirty_database", "bits.logs_incomplete")?;
     let header: Vec<String> = db.problems.iter().filter(|p| !state(p)).cloned().collect();
     let mut damaged = damage(em, "database", &header)?;
 
@@ -1334,13 +1315,13 @@ pub fn decode<S: Sink>(
         "format_revision": format!("0x{:x}", h.format_revision),
         "page_size": h.page_size,
         "pages": db.page_count(),
-        "state": format!("{:?}", h.state),
+        "state": format!("{:?}", beside.state),
         "header_from_shadow_copy": h.from_shadow,
         "repair_count": h.repair_count,
         "windows_version": format!("{}.{}.{}", h.windows_version.0, h.windows_version.1, h.windows_version.2),
     });
-    info["ese_files_beside_it"] = json!(sidecars);
-    info["log_replay"] = json!("not done: the database is read as collected");
+    info["ese_files_beside_it"] = json!(beside.files);
+    info["log_replay"] = beside.json();
     info["tables"] = json!(tables);
     info["damage_reports"] = json!(damaged);
     em.stats.bits = Some(info);

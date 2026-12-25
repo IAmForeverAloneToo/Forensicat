@@ -172,7 +172,7 @@ fetch a public sample; everything after it can run with the network off.
    Expected: `forensicat: complete: 1 file(s), 2261 event(s), 0 error line(s), ...`, exit status `0`,
    timeline.jsonl `c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb`, and report.md
    `91a8ee0030c4c3fa01bfdce4e0f591eb40abaaa9f4edee0efb03c3e29cb3d614` for v0.2.0. The newest build of
-   `main` gives `6f680cec0b88caf2b5849d1f6805bf3babb4908876ee16b3db1da260550916ed`; CI checks that one.
+   `main` gives `4ff4f2ac06d12973dd02e48d09c6425f32b56dbad46bf831d3f7482e82a920cd`; CI checks that one.
 
    Builds from before the rename to Forensicat (`wlp.exe`) give timeline.jsonl
    `7d243d8fb73e3aa476479f8313aaff2a47be621eba1a93f9ca2017f015999844`, the same events under the
@@ -197,6 +197,7 @@ fetch a public sample; everything after it can run with the network off.
    | version 0.2.0 | `91a8ee0030c4c3fa01bfdce4e0f591eb40abaaa9f4edee0efb03c3e29cb3d614` |
    | with the Windows databases (EventTranscript and others), before the other browser files | `2fd7cb14cb761b7f87ec6d2ac38ff49b4ab3abada6e25c699b126251851a51ff` |
    | with the other browser files and the table of programs, before the folder indexes and the `$LogFile` | `18f5ac69390bebbb616f3f941718e9e5ed23fc16040477dc56e65d5eedf733f1` |
+   | with the folder indexes and the `$LogFile`, before the ESE logs | `6f680cec0b88caf2b5849d1f6805bf3babb4908876ee16b3db1da260550916ed` |
 6. Send back the Windows edition, version and architecture from the last command, the exit
    status and the two hashes. Matching hashes mean the PC produced byte-for-byte the output that
    Linux and the CI Windows runners produce. Delete `$HOME\forensicat-check` afterwards.

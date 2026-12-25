@@ -4,10 +4,10 @@
 //! docs/webcache.md for the tables, the times Forensicat places on the timeline and
 //! how it was checked against Plaso and dissect.
 //!
-//! Read with `sootmark-ese` (as SRUM is, `crate::srum`): the database as
-//! collected, without replaying its ESE logs. A database that was not shut
-//! down cleanly (a live system's always is) is reported as
-//! `webcache.dirty_database`, naming the logs collected beside it.
+//! Read with `sootmark-ese` (as SRUM is, `crate::srum`). A live system's
+//! database is never shut down cleanly: its transaction logs are applied on a
+//! copy in memory (`crate::ese_log`), and when they are missing it is read as
+//! collected and reported as `webcache.dirty_database`.
 //!
 //! A database is WebCache when it has a `Containers` table with
 //! `ContainerId`, `Name` and `Directory` columns (Plaso's `msie_webcache`
@@ -23,6 +23,7 @@ use std::io;
 use serde_json::{json, Map, Value};
 
 use crate::artifacts::Emitter;
+use crate::ese_log::Beside;
 use crate::evtx_source::Sink;
 use crate::model::Severity;
 use crate::srum::json_value;
@@ -480,7 +481,7 @@ struct Container {
 /// Read one WebCache database (checked with [`is_webcache`]).
 pub fn decode<S: Sink>(
     db: &ese::Database,
-    sidecars: &[String],
+    beside: &Beside,
     em: &mut Emitter<'_, S>,
 ) -> io::Result<()> {
     let h = &db.header;
@@ -496,27 +497,7 @@ pub fn decode<S: Sink>(
         .filter(|p| !is_state_problem(p))
         .cloned()
         .collect();
-    if h.state != ese::DatabaseState::CleanShutdown {
-        let logs = if sidecars.is_empty() {
-            "no ESE log file was collected beside it".to_string()
-        } else {
-            format!(
-                "{} ESE file(s) collected beside it, not read: {}",
-                sidecars.len(),
-                sidecars.join(", ")
-            )
-        };
-        em.error(
-            Severity::Warning,
-            "read",
-            "webcache.dirty_database",
-            format!(
-                "database state {:?}: changes still only in its transaction logs are missing, because Forensicat reads the database as collected and does not replay ESE logs; {logs}",
-                h.state
-            ),
-            None,
-        )?;
-    }
+    beside.report(em, "webcache.dirty_database", "webcache.logs_incomplete")?;
     let mut damaged = damage(em, "database", &header_problems)?;
 
     // ---- the containers, for the names of Container_N and CookieEntryEx_N ----
@@ -688,13 +669,13 @@ pub fn decode<S: Sink>(
             "format_revision": format!("0x{:x}", h.format_revision),
             "page_size": h.page_size,
             "pages": db.page_count(),
-            "state": format!("{:?}", h.state),
+            "state": format!("{:?}", beside.state),
             "header_from_shadow_copy": h.from_shadow,
             "repair_count": h.repair_count,
             "windows_version": format!("{}.{}.{}", h.windows_version.0, h.windows_version.1, h.windows_version.2),
         },
-        "ese_files_beside_it": sidecars,
-        "log_replay": "not done: the database is read as collected",
+        "ese_files_beside_it": beside.files,
+        "log_replay": beside.json(),
         "containers": containers.len(),
         "tables": tables,
         "damage_reports": damaged,

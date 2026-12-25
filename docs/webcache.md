@@ -16,12 +16,13 @@ header signature (`0x89ABCDEF` at offset 4); it is a WebCache database when its 
 named `WebCacheV01.dat` that is not an ESE database is `unsupported` with that reason; an ESE
 database that is neither SRUM nor WebCache is `unsupported` and the reason lists its tables.
 
-ESE transaction logs are not replayed. The files the collector copies beside the database
-(`V01.log`, `V01XXXXX.log`, `V01tmp.log`, `V01res*.jrs`, `V01.chk`, `WebCacheV01.jfm`) are listed in
-the manifest as `unsupported`, each named for the database it belongs to, and the database's
-statistics record them. A database whose header state is not `CleanShutdown` gets a
-`webcache.dirty_database` warning: what only its logs hold is missing. A log file with no database
-beside it is `unsupported` with that reason.
+A WebCache database is nearly always in use when it is collected, and its newest changes are in its
+transaction logs (`V01.log`, `V01XXXXX.log`). Forensicat applies them on a copy in memory, and each
+event says whether it is in the file or comes from the logs: see [ese-logs.md](ese-logs.md). If a
+log it needs is missing, the database is read as collected and gets a `webcache.dirty_database`
+warning. The other files beside it (`V01tmp.log`, `V01res*.jrs`, `V01.chk`, `WebCacheV01.jfm`) are
+listed in the manifest as `unsupported`, each named for the database it belongs to. A log file with
+no database beside it is `unsupported` with that reason.
 
 ## Events
 
@@ -69,7 +70,7 @@ wrong`. A database whose catalog cannot be read is `failed` with `webcache.unrea
 ### Statistics
 
 `files[].details.webcache` in the manifest: the ESE header (format version and revision, page size,
-state), the ESE files beside it, that logs were not replayed, the containers (id, name, directory),
+state), the ESE files beside it, what became of its logs (`log_replay`), the containers (id, name, directory),
 and per table its kind, rows, events, `never` values, damage reports and any time column it lacks.
 
 ## l2tcsv

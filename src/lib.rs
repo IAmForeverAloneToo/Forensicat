@@ -9,6 +9,7 @@ pub mod browser;
 pub mod collection_input;
 pub mod collector;
 pub mod discover;
+pub mod ese_log;
 pub mod etl;
 pub mod evtx_source;
 pub mod export;

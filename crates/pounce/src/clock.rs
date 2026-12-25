@@ -257,6 +257,20 @@ pub fn told(c: &ClockCheck) -> String {
     }
 }
 
+/// What `fuzz.rs` gives random bytes to.
+#[cfg(fuzzing)]
+pub fn fuzz(b: &[u8]) {
+    // the answer to the request with this number
+    let mut b = b.to_vec();
+    if let Some(n) = b.get_mut(24..32) {
+        n.copy_from_slice(&1u64.to_be_bytes());
+    }
+    if let Some(Ok(a)) = answer(&b, 1, now(), now()) {
+        millis(a.offset);
+        millis(a.round_trip);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

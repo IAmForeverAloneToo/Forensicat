@@ -347,6 +347,7 @@ impl Context {
 
     /// The report's section on Linux systems; empty when there are none.
     pub fn report_section(&self) -> String {
+        use crate::report::{code, text};
         if self.systems.is_empty() {
             return String::new();
         }
@@ -355,17 +356,24 @@ impl Context {
             let root = if s.root.is_empty() { "." } else { &s.root };
             match &s.zone {
                 Ok(z) => out.push_str(&format!(
-                    "- `{root}`: time zone {}, from `{}`\n",
-                    z.name,
-                    z.sources.join("`, `")
+                    "- {}: time zone {}, from {}\n",
+                    code(root),
+                    text(&z.name),
+                    z.sources
+                        .iter()
+                        .map(|s| code(s))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 )),
                 Err(why) => out.push_str(&format!(
-                    "- `{root}`: time zone unknown, so local times are not converted: {why}\n"
+                    "- {}: time zone unknown, so local times are not converted: {}\n",
+                    code(root),
+                    text(why)
                 )),
             }
             if s.zone.is_ok() {
                 for n in &s.zone_notes {
-                    out.push_str(&format!("  - {n}\n"));
+                    out.push_str(&format!("  - {}\n", text(n)));
                 }
             }
         }

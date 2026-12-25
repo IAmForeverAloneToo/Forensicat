@@ -401,6 +401,108 @@ fn secrets_are_recorded_and_taken_only_when_asked_for() {
     fs::remove_dir_all(&src).unwrap();
 }
 
+/// A private key in a database's `-wal` file (where a change is until the
+/// database takes it over), a deleted one in the Recycle Bin and one in a note
+/// that was never saved are secrets, and what is beside them is not.
+#[test]
+fn keys_are_found_wherever_they_hide() {
+    const KEY: &[u8] = b"x -----BEGIN OPENSSH PRIVATE KEY-----\nTESTONLY";
+    let utf16: Vec<u8> = std::str::from_utf8(KEY)
+        .unwrap()
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let code = "AppData/Roaming/Code/User/globalStorage/state.vscdb";
+    let tabs = "AppData/Local/Packages/Microsoft.WindowsNotepad_8wekyb3d8bbwe/LocalState/TabState";
+    let bin = "$Recycle.Bin/S-1-5-21-1-2-3-1001";
+    let home = "home/ann/.config/Code/User/globalStorage/state.vscdb";
+    for (os, files) in [
+        (
+            "windows",
+            vec![
+                (
+                    format!("Users/bob/{code}"),
+                    &b"SQLite format 3\0"[..],
+                    false,
+                ),
+                (format!("Users/bob/{code}-wal"), KEY, true),
+                (format!("Users/bob/{code}-shm"), b"index", false),
+                (format!("Users/bob/{tabs}/a.bin"), &utf16, true),
+                (format!("Users/bob/{tabs}/b.bin"), b"NP a note", false),
+                (format!("{bin}/$RAAAAAA.pem"), KEY, true),
+                (format!("{bin}/$IAAAAAA.pem"), b"\x02 its record", false),
+                (format!("{bin}/$RBBBBBB/id_rsa"), KEY, true),
+                (format!("{bin}/$RCCCCCC.txt"), b"a text", false),
+            ],
+        ),
+        (
+            "linux",
+            vec![
+                (
+                    "etc/passwd".into(),
+                    b"ann:x:1000:1000::/home/ann:/bin/sh\n",
+                    false,
+                ),
+                (home.into(), b"SQLite format 3\0", false),
+                (format!("{home}-wal"), KEY, true),
+                (format!("{home}-journal"), b"older pages", false),
+                // the database itself has the key: what is beside it goes too
+                (
+                    "home/ann/.config/Cursor/User/globalStorage/state.vscdb".into(),
+                    KEY,
+                    true,
+                ),
+                (
+                    "home/ann/.config/Cursor/User/globalStorage/state.vscdb-wal".into(),
+                    b"late",
+                    true,
+                ),
+            ],
+        ),
+    ] {
+        if os == "linux" && cfg!(windows) {
+            continue; // a Linux tree is read on Linux only
+        }
+        let src = tmp(&format!("hide-src-{os}"));
+        if os == "windows" {
+            windows_tree(&src);
+        }
+        for (path, data, _) in &files {
+            put(&src, path, data);
+        }
+        for include in [false, true] {
+            let out = tmp(&format!("hide-out-{os}-{include}"));
+            let r = Command::new(BIN)
+                .args(["--foreground", "--os", os, "--profile", "standard"])
+                .args(["--sensitive", if include { "include" } else { "exclude" }])
+                .arg("--source")
+                .arg(&src)
+                .arg("--out")
+                .arg(&out)
+                .output()
+                .unwrap();
+            assert_eq!(r.status.code(), Some(0), "{r:?}");
+            let (_, m, _) = manifest_of(&out);
+            for (path, data, secret) in &files {
+                let leaf = path.replace('/', if os == "windows" { "\\" } else { "/" });
+                let listed = m.sensitive_files.iter().find(|s| s.source.ends_with(&leaf));
+                let hash = sha(data);
+                let stored = m
+                    .files
+                    .iter()
+                    .any(|f| f.sha256.as_deref() == Some(&hash) && f.source.ends_with(&leaf));
+                assert_eq!(listed.is_some(), *secret, "{os} {path}");
+                assert_eq!(stored, include || !secret, "{os} {path} {include}");
+                if let Some(s) = listed {
+                    assert_eq!(s.sha256.as_deref(), Some(hash.as_str()));
+                }
+            }
+            fs::remove_dir_all(&out).unwrap();
+        }
+        fs::remove_dir_all(&src).unwrap();
+    }
+}
+
 /// A secret that cannot be read is still recorded, with the reason.
 #[cfg(unix)]
 #[test]
@@ -813,4 +915,22 @@ fn ntfs_image_metadata_matches_icat() {
         );
     }
     fs::remove_dir_all(&out).unwrap();
+}
+
+/// A library that somebody left beside pounce under the name of one of
+/// Windows' own is not loaded. These are not among the ones that Windows
+/// itself takes from System32 only.
+#[cfg(all(windows, target_env = "msvc"))]
+#[test]
+fn libraries_beside_pounce_are_not_loaded() {
+    let d = tmp("beside");
+    let exe = d.join("pounce.exe");
+    fs::copy(BIN, &exe).unwrap();
+    for name in ["iphlpapi.dll", "propsys.dll", "version.dll"] {
+        fs::write(d.join(name), b"MZ, and nothing that Windows could load").unwrap();
+    }
+    let r = Command::new(&exe).arg("--version").output().unwrap();
+    assert!(r.status.success(), "{r:?}");
+    assert!(String::from_utf8_lossy(&r.stdout).starts_with("pounce "));
+    fs::remove_dir_all(&d).unwrap();
 }

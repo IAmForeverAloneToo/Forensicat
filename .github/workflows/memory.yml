@@ -19,6 +19,7 @@ on:
       - '!docs/**'
       - '!README.md'
       - '!eval/**'
+      - '!fuzz/**'
       - '!.github/workflows/**'
       - .github/workflows/memory.yml
   push:

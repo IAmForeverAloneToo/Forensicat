@@ -157,6 +157,9 @@ fn fatal(msg: impl std::fmt::Display) -> i32 {
     EXIT_FATAL
 }
 
+/// The reason for a file that no reader takes.
+pub(crate) const NOT_RECOGNISED: &str = "not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript, Defender DetectionHistory, scheduled task, BITS queue, Notepad or systemd journal signature, no live-data header, no folder index or $LogFile header, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, $LogFile, exported folder indexes ($I30), registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline, push notification, EventTranscript, app permission and unencrypted Recall databases (SQLite, recognised by their tables), the other files of a browser profile (settings, bookmarks, session files, logins, add-ons and caches), Notepad tab files, Windows error reports (Report.wer), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), scheduled tasks (task XML and .job files), User Access Logging databases (ESE, recognised by their CLIENTS and ROLE_ACCESS tables), BITS databases (ESE, recognised by their Jobs and Files tables) and older BITS queue files, Outlook PST and OST files (recognised by the !BDN header), ETL trace logs, systemd journals (recognised by the LPKSHHRH signature), and Linux login records (wtmp, btmp, utmp, lastlog, lastlog2.db, wtmpdb), syslog files, audit logs, shell histories and package manager logs, and live data (recognised by the forensicat.live/ header)";
+
 /// Entry point for `forensicat timeline`. Returns the process exit code.
 pub fn timeline(opts: &Options) -> i32 {
     let started = jiff::Timestamp::now();
@@ -1131,6 +1134,7 @@ fn run_inner(
     }
     // the same order as a directory walk gives
     files.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    crate::collector::explain(&collector_parts, &mut files);
     let collections = crate::collector::assemble(
         collector_parts,
         files.iter().map(|f| f.relative_path.as_str()),
@@ -1399,7 +1403,10 @@ fn run_inner(
 
     if !problems.is_empty() {
         for p in &problems {
-            eprintln!("forensicat: verification: {p}");
+            eprintln!(
+                "forensicat: verification: {}",
+                crate::report::visible(p).collect::<String>()
+            );
         }
         return Ok(fatal(
             "output verification failed (see manifest.json verification.problems)",
@@ -1855,6 +1862,22 @@ fn process_with(
     if let Some(r) = process_collector(d, ev, &source_id, &sha_before, sink)? {
         return Ok(r);
     }
+    if let Some((why, part)) = crate::collector::pounce_file(&d.abs, &d.rel) {
+        let sha = Some(sha_before.clone());
+        return Ok(JobResult {
+            entry: plain_entry(
+                d,
+                ev,
+                source_id,
+                Disposition::Unsupported,
+                why.into(),
+                sha,
+                None,
+            ),
+            input_changed: discover::sha256_file(&d.abs).ok().as_ref() != Some(&sha_before),
+            collector: part,
+        });
+    }
     if crate::registry::has_regf_magic(&d.abs) {
         if let Some(mut done) = crate::registry::process(d, &[], ev, sink)? {
             let d = done.remove(0);
@@ -1992,7 +2015,7 @@ fn process_with(
                 Ok(k.artifact())
             }
             Ok(crate::artifacts::Detection::Unsupported(why)) => Err(why),
-            _ => Err("not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript, Defender DetectionHistory, scheduled task, BITS queue, Notepad or systemd journal signature, no live-data header, no folder index or $LogFile header, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, $LogFile, exported folder indexes ($I30), registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline, push notification, EventTranscript, app permission and unencrypted Recall databases (SQLite, recognised by their tables), the other files of a browser profile (settings, bookmarks, session files, logins, add-ons and caches), Notepad tab files, Windows error reports (Report.wer), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), scheduled tasks (task XML and .job files), User Access Logging databases (ESE, recognised by their CLIENTS and ROLE_ACCESS tables), BITS databases (ESE, recognised by their Jobs and Files tables) and older BITS queue files, Outlook PST and OST files (recognised by the !BDN header), ETL trace logs, systemd journals (recognised by the LPKSHHRH signature), and Linux login records (wtmp, btmp, utmp, lastlog, lastlog2.db, wtmpdb), syslog files, audit logs, shell histories and package manager logs, and live data (recognised by the forensicat.live/ header)"),
+            _ => Err(NOT_RECOGNISED),
         }
     };
     let artifact = match artifact {

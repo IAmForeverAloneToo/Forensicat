@@ -1279,14 +1279,11 @@ fn make_sparse(_: &File) -> bool {
     true
 }
 
-fn md(s: &str) -> String {
-    s.replace('|', "\\|").replace(['\n', '\r'], " ")
-}
-
 /// The report's "Disk image" section, from the manifest's `input` object of
 /// a disk image run; empty for any other input, so the reports of the other
 /// inputs are unchanged.
 pub fn report_section(input: &Value) -> String {
+    use crate::report::{code, text};
     use std::fmt::Write as _;
     if input["kind"] != "disk_image" {
         return String::new();
@@ -1296,11 +1293,7 @@ pub fn report_section(input: &Value) -> String {
     let _ = writeln!(o, "## Disk image\n");
     let files: Vec<String> = input["container_files"]
         .as_array()
-        .map(|a| {
-            a.iter()
-                .map(|f| format!("`{}`", md(&s(&f["name"]))))
-                .collect()
-        })
+        .map(|a| a.iter().map(|f| code(&s(&f["name"]))).collect())
         .unwrap_or_default();
     let _ = writeln!(
         o,
@@ -1331,7 +1324,7 @@ pub fn report_section(input: &Value) -> String {
                     .flatten()
                     .map(|t| format!(" (POSIX time, {})", t.strftime("%Y-%m-%dT%H:%M:%SZ")))
                     .unwrap_or_default();
-                parts.push(format!("{what} `{}`{when}", md(v)));
+                parts.push(format!("{what} {}{when}", code(v)));
             }
         }
         if !parts.is_empty() {
@@ -1343,7 +1336,7 @@ pub fn report_section(input: &Value) -> String {
         }
     }
     if let Some(c) = input["container"]["chain"].as_array() {
-        let names: Vec<String> = c.iter().map(|n| format!("`{}`", md(&s(n)))).collect();
+        let names: Vec<String> = c.iter().map(|n| code(&s(n))).collect();
         let _ = writeln!(o, "- VMDK layers, newest first: {}", names.join(" on "));
     }
     let _ = writeln!(o, "- Partition table: {}", s(&input["partition_scheme"]));
@@ -1376,19 +1369,19 @@ pub fn report_section(input: &Value) -> String {
         let label = s(&v["label"]);
         let (listed, read) = counts(&label);
         let fs = match v["note"].as_str() {
-            Some(n) => format!("{} ({})", s(&v["file_system"]), md(n)),
+            Some(n) => format!("{} ({})", s(&v["file_system"]), text(n)),
             None => s(&v["file_system"]),
         };
         let _ = writeln!(
             o,
-            "| `{}` | {} | {} | {} | {} | - | {} | {} |",
-            md(&label),
+            "| {} | {} | {} | {} | {} | - | {} | {} |",
+            code(&label),
             v["offset"],
             v["length"],
             fs,
             v["evidence_instance"]
                 .as_str()
-                .map(|e| format!("`{}`", md(e)))
+                .map(code)
                 .unwrap_or_else(|| "-".into()),
             listed,
             read
@@ -1398,13 +1391,13 @@ pub fn report_section(input: &Value) -> String {
             let (listed, read) = counts(&sl);
             let _ = writeln!(
                 o,
-                "| `{}` | {} | {} | ntfs (shadow copy {}) | `{}` | {} | {} | {} |",
-                md(&sl),
+                "| {} | {} | {} | ntfs (shadow copy {}) | {} | {} | {} | {} |",
+                code(&sl),
                 v["offset"],
                 v["length"],
                 sn["number"],
-                md(&s(&sn["evidence_instance"])),
-                md(&s(&sn["created_utc"])),
+                code(&s(&sn["evidence_instance"])),
+                text(&s(&sn["created_utc"])),
                 listed,
                 read
             );
@@ -1412,9 +1405,9 @@ pub fn report_section(input: &Value) -> String {
         if v["shadow_copies"].is_string() {
             let _ = writeln!(
                 o,
-                "| `{}-vss*` | | | shadow copies {} | | | | |",
-                md(&label),
-                md(&s(&v["shadow_copies"]))
+                "| {} | | | shadow copies {} | | | | |",
+                code(&format!("{label}-vss*")),
+                text(&s(&v["shadow_copies"]))
             );
         }
     }

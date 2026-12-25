@@ -16,6 +16,7 @@ on:
       - '!docs/**'
       - '!README.md'
       - '!eval/**'
+      - '!fuzz/**'
       - '!tools/applog-eval/**'
       - '!tools/browser-eval/**'
       - '!tools/collection/**'

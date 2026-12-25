@@ -28,6 +28,7 @@ on:
       - '!docs/**'
       - '!README.md'
       - '!eval/**'
+      - '!fuzz/**'
       - '!tools/applog-eval/**'
       - '!tools/ese-log-eval/**'
       - '!tools/etl-eval/**'

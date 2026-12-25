@@ -174,7 +174,7 @@ impl Sink {
     fn open_part(&mut self) -> io::Result<&mut OpenPart> {
         let index = self.done.len() as u32 + 1;
         let path = self.layout.path(self.kind(index));
-        let file = File::options().write(true).create_new(true).open(path)?;
+        let file = crate::private::file(&path)?;
         let n = Arc::new(AtomicU64::new(0));
         let h = Hashed {
             f: BufWriter::with_capacity(1 << 20, file.try_clone()?),

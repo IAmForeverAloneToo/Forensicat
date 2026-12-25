@@ -322,3 +322,17 @@ impl LiveData for Live {
         }
     }
 }
+
+/// What `fuzz.rs` gives random bytes to.
+#[cfg(fuzzing)]
+pub fn fuzz(what: &str, b: &[u8]) {
+    match what {
+        "process" => process::fuzz(b),
+        "net" => net::fuzz(b),
+        "modules" => kernel::fuzz(b),
+        "services" => service::fuzz(b),
+        "software" => software::fuzz(b),
+        "containers" => container::fuzz(b),
+        _ => unreachable!("{what}"),
+    }
+}

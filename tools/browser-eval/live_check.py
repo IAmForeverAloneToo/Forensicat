@@ -40,13 +40,17 @@ def main():
     pages = [(t, b) for t, b, _ in sessions if b.get("url")]
     # Firefox has one time for a tab and the pages of its history without one
     pages += [(t, {**p, "kind": "page"}) for t, b, _ in sessions if b["kind"] == "tab_active" for p in b.get("history") or []]
+
+    def during(t, s):
+        return s["began"] - SLACK < t < s["time"] + SLACK
+
     for s in steps:
         if s["what"] == "visit":
             hit = [t for t, b in pages if b["url"] == s["url"] and b["title"] == s["title"]
-                   and (firefox or b["kind"] == "page_opened" and abs(t - s["time"]) < SLACK)]
-            want(f"session: {s['url'][len(base):]}", hit, [(b["url"], b["title"]) for _, b in pages])
+                   and (firefox or b["kind"] == "page_opened" and during(t, s))]
+            want(f"session: {s['url'][len(base):]} between {s['began']} and {s['time']}", hit, [(t, b["kind"], b["url"], b["title"]) for t, b in pages])
         elif s["what"] == "closed_tab":
-            hit = [t for t, b in pages if b["kind"] == "tab_closed" and b["url"] == s["url"] and abs(t - s["time"]) < SLACK]
+            hit = [t for t, b in pages if b["kind"] == "tab_closed" and b["url"] == s["url"] and during(t, s)]
             want("session: the closed tab", hit, [(t, b["url"]) for t, b in pages if b["kind"] == "tab_closed"])
 
     cache = ev.get("firefox_cache" if firefox else "chromium_cache", [])

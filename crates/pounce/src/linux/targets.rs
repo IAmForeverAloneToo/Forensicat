@@ -463,6 +463,12 @@ impl Engine<'_> {
     }
 }
 
+/// What `fuzz.rs` gives random bytes to.
+#[cfg(fuzzing)]
+pub fn fuzz(b: &[u8]) {
+    shadow_rows(&String::from_utf8_lossy(b));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

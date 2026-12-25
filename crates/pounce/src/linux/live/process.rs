@@ -407,10 +407,12 @@ fn parse_map(l: &[u8]) -> Option<Mapping> {
     };
     let (range, perms, _, _, inode) = (word()?, word()?, word()?, word()?, word()?);
     let (a, z) = range.split_once('-')?;
+    let hex = |s| u64::from_str_radix(s, 16).ok();
+    let (start, end) = (hex(a)?, hex(z).filter(|z| Some(*z) >= hex(a))?);
     let at = rest.iter().position(|c| *c != b' ').unwrap_or(rest.len());
     Some(Mapping {
-        start: u64::from_str_radix(a, 16).ok()?,
-        end: u64::from_str_radix(z, 16).ok()?,
+        start,
+        end,
         exec: perms.as_bytes().get(2) == Some(&b'x'),
         access: perms.chars().take(3).collect(),
         inode: inode.parse().ok()?,
@@ -1038,6 +1040,21 @@ pub fn find_sockets(p: &mut Pass, missing: &BTreeSet<u64>) {
     }
 }
 
+/// What `fuzz.rs` gives random bytes to.
+#[cfg(fuzzing)]
+pub fn fuzz(b: &[u8]) {
+    let mut lossy = Lossy::new();
+    let text = String::from_utf8_lossy(b);
+    parse_stat(b);
+    unbacked_code(b);
+    arguments(b, &mut lossy);
+    environment(b, false, &mut lossy);
+    (container_of(&text), control_group(&text));
+    fd_kind(b);
+    status_value(&text, "Uid");
+    unescape_newline(b);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1141,6 +1158,8 @@ mod tests {
         assert_eq!(m.path, b"/usr/lib/a b.so (deleted)");
         let m = parse_map(b"7ffd000-7ffe000 rw-p 00000000 00:00 0 ").unwrap();
         assert!(!m.exec && m.path.is_empty());
+        // found by the fuzzing: it ends before it starts
+        assert!(unbacked_code(b"2000-1000 rwxp 00000000 00:00 0 ").is_empty());
         let code = unbacked_code(
             b"1000-2000 rwxp 00000000 00:00 0 \n2000-3000 rwxp 00000000 00:00 0 \n3000-4000 r-xp 00000000 00:00 0 [heap]\n\
               5000-6000 rw-p 00000000 00:00 0 \n6000-7000 r-xp 00000000 fe:01 9 /bin/x\n8000-9000 r-xp 00000000 00:00 0 [vdso]\n",

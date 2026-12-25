@@ -7,6 +7,8 @@
 //! local copy, which stays.
 
 mod ear;
+#[cfg(fuzzing)]
+pub use ear::fuzz as fuzz_answer;
 mod http;
 pub mod link;
 mod send;

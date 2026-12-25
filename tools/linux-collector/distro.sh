@@ -7,6 +7,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 image="$1"; pounce=$(realpath "$2"); res=$(realpath "$3")/$(printf %s "$image" | tr '/:' '__')
 [ ! -e "$res" ] || { echo "$res exists already" >&2; exit 1; }
 mkdir -p "$res"; chmod 755 "$res"
+# a registry may not answer for a while. Only fetching the image is tried again, never what follows
+n=1
+until docker image inspect "$image" >/dev/null 2>&1 || timeout 120 docker pull -q "$image" >/dev/null; do
+    [ "$n" -lt 4 ] || { echo "$image could not be fetched" >&2; exit 1; }
+    sleep $((n * 15)); n=$((n + 1))
+done
 # with SYS_PTRACE: where the host has Yama, as Ubuntu does, a container's root may not read the
 # memory of another process without it, and the dump below would rightly fail
 c=$(docker run -d --cap-add SYS_PTRACE -v "$here:/t:ro" -v "$pounce:/pounce:ro" -v "$res:/out" "$image" sleep 600)

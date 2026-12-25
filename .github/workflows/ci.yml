@@ -255,6 +255,7 @@ jobs:
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets --release -- -D warnings
+          fuzz/build.sh --check
 
       - name: Unit and CLI tests
         run: cargo test --locked --release
@@ -1003,7 +1004,7 @@ jobs:
           "timeline.jsonl sha256 $h"
           if ($h -ne 'c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb') { throw "timeline.jsonl differs from docs/release.md" }
           $r = (Get-FileHash -Algorithm SHA256 C:\forensicat-smoke\pc-check\out\report.md).Hash.ToLower()
-          if ($r -ne '4ff4f2ac06d12973dd02e48d09c6425f32b56dbad46bf831d3f7482e82a920cd') { throw "report.md differs from docs/release.md ($r)" }
+          if ($r -ne '331b2d5a3a4739ae9dc4d1e320c8bfcd890fa6bbe82cbbb4f95a9ef30db970b0') { throw "report.md differs from docs/release.md ($r)" }
 
   # Eric Zimmerman's PECmd, LECmd, JLECmd and RBCmd are the second public
   # reference for Prefetch, LNK, jump lists and the Recycle Bin (Plaso is the

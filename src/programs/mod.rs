@@ -101,8 +101,14 @@ impl Item {
     /// Rows in order; a row's items by time, then as on the timeline.
     fn sort_key(&self) -> Vec<u8> {
         let mut k = vec![self.kind as u8];
-        k.extend_from_slice(self.key.as_bytes());
-        k.push(0);
+        // the end sorts before anything that can follow, also a NUL in the key
+        for &b in self.key.as_bytes() {
+            k.push(b);
+            if b == 0 {
+                k.push(0xff);
+            }
+        }
+        k.extend_from_slice(&[0, 0]);
         k.push(u8::from(self.ticks.is_none()));
         k.extend_from_slice(&((self.ticks.unwrap_or(0) as u64) ^ (1 << 63)).to_be_bytes());
         k.extend_from_slice(&self.line.to_be_bytes());

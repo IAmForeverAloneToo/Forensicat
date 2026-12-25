@@ -168,7 +168,6 @@ impl Acc {
 struct Digest {
     size: u64,
     sha256: String,
-    private_key: bool,
     meta: Meta,
 }
 
@@ -1248,10 +1247,13 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    /// Read `path` through for its hash, keeping nothing.
-    fn digest(&mut self, path: &str) -> io::Result<Digest> {
+    /// Read `path` through, keeping nothing: its hash, and whether what could be read of it has a
+    /// private key: a file that ends in a read error is still stored as far
+    /// as it goes.
+    fn read_through(&mut self, path: &str) -> (io::Result<Digest>, bool) {
         let mut out = None;
-        self.src.read(path, &mut |r, _, meta| {
+        let mut key = false;
+        let read = self.src.read(path, &mut |r, _, meta| {
             let mut h = Sha256::new();
             let mut scan = KeyScan::default();
             let mut size = 0u64;
@@ -1266,19 +1268,19 @@ impl<'a> Engine<'a> {
                 };
                 h.update(&buf[..n]);
                 scan.feed(&buf[..n]);
+                key |= scan.found;
                 size += n as u64;
             }
             out = Some(Digest {
                 size,
                 sha256: h.finalize().iter().map(|b| format!("{b:02x}")).collect(),
-                private_key: scan.found,
                 meta: meta.clone(),
             });
             Ok(())
-        })?;
-        let d = out.ok_or_else(|| io::Error::other("nothing was read"))?;
-        self.bytes_read += d.size;
-        Ok(d)
+        });
+        let d = read.and_then(|_| out.ok_or_else(|| io::Error::other("nothing was read")));
+        self.bytes_read += d.as_ref().map_or(0, |d| d.size);
+        (d, key)
     }
 
     fn owner(&self, path: &str, meta: &Meta) -> (Option<String>, Option<String>) {
@@ -1314,22 +1316,20 @@ impl<'a> Engine<'a> {
         let leaf = path.rsplit('/').next().unwrap_or(path);
         let named_public = public.iter().any(|g| glob_match(g, leaf));
         let host_path = self.src.host_path(path);
-        let digest = if self.withhold || named_public {
-            Some(self.digest(path))
-        } else {
-            None
-        };
-        if named_public {
-            match &digest {
-                Some(Ok(d)) if d.private_key => acc.notes.push(format!(
-                    "{host_path} contains a private key: treated as a secret"
-                )),
-                // unreadable: let the store record the failure
-                _ => {
+        let mut digest = None;
+        if self.withhold || named_public {
+            let (d, key) = self.read_through(path);
+            if named_public {
+                if !key {
+                    // unreadable: let the store record the failure
                     self.store(self.src, path, dest, &t.id, "api", acc)?;
                     return Ok(());
                 }
+                acc.notes.push(format!(
+                    "{host_path} contains a private key: treated as a secret"
+                ));
             }
+            digest = Some(d);
         }
         let (owner_sid, owner_name) = self.owner(path, listed.1);
         let mut rec = SensitiveFile {
@@ -1464,17 +1464,18 @@ impl<'a> Engine<'a> {
             .secret(path, &self.homes, false)
             .or_else(|| self.secrets.secret(&real, &self.homes, false))
             .map(|s| s.public.clone());
-        if let Some(public) = rule {
-            return self.sensitive_file(t, &public, path, (size, meta), dest, acc);
-        }
-        if t.sensitive {
-            return self.sensitive_file(t, &t.public, path, (size, meta), dest, acc);
-        }
-        if self.holds_key(t, path, acc) {
-            return self.sensitive_file(t, &[], path, (size, meta), dest, acc);
-        }
-        let st = self.store(self.src, path, dest, &t.id, "api", acc)?;
-        if st != FileStatus::Failed && t.sidecars == Sidecars::Sqlite {
+        let rule = rule
+            .or_else(|| t.sensitive.then(|| t.public.clone()))
+            .or_else(|| self.holds_key(t, path, acc).then(Vec::new));
+        let secret = rule.is_some();
+        let st = match rule {
+            Some(public) => {
+                self.sensitive_file(t, &public, path, (size, meta), dest, acc)?;
+                None
+            }
+            None => Some(self.store(self.src, path, dest, &t.id, "api", acc)?),
+        };
+        if st != Some(FileStatus::Failed) && t.sidecars == Sidecars::Sqlite {
             for suf in ["-wal", "-shm", "-journal"] {
                 let p = format!("{path}{suf}");
                 if self.taken.contains_key(&p) {
@@ -1487,7 +1488,8 @@ impl<'a> Engine<'a> {
                     continue;
                 }
                 self.taken.insert(p.clone(), t.id.clone());
-                self.store(self.src, &p, &format!("{dest}{suf}"), &t.id, "api", acc)?;
+                let d = format!("{dest}{suf}");
+                self.sidecar(t, &p, (e.size, &e.meta), &d, secret, acc)?;
             }
         }
         Ok(())
@@ -1495,7 +1497,7 @@ impl<'a> Engine<'a> {
 
     /// Whether a file of a `scan_keys` target has a private key in it.
     fn holds_key(&mut self, t: &Target, path: &str, acc: &mut Acc) -> bool {
-        let found = t.scan_keys && self.digest(path).is_ok_and(|d| d.private_key);
+        let found = t.scan_keys && self.read_through(path).1;
         if found {
             acc.notes.push(format!(
                 "{} contains a private key: treated as a secret",
@@ -1507,7 +1509,7 @@ impl<'a> Engine<'a> {
 
     /// Store a file of a Windows source under the rules for secrets. None
     /// when it was one, else how the storing went.
-    fn windows_file(
+    pub(crate) fn windows_file(
         &mut self,
         t: &Target,
         path: &str,
@@ -1599,12 +1601,27 @@ impl<'a> Engine<'a> {
                 continue;
             }
             let d = format!("{dest}{}", s.suffix);
-            if secret {
-                self.sensitive_file(t, &[], &s.path, (s.size, &s.meta), &d, acc)?;
-            } else {
-                self.store(self.src, &s.path, &d, &t.id, "api", acc)?;
-            }
+            self.sidecar(t, &s.path, (s.size, &s.meta), &d, secret, acc)?;
         }
+        Ok(())
+    }
+
+    /// A file beside a database or a hive, whose own file is a secret or
+    /// stored. What was written last may be in this one only, so it is looked
+    /// through for keys by itself.
+    fn sidecar(
+        &mut self,
+        t: &Target,
+        path: &str,
+        listed: (u64, &Meta),
+        dest: &str,
+        secret: bool,
+        acc: &mut Acc,
+    ) -> Result<(), Fatal> {
+        if secret || self.holds_key(t, path, acc) {
+            return self.sensitive_file(t, &[], path, listed, dest, acc);
+        }
+        self.store(self.src, path, dest, &t.id, "api", acc)?;
         Ok(())
     }
 

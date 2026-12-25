@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 use crate::discover::{self, DiscoverError, Discovered};
 use crate::model::Severity;
+use crate::report::{code, text};
 
 pub const READER: &str = "forensicat-core (this repository, crates/forensicat-core)";
 
@@ -34,6 +35,23 @@ fn is_memory(name: &str) -> bool {
     name.starts_with("12_Memory/") && !name.ends_with(".json") && !name.ends_with(".txt")
 }
 
+/// Whether Windows takes a file name for a device in any folder: `NUL`,
+/// `con.txt`. A write goes to the device then, and a read can wait for ever.
+fn is_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let stem = stem.to_ascii_uppercase();
+    let port = |s: &str| {
+        let n = stem.strip_prefix(s).unwrap_or_default();
+        let mut c = n.chars();
+        c.next()
+            .is_some_and(|d| ('1'..='9').contains(&d) || "¹²³".contains(d))
+            && c.next().is_none()
+    };
+    ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str())
+        || port("COM")
+        || port("LPT")
+}
+
 /// `a/b/c` as a path under `root`, or why it cannot be one.
 fn safe_join(root: &Path, name: &str) -> Result<PathBuf, String> {
     let mut p = root.to_path_buf();
@@ -41,7 +59,7 @@ fn safe_join(root: &Path, name: &str) -> Result<PathBuf, String> {
         if c.is_empty() || c == "." || c == ".." || c.contains('\\') || c.contains('\0') {
             return Err(format!("entry name {name:?} is not a safe relative path"));
         }
-        if cfg!(windows) && (c.contains(':') || c.ends_with(['.', ' '])) {
+        if cfg!(windows) && (c.contains(':') || c.ends_with(['.', ' ']) || is_device(c)) {
             return Err(format!("entry name {name:?} cannot be written on Windows"));
         }
         p.push(c);
@@ -282,7 +300,7 @@ pub fn open(
 /// What the collector found out about the host's clock. Times in the outputs
 /// are as the host recorded them, so this says how far to trust them.
 fn clock_line(c: &Value) -> Option<String> {
-    let host = c["host_utc"].as_str()?;
+    let host = text(c["host_utc"].as_str()?);
     let zone = match c["utc_offset_minutes"].as_i64() {
         Some(m) => format!(
             "UTC{}{:02}:{:02}",
@@ -293,11 +311,11 @@ fn clock_line(c: &Value) -> Option<String> {
         None => "at an unknown offset from UTC".into(),
     };
     let name = match c["time_zone"].as_str() {
-        Some(z) => format!(" ({z})"),
+        Some(z) => format!(" ({})", text(z)),
         None => String::new(),
     };
     let k = &c["check"];
-    let server = k["server"].as_str().unwrap_or("-");
+    let server = text(k["server"].as_str().unwrap_or("-"));
     let check = match (k["offset_ms"].as_i64(), k["error"].as_str()) {
         (Some(0), _) => format!("it agreed with {server} to the millisecond"),
         (Some(o), _) => format!(
@@ -306,7 +324,7 @@ fn clock_line(c: &Value) -> Option<String> {
             o.abs() % 1000,
             if o > 0 { "behind" } else { "ahead of" }
         ),
-        (None, Some(e)) => format!("checking it against {server} failed: {e}"),
+        (None, Some(e)) => format!("checking it against {server} failed: {}", text(e)),
         (None, None) => "not checked against a time server".into(),
     };
     Some(format!(
@@ -321,16 +339,16 @@ pub fn report_section(input: &Value) -> String {
     }
     let c = &input["collection"];
     let v = &input["verify"];
-    let s = |x: &Value| x.as_str().unwrap_or("-").to_string();
+    let s = |x: &Value| text(x.as_str().unwrap_or("-"));
     let mut out = String::from("## Collection\n\n");
     let size = input["size"].as_u64().unwrap_or(0);
-    let name = s(&input["file_name"]);
+    let name = code(input["file_name"].as_str().unwrap_or("-"));
     out.push_str(&match input["parts"].as_array() {
         Some(p) => format!(
-            "- File: `{name}` in {} parts ({size} bytes; `input.parts` in `manifest.json` has the SHA-256 of each)\n",
+            "- File: {name} in {} parts ({size} bytes; `input.parts` in `manifest.json` has the SHA-256 of each)\n",
             p.len()
         ),
-        None => format!("- File: `{name}` ({size} bytes, SHA-256 `{}`)\n", s(&input["sha256"])),
+        None => format!("- File: {name} ({size} bytes, SHA-256 `{}`)\n", s(&input["sha256"])),
     });
     out.push_str(&format!(
         "- Manifest SHA-256: `{}`\n",
@@ -382,6 +400,35 @@ pub fn report_section(input: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_that_are_no_files() {
+        for n in [
+            "NUL", "con.txt", "Aux .a.b", "COM1", "lpt9.log", "com¹", "CONIN$",
+        ] {
+            assert!(is_device(n), "{n}");
+        }
+        for n in [
+            "null",
+            "console.log",
+            "COM",
+            "COM0",
+            "COM10",
+            "x.nul",
+            "auxiliary",
+        ] {
+            assert!(!is_device(n), "{n}");
+        }
+        let root = Path::new("r");
+        for n in ["../a", "a/../b", "/a", "a//b", "a\\b", "./a", "a\0", ""] {
+            assert!(safe_join(root, n).is_err(), "{n:?}");
+        }
+        assert_eq!(
+            safe_join(root, "a/b.c").unwrap(),
+            root.join("a").join("b.c")
+        );
+        assert_eq!(safe_join(root, "C/NUL").is_err(), cfg!(windows));
+    }
 
     #[test]
     fn the_clock_in_the_report() {

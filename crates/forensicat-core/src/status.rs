@@ -263,7 +263,7 @@ impl Status {
         let tmp = tmp_path(path);
         let mut v = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
         v.push(b'\n');
-        let r = fs::File::create(&tmp)
+        let r = crate::private::again(&tmp)
             .and_then(|mut f| {
                 f.write_all(&v)?;
                 f.sync_all()

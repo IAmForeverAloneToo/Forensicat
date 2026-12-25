@@ -210,6 +210,13 @@ pub fn software() -> Option<Taken<Software>> {
     any.then_some(t)
 }
 
+/// What `fuzz.rs` gives random bytes to.
+#[cfg(fuzzing)]
+pub fn fuzz(b: &[u8]) {
+    let t = String::from_utf8_lossy(b);
+    (dpkg(&t, &|_, _| None), apk(&t), pacman(&t), rpm(&t));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

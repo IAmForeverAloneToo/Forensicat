@@ -775,6 +775,7 @@ targets:
     phase: userdata
     scope: system
     kind: recycle_bin
+    scan_keys: true
     path: "$Recycle.Bin"
     cap_bytes: 2048MiB
     dest: 05_UserData/_RecycleBin
@@ -1653,6 +1654,7 @@ targets:
     phase: userdata
     scope: user
     kind: file
+    scan_keys: true
     profiles: [quick, standard, full]
     path: "AppData/Local/Packages/Microsoft.WindowsNotepad_8wekyb3d8bbwe/{item}"
     items: ["LocalState/TabState/*", "LocalState/WindowState/*", "Settings/settings.dat*"]
@@ -2187,6 +2189,7 @@ targets:
     phase: other_volumes
     scope: other_volume
     kind: recycle_bin
+    scan_keys: true
     skip_option: other_volumes
     path: $Recycle.Bin
     cap_bytes: 2048MiB

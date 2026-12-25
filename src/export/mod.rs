@@ -603,10 +603,6 @@ pub fn manifest(exported: &[Exported], files: &[FileEntry]) -> Value {
     Value::Object(m)
 }
 
-fn md(s: &str) -> String {
-    s.replace('|', "\\|").replace(['\n', '\r'], " ")
-}
-
 /// The "Exports" section of `report.md`.
 pub fn report_section(exported: &[Exported]) -> String {
     let mut o = String::new();
@@ -636,7 +632,7 @@ pub fn report_section(exported: &[Exported]) -> String {
             ex.file,
             ex.format,
             ex.rows,
-            md(&skipped)
+            crate::report::text(&skipped)
         );
     }
     let _ = writeln!(o);

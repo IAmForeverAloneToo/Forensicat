@@ -1,0 +1,408 @@
+# What forensicat does not read of the files pounce collects, and why. For a
+# file of a collection that none of its readers takes, forensicat gives the
+# reason of the target the file came from (docs/unread.md).
+#
+# Every target of windows.yaml and linux.yaml is here once: under `read` when
+# all it takes has a reader, and else under the reason for the rest. A test
+# checks that none is missing.
+
+read:
+  windows:
+    - live.processes
+    - live.sockets
+    - live.modules
+    - live.named_pipes
+    - live.services
+    - live.kernel_modules
+    - live.wmi_subscriptions
+    - live.defender
+    - live.software
+    - live.hotfixes
+    - live.shadow_copies
+    - live.files
+    - registry.bcd
+    - registry.software
+    - registry.default
+    - registry.amcache
+    - registry.ntuser
+    - registry.usrclass
+    - registry.uwp_app_hives
+    - eventlogs.evtx
+    - execution.setupapi
+    - execution.srudb
+    - execution.eventtranscript
+    - userdata.jumplists
+    - userdata.psreadline
+    - userdata.psreadline_systemprofile
+    - userdata.ps_transcripts
+    - userdata.notifications
+    - userdata.recall_db
+    - userdata.desktop_lnk
+    - windows_old.hives
+    - windows_old.amcache
+    - windows_old.user_hives
+    - credential_hives.system
+    - credential_hives.sam
+    - credential_hives.security
+  linux:
+    - live.processes
+    - live.sockets
+    - live.unix_sockets
+    - live.packet_sockets
+    - live.open_files
+    - live.modules
+    - live.kernel_modules
+    - live.bpf_programs
+    - live.containers
+    - live.services
+    - live.software
+    - live.files
+    - logs.login_records
+    - logs.volatile_journal
+
+unread:
+  - reason: >-
+      it is what a command printed, for a person to read; it has no times of
+      events for the timeline, and what matters most of it is in the live
+      data lists and the registry hives, which are read
+    windows:
+      - network.ipconfig_all
+      - network.netstat
+      - network.arp
+      - network.dns_cache
+      - network.routes
+      - network.smb_shares
+      - network.smb_sessions
+      - network.net_use
+      - network.firewall_profiles
+      - network.firewall_rules
+      - network.wifi_profiles
+      - network.adapter_registry
+      - network.rdp_mru
+      - network.dns_registry
+      - live.systeminfo
+      - live.processes_wmic
+      - live.logged_on_users
+      - live.local_users
+      - live.local_groups
+      - live.local_admins
+      - live.drivers
+      - live.w32tm_status
+      - live.w32tm_config
+      - live.w32time_registry
+      - filesystem.usn_fsutil
+      - registry.bcd_enum
+      - registry.run_keys
+      - execution.bam
+      - execution.dam
+      - execution.shimcache_export
+      - execution.powershell_policy
+      - execution.wsl_registry
+      - execution.capability_consent_store
+      - persistence.schtasks_live
+      - persistence.sc_query
+      - persistence.bits_jobs
+      - persistence.ifeo
+      - persistence.silent_process_exit
+      - persistence.hklm_clsid
+      - other_volumes.fsutil_volumeinfo
+      - other_volumes.fsutil_ntfsinfo
+      - other_volumes.fsutil_refs
+      - other_volumes.usn_refs
+    linux:
+      - commands.network
+      - commands.firewall
+      - commands.remote_access
+      - commands.sessions
+      - commands.system
+      - commands.storage
+      - commands.startup
+      - commands.software
+      - commands.bpf
+      - commands.containers
+      - packages.integrity
+  - reason: >-
+      it lists files with their times, to be searched or opened in a
+      spreadsheet; it is not put on the timeline, where it would drown what
+      happened
+    windows:
+      - filesystem.listing_system32
+      - filesystem.listing_syswow64
+      - filesystem.listing_windows_temp
+      - filesystem.listing_temp
+      - filesystem.listing_users
+      - filesystem.listing_programdata
+      - filesystem.listing_program_files
+      - filesystem.listing_program_files_x86
+      - execution.wsl_disks
+      - userdata.recall_images_listing
+      - userdata.downloads_listing
+      - userdata.desktop_listing
+      - userdata.wsl_disks_new
+      - userdata.outlook_mail_listing
+      - userdata.screenshots_listing
+      - execution.defender_quarantine_listing
+      - web.content_listing
+      - other_volumes.volume_info
+      - other_volumes.listing
+    linux:
+      - live.bpf_pinned
+      - filesystem.walk
+      - filesystem.temp_listings
+      - filesystem.app_listings
+      - filesystem.home_listings
+      - filesystem.desktop_downloads_listings
+      - execution.package_download_listings
+      - execution.core_dump_listing
+      - userdata.package_cache_listings
+      - web.root_listing
+  - reason: >-
+      it is memory, or a file or dump that Windows writes memory to;
+      Forensicat does not analyse memory, a tool such as Volatility does
+    windows:
+      - memory.image
+      - memory.process_deleted_image
+      - memory.process_unsigned
+      - memory.process_outside_connection
+      - memory.lsass
+      - memory_files.pagefile
+      - memory_files.swapfile
+      - memory_files.hiberfil
+      - memory_files.crash_dump
+      - memory_files.minidumps
+      - memory_files.live_kernel_reports
+      - memory_files.user_crash_dumps
+    linux:
+      - memory.image
+      - memory.process_deleted_image
+      - memory.process_open_folder
+      - memory.process_outside_connection
+  - reason: >-
+      it is a file of the volume's own ($Boot, $UsnJrnl:$Max) that says how
+      the volume and its journal are laid out and holds no events; $MFT,
+      $LogFile and $UsnJrnl:$J are read
+    windows:
+      - filesystem.ntfs_metadata
+      - other_volumes.ntfs_metadata
+  - reason: >-
+      it is a program, kept to be looked at with other tools
+    windows:
+      - userdata.quick_assist
+    linux:
+      - live.deleted_programs
+  - reason: >-
+      it is a deleted file as it was, kept to be looked at; what is read is
+      Windows' record of its deletion ($I..., INFO2)
+    windows:
+      - userdata.recycle_bin
+      - other_volumes.recycle_bin
+  - reason: >-
+      it holds a credential, or keys that Windows protects credentials with;
+      Forensicat takes no secrets out of files
+    windows:
+      - userdata.credentials
+      - userdata.dpapi
+      - userdata.credential_files
+      - userdata.cloud_cli_dirs
+      - persistence.openssh_host_keys
+      - userdata.rclone_system
+      - userdata.file_transfer_clients
+    linux:
+      - userdata.credential_files
+      - userdata.cloud_cli_dirs
+      - userdata.gnupg
+      - userdata.more_credentials
+      - execution.kerberos_sssd
+  - reason: >-
+      it is a setting, a script or a list without times of its own, to be
+      read as it is; the times of the file itself are in the collection's
+      manifest
+    windows:
+      - network.default_rdp
+      - persistence.hosts
+      - persistence.lmhosts
+      - persistence.openssh_server
+      - persistence.startup_all_users
+      - persistence.startup_user
+      - userdata.ssh
+      - userdata.sandbox_and_wsl_config
+      - persistence.group_policy
+      - persistence.group_policy_user
+      - web.iis_config
+    linux:
+      - network.proc_net
+      - network.proc_net_neighbours
+      - live.proc_files
+      - live.kernel_state
+      - config.accounts
+      - config.identity
+      - config.etc
+      - execution.job_spools
+      - userdata.ssh
+      - userdata.shell_startup
+      - persistence.systemd_runtime
+      - persistence.systemd_installed
+      - persistence.user_units
+      - web.scripts
+      - containers.kubernetes_node
+  - reason: >-
+      it is a part of a browser profile that says nothing about when
+      something happened, or that Forensicat does not decode;
+      docs/browser-profile.md and docs/browser.md list what it decodes
+    windows:
+      - browser.chromium_files
+      - browser.chromium_files_snapshots
+      - browser.opera_files
+      - browser.opera_profile_files
+      - browser.chromium_dirs
+      - browser.chromium_dirs_snapshots
+      - browser.opera_dirs
+      - browser.chromium_cache
+      - browser.opera_cache
+      - browser.firefox_files
+      - browser.firefox_session_upgrade
+      - browser.firefox_dirs
+      - browser.firefox_storage
+      - browser.firefox_cache2
+    linux:
+      - browser.firefox
+      - browser.chromium_local_state
+      - browser.chromium_profiles
+  - reason: >-
+      it is a page, picture or setting that Internet Explorer kept; when
+      what was opened is in the WebCache database, which is read
+    windows:
+      - browser.ie
+      - browser.ie_userdata
+      - browser.ie_cache
+  - reason: >-
+      it stands beside a file or database that is read, and holds nothing
+      for the timeline that Forensicat decodes (such as Prefetch's
+      Layout.ini and ReadyBoot traces, or a database's checkpoint)
+    windows:
+      - execution.prefetch
+      - execution.pca
+      - execution.ual
+      - execution.sru_dir
+      - execution.bits_db
+      - persistence.bits_qmgr
+      - browser.webcache
+      - userdata.windows_timeline
+      - execution.capability_access_manager
+      - windows_old.prefetch
+      - windows_old.eventlogs
+      - windows_old.srum
+      - persistence.tasks
+      - persistence.tasks_syswow64
+      - persistence.tasks_legacy
+      - windows_old.tasks
+      - windows_old.tasks_legacy
+      - network.firewall_log
+      - live.defender_detection_history
+      - userdata.recent_items
+      - userdata.office_recent
+      - userdata.notepad
+    linux:
+      - execution.package_databases
+  - reason: >-
+      it is an extra file of an error report, beside the report itself
+      (Report.wer), which is read
+    windows:
+      - execution.wer_system
+      - execution.wer_user
+  - reason: >-
+      it is a log, a setting or a database of a program whose own format
+      Forensicat has no reader for yet
+    windows:
+      - live.defender_support_logs
+      - live.defender_detections_log
+      - live.defender_mpcmdrun_log
+      - execution.intune_logs
+      - execution.anydesk_programdata
+      - execution.anydesk_systemprofile
+      - execution.anydesk_user
+      - execution.anydesk_user_chat
+      - execution.teamviewer_program_files
+      - execution.teamviewer_user
+      - execution.screenconnect_server
+      - execution.screenconnect_client
+      - userdata.teams_classic
+      - userdata.teams
+      - userdata.onedrive
+      - userdata.google_drive
+      - userdata.dropbox
+      - userdata.box
+      - userdata.megasync
+      - userdata.ai_agent_files
+      - userdata.ai_agent_sessions
+      - userdata.vscode
+      - userdata.vscode_tunnels
+      - userdata.phone_link
+      - userdata.outlook_mail
+      - userdata.shell_history_files
+      - userdata.shell_history_dirs
+      - userdata.sticky_notes
+      - execution.remote_tools_system
+      - execution.remote_tools_user
+      - execution.tailscale
+      - execution.ccm_logs
+      - web.iis_logs
+      - web.http_errors
+      - web.exchange_attack_logs
+      - web.exchange_logs
+      - web.mssql_errorlog
+      - other_volumes.iis_logs
+    linux:
+      - logs.quick_text_logs
+      - logs.var_log
+      - execution.shell_histories
+      - execution.fish_history
+      - execution.crash_reports
+      - userdata.recent_files
+      - userdata.vscode_server
+      - userdata.vscode_tunnels
+      - userdata.ai_agents
+      - userdata.ai_agent_sessions
+      - userdata.npm_logs
+      - userdata.vscode_desktop
+      - userdata.notebooks
+      - containers.docker_config
+      - containers.docker_logs
+      - containers.docker_rootless
+      - containers.cloud_init
+      - containers.podman_files
+      - containers.podman_rootless
+      - containers.podman_logs
+      - containers.podman_rootless_logs
+      - containers.aws_ssm
+      - containers.azure_run_command
+  - reason: >-
+      it is a file from the user's trash, or the note of where it was and
+      when it was deleted, which Forensicat has no reader for yet
+    linux:
+      - userdata.trash
+      - userdata.trash_files
+  - reason: >-
+      it is a picture, or an index of pictures and of their text, to be
+      looked at with other tools
+    windows:
+      - network.rdp_bitmap_cache
+      - userdata.explorer_caches
+      - userdata.iconcache_legacy
+      - userdata.recall_images
+      - userdata.recall_semantic
+      - userdata.screenshots
+  - reason: >-
+      it is in a format that Forensicat has no reader for yet: the WMI
+      repository, the search index, shim databases, RecentFileCache.bcf,
+      SchedLgU.txt or a file Defender has in quarantine
+    windows:
+      - execution.wmi_repository
+      - windows_old.wmi_repository
+      - execution.search_index_edb
+      - execution.search_index_sqlite
+      - persistence.shim_databases
+      - registry.recentfilecache
+      - persistence.schedlgu
+      - windows_old.schedlgu
+      - execution.defender_quarantine

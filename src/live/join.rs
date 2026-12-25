@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
+use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -21,6 +22,7 @@ use sha2::{Digest, Sha256};
 
 use super::Kept;
 use crate::discover::hex;
+use crate::lines::{self, Batch, Head};
 use crate::output::{self, OutFile, Written};
 use crate::run::FileEntry;
 
@@ -423,22 +425,18 @@ impl Joiner<'_> {
         }
     }
 
-    fn line(&mut self, n: u64, line: &[u8]) -> Result<(), String> {
-        let artifact = artifact_of(line);
-        let wanted = match artifact {
-            b"evtx" | b"prefetch" | b"srum" | b"live_data" | b"linux_audit"
-            | b"systemd_journal" | b"linux_syslog" => true,
-            b"registry_hive" => find(line, b"\"amcache_file\"").is_some(),
-            _ => false,
-        };
-        if !wanted {
-            return Ok(());
+    /// Take the lines of a batch that [`wanted`] kept, in order.
+    fn batch(&mut self, b: Wanted) {
+        for (n, line, v) in b.lines {
+            self.line(n, &b.batch.bytes()[line], v);
         }
-        let v: Value = serde_json::from_slice(line)
-            .map_err(|e| format!("timeline.jsonl line {n}: not JSON: {e}"))?;
+    }
+
+    fn line(&mut self, n: u64, line: &[u8], v: Value) {
+        let artifact = artifact_of(line);
         let (source, lists) = self.lists_for(&v);
         if lists.is_empty() {
-            return Ok(());
+            return;
         }
         let mut made: Option<Ref> = None;
         let mut reference = || {
@@ -469,7 +467,6 @@ impl Joiner<'_> {
                 _ => {}
             }
         }
-        Ok(())
     }
 
     /// The process's own event.
@@ -1126,12 +1123,40 @@ fn beside<'a>(files: &'a [FileEntry], p: &FileEntry, k: &Kept, list: List) -> Op
         .find(|o| o.list == list && o.host == k.host)
 }
 
+/// The lines of a batch that a join may need, decoded.
+struct Wanted {
+    batch: Batch,
+    lines: Vec<(u64, Range<usize>, Value)>,
+}
+
+fn wanted(batch: Batch) -> (Wanted, Option<String>) {
+    let start = batch.bytes().as_ptr() as usize;
+    let mut lines = Vec::new();
+    let error = batch.each(|n, line| {
+        let wanted = match artifact_of(line) {
+            b"evtx" | b"prefetch" | b"srum" | b"live_data" | b"linux_audit"
+            | b"systemd_journal" | b"linux_syslog" => true,
+            b"registry_hive" => find(line, b"\"amcache_file\"").is_some(),
+            _ => false,
+        };
+        if wanted {
+            let v = serde_json::from_slice(line)
+                .map_err(|e| format!("timeline.jsonl line {n}: not JSON: {e}"))?;
+            let at = line.as_ptr() as usize - start;
+            lines.push((n, at..at + line.len(), v));
+        }
+        Ok(())
+    });
+    (Wanted { batch, lines }, error)
+}
+
 /// Joins the processes of every process list in the input. `None` when there
 /// is no process list, and then nothing is written.
 pub fn build(
     out: &Path,
     files: &[FileEntry],
     timeline: &Written,
+    workers: usize,
 ) -> Result<Option<Joined>, String> {
     let lists: Vec<(&FileEntry, &Kept)> = files
         .iter()
@@ -1164,8 +1189,11 @@ pub fn build(
             beside(files, f, k, List::File),
         ));
     }
-    let read = output::read_lines(&out.join("timeline.jsonl"), |n, line| j.line(n, line))
-        .map_err(|e| format!("reading timeline.jsonl for the live-data joins: {e}"))?;
+    let read = lines::for_batches(&out.join("timeline.jsonl"), workers, wanted, |b| {
+        j.batch(b);
+        Ok(())
+    })
+    .map_err(|e| format!("reading timeline.jsonl for the live-data joins: {e}"))?;
     if read.sha256 != timeline.sha256 || read.lines != timeline.lines {
         return Err("timeline.jsonl changed between writing and joining".into());
     }
@@ -1281,7 +1309,7 @@ impl Joined {
 /// lines are in timeline order, each line and every record it names is the
 /// timeline line it says (by number and SHA-256) with the same time, source
 /// and locator, and the file is what was written.
-pub fn reconcile(out: &Path, j: &Joined) -> Vec<String> {
+pub fn reconcile(out: &Path, j: &Joined, workers: usize) -> Vec<String> {
     struct Want {
         sha: String,
         refs: Vec<(Value, Value, Value)>,
@@ -1339,31 +1367,48 @@ pub fn reconcile(out: &Path, j: &Joined) -> Vec<String> {
         Err(e) => return vec![e],
     }
     let mut problems = Vec::new();
-    let read = output::read_lines(&out.join("timeline.jsonl"), |n, line| {
-        let Some(w) = want.remove(&n) else {
-            return Ok(());
-        };
-        if hex(&Sha256::digest(line)) != w.sha {
-            problems.push(format!("{FILE}: timeline line {n} has another SHA-256"));
-            return Ok(());
-        }
-        let v: Value = serde_json::from_slice(line).map_err(|e| e.to_string())?;
-        for (time, id, locator) in &w.refs {
-            if v["time"]["value"] != *time
-                || v["source"]["source_id"] != *id
-                || v["locator"] != *locator
-            {
-                problems.push(format!(
-                    "{FILE}: timeline line {n} has another time, source or locator"
-                ));
-            }
-        }
-        Ok(())
-    });
+    let mut last = 0;
+    let read = lines::for_batches(
+        &out.join("timeline.jsonl"),
+        workers,
+        |b| {
+            let (mut last, mut problems) = (0, Vec::new());
+            let error = b.each(|n, line| {
+                last = n;
+                let Some(w) = want.get(&n) else {
+                    return Ok(());
+                };
+                if hex(&Sha256::digest(line)) != w.sha {
+                    problems.push(format!("{FILE}: timeline line {n} has another SHA-256"));
+                    return Ok(());
+                }
+                let v = Head::of(line)?;
+                for (time, id, locator) in &w.refs {
+                    if v.time["value"] != *time
+                        || v.source["source_id"] != *id
+                        || v.locator != *locator
+                    {
+                        problems.push(format!(
+                            "{FILE}: timeline line {n} has another time, source or locator"
+                        ));
+                    }
+                }
+                Ok(())
+            });
+            ((last, problems), error)
+        },
+        |(n, found)| {
+            last = n;
+            problems.extend(found);
+            Ok(())
+        },
+    );
     if let Err(e) = read {
         problems.push(format!("reading timeline.jsonl back: {e}"));
     }
-    if let Some((n, _)) = want.first_key_value() {
+    // line 0 does not exist either
+    let missing = want.keys().find(|&&n| n == 0 || n > last);
+    if let Some(n) = missing {
         problems.push(format!(
             "{FILE}: names timeline line {n}, which is not there"
         ));
@@ -1545,8 +1590,8 @@ mod tests {
                 w.line(&serde_json::to_vec(e).unwrap()).unwrap();
             }
             let w = w.finish().unwrap();
-            let j = build(&self.dir, &self.files, &w).unwrap().unwrap();
-            assert_eq!(reconcile(&self.dir, &j), Vec::<String>::new());
+            let j = build(&self.dir, &self.files, &w, 2).unwrap().unwrap();
+            assert_eq!(reconcile(&self.dir, &j, 2), Vec::<String>::new());
             let rows = fs::read_to_string(self.dir.join(FILE)).unwrap();
             let rows = rows
                 .lines()
@@ -1931,7 +1976,7 @@ mod tests {
             // as if the changed text had been written
             j.written.sha256 = hex(&Sha256::digest(text.as_bytes()));
             j.written.lines = text.lines().count() as u64;
-            let p = reconcile(&c.dir, &j);
+            let p = reconcile(&c.dir, &j, 2);
             assert!(p.iter().any(|p| p.contains(why)), "{why}: {p:?}");
         };
         let v: Value = serde_json::from_str(good.trim_end()).unwrap();
@@ -1953,7 +1998,7 @@ mod tests {
         changed(&|v| v["timeline_line"] = 0.into(), "not in timeline order");
         changed(&|v| v["forensicat_schema"] = "x".into(), "wrong schema");
         fs::write(&path, good + " ").unwrap();
-        assert!(!reconcile(&c.dir, &j).is_empty());
+        assert!(!reconcile(&c.dir, &j, 2).is_empty());
     }
 
     #[test]

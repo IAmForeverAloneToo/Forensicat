@@ -208,8 +208,8 @@ fn build_and_reconcile_on_case_timeline_and_detect_tampering() {
     let (tl, evs) = cases_timeline(1);
     fs::write(base.join("timeline.jsonl"), &tl).unwrap();
     let w = written_for(&base.join("timeline.jsonl"));
-    let pv = pivots::build(&base, &w).unwrap();
-    assert!(pivots::reconcile(&base, &pv).is_empty());
+    let pv = pivots::build(&base, &w, 3).unwrap();
+    assert!(pivots::reconcile(&base, &pv, 3).is_empty());
     // every case's expected rules show up on the rows for its line
     let rs = RuleSet::builtin().unwrap();
     let mut by_line: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
@@ -239,13 +239,13 @@ fn build_and_reconcile_on_case_timeline_and_detect_tampering() {
     let orig = fs::read_to_string(&f).unwrap();
     let cut: String = orig.lines().skip(1).map(|l| format!("{l}\n")).collect();
     fs::write(&f, &cut).unwrap();
-    let probs = pivots::reconcile(&base, &pv);
+    let probs = pivots::reconcile(&base, &pv, 3);
     assert!(
         probs.iter().any(|p| p.contains("pivots/logon.jsonl")),
         "{probs:?}"
     );
     fs::write(&f, &orig).unwrap();
-    assert!(pivots::reconcile(&base, &pv).is_empty());
+    assert!(pivots::reconcile(&base, &pv, 3).is_empty());
 
     // a row pointing at the wrong timeline line content
     let tampered = orig.replacen(
@@ -254,15 +254,49 @@ fn build_and_reconcile_on_case_timeline_and_detect_tampering() {
         1,
     );
     fs::write(&f, &tampered).unwrap();
-    let probs = pivots::reconcile(&base, &pv);
+    let probs = pivots::reconcile(&base, &pv, 3);
     assert!(probs.iter().any(|p| p.contains("SHA-256")), "{probs:?}");
+    fs::write(&f, &orig).unwrap();
+
+    // a row twice, the last two the wrong way round, a row for a line that is
+    // not there, and a file that is cut off in its last row
+    let rows: Vec<&str> = orig.lines().collect();
+    let (last, before) = (rows[rows.len() - 1], rows[rows.len() - 2]);
+    let number = |r: &str| serde_json::from_str::<Value>(r).unwrap()["timeline_line"].to_string();
+    let beyond = last.replace(
+        &format!("\"timeline_line\":{},", number(last)),
+        "\"timeline_line\":999999,",
+    );
+    assert_ne!(beyond, last);
+    let head = orig.strip_suffix(&format!("{before}\n{last}\n")).unwrap();
+    for (text, says) in [
+        (format!("{orig}{last}\n"), "not increasing"),
+        (format!("{head}{last}\n{before}\n"), "not increasing"),
+        (
+            format!("{orig}{beyond}\n"),
+            "line 999999 which does not exist",
+        ),
+        (orig[..orig.len() - 1].to_string(), "not newline-terminated"),
+        (format!("{orig}{{}}\n"), "wrong schema"),
+        (format!("{orig}x\n"), "not JSON"),
+    ] {
+        fs::write(&f, text).unwrap();
+        for workers in [1, 4] {
+            let probs = pivots::reconcile(&base, &pv, workers);
+            assert_eq!(probs.len(), 1, "{probs:?}");
+            assert!(
+                probs[0].starts_with("pivots/logon.jsonl") && probs[0].contains(says),
+                "{probs:?} lacks {says:?}"
+            );
+        }
+    }
     fs::write(&f, &orig).unwrap();
 
     // the timeline changed after the pivots were written
     let mut t2 = tl.clone();
     t2 = t2.replacen("HOST1.example.test", "HOST2.example.test", 1);
     fs::write(base.join("timeline.jsonl"), &t2).unwrap();
-    let probs = pivots::reconcile(&base, &pv);
+    let probs = pivots::reconcile(&base, &pv, 3);
     assert!(!probs.is_empty());
     fs::remove_dir_all(&base).unwrap();
 }
@@ -275,7 +309,7 @@ fn build_refuses_a_timeline_that_differs_from_what_was_written() {
     fs::write(base.join("timeline.jsonl"), &tl).unwrap();
     let mut w = written_for(&base.join("timeline.jsonl"));
     w.sha256 = "0".repeat(64);
-    let e = pivots::build(&base, &w).err().unwrap();
+    let e = pivots::build(&base, &w, 3).err().unwrap();
     assert!(e.contains("changed"), "{e}");
     fs::remove_dir_all(&base).unwrap();
 }
@@ -330,7 +364,7 @@ fn pivot_write_failure_child() {
     };
     let dir = PathBuf::from(dir);
     let w = written_for(&dir.join("timeline.jsonl"));
-    let e = pivots::build(&dir, &w).err().expect("must fail");
+    let e = pivots::build(&dir, &w, 3).err().expect("must fail");
     assert!(e.contains("pivots/"), "{e}");
     println!("CHILD-SAW-ERROR: {e}");
 }

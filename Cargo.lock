@@ -903,6 +903,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sootmark-disk",
  "yaml-rust2",
  "zstd",
 ]

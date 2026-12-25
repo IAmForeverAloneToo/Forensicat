@@ -21,6 +21,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::discover::hex;
+use crate::lines;
 use crate::output::{self, OutFile, Written};
 use crate::sorter::{merge_runs, SpillSorter};
 use crate::timefmt::format_ticks;
@@ -39,8 +40,6 @@ const RUNS_SHOWN: usize = 10;
 const SHOWN: usize = 20;
 /// The table's sort needs no more than this, however much the run may use.
 const SORT_MEMORY: usize = 64 << 20;
-/// Bytes of timeline lines that each worker reads at a time.
-const BATCH: usize = 256 << 10;
 
 const CSV_HEADER: &str = "kind,program,name,first_sign_utc,last_sign_utc,runs,first_run_utc,last_run_utc,prefetch_run_count,userassist_run_count,signs,copies,sources,computers,users,sha1,sha256";
 
@@ -806,48 +805,6 @@ impl Totals {
     }
 }
 
-/// Lines of the timeline that wait to be read by the workers.
-#[derive(Default)]
-struct Batch {
-    data: Vec<u8>,
-    /// Line number, and where the line ends in `data`.
-    lines: Vec<(u64, usize)>,
-}
-
-impl Batch {
-    fn push(&mut self, n: u64, line: &[u8]) {
-        self.data.extend_from_slice(line);
-        self.lines.push((n, self.data.len()));
-    }
-
-    /// The signs of every line, in the order of the lines.
-    fn signs(&mut self, workers: usize) -> Result<Vec<Signs>, String> {
-        let mut from = 0;
-        let lines: Vec<(u64, &[u8])> = self
-            .lines
-            .iter()
-            .map(|&(n, to)| (n, &self.data[std::mem::replace(&mut from, to)..to]))
-            .collect();
-        let read = |part: &[(u64, &[u8])]| -> Result<Vec<Signs>, String> {
-            part.iter().map(|&(n, line)| items(n, line)).collect()
-        };
-        let mut all = Vec::with_capacity(lines.len());
-        std::thread::scope(|s| {
-            let running: Vec<_> = lines
-                .chunks(lines.len().div_ceil(workers.max(1)).max(1))
-                .map(|part| s.spawn(|| read(part)))
-                .collect();
-            for r in running {
-                all.extend(r.join().map_err(|_| "a worker stopped".to_string())??);
-            }
-            Ok::<_, String>(())
-        })?;
-        self.data.clear();
-        self.lines.clear();
-        Ok(all)
-    }
-}
-
 /// Makes the table from the timeline on disk.
 pub fn build(
     out: &Path,
@@ -892,20 +849,21 @@ pub fn build(
         }
         Ok(())
     };
-    let mut batch = Batch::default();
-    let read = output::read_lines(&out.join("timeline.jsonl"), |n, line| {
-        if wanted(artifact_of(line), line) {
-            batch.push(n, line);
-            if batch.data.len() >= BATCH * workers {
-                return batch.signs(workers)?.into_iter().try_for_each(&mut keep);
-            }
-        }
-        Ok(())
-    })
-    .and_then(|w| {
-        batch.signs(workers)?.into_iter().try_for_each(&mut keep)?;
-        Ok(w)
-    })
+    let read = lines::for_batches(
+        &out.join("timeline.jsonl"),
+        workers,
+        |batch| {
+            let mut found = Vec::new();
+            let error = batch.each(|n, line| {
+                if wanted(artifact_of(line), line) {
+                    found.push(items(n, line)?);
+                }
+                Ok(())
+            });
+            (found, error)
+        },
+        |found: Vec<Signs>| found.into_iter().try_for_each(&mut keep),
+    )
     .map_err(|e| format!("reading timeline.jsonl: {e}"))?;
     if read.sha256 != timeline.sha256 || read.lines != timeline.lines {
         return Err("timeline.jsonl changed between writing and reading".into());

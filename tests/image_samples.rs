@@ -132,8 +132,8 @@ fn shadow_copies_are_separate_evidence_instances_matching_how_the_volume_was_mad
         "{report}"
     );
 
-    // the default selection: the $MFT, the $LogFile and the folder indexes of
-    // each
+    // the default selection: the $MFT, $LogFile and $Boot, and the folder
+    // indexes, of each
     let out = root.join("out-default");
     let o = run(&tree().join("vss.raw"), &out, &[]);
     assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
@@ -146,12 +146,15 @@ fn shadow_copies_are_separate_evidence_instances_matching_how_the_volume_was_mad
     assert_eq!(
         rels,
         [
+            "volume-vss1/$Boot",
             "volume-vss1/$I30",
             "volume-vss1/$LogFile",
             "volume-vss1/$MFT",
+            "volume-vss2/$Boot",
             "volume-vss2/$I30",
             "volume-vss2/$LogFile",
             "volume-vss2/$MFT",
+            "volume/$Boot",
             "volume/$I30",
             "volume/$LogFile",
             "volume/$MFT"
@@ -163,7 +166,7 @@ fn shadow_copies_are_separate_evidence_instances_matching_how_the_volume_was_mad
     let o = run(&tree().join("vss.raw"), &out, &["--no-vss"]);
     assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
     let m = manifest(&out);
-    assert_eq!(m["files"].as_array().unwrap().len(), 3);
+    assert_eq!(m["files"].as_array().unwrap().len(), 4);
     assert!(file(&m, "volume/$MFT").is_some());
     assert_eq!(
         m["input"]["volumes"][0]["shadow_copies"],

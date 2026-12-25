@@ -7,24 +7,25 @@
 //! the rules that matched it, and a few fields named by the rules. Rules are
 //! data (`rules.json`), each citing public references; see `docs/pivots.md`.
 //!
-//! Memory stays bounded: the timeline is read one line at a time, and rows
-//! are written in timeline order as they are found, so nothing is sorted or
-//! buffered beyond one line. Afterwards every pivot file is read back and
+//! Every core works on it, and memory stays bounded: the timeline is read in
+//! batches of lines ([`crate::lines`]), and the rows of each batch are written
+//! in timeline order as soon as they are found, so nothing is sorted or kept
+//! beyond the few batches being worked on. Afterwards every pivot file is read back and
 //! reconciled line by line against the timeline (see [`reconcile`]).
 
 pub mod rules;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::discover::hex;
-use crate::output::{self, OutFile, Written};
+use crate::lines::{self, Batch, Head, Row, RowReader};
+use crate::output::{OutFile, Written};
 use rules::{field_label, field_values, EventView, RuleSet, Verdict, PIVOT_NAMES};
 
 pub const PIVOT_SCHEMA: &str = "forensicat.pivot/1";
@@ -99,7 +100,8 @@ impl Pivots {
 }
 
 /// Rule IDs that matched one event, per pivot (index into `PIVOT_NAMES`).
-pub fn classify(rs: &RuleSet, line: &Value, counts: Option<&mut [PivotResult]>) -> [Vec<usize>; 6] {
+/// `counts` has an entry for each rule, in rule order.
+pub fn classify(rs: &RuleSet, line: &Value, counts: Option<&mut [RuleCount]>) -> [Vec<usize>; 6] {
     let view = EventView::new(line);
     let mut hits: [Vec<usize>; 6] = Default::default();
     let mut counts = counts;
@@ -107,14 +109,11 @@ pub fn classify(rs: &RuleSet, line: &Value, counts: Option<&mut [PivotResult]>) 
         let v = r.evaluate(&view);
         let p = PIVOT_NAMES.iter().position(|n| *n == r.pivot).unwrap_or(0);
         if let Some(c) = counts.as_deref_mut() {
-            let e = c[p].by_rule.get_mut(&r.id);
-            if let Some(e) = e {
-                if v != Verdict::NotCandidate {
-                    e.candidates += 1;
-                }
-                if v == Verdict::Match {
-                    e.matches += 1;
-                }
+            if v != Verdict::NotCandidate {
+                c[i].candidates += 1;
+            }
+            if v == Verdict::Match {
+                c[i].matches += 1;
             }
         }
         if v == Verdict::Match {
@@ -204,10 +203,55 @@ fn sha_hex(b: &[u8]) -> String {
     hex(&Sha256::digest(b))
 }
 
-/// Read `timeline.jsonl` back from disk and write the six pivot files.
-/// `expected` is what the timeline writer recorded; the bytes pivoted must
-/// hash to it, so the pivots derive from the verified timeline.
-pub fn build(out: &Path, expected: &Written) -> Result<Pivots, String> {
+/// What one batch of the timeline adds to the pivots.
+struct Part {
+    by_rule: Vec<RuleCount>,
+    pivots: [PivotPart; 6],
+}
+
+#[derive(Default)]
+struct PivotPart {
+    bytes: Vec<u8>,
+    rows: u64,
+    by_source: BTreeMap<String, u64>,
+}
+
+fn part(rs: &RuleSet, b: &Batch) -> (Part, Option<String>) {
+    let mut out = Part {
+        by_rule: vec![RuleCount::default(); rs.rules.len()],
+        pivots: Default::default(),
+    };
+    let error = b.each(|n, line| {
+        let v: Value = serde_json::from_slice(line)
+            .map_err(|e| format!("timeline.jsonl line {n}: not JSON: {e}"))?;
+        let hits = classify(rs, &v, Some(&mut out.by_rule));
+        if hits.iter().all(Vec::is_empty) {
+            return Ok(());
+        }
+        let sha = sha_hex(line);
+        let sid = v["source"]["source_id"].as_str().unwrap_or("");
+        for (p, idx) in hits.iter().enumerate() {
+            if idx.is_empty() {
+                continue;
+            }
+            let row = make_row(rs, PIVOT_NAMES[p], idx, n, &sha, &v);
+            let bytes = serde_json::to_vec(&row).map_err(|e| e.to_string())?;
+            let to = &mut out.pivots[p];
+            lines::push_line(&mut to.bytes, &bytes)
+                .map_err(|e| format!("{}: {e}", Pivots::file_name(PIVOT_NAMES[p])))?;
+            to.rows += 1;
+            *to.by_source.entry(sid.to_string()).or_default() += 1;
+        }
+        Ok(())
+    });
+    (out, error)
+}
+
+/// Read `timeline.jsonl` back from disk and write the six pivot files, with
+/// `workers` threads finding and making the rows. `expected` is what the
+/// timeline writer recorded; the bytes pivoted must hash to it, so the pivots
+/// derive from the verified timeline.
+pub fn build(out: &Path, expected: &Written, workers: usize) -> Result<Pivots, String> {
     let rs = RuleSet::builtin()?;
     let dir = out.join(DIR);
     fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -218,37 +262,33 @@ pub fn build(out: &Path, expected: &Written) -> Result<Pivots, String> {
             OutFile::create(&dir, &format!("{p}.jsonl"))
                 .map_err(|e| format!("{}: {e}", Pivots::file_name(p)))?,
         );
-        let mut r = PivotResult::default();
-        for rule in rs.rules.iter().filter(|r| r.pivot == p) {
-            r.by_rule.insert(rule.id.clone(), RuleCount::default());
-        }
-        results.push(r);
+        results.push(PivotResult::default());
     }
+    let mut by_rule = vec![RuleCount::default(); rs.rules.len()];
     let mut write_err: Option<String> = None;
-    let read = output::read_lines(&out.join("timeline.jsonl"), |n, line| {
-        let v: Value = serde_json::from_slice(line)
-            .map_err(|e| format!("timeline.jsonl line {n}: not JSON: {e}"))?;
-        let hits = classify(&rs, &v, Some(&mut results));
-        if hits.iter().all(Vec::is_empty) {
-            return Ok(());
-        }
-        let sha = sha_hex(line);
-        let sid = v["source"]["source_id"].as_str().unwrap_or("").to_string();
-        for (p, idx) in hits.iter().enumerate() {
-            if idx.is_empty() {
-                continue;
+    let read = lines::for_batches(
+        &out.join("timeline.jsonl"),
+        workers,
+        |b| part(&rs, &b),
+        |part| {
+            for (sum, c) in by_rule.iter_mut().zip(part.by_rule) {
+                sum.matches += c.matches;
+                sum.candidates += c.candidates;
             }
-            let row = make_row(&rs, PIVOT_NAMES[p], idx, n, &sha, &v);
-            let bytes = serde_json::to_vec(&row).map_err(|e| e.to_string())?;
-            if let Err(e) = writers[p].line(&bytes) {
-                write_err = Some(format!("{}: {e}", Pivots::file_name(PIVOT_NAMES[p])));
-                return Err(write_err.clone().unwrap());
+            for (p, found) in part.pivots.into_iter().enumerate() {
+                if let Err(e) = writers[p].write_all(&found.bytes) {
+                    let e = format!("{}: {e}", Pivots::file_name(PIVOT_NAMES[p]));
+                    write_err = Some(e.clone());
+                    return Err(e);
+                }
+                results[p].rows += found.rows;
+                for (sid, n) in found.by_source {
+                    *results[p].by_source.entry(sid).or_default() += n;
+                }
             }
-            results[p].rows += 1;
-            *results[p].by_source.entry(sid.clone()).or_default() += 1;
-        }
-        Ok(())
-    });
+            Ok(())
+        },
+    );
     if let Some(e) = write_err {
         return Err(e);
     }
@@ -264,6 +304,10 @@ pub fn build(out: &Path, expected: &Written) -> Result<Pivots, String> {
             .finish()
             .map_err(|e| format!("{}: {e}", Pivots::file_name(PIVOT_NAMES[k])))?;
         r.written = Some(w);
+        r.by_rule = std::iter::zip(&rs.rules, &by_rule)
+            .filter(|(rule, _)| rule.pivot == PIVOT_NAMES[k])
+            .map(|(rule, c)| (rule.id.clone(), c.clone()))
+            .collect();
     }
     Ok(Pivots {
         rules: rs,
@@ -272,43 +316,110 @@ pub fn build(out: &Path, expected: &Written) -> Result<Pivots, String> {
     })
 }
 
-/// Pull reader over a JSON-lines file.
-struct Lines {
-    r: BufReader<File>,
-    buf: Vec<u8>,
-    n: u64,
-    h: Sha256,
-    bytes: u64,
+/// What reading back the rows of one pivot file gave, for one batch.
+#[derive(Default)]
+struct Seen {
+    rows: u64,
+    by_rule: HashMap<String, u64>,
+    by_source: HashMap<String, u64>,
+    /// The first thing wrong; nothing after it counts.
+    problem: Option<String>,
 }
 
-impl Lines {
-    fn open(p: &Path) -> io::Result<Lines> {
-        Ok(Lines {
-            r: BufReader::with_capacity(1 << 20, File::open(p)?),
-            buf: Vec::new(),
-            n: 0,
-            h: Sha256::new(),
-            bytes: 0,
-        })
+/// Check one row on its own and against the timeline line it names, which is
+/// `line` when it is in the batch the row came with.
+fn check_row(
+    pv: &Pivots,
+    r: &Row,
+    line: Option<&TimelineLine>,
+    seen: &mut Seen,
+) -> Result<(), String> {
+    let (name, want) = &pv.pivots[r.file];
+    let fname = Pivots::file_name(name);
+    let bad = |m: String| Err(format!("{fname} line {}: {m}", r.n));
+    let v: Value = match serde_json::from_slice(&r.bytes) {
+        Ok(v) => v,
+        Err(e) => return bad(format!("not JSON: {e}")),
+    };
+    if v["forensicat_schema"] != PIVOT_SCHEMA || v["pivot"] != *name {
+        return bad("wrong schema or pivot name".into());
     }
-    /// The next line without its newline, or None at the end.
-    fn next(&mut self) -> Result<Option<&[u8]>, String> {
-        self.buf.clear();
-        let k = self
-            .r
-            .read_until(b'\n', &mut self.buf)
-            .map_err(|e| e.to_string())?;
-        if k == 0 {
-            return Ok(None);
-        }
-        self.h.update(&self.buf);
-        self.bytes += k as u64;
-        self.n += 1;
-        if self.buf.last() != Some(&b'\n') {
-            return Err(format!("line {} is not newline-terminated", self.n));
-        }
-        Ok(Some(&self.buf[..k - 1]))
+    let ids = v["rules"].as_array().map_or(&[][..], |a| a);
+    if ids.is_empty() {
+        return bad("no rule IDs".into());
     }
+    for id in ids {
+        let id = id.as_str().unwrap_or("");
+        if !want.by_rule.contains_key(id) {
+            return bad(format!("rule {id:?} is not a rule of this pivot"));
+        }
+        *seen.by_rule.entry(id.to_string()).or_default() += 1;
+    }
+    let n = v["timeline_line"].as_u64().unwrap_or(0);
+    if n == 0 || n != r.names || n <= r.before {
+        return bad("timeline_line missing or not increasing".into());
+    }
+    let sid = v["source"]["source_id"].as_str().unwrap_or("");
+    seen.rows += 1;
+    *seen.by_source.entry(sid.to_string()).or_default() += 1;
+    let Some(line) = line else {
+        return Err(format!(
+            "{fname}: row names timeline line {n} which does not exist"
+        ));
+    };
+    if v["timeline_line_sha256"].as_str() != Some(line.sha.as_str()) {
+        return Err(format!(
+            "{fname}: row for timeline line {n} has a different line SHA-256"
+        ));
+    }
+    let t = &line.head;
+    if v["time"] != t.time || v["source"] != t.source || v["locator"] != t.locator {
+        return Err(format!(
+            "{fname}: row for timeline line {n} differs in time, source or locator"
+        ));
+    }
+    Ok(())
+}
+
+/// A line of the timeline that rows name.
+struct TimelineLine {
+    sha: String,
+    head: Head,
+}
+
+/// Check the rows that came with a batch of the timeline.
+fn check_rows(pv: &Pivots, b: &Batch, rows: Vec<Row>) -> (Vec<Seen>, Option<String>) {
+    let mut seen: Vec<Seen> = pv.pivots.iter().map(|_| Seen::default()).collect();
+    let mut named: HashMap<u64, Option<TimelineLine>> =
+        rows.iter().map(|r| (r.names, None)).collect();
+    if !rows.is_empty() {
+        for (n, l) in b.iter() {
+            let Some(to) = named.get_mut(&n) else {
+                continue;
+            };
+            let head = match Head::of(l) {
+                Ok(v) => v,
+                Err(e) => {
+                    return (
+                        seen,
+                        Some(format!("timeline.jsonl line {n}: not JSON: {e}")),
+                    )
+                }
+            };
+            *to = Some(TimelineLine {
+                sha: sha_hex(l),
+                head,
+            });
+        }
+    }
+    for r in &rows {
+        let s = &mut seen[r.file];
+        if s.problem.is_none() {
+            let line = named.get(&r.names).and_then(Option::as_ref);
+            s.problem = check_row(pv, r, line, s).err();
+        }
+    }
+    (seen, None)
 }
 
 /// Read every pivot file back from disk, independently of the writer, and
@@ -322,188 +433,79 @@ impl Lines {
 ///   each file's line count and SHA-256 equal what was written.
 ///
 /// Returns the problems found (empty when everything reconciles).
-pub fn reconcile(out: &Path, pv: &Pivots) -> Vec<String> {
+pub fn reconcile(out: &Path, pv: &Pivots, workers: usize) -> Vec<String> {
     let mut problems = Vec::new();
-    let mut readers = Vec::new();
+    let mut files = Vec::new();
     for (name, _) in &pv.pivots {
-        match Lines::open(&out.join(Pivots::file_name(name))) {
-            Ok(l) => readers.push(Some(l)),
-            Err(e) => {
-                problems.push(format!("{}: {e}", Pivots::file_name(name)));
-                readers.push(None);
-            }
+        match File::open(out.join(Pivots::file_name(name))) {
+            Ok(f) => files.push(f),
+            Err(e) => problems.push(format!("{}: {e}", Pivots::file_name(name))),
         }
     }
     if !problems.is_empty() {
         return problems;
     }
-    // The next unconsumed row of each pivot file, parsed.
-    struct Pending {
-        line: u64,
-        sha: String,
-        time: Value,
-        source: Value,
-        locator: Value,
-    }
-    let mut pending: Vec<Option<Pending>> = Vec::new();
-    let mut seen: Vec<PivotResult> = pv.pivots.iter().map(|_| PivotResult::default()).collect();
-    let mut last_line = vec![0u64; pv.pivots.len()];
-    let mut fail: Vec<Option<String>> = vec![None; pv.pivots.len()];
-
-    let mut advance = |k: usize,
-                       readers: &mut Vec<Option<Lines>>,
-                       seen: &mut Vec<PivotResult>,
-                       fail: &mut Vec<Option<String>>|
-     -> Option<Pending> {
-        if fail[k].is_some() {
-            return None;
-        }
-        let name = pv.pivots[k].0;
-        let fname = Pivots::file_name(name);
-        let rd = readers[k].as_mut().unwrap();
-        let parsed = match rd.next() {
-            Ok(Some(l)) => serde_json::from_slice::<Value>(l),
-            Ok(None) => return None,
-            Err(e) => {
-                fail[k] = Some(format!("{fname}: {e}"));
-                return None;
-            }
-        };
-        let n = rd.n;
-        let bad = |m: String| Some(format!("{fname} line {n}: {m}"));
-        let v: Value = match parsed {
-            Ok(v) => v,
-            Err(e) => {
-                fail[k] = bad(format!("not JSON: {e}"));
-                return None;
-            }
-        };
-        if v["forensicat_schema"] != PIVOT_SCHEMA || v["pivot"] != name {
-            fail[k] = bad("wrong schema or pivot name".into());
-            return None;
-        }
-        let ids = v["rules"].as_array().cloned().unwrap_or_default();
-        if ids.is_empty() {
-            fail[k] = bad("no rule IDs".into());
-            return None;
-        }
-        for id in &ids {
-            let id = id.as_str().unwrap_or("");
-            match seen[k].by_rule.get_mut(id) {
-                Some(c) => c.matches += 1,
-                None => {
-                    if pv.pivots[k].1.by_rule.contains_key(id) {
-                        seen[k].by_rule.insert(
-                            id.to_string(),
-                            RuleCount {
-                                matches: 1,
-                                candidates: 0,
-                            },
-                        );
-                    } else {
-                        fail[k] = bad(format!("rule {id:?} is not a rule of this pivot"));
-                        return None;
+    let mut seen: Vec<Seen> = pv.pivots.iter().map(|_| Seen::default()).collect();
+    let read = RowReader::open(&out.join("timeline.jsonl"), files).and_then(|r| {
+        std::thread::scope(|s| {
+            let mut batches = lines::ordered(s, workers, r, |(b, rows): (Batch, Vec<Row>)| {
+                check_rows(pv, &b, rows)
+            });
+            for (part, error) in batches.by_ref() {
+                for (sum, p) in seen.iter_mut().zip(part) {
+                    if sum.problem.is_some() {
+                        continue;
                     }
+                    sum.rows += p.rows;
+                    for (id, n) in p.by_rule {
+                        *sum.by_rule.entry(id).or_default() += n;
+                    }
+                    for (id, n) in p.by_source {
+                        *sum.by_source.entry(id).or_default() += n;
+                    }
+                    sum.problem = p.problem;
+                }
+                if let Some(e) = error {
+                    return Err(e);
                 }
             }
-        }
-        let tl = v["timeline_line"].as_u64().unwrap_or(0);
-        if tl == 0 || tl <= last_line[k] {
-            fail[k] = bad("timeline_line missing or not increasing".into());
-            return None;
-        }
-        last_line[k] = tl;
-        let sid = v["source"]["source_id"].as_str().unwrap_or("").to_string();
-        seen[k].rows += 1;
-        *seen[k].by_source.entry(sid).or_default() += 1;
-        Some(Pending {
-            line: tl,
-            sha: v["timeline_line_sha256"].as_str().unwrap_or("").to_string(),
-            time: v["time"].clone(),
-            source: v["source"].clone(),
-            locator: v["locator"].clone(),
+            let (timeline, files) = batches.finish().finish();
+            timeline.map(|_| files)
         })
-    };
-
-    for k in 0..pv.pivots.len() {
-        let p = advance(k, &mut readers, &mut seen, &mut fail);
-        pending.push(p);
-    }
-    let tl = output::read_lines(&out.join("timeline.jsonl"), |n, line| {
-        if pending
-            .iter()
-            .all(|p| p.as_ref().is_none_or(|p| p.line != n))
-        {
-            return Ok(());
-        }
-        let sha = sha_hex(line);
-        let v: Value = serde_json::from_slice(line)
-            .map_err(|e| format!("timeline.jsonl line {n}: not JSON: {e}"))?;
-        for k in 0..pending.len() {
-            let hit = matches!(&pending[k], Some(p) if p.line == n);
-            if !hit {
-                continue;
-            }
-            let p = pending[k].take().unwrap();
-            let fname = Pivots::file_name(pv.pivots[k].0);
-            if p.sha != sha {
-                fail[k].get_or_insert(format!(
-                    "{fname}: row for timeline line {n} has a different line SHA-256"
-                ));
-            } else if p.time != v["time"] || p.source != v["source"] || p.locator != v["locator"] {
-                fail[k].get_or_insert(format!(
-                    "{fname}: row for timeline line {n} differs in time, source or locator"
-                ));
-            }
-            pending[k] = advance(k, &mut readers, &mut seen, &mut fail);
-            if let Some(q) = &pending[k] {
-                if q.line <= n {
-                    fail[k].get_or_insert(format!("{fname}: rows out of timeline order"));
-                    pending[k] = None;
-                }
-            }
-        }
-        Ok(())
     });
-    if let Err(e) = tl {
-        problems.push(format!("pivot reconciliation: timeline.jsonl: {e}"));
-    }
-    for (k, (name, want)) in pv.pivots.iter().enumerate() {
+    let files = match read {
+        Ok(f) => f,
+        Err(e) => return vec![format!("pivot reconciliation: timeline.jsonl: {e}")],
+    };
+    for (((name, want), s), file) in pv.pivots.iter().zip(seen).zip(files) {
         let fname = Pivots::file_name(name);
-        if let Some(p) = &pending[k] {
-            fail[k].get_or_insert(format!(
-                "{fname}: row names timeline line {} which does not exist",
-                p.line
-            ));
-        }
-        if let Some(e) = fail[k].take() {
+        if let Some(e) = s.problem {
             problems.push(e);
             continue;
         }
-        let rd = readers[k].as_mut().unwrap();
-        // drain (there should be nothing left)
-        if let Ok(Some(_)) = rd.next() {
-            problems.push(format!("{fname}: rows left after the timeline ended"));
-            continue;
-        }
-        let got_sha = hex(&rd.h.clone().finalize());
+        let got = match file {
+            Ok(w) => w,
+            Err(e) => {
+                problems.push(format!("{fname}: {e}"));
+                continue;
+            }
+        };
         match &want.written {
-            Some(w) if w.lines == rd.n && w.sha256 == got_sha && w.bytes == rd.bytes => {}
+            Some(w) if (w.lines, w.bytes, &w.sha256) == (got.lines, got.bytes, &got.sha256) => {}
             _ => problems.push(format!(
                 "{fname}: file on disk differs from what was written"
             )),
         }
-        let s = &seen[k];
         if s.rows != want.rows {
             problems.push(format!("{fname}: {} rows, recorded {}", s.rows, want.rows));
         }
-        if s.by_source != want.by_source {
+        if s.by_source != want.by_source.clone().into_iter().collect() {
             problems.push(format!(
                 "{fname}: rows per source differ from the recorded counts"
             ));
         }
         for (id, c) in &want.by_rule {
-            let got = s.by_rule.get(id).map(|c| c.matches).unwrap_or(0);
+            let got = s.by_rule.get(id).copied().unwrap_or(0);
             if got != c.matches {
                 problems.push(format!(
                     "{fname}: rule {id}: {got} row(s) name it, recorded {} match(es)",
@@ -590,33 +592,23 @@ mod tests {
                "payload":[{"path":"EventData/Data","name":"LogonType","value":"10"}]}}"#,
         )
         .unwrap();
-        let mut res: Vec<PivotResult> = PIVOT_NAMES
-            .iter()
-            .map(|p| PivotResult {
-                by_rule: rs
-                    .rules
-                    .iter()
-                    .filter(|r| r.pivot == *p)
-                    .map(|r| (r.id.clone(), RuleCount::default()))
-                    .collect(),
-                ..Default::default()
-            })
-            .collect();
+        let mut res = vec![RuleCount::default(); rs.rules.len()];
         let hits = classify(&rs, &line, Some(&mut res));
+        let count = |id: &str| res[rs.rules.iter().position(|r| r.id == id).unwrap()].clone();
         let ids =
             |p: usize| -> Vec<&str> { hits[p].iter().map(|&i| rs.rules[i].id.as_str()).collect() };
         assert_eq!(ids(1), ["logon.success"]);
         assert_eq!(ids(3), ["lateral_movement.rdp_logon"]);
         assert!(ids(0).is_empty());
         assert_eq!(
-            res[3].by_rule["lateral_movement.network_logon"],
+            count("lateral_movement.network_logon"),
             RuleCount {
                 matches: 0,
                 candidates: 1
             }
         );
         assert_eq!(
-            res[3].by_rule["lateral_movement.rdp_logon"],
+            count("lateral_movement.rdp_logon"),
             RuleCount {
                 matches: 1,
                 candidates: 1
@@ -624,7 +616,7 @@ mod tests {
         );
         // a Sysmon rule does not count a Security event as a candidate
         assert_eq!(
-            res[0].by_rule["execution.process_created_sysmon"],
+            count("execution.process_created_sysmon"),
             RuleCount::default()
         );
     }

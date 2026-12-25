@@ -478,6 +478,7 @@ fn load_targets(o: &Opts) -> Result<Loaded, String> {
     let list = targets::List {
         targets: merged,
         secrets,
+        ..base
     };
     Ok((list, notes, Some(sha256_bytes(text.as_bytes()))))
 }

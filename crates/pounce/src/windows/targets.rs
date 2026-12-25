@@ -7,9 +7,9 @@ use std::io;
 use std::time::Duration;
 
 use forensicat_core::manifest::{FileRecord, FileStatus};
-use forensicat_core::targets::{self, fill, glob_match, tree, Match, Scope, Target};
+use forensicat_core::pick::{self, NTFS_METADATA};
+use forensicat_core::targets::{self, fill, Match, Scope, Target};
 
-use super::ntfs::NTFS_METADATA;
 use crate::command::{self, Outcome};
 use crate::engine::{csv, failed_record, row, Acc, Engine, Fatal, LISTING_HEADER};
 use crate::source::{Consume, Source};
@@ -22,43 +22,6 @@ type Job<'t> = (
 );
 
 impl Engine<'_> {
-    /// `{userfolder:X}`: X under the profile, and under each OneDrive*
-    /// folder of the profile, the ones that exist. With the label each
-    /// gets when there is more than one.
-    pub(crate) fn userfolders(&self, base: &str, folder: &str) -> Vec<(String, String)> {
-        let mut found = Vec::new();
-        let j = |a: &str, b: &str| {
-            if a.is_empty() {
-                b.to_string()
-            } else {
-                format!("{a}/{b}")
-            }
-        };
-        let profile_leaf = base.rsplit('/').next().unwrap_or(base).to_string();
-        if self.dir_exists(&j(base, folder)) {
-            found.push((folder.to_string(), format!("{profile_leaf}_{folder}")));
-        }
-        if let Ok(list) = self.cache.list(base) {
-            for e in list
-                .iter()
-                .filter(|e| e.is_dir && glob_match("OneDrive*", &e.name))
-            {
-                let rel = format!("{}/{folder}", e.name);
-                if self.dir_exists(&j(base, &rel)) {
-                    found.push((rel, format!("{}_{folder}", e.name)));
-                }
-            }
-        }
-        if found.len() > 1 {
-            found
-                .into_iter()
-                .map(|(p, l)| (p, format!("/{l}")))
-                .collect()
-        } else {
-            found.into_iter().map(|(p, _)| (p, String::new())).collect()
-        }
-    }
-
     pub(crate) fn recycle_bin(
         &mut self,
         t: &Target,
@@ -66,8 +29,8 @@ impl Engine<'_> {
         (dest, listing): (&str, Option<String>),
         acc: &mut Acc,
     ) -> Result<(), Fatal> {
-        let (all, fails) = tree(&self.cache, &m.path, &[], None, false);
-        for f in fails {
+        let found = pick::bin(&self.cache, t, &m.path);
+        for f in &found.fails {
             acc.failed += 1;
             acc.notes.push(format!(
                 "could not list {}: {}",
@@ -75,8 +38,8 @@ impl Engine<'_> {
                 f.error
             ));
         }
-        let total: u64 = all.iter().map(|e| e.size).sum();
-        let rows: Vec<Vec<String>> = all
+        let rows: Vec<Vec<String>> = found
+            .all
             .iter()
             .map(|e| {
                 row(
@@ -87,28 +50,24 @@ impl Engine<'_> {
                 )
             })
             .collect();
-        let whole = t.cap_bytes.is_none_or(|c| total <= c);
-        if !whole {
+        if !found.whole {
             acc.notes.push(format!(
                 "{} bytes in {} file(s) is over the {}-byte cap: only the $I records and the listing were taken",
-                total,
-                all.len(),
+                found.bytes,
+                found.all.len(),
                 t.cap_bytes.unwrap_or(0)
             ));
         }
-        for e in &all {
-            let leaf = e.path.rsplit('/').next().unwrap_or(&e.path);
-            if whole || glob_match("$I*", leaf) {
-                let p = format!("{}/{}", m.path, e.path);
-                self.store(
-                    self.src,
-                    &p,
-                    &format!("{dest}/{}", e.path),
-                    &t.id,
-                    "api",
-                    acc,
-                )?;
-            }
+        for e in found.taken() {
+            let p = format!("{}/{}", m.path, e.path);
+            self.store(
+                self.src,
+                &p,
+                &format!("{dest}/{}", e.path),
+                &t.id,
+                "api",
+                acc,
+            )?;
         }
         if let Some(ld) = &listing {
             let csv = csv(&LISTING_HEADER, &rows);

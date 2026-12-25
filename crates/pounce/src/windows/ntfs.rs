@@ -7,20 +7,12 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
+use forensicat_core::ntfs::hard_links;
+use forensicat_core::pick::{self, Tree};
 use forensicat_core::targets::{Entry, Lister, Meta};
 use sootmark_disk::{FileEntry, NtfsVolume, StreamKind};
 
 use crate::source::{Consume, Source};
-
-/// The five NTFS metadata streams the script collected, with the names it
-/// stored them under in `01_FileSystem`.
-pub const NTFS_METADATA: &[(&str, &[&str], Option<&str>)] = &[
-    ("$MFT", &["$MFT"], None),
-    ("$Boot", &["$Boot"], None),
-    ("$LogFile", &["$LogFile"], None),
-    ("$UsnJrnl", &["$Extend", "$UsnJrnl"], Some("$J")),
-    ("$UsnJrnl_$Max", &["$Extend", "$UsnJrnl"], Some("$Max")),
-];
 
 /// Reads a block device (or anything else) only in whole aligned blocks,
 /// which a Windows volume handle requires.
@@ -135,8 +127,8 @@ pub struct NtfsSource {
     disk: RefCell<Disk>,
     vol: NtfsVolume,
     files: Vec<FileEntry>,
-    /// lowercase directory path -> its entries
-    dirs: HashMap<String, Vec<Entry>>,
+    /// The folders; empty when only metadata is read.
+    tree: Tree,
     /// lowercase file path -> index in `files`
     by_path: HashMap<String, usize>,
     host_root: String,
@@ -235,62 +227,41 @@ impl NtfsSource {
         tree: bool,
     ) -> io::Result<NtfsSource> {
         let vol = NtfsVolume::open(&mut disk, start, len)?;
-        let files = vol.files(&mut disk)?;
+        let mut files = vol.files(&mut disk)?;
         if !tree {
             // metadata reads only: no directory tree
             return Ok(NtfsSource {
                 disk: RefCell::new(disk),
                 vol,
                 files,
-                dirs: HashMap::new(),
+                tree: Tree::default(),
                 by_path: HashMap::new(),
                 host_root: host_root.trim_end_matches(['\\', '/']).to_string(),
                 origin,
                 description,
             });
         }
-        let mut dirs: HashMap<String, Vec<Entry>> = HashMap::new();
+        files.extend(hard_links(&vol, &mut disk, &files)?);
+        let mut tree = Tree::new();
         let mut by_path = HashMap::new();
-        let mut seen_dirs = std::collections::HashSet::new();
-        dirs.entry(String::new()).or_default();
         for (i, f) in files.iter().enumerate() {
-            if f.kind != StreamKind::Data || f.path.is_empty() {
+            if f.kind != StreamKind::Data {
                 continue;
             }
-            // directories are implied by their files' paths
-            for depth in 0..f.path.len() - 1 {
-                let parent = f.path[..depth].join("/").to_lowercase();
-                let child = f.path[..=depth].join("/").to_lowercase();
-                if seen_dirs.insert(child.clone()) {
-                    dirs.entry(parent).or_default().push(Entry {
-                        name: f.path[depth].clone(),
-                        is_dir: true,
-                        size: 0,
-                        meta: Meta::default(),
-                    });
-                    dirs.entry(child).or_default();
-                }
-            }
             if f.stream.is_some() {
-                continue; // alternate data streams: by NTFS metadata only
+                // alternate data streams: by NTFS metadata only
+                tree.folders_above(&f.path);
+                continue;
             }
-            let parent = f.path[..f.path.len() - 1].join("/").to_lowercase();
-            dirs.entry(parent).or_default().push(Entry {
-                name: f.path[f.path.len() - 1].clone(),
-                is_dir: false,
-                size: f.size,
-                meta: ts_meta(f),
-            });
-            by_path.insert(f.path.join("/").to_lowercase(), i);
+            tree.file(&f.path, f.size, ts_meta(f));
+            by_path.insert(pick::key(&f.path), i);
         }
-        for v in dirs.values_mut() {
-            v.sort_by(|a, b| a.name.cmp(&b.name));
-        }
+        tree.sort();
         Ok(NtfsSource {
             disk: RefCell::new(disk),
             vol,
             files,
-            dirs,
+            tree,
             by_path,
             host_root: host_root.trim_end_matches(['\\', '/']).to_string(),
             origin,
@@ -299,7 +270,7 @@ impl NtfsSource {
     }
 
     /// Read a file or stream by its path components (case-insensitive): one
-    /// of [`NTFS_METADATA`], or any file, without the directory tree.
+    /// of [`pick::NTFS_METADATA`], or any file, without the directory tree.
     pub fn read_metadata(
         &self,
         path: &[&str],
@@ -345,10 +316,7 @@ impl NtfsSource {
 
 impl Lister for NtfsSource {
     fn list(&self, dir: &str) -> io::Result<Vec<Entry>> {
-        self.dirs
-            .get(&dir.to_lowercase())
-            .cloned()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+        self.tree.list(dir)
     }
 }
 

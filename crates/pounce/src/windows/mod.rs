@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use forensicat_core::manifest::Snapshot;
+use forensicat_core::pick::folder_users;
 use forensicat_core::status::{Made, MadeKind, MadeState, Status};
 use forensicat_core::targets as core_targets;
 
@@ -29,7 +30,7 @@ use crate::source::{open_for_backup, DirSource, Source};
 use ntfs::{Aligned, NtfsSource};
 pub use targets::attributes_text;
 
-pub const TARGETS: &str = include_str!("../../targets/windows.yaml");
+pub use core_targets::WINDOWS as TARGETS;
 
 /// What a run knows about a Windows host beyond its user profiles.
 #[derive(Debug, Default)]
@@ -419,12 +420,6 @@ fn open_raw(device: &str, volume: &str, origin: &'static str) -> io::Result<Ntfs
 
 // ------------------------------------------------------------------ host
 
-fn is_skipped_profile(name: &str) -> bool {
-    ["Public", "Default", "Default User", "All Users"]
-        .iter()
-        .any(|x| x.eq_ignore_ascii_case(name))
-}
-
 /// The script's rule: two profiles with the same folder name are both kept,
 /// each as `<name>_<SID>`.
 fn dedupe_names(users: &mut [User], log: &mut Log) {
@@ -449,24 +444,6 @@ fn dedupe_names(users: &mut [User], log: &mut Log) {
             users[i].name = new;
         }
     }
-}
-
-fn folder_users(src: &dyn Source, dir: &str) -> Vec<User> {
-    let Ok(list) = core_targets::Lister::list(src, dir) else {
-        return Vec::new();
-    };
-    list.iter()
-        .filter(|e| e.is_dir && !is_skipped_profile(&e.name))
-        .map(|e| User {
-            name: e.name.clone(),
-            rel: if dir.is_empty() {
-                e.name.clone()
-            } else {
-                format!("{dir}/{}", e.name)
-            },
-            sid: None,
-        })
-        .collect()
 }
 
 /// Where CrashControl has Windows write its dumps, relative to the volume

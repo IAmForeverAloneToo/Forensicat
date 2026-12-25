@@ -112,15 +112,16 @@ PC: [docs/release.md](docs/release.md).
 forensicat timeline <input-directory | collection.zip | disk image | pounce collection> --out <output-directory> [options]
 
   --out <dir>                  output directory (required; must not exist yet or be empty)
-  --workers <n>                files decoded in parallel (default: CPU count, max 16)
+  --workers <n>                threads that decode files, write the exports and
+                               build the pivots (default: CPU count, max 16)
   --evidence-instance <label>  label stored on every event and error
                                (default: the input directory's name, or the ZIP's or
                                image's name without its extension)
   --sort-memory-mb <n>         memory for sorting before spilling to disk (default 256)
   --no-l2tcsv                  do not write timeline.l2t.csv
   --bodyfile                   also write timeline.body (TSK body file, UTC)
-  --image-files <artifacts|all> from a disk image, read the files Forensicat decodes (default)
-                               or every allocated file
+  --image-files <artifacts|all> from a disk image, read the files pounce would collect and
+                               those Forensicat decodes (default), or every allocated file
   --identity <key-file>        the private key that opens an encrypted pounce collection (repeatable)
   --no-vss                     from a disk image, do not read Volume Shadow Copies
   --sigma <file-or-directory>  run the Sigma rules there over the event log records

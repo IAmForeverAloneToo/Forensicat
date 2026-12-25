@@ -36,6 +36,11 @@ rustix = { version = "=1.1.6", features = ["event", "fs", "param", "process", "s
 # The bpf system call, ioprio_set, adjtimex and signal handlers, which rustix
 # does not have. std links the same crate.
 libc = "=0.2.191"
+# Reads physical memory from /proc/kcore, /dev/crash or /dev/mem (Microsoft,
+# MIT). Version 0.22.0, which linux/memory/image.rs names too, at the exact
+# commit of its tag: crates.io ends at 0.21.0, which takes a read that ends
+# early for a whole one. Without its default features it has no network code.
+avml = { git = "https://github.com/microsoft/avml", rev = "58cf55cf33d3256a58858c156f0739ded6e8b797", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Same exact version as forensicat, so the workspace builds one copy.

@@ -12,7 +12,7 @@ use windows_sys::Win32::Security::WinTrust::{
     WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
 };
 
-use crate::memory::Files;
+use crate::memory::{Files, Proc};
 use crate::windows::live::paths::{not_local, verbatim};
 use crate::windows::live::sys::{is_remote_drive, wide};
 
@@ -103,7 +103,8 @@ impl Programs {
 }
 
 impl Files for Programs {
-    fn exists(&self, path: &str) -> Option<bool> {
+    fn exists(&self, p: &Proc) -> Option<bool> {
+        let path = p.path.as_deref()?;
         if not_local(path, is_remote_drive).is_some() {
             return None;
         }
@@ -137,9 +138,15 @@ mod tests {
         let p = Programs::new();
         let me = std::env::current_exe().unwrap();
         let me = me.to_string_lossy();
-        assert_eq!(p.exists(&me), Some(true));
-        assert_eq!(p.exists(r"C:\no\such\program.exe"), Some(false));
-        assert_eq!(p.exists(r"\\server\share\x.exe"), None);
+        let there = |path: &str| {
+            p.exists(&Proc {
+                path: Some(path.into()),
+                ..Proc::default()
+            })
+        };
+        assert_eq!(there(&me), Some(true));
+        assert_eq!(there(r"C:\no\such\program.exe"), Some(false));
+        assert_eq!(there(r"\\server\share\x.exe"), None);
         assert!(p.signed(r"\\server\share\x.exe").is_err());
         if std::env::var_os("WINEPREFIX").is_none() {
             assert_eq!(p.signed(&me), Ok(false));

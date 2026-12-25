@@ -25,7 +25,7 @@ sh "$here/reference.sh" "$res/reference"
 
 echo "== as root"
 code=0
-"$pounce" --foreground --out "$res/root" --profile full > "$res/root.txt" 2>&1 || code=$?
+"$pounce" --foreground --out "$res/root" --profile full --memory targeted > "$res/root.txt" 2>&1 || code=$?
 tail -4 "$res/root.txt"
 kill $gone
 python3 "$here/joins.py" stop "$res/joins.json"

@@ -5,6 +5,7 @@
 pub mod command;
 pub mod host;
 pub mod live;
+pub mod memory;
 pub mod names;
 pub mod source;
 mod targets;

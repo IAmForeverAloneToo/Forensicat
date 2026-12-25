@@ -447,8 +447,9 @@ means for the result:
 `--memory` decides. Without it, one `go-winpmem*.exe` beside `pounce.exe`
 means `full`, and otherwise the profile does. The full profile without a tool
 still takes everything else, and records the image as failed. Memory comes
-from a running Windows host only: with `--source`, or on Linux, these options
-are refused.
+from a running host only: with `--source` these options are refused. On Linux
+the levels are the same, and pounce needs no tool:
+[Memory](pounce-linux.md#memory).
 
 Everything goes to `12_Memory/`. `forensicat` verifies it with the rest of
 the collection and does not unpack or read it. Analyse it with a memory tool
@@ -597,10 +598,10 @@ the commit. Keys:
 | `upstream` | Where it was ported from, with the commit. |
 | `phase` | The run phase it belongs to; phases run in a fixed order, credential hives last. On Linux `live` is read first, `commands` run after the file system was listed, and `packages` is last. |
 | `scope` | `system`, `user` (each profile), `windows_old`, `windows_old_user`, `other_volume` (each drive but the system one, in phase `other_volumes`), `host` (commands, live data and memory). Linux: `system`, `user`, `web_root`, `docker_root`, `host`. |
-| `kind` | `file`, `dir`, `ntfs_metadata`, `listing`, `command`, `recycle_bin`, `live`, `memory_image`, `process_dump`, `memory_file`, `volume_info`. Linux: `file`, `dir`, `listing`, `filesystem_walk`, `deleted_exe`, `shadow_summary`, `live`, `command`. |
+| `kind` | `file`, `dir`, `ntfs_metadata`, `listing`, `command`, `recycle_bin`, `live`, `memory_image`, `process_dump`, `memory_file`, `volume_info`. Linux: `file`, `dir`, `listing`, `filesystem_walk`, `deleted_exe`, `shadow_summary`, `live`, `command`, `memory_image`, `process_dump`. |
 | `filesystems` | With scope `other_volume`: only on drives with one of these file systems. |
 | `live` | On a `live` target: which list. |
-| `select` | On a `process_dump`: `image_deleted`, `unsigned` (`items` are folders), `outside_connection` or `named` (`items` are program names), `lsass`. On a `memory_file`: `page_files` or `swap_files`, for those on other volumes too. |
+| `select` | On a `process_dump`: `image_deleted`, `unsigned` (Windows; `items` are folders), `in_folder` (`items` are folders its program lies in), `outside_connection` or `named` (`items` are program names), `lsass`. On a `memory_file`: `page_files` or `swap_files`, for those on other volumes too. |
 | `max_count` | On a `process_dump`: how many processes at most. |
 | `path`, `items`, `roots` | What to match. `*` and `?` match within one path component and `{a,b}` is an alternation within one component (an alternation containing `/` is refused; use `items`). `**` stands for any number of folders. Case matters on Linux only. |
 | `dest` | Where it goes in the collection. |

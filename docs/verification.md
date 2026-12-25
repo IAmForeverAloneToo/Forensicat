@@ -582,8 +582,8 @@ Linux log, application log, Windows database and browser file checks have workfl
 (`collector.yml`, `linux-collector.yml`, `live-data.yml`, `memory.yml`, `etl.yml`, `disk-image.yml`, `journal.yml`, `tasks-bits.yml`,
 `linux-logs.yml`, `app-logs.yml`, `windb.yml`, `browser-files.yml`).
 
-`linux-vm.yml` boots ten Linux systems and tests `pounce` in each
-([pounce-linux.md](pounce-linux.md#virtual-machines)). It is the one workflow that names what it
+`linux-vm.yml` boots ten Linux systems and tests `pounce` in each, and boots eight of them again with
+Secure Boot for its memory capture ([pounce-linux.md](pounce-linux.md#virtual-machines)). It is the one workflow that names what it
 reads: it runs when a change touches the Linux part of `pounce` or these tests, on `main` when any
 crate changes, and every week. When a pull request does not run it, the `scope` table leaves it out.
 

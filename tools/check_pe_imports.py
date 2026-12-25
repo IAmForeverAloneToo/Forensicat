@@ -8,7 +8,8 @@ usage: check_pe_imports.py [--no-network] [--allow <dll>] <exe>...
 check; it says nothing about DLLs a program loads at run time, which the release
 smoke test covers by running forensicat.exe with its outbound traffic blocked).
 --allow names one DLL that is fine for these files all the same: pounce.exe
-reads the table of open connections with iphlpapi.dll, and connects to nothing.
+reads the table of open connections with iphlpapi.dll, and connects with ws2_32.dll
+only when --upload or --time-server asks for it.
 Test tooling only; also kept in eval/dependency-proof/tools for the dependency proof."""
 import sys, struct
 

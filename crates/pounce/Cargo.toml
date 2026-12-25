@@ -23,6 +23,18 @@ sha1 = "0.10"
 sootmark-disk = "=0.5.0"
 # pounce.toml (MIT OR Apache-2.0). Exact version, reading only.
 toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+# --upload (docs/upload.md). An HTTP client without cookies, compression or
+# redirects of its own accord, TLS by rustls with ring, both used for nothing
+# else. All of these are MIT, Apache-2.0 or ISC; exact versions.
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+# The certificate authorities: the host's own and, for a host whose list is
+# old or missing, Mozilla's (data, CDLA-Permissive-2.0).
+rustls-native-certs = "=0.8.5"
+webpki-root-certs = "=1.0.12"
+# Content-MD5 and block IDs, which Azure wants. Already in the lock file.
+md-5 = "0.10"
+base64 = "0.23"
 
 [dev-dependencies]
 # Test-only: makes the key pairs the tests encrypt to.

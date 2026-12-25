@@ -14,6 +14,8 @@
 #             timeline made here against one made of a copy of the collection, the parser and
 #             pounce killed, and the disk running full.
 #   distros:  the same checks in a container of each distribution in scope.
+#   upload:   sent to storage servers that others wrote, over a line that is cut, and resumed
+#             (tools/collection/upload.py), in a job of its own.
 # The comparison with the old shell script cannot run here: that script is in a
 # private repository. docs/pounce-linux.md has its result.
 name: linux-collector
@@ -62,7 +64,7 @@ jobs:
   linux:
     name: Static pounce, live run and distro containers (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -230,3 +232,40 @@ jobs:
         with:
           name: forensicat-linux-${{ matrix.arch }}
           path: ${{ runner.temp }}/built/forensicat
+
+  # Apart from the others because it is short and they are long.
+  upload:
+    name: Uploaded to other people's storage servers over a line that is cut
+    # Google's storage-testbench is for x86-64 only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      TARGET: x86_64-unknown-linux-musl
+    steps:
+      # actions/checkout initialises a SHA-1 repository and cannot fetch from this
+      # SHA-256 repository, so check out with plain git instead.
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --format='checked out %H %s'
+
+      - name: Install the pinned Rust toolchain, musl and zstd
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "$TARGET"
+          bash scripts/ci/apt.sh musl-tools zstd
+
+      - name: Build the static pounce
+        run: cargo build --locked --release -p pounce --target "$TARGET"
+
+      - name: Upload, cut, resume and compare
+        run: |
+          mkdir "$RUNNER_TEMP/up"
+          sudo python3 -I tools/collection/upload.py "target/$TARGET/release/pounce" "$RUNNER_TEMP/up" --live

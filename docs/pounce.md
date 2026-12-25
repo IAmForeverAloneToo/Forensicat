@@ -8,7 +8,7 @@ The collection format is in [collection-format.md](collection-format.md).
 This page is written for Windows; [pounce-linux.md](pounce-linux.md) says what
 differs on Linux.
 
-Not built yet: upload. The design doc has the plan for it.
+It can also send the collection to cloud storage: [upload.md](upload.md).
 
 ## Running it
 
@@ -33,7 +33,8 @@ pounce_<HOST>_<yyyymmddThhmmssZ>.log                the chain-of-custody log
 `pounce status [file-or-folder]` prints the newest status file in a folder
 (default: `out` in `pounce.toml`, or pounce's own) and returns 0 complete, 3 complete with partial or
 failed files or targets, 5 still running, 1 failed or interrupted, and, with `--parse`,
-6 when the collection is finished and good but has no [timeline](#collect-and-parse). A run that was
+6 when the collection is finished and good but has no [timeline](#collect-and-parse), and, with
+`--upload`, 7 when it is but not all of it was [sent](upload.md). A run that was
 killed is reported as interrupted; see [Interrupted runs](#interrupted-runs-and-cleanup).
 
 `pounce verify <collection>` checks a collection against its manifest and
@@ -64,6 +65,7 @@ what a test or a script that waits for the result wants.
 | `--min-free-space <size>` | How much stays free on the disk the collection goes to (default 1 GiB, `0` turns it off); see [Free space](#free-space). |
 | `--time-server <host[:port]>` | Ask this time server once how far off the host's clock is; see [Clock](#clock). |
 | `--parse` | When the collection is finished, have the `forensicat` beside pounce make its timeline; see [Collect and parse](#collect-and-parse). |
+| `--upload <where>`, `--bandwidth <size>`, `--proxy <host:port>` | Send the collection to Azure, Google, Amazon S3 or an HTTPS address, at no more than this many bytes a second, through this proxy; see [upload.md](upload.md). `pounce send` finishes what was cut off. |
 | `--cleanup` | Delete pounce and what was put beside it once the run has succeeded; see [Interrupted runs and cleanup](#interrupted-runs-and-cleanup). |
 | `--config <file>`, `--no-config` | Read this settings file, or none; see [Settings file](#settings-file). |
 | `--skip <group>` | Leave out `windows_old`, `credential_hives`, `other_volumes` ([Other drives](#other-drives)) or `live_data` (the lists in [Live data](#live-data-windows)). |
@@ -97,7 +99,7 @@ cleanup = true
   `memory`, `memory_tool`, `memory_tool_args`, `memory_tool_sha256`, `lsass`,
   `sensitive`, `compression`, `part_size`, `encrypt_to`, `case`, `operator`, `include`, `skip`,
   `targets`, `no_vss`, `foreground`, `time_server`, `min_free_space`,
-  `parse` and `cleanup`. `pace` is `"priority"` or `"low-impact"`. What belongs to one run
+  `upload`, `bandwidth`, `proxy`, `parse` and `cleanup`. `pace` is `"priority"` or `"low-impact"`. What belongs to one run
   (`--source`, `--source-volume`, `--os`, `--volume`) is for the command line only.
 - An option on the command line wins over the file. The manifest's `settings`
   say for each value whether it came from a `flag`, `pounce.toml`, the
@@ -222,8 +224,9 @@ W32Time service's type and servers; on Linux the kernel's own view and the time
 service that runs). None of this asks the network.
 
 With `--time-server`, pounce sends that server one SNTP question (RFC 4330,
-UDP port 123) and records how far the host's clock is off. That is the only
-time pounce itself sends anything over the network. It never sets the clock, and no
+UDP port 123) and records how far the host's clock is off. That and
+[`--upload`](upload.md) are the only times pounce itself sends anything over the network. An
+upload also records how far the clock is off, from the time in the service's answers. pounce never sets the clock, and no
 time in the collection or in `forensicat`'s output is shifted by the result:
 the report states it, and the reader decides. A server that does not answer is
 a warning, not a failure.
@@ -278,7 +281,7 @@ snapshots that were there already, and the ID as soon as it has one. If it was
 killed in between, cleanup waits for Windows to finish the snapshot and then
 names the one made at that time, but does not delete it by itself, because
 another program could have made it: `--snapshot <id>` does. `--output` deletes
-a collection that verifies, or whose files are as they were written when it is
+a collection that verifies (and, with `--upload`, was all sent), or whose files are as they were written when it is
 encrypted; `--force` deletes one that does not. A run that is
 still going is never touched.
 
@@ -288,7 +291,8 @@ going, 1 an error, 64 wrong usage.
 `--tools`, or `--cleanup` on the run itself once it has succeeded, deletes
 `pounce.toml`, a WinPmem, the `--memory-tool` and `--targets` files when they
 are in pounce's own folder, the parser beside it (`--cleanup` only with
-`--parse`), and pounce. With `--parse`, a run without a timeline still counts
+`--parse`), the file with the upload link, and pounce. While something is still to be sent, `--cleanup` leaves
+pounce and that file. With `--parse`, a run without a timeline still counts
 as a success here: the collection is good, and can be parsed anywhere. A running program cannot delete itself
 on Windows: there pounce is marked for deletion at the next start of Windows,
 and the log says so. To have it gone at once, delete it by hand.

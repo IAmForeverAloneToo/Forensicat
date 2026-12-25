@@ -186,6 +186,7 @@ fn output(part: Option<u64>, key: Option<&Key>) -> Output {
     Output {
         part_size: part,
         recipients: key.map(|k| Recipients::parse(&[&k.public]).unwrap()),
+        finished: None,
     }
 }
 

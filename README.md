@@ -8,7 +8,8 @@ Portable, offline command-line tools for incident responders, in two programs:
   one file, for Windows x64 or for Linux: no installation, admin rights, Python, Docker or WSL.
 - **`pounce`**, the collector, which copies a Windows or Linux host's artifacts into one hashed
   collection that `forensicat` reads ([docs/pounce.md](docs/pounce.md),
-  [Linux](docs/pounce-linux.md)). With `--parse` it has the parser make the timeline in the same run.
+  [Linux](docs/pounce-linux.md)). With `--parse` it has the parser make the timeline in the same run,
+  and with `--upload` it sends the collection to cloud storage ([docs/upload.md](docs/upload.md)).
 
 Forensicat was called Windows Log Parser (WLP), and the parser `wlp`, up to and including the
 v0.1.0 pre-release. Output written by `wlp` has the same content under the old names

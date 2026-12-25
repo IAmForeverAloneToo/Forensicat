@@ -98,6 +98,7 @@ fn build_as(
     let out = Output {
         part_size,
         recipients: to.map(|k| Recipients::parse(&[k]).unwrap()),
+        ..Output::default()
     };
     let mut w = CollectionWriter::create_as(&path, codec, 2048, out).unwrap();
     let mut recs = Vec::new();

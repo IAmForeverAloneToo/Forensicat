@@ -39,6 +39,7 @@ run normally ends with exit code 3, since some targets are partial or failed.
 | 2 | The collection does not verify |
 | 4 | `pounce verify` only: the collection is encrypted and no `--identity` was given, so only the hashes of its files were compared |
 | 6 | With `--parse`: the collection is finished and intact, but there is no timeline |
+| 7 | With `--upload`: the collection is finished and intact, but not all of it was [sent](upload.md) |
 | 1 | The run stopped on an error, or was stopped |
 | 64 | Wrong usage |
 
@@ -50,6 +51,7 @@ run normally ends with exit code 3, since some targets are partial or failed.
 | `--memory none\|triage\|targeted\|full` | see [Memory](#memory). The default is the profile's: quick `triage`, standard `targeted`, full `full`. `--memory-tool` and `--lsass` are for Windows. |
 | `--sensitive include\|exclude` | see [Secrets](#secrets) |
 | `--parse` | [Collect and parse](pounce.md#collect-and-parse) needs `forensicat` beside pounce, from the Linux package for the same processor. It is one static program too |
+| `--upload`, `--bandwidth`, `--proxy` | [As on Windows](upload.md); without `--proxy`, the one in `HTTPS_PROXY`. `sudo` drops that variable unless told to keep it |
 | `--source <dir> --os linux` | Read a copied tree, or a mounted disk, as a Linux system. Without `--os` pounce works out which system the folder holds. |
 | `--no-vss`, `--volume` | Windows only |
 

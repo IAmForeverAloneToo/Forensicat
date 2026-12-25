@@ -1,0 +1,35 @@
+# The timelines the examples of docs/artifacts read from.
+#
+# samples: a lock file of tests/fixtures, without .lock; input: the part of it given to forensicat
+# made:    files a script of this repository makes, with its arguments; needs: samples it reads
+# status:  the exit status forensicat has to give: 3 where some of the files are damaged
+cases:
+  evtx: {samples: samples, input: omerbenamram-evtx, status: 3}
+  szechuan: {samples: ntfs-samples, input: szechuan}
+  logfile10: {samples: ntfs-samples, input: dfir_ntfs/LogFile_10}
+  mftecmd: {samples: ntfs-samples, input: mftecmd}
+  prefetch: {samples: shell-samples, input: ez-prefetch/Win10}
+  lnk: {samples: shell-samples, input: ez-lnk/Win10}
+  jump: {samples: shell-samples, input: ez-jumplist/Win10}
+  rb: {samples: shell-samples, input: ez-rbcmd/Win10 - DEFCON 2018 Desktop}
+  reg: {samples: registry-artifact-samples, input: ., status: 3}
+  reg2: {samples: registry-samples, input: input/regipy, status: 3}
+  logs: {samples: logs-samples, input: .}
+  applog: {samples: applog-samples, input: ., status: 3}
+  srum: {samples: srum-samples, input: DFIR_W11RATHBUN}
+  winact: {samples: winact-samples, input: museum}
+  winactdt: {samples: winact-samples, input: dt}
+  windb: {samples: windb-samples, input: ., status: 3}
+  etl: {samples: etl-samples, input: etl-parser}
+  tb: {samples: task-bits-samples, input: .}
+  pst: {samples: pst-samples, input: .}
+  browser: {samples: browser-samples, input: .}
+  bf: {samples: browser-files-samples, input: .}
+  linux: {samples: linux-samples, input: ., status: 3}
+  journal: {samples: journal-samples, input: plaso, status: 3}
+  madewindb: {made: [tools/windb-eval/make_synthetic.py, "{out}"], status: 3}
+  madeapplog: {made: [tools/applog-eval/make_synthetic.py, "{out}"], status: 3}
+  madebrowser:
+    made: [tools/browser-eval/make_profile.py, make, "{out}", "{samples}/browser-profile-schema"]
+    needs: [browser-profile-schema]
+    input: input

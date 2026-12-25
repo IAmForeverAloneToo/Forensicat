@@ -29,6 +29,7 @@ on:
       - '!tools/ntfs-eval/**'
       - '!tools/task-bits-eval/**'
       - '!tools/windb-eval/**'
+      - '!tools/docs-check/**'
       - '!scripts/ci/scope*.py'
       - '!.github/workflows/**'
       - .github/workflows/journal.yml

@@ -10,7 +10,7 @@ The packages (PACKAGES below): forensicat and pounce, each for Windows x64 and f
 x86_64 and aarch64. build writes dist/<product>-<version>-<platform>.zip (or
 .tar.gz for Linux) and a .sha256 file beside it (`<hash>  <file name>`, the format of sha256sum
 and of Get-FileHash's hash). A package holds one folder, <product>-<version>-<platform>/, with
-the program, README.md, LICENSE, docs/*.md, THIRD-PARTY-LICENSES.txt, BUILD-INFO.txt and
+the program, README.md, LICENSE, every docs/**/*.md, THIRD-PARTY-LICENSES.txt, BUILD-INFO.txt and
 SHA256SUMS.txt (the SHA-256 of every other file in the folder). Entries are sorted and carry
 the commit's time, so the same inputs give the same bytes.
 
@@ -31,6 +31,7 @@ import sys
 import tarfile
 import zipfile
 from datetime import datetime, timezone
+from pathlib import Path
 
 # name -> (the program's file name, the archive's extension, the machine in the program's header)
 PACKAGES = {
@@ -42,7 +43,7 @@ PACKAGES = {
     "pounce-linux-aarch64": ("pounce", ".tar.gz", "ELF aarch64"),
 }
 FOLDER = re.compile(r"(forensicat|pounce)-(\d+\.\d+\.\d+)-([a-z]+-[a-z0-9_]+)")
-DOCS = ["README.md", "LICENSE"]  # plus every docs/*.md
+DOCS = ["README.md", "LICENSE"]  # plus every docs/**/*.md
 SUMS = "SHA256SUMS.txt"
 
 
@@ -110,9 +111,8 @@ def build(a):
         sys.exit(f"package_release: --exe is {machine(files[program])}, not {wants}")
     for d in DOCS:
         files[d] = open(os.path.join(repo, d), "rb").read()
-    for name in sorted(os.listdir(os.path.join(repo, "docs"))):
-        if name.endswith(".md"):
-            files["docs/" + name] = open(os.path.join(repo, "docs", name), "rb").read()
+    for doc in sorted(Path(repo, "docs").rglob("*.md")):
+        files[doc.relative_to(repo).as_posix()] = doc.read_bytes()
     files["THIRD-PARTY-LICENSES.txt"] = open(a.licenses, "rb").read()
     files["BUILD-INFO.txt"] = open(a.build_info, "rb").read()
     files[SUMS] = "".join(f"{sha256(files[n])}  {n}\n" for n in sorted(files)).encode()
@@ -157,7 +157,7 @@ def check_layout(folder, names, read, stand_in=False):
     got = set(names)
     if not want <= got:
         raise SystemExit(f"package_release: missing {sorted(want - got)}")
-    extra = [n for n in got - want if not re.fullmatch(r"docs/[A-Za-z0-9_.\-]+\.md", n)]
+    extra = [n for n in got - want if not re.fullmatch(r"docs/(?:artifacts/)?[A-Za-z0-9_.\-]+\.md", n)]
     if extra:
         raise SystemExit(f"package_release: unexpected files {sorted(extra)}")
     if not any(n.startswith("docs/") for n in got):

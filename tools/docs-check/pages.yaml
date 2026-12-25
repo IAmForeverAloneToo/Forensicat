@@ -1,0 +1,21 @@
+# Names the check finds in the parser's source that no page of docs/artifacts has to cover.
+not_artifacts:
+  # files read to understand others; the index page says so
+  - collector_log
+  - collector_metadata
+  - ese_log
+  - linux_accounts
+  - linux_time_zone
+  - registry_transaction_log
+  - sqlite_sidecar
+  # not artifacts: folders of the output, time statuses, a kind, a commit
+  - b0d620a1c989ac486ce35938d685a307f1d4a5d8
+  - before_1970
+  - live
+  - local_time_not_converted
+  - no_valid_time
+  - other_provider
+  - pivots
+  - programs
+  - sigma
+  - unix_second_zero

@@ -51,12 +51,17 @@ the nights before learnt. A find fails the run and is kept as an artifact.
 
 ### From a find to a test
 
-```
+```sh
 fuzz/build.sh                                                   # needs cargo-fuzz 0.13.2
 P=fuzz/target/x86_64-unknown-linux-gnu/release
 python3 -I fuzz/seeds.py <samples> <corpus> --pounce target/release/pounce <reader>
 fuzz/run.sh $P <corpus> <finds> 120 <reader>
-python3 -I fuzz/try.py target/release/forensicat <work folder> <reader> <find>   # the real program
+```
+
+What the real program makes of the find, and a smaller input that does the same:
+
+```sh
+python3 -I fuzz/try.py target/release/forensicat <work folder> <reader> <find>
 FUZZ_READER=<reader> $P/parser -minimize_crash=1 -max_total_time=60 <find>
 ```
 

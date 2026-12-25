@@ -15,7 +15,7 @@ It can also send the collection to cloud storage: [upload.md](upload.md).
 Run it as administrator or SYSTEM. With no options it collects the
 `standard` profile into the folder `pounce.exe` sits in, detached:
 
-```
+```powershell
 pounce.exe --profile standard --case IR-123 --operator analyst1
 ```
 
@@ -23,24 +23,27 @@ It prints the run name, the collector's process ID, the status file and the
 log, waits up to three seconds for the collector to report that it started,
 and exits 0. The collector carries on in the background and writes:
 
-```
+```text
 pounce_<HOST>_<yyyymmddThhmmssZ>.tar.zst            the collection
 pounce_<HOST>_<yyyymmddThhmmssZ>.manifest.json      the manifest (a copy is inside)
 pounce_<HOST>_<yyyymmddThhmmssZ>.status.json        progress, then the result
 pounce_<HOST>_<yyyymmddThhmmssZ>.log                the chain-of-custody log
 ```
 
-`pounce status [file-or-folder]` prints the newest status file in a folder
-(default: `out` in `pounce.toml`, or pounce's own) and returns 0 complete, 3 complete with partial or
-failed files or targets, 5 still running, 1 failed or interrupted, and, with `--parse`,
-6 when the collection is finished and good but has no [timeline](#collect-and-parse), and, with
-`--upload`, 7 when it is but not all of it was [sent](upload.md). A run that was
-killed is reported as interrupted; see [Interrupted runs](#interrupted-runs-and-cleanup).
+`pounce status [file-or-folder]` prints the newest status file in a folder (default:
+`out` in `pounce.toml`, or pounce's own), a line below the JSON while the run is not
+over, and returns 0 complete, 3 complete with partial or failed files or targets, 5
+still running, 1 failed or interrupted, and, with `--parse`, 6 when the collection is
+finished and good but has no [timeline](#collect-and-parse), and, with `--upload`, 7
+when it is but not all of it was [sent](upload.md). A run that was killed is reported as
+interrupted; see [Interrupted runs](#interrupted-runs-and-cleanup).
 
 `pounce verify <collection>` checks a collection against its manifest and
 prints the result as JSON: 0 intact and complete, 3 intact with files or
 targets the collector recorded as partial or failed, 2 not intact, 4 encrypted
 and no `--identity <key file>` given. `forensicat verify` runs the same check.
+With `--manifest-sha256 <hash>` the manifest must also have the hash that you wrote down after
+the run.
 
 `pounce cleanup` removes what a killed run left on the host.
 
@@ -121,10 +124,10 @@ a transfer with a limit per file (CrowdStrike RTR's `get` takes up to 4 GB; a
 run whose file comes out larger says so in the status file and names this option), and
 a slow line, where a failed part is cheaper to send again than everything.
 
-```
-pounce.exe --part-size                      parts of 1 GiB
+```powershell
+pounce.exe --part-size                      # parts of 1 GiB
 pounce.exe --part-size 500MiB
-pounce.exe --encrypt-to age1pq1...          only the holder of the private key can open it
+pounce.exe --encrypt-to age1pq1...          # only the holder of the private key can open it
 ```
 
 Make the key pair once, on your own machine, with `age-keygen -o key.txt`
@@ -139,7 +142,7 @@ encrypt_to = ["age1pq1..."]
 Keep `key.txt` away from the hosts, and keep a copy: without it nobody can open
 the collection, pounce included. Then:
 
-```
+```sh
 forensicat verify <any part> --identity key.txt
 forensicat timeline <any part> --identity key.txt --out <folder>
 ```
@@ -155,11 +158,12 @@ pounce collects and nothing more, unless you ask for more. With `--parse`, and
 the parser of the same release beside it (`forensicat.exe`, on Linux
 `forensicat`), it goes on once the collection is finished:
 
-```
+```powershell
 pounce.exe --profile quick --parse
-
-pounce_<HOST>_<yyyymmddThhmmssZ>.timeline\          what forensicat timeline writes: timeline.jsonl, report.md and so on
 ```
+
+Beside the collection there is then a folder `pounce_<HOST>_<yyyymmddThhmmssZ>.timeline` with what `forensicat timeline`
+writes: `timeline.jsonl`, `report.md` and so on.
 
 The timeline is the one `forensicat timeline` makes of the same collection on
 any other machine, file for file; only the manifest's run metadata (paths,
@@ -268,11 +272,11 @@ A run that is killed, or that ends with the host, cannot do that. Then:
   memory driver with the service and the file, its work folder, and a timeline
   that was not finished. It keeps what was collected and writes what it did to the run's log.
 
-```
-pounce cleanup                                 every run where runs go by default
+```sh
+pounce cleanup                                 # every run where runs go by default
 pounce cleanup <folder|status file|collection>
-pounce cleanup <status file> --output          delete the collection, timeline, manifest, log and status file too
-pounce cleanup --tools                         delete pounce and what was put beside it
+pounce cleanup <status file> --output          # delete the collection, timeline, manifest, log and status file too
+pounce cleanup --tools                         # delete pounce and what was put beside it
 ```
 
 It touches only what is known to be the run's own. The run writes down that it
@@ -669,7 +673,7 @@ Not ported, or done differently:
 
 - **Live data the script gathers with PowerShell cmdlets or WMI** comes from
   pounce's own readers and is written in one format, not as the script's CSV
-  files: see [Live data](#live-data). Left out: environment variables (the
+  files: see [Live data](#live-data-windows). Left out: environment variables (the
   persistent ones are in the collected hives), the clipboard, the
   `_COLLECTION_CONTEXT` summary (the manifest has it) and the Autoruns run.
   The lists are longer than the script's: services include the drivers and the
@@ -867,7 +871,7 @@ snapshot device agree with file API reads of the same snapshot?
 
 In an elevated PowerShell:
 
-```
+```powershell
 .\pounce.exe selftest-vss --out .\selftest
 ```
 

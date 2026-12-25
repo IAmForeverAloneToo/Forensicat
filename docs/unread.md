@@ -5,7 +5,7 @@ collection is in `manifest.json` and `report.md` either way: read, or
 `unsupported` with a reason. A file that no reader takes gets the reason of the
 target it was collected for:
 
-```
+```text
 not read: it is a setting, a script or a list without times of its own, to be read as it is; ...
 ```
 

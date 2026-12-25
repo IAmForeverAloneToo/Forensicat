@@ -6,7 +6,8 @@ usage: python3 -I scripts/fetch_samples.py <dest> <lock-file>
 The lock format is described in scripts/fetch-samples.sh. A file that is already
 in <dest> is hashed and kept only when its SHA-256 is the pinned one. Missing files
 are downloaded by one curl process, 16 at a time, checked, unpacked where the lock
-says so and checked again. Exit status 1 when any file is not present with its pinned hash.
+says so and checked again. What the server refuses twice is taken with git. Exit status 1
+when any file is not present with its pinned hash.
 """
 import gzip
 import hashlib
@@ -16,6 +17,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import zipfile
@@ -58,10 +60,37 @@ class Row:
         return f"https://raw.githubusercontent.com/{self.repo}/{self.commit}/{path}"
 
 
-def download(urls, work):
-    """Download {sha256: url} into work/<sha256>, 16 at a time, and return the
+def from_git(rows, work):
+    """Take the files of these rows out of their repositories with git, which asks another server
+    of GitHub's than curl does. Only the wanted files are fetched, not the repository."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    repos = {}
+    for r in rows:
+        if not r.repo.startswith("lfs:"):
+            repos.setdefault((r.repo, r.commit), []).append(r)
+    for (repo, commit), files in repos.items():
+        # not in the samples: Windows does not delete git's files, which are read-only
+        d = tempfile.mkdtemp(prefix="fetch-samples-")
+        git = ["git", "-C", d]
+        try:
+            for a in (["init", "-q"], ["remote", "add", "origin", f"https://github.com/{repo}"],
+                      ["config", "remote.origin.promisor", "true"],
+                      ["config", "remote.origin.partialclonefilter", "blob:none"],
+                      ["fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", commit]):
+                subprocess.run(git + a, check=True, env=env, timeout=120)
+            for r in files:
+                with open(os.path.join(work, r.want), "wb") as o:
+                    subprocess.run(git + ["cat-file", "blob", f"{commit}:{r.path}"], stdout=o, check=True, env=env, timeout=120)
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"fetch-samples: git, {repo}: {e}", file=sys.stderr)
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def download(rows, work):
+    """Download the files of the rows into work/<sha256>, 16 at a time, and return the
     hashes that did not arrive intact after every attempt."""
-    todo = dict(urls)
+    row = {r.want: r for r in rows}
+    todo = {want: r.url() for want, r in row.items()}
     for attempt in range(ATTEMPTS):
         config = os.path.join(work, "curl.cfg")
         with open(config, "w", encoding="utf-8", newline="\n") as f:
@@ -71,13 +100,15 @@ def download(urls, work):
         subprocess.run(["curl", "-fsSL", "--parallel", "--parallel-max", "16", "--retry", "2",
                         "--connect-timeout", "20", "--speed-limit", "1000", "--speed-time", "30",
                         "--config", config])
+        if attempt:  # curl was refused before: the server says 503 for minutes at times
+            from_git([row[want] for want in todo if sha256(os.path.join(work, want)) != want], work)
         got = {want: sha256(os.path.join(work, want)) for want in todo}
         bad = {want: url for want, url in todo.items() if got[want] != want}
         if not bad:
             return {}
         if attempt + 1 < ATTEMPTS:
             print(f"fetch-samples: {len(bad)} of {len(todo)} downloads to repeat", file=sys.stderr)
-            time.sleep(5 * 2 ** attempt)  # the server says 503 for a minute or two at times
+            time.sleep(5 * 2 ** attempt)
         todo = bad
     for want, url in todo.items():
         print(f"HASH MISMATCH: got {got[want]} want {want} ({url})", file=sys.stderr)
@@ -123,7 +154,7 @@ def main():
         work = os.path.join(dest, ".fetch")
         os.makedirs(work, exist_ok=True)
         try:
-            lost = download({r.want: r.url() for r in missing}, work)
+            lost = download(missing, work)
             for r in missing:
                 if r.want in lost:
                     failed += 1

@@ -434,7 +434,7 @@ fn is_state_problem(p: &str) -> bool {
 
 /// The page numbers a reader problem names ("page 379: block 2: ...",
 /// "table X, record on page 12: ...").
-fn pages_named(problem: &str) -> Vec<u32> {
+pub(crate) fn pages_named(problem: &str) -> Vec<u32> {
     let mut out = Vec::new();
     let mut rest = problem;
     while let Some(i) = rest.find("page ") {

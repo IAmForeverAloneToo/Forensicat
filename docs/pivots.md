@@ -7,7 +7,7 @@
 Every `forensicat timeline` run writes six filtered views of the timeline it has just written:
 `pivots/execution.jsonl`, `pivots/logon.jsonl`, `pivots/persistence.jsonl`, `pivots/lateral_movement.jsonl`, `pivots/powershell.jsonl`, `pivots/network.jsonl`.
 Each row points at one timeline line that a pivot rule matched. Rule set version
-**2026-12-24.2** (102 rules, schema `forensicat.pivot-rules/1`).
+**2026-12-24.3** (107 rules, schema `forensicat.pivot-rules/1`).
 
 A pivot row is a lead for an analyst to read, not a detection: most rules select a kind of
 event (a network logon, a service install), and almost all such events are routine. The rules
@@ -106,7 +106,7 @@ reference is cited.
 
 ### Execution (`pivots/execution.jsonl`)
 
-Programs that ran: process creation events, scheduled task actions, Prefetch files, Program Compatibility Assistant launches, and the BAM and UserAssist registry entries. Also programs Defender's support logs name, and commands run through ScreenConnect. On Linux: programs the audit log saw start, sudo and cron commands, and shell histories.
+Programs that ran: process creation events, scheduled task actions, Prefetch files, Program Compatibility Assistant launches, and the BAM and UserAssist registry entries. Also programs Defender's support logs name, commands run through ScreenConnect, programs that used the camera, the microphone or another permission, programs Windows summarised the use of, and programs an error report is about. On Linux: programs the audit log saw start, sudo and cron commands, and shell histories.
 
 | Rule | Matches | Fields shown | Sources | Evidence |
 |---|---|---|---|---|
@@ -129,6 +129,10 @@ Programs that ran: process creation events, scheduled task actions, Prefetch fil
 | `execution.defender_scan_record`<br>Program named in a Defender support log (scan time, behavior telemetry, reported command line) | Defender log event; `/defender_log/kind` equals `scan_time` or `behavior_telemetry` or `command_line_lowfi` or `command_line_threat` | `/defender_log/kind`, `/defender_log/process`, `/defender_log/image_path`, `/defender_log/pid`, `/defender_log/command_line`, `/defender_log/max_time_file`, `/defender_log/process_creation_time`, `/defender_log/target_file_name` | [crowdstrike-mplog](#ref-crowdstrike-mplog) | 2 cases, 1 look-alike<br>no labelled public sample |
 | `execution.screenconnect_command`<br>Command, tool or file run through ScreenConnect | ScreenConnect session database event; `/screenconnect_database/kind` equals `command_queued` or `command_run` or `tool_queued` or `files_run` | `/screenconnect_database/kind`, `/screenconnect_database/event_type_name`, `/screenconnect_database/session_name`, `/screenconnect_database/Host`, `/screenconnect_database/participant`, `/screenconnect_database/Data` | [python-screenconnect](#ref-python-screenconnect) | 1 case, 2 look-alikes<br>no labelled public sample |
 | `execution.live_process`<br>Process that was running when the system was collected | live-data record; `/live_data/list` equals `process`; `/live_data/kind` equals `process_started` or `seen` | `/live_data/record/name`, `/live_data/record/pid`, `/live_data/record/image_path`, `/live_data/record/command_line`, `/live_data/record/user/sid`, `/live_data/record/user/uid`, `/live_data/record/logon_id`, `/live_data/host` | [ms-ntquerysysteminformation](#ref-ms-ntquerysysteminformation) | 2 cases, 2 look-alikes<br>no labelled public sample |
+| `execution.app_permission_registry`<br>Program that used the camera, the microphone, the location or another permission (registry) | registry key; `/registry/event_type` equals `app_permission_use`; `/registry/value_name` equals `LastUsedTimeStart` | `/registry/parsed/capability`, `/registry/parsed/path`, `/registry/parsed/package_family_name`, `/registry/parsed/last_used_start/value`, `/registry/parsed/last_used_stop/value`, `/registry/parsed/in_use`, `/registry/key_path` | [velociraptor-cam](#ref-velociraptor-cam), [dissect-cam](#ref-dissect-cam) | 1 case, 1 look-alike<br>no labelled public sample |
+| `execution.app_permission_database`<br>Program that used the camera, the microphone, the location or another permission (CapabilityAccessManager.db) | CapabilityAccessManager.db row; `/windows_app_permissions/kind` equals `permission_use_started` | `/windows_app_permissions/capability`, `/windows_app_permissions/path`, `/windows_app_permissions/package_family_name`, `/windows_app_permissions/app_name`, `/windows_app_permissions/sha1`, `/windows_app_permissions/user_sid`, `/windows_app_permissions/access_blocked` | [dissect-cam](#ref-dissect-cam) | 1 case, 2 look-alikes<br>no labelled public sample |
+| `execution.app_interactivity`<br>Windows' summary of a program's use (EventTranscript.db) | EventTranscript.db row; `/windows_event_transcript/event_name` equals `Win32kTraceLogging.AppInteractivitySummary` | `/windows_event_transcript/application/file_name`, `/windows_event_transcript/application/sha1`, `/windows_event_transcript/application/package`, `/windows_event_transcript/user_sid`, `/windows_event_transcript/payload/data/AppVersion`, `/windows_event_transcript/payload/data/AggregationStartTime`, `/windows_event_transcript/payload/data/InFocusDurationMS`, `/windows_event_transcript/payload/data/NewProcessCount` | [plaso-eventtranscript](#ref-plaso-eventtranscript) | 1 case, 1 look-alike<br>no labelled public sample |
+| `execution.error_report`<br>Program an error report is about (Report.wer) | Windows Error Reporting report; `/windows_error_report/kind` equals `error_report`; `/windows_error_report/app_path` contains `\` | `/windows_error_report/app_path`, `/windows_error_report/app_name`, `/windows_error_report/event_type`, `/windows_error_report/event_name`, `/windows_error_report/target/sha1`, `/windows_error_report/report_id`, `/windows_error_report/user` | [ms-wer](#ref-ms-wer) | 1 case, 2 look-alikes<br>no labelled public sample |
 
 Notes:
 
@@ -150,10 +154,14 @@ Notes:
 - `execution.defender_scan_record`: Defender counts the time it spent on the files a running process opened, so the process ran; it writes the line some time later, not when the process started. Only processes that cost Defender time are listed.
 - `execution.screenconnect_command`: From the server's session database. RanCommand holds what the command printed, QueuedCommand the command. Built from published names only: no public database was found to test with.
 - `execution.live_process`: One row per process in the list, at its start time. live/processes.jsonl has the same processes with the Prefetch, event log, SRUM and Amcache records that belong to each (docs/live-data.md).
+- `execution.app_permission_registry`: One row per program and permission: only the last use is kept. The program was running at that time, but may have started earlier.
+- `execution.app_permission_database`: Windows 11: one row per use, so more than the registry's last one. A blocked use still means the program ran. sha1 is the program's, when Windows recorded it.
+- `execution.app_interactivity`: Only on computers where someone turned on viewing diagnostic data. The time is when the summary was written; the use it covers began at AggregationStartTime. sha1 is the program's as Windows computed it.
+- `execution.error_report`: The program was running when it crashed, hung or reported an error; event_type says which. The report stays after the program's file is gone, and target/sha1 is that file's.
 
 ### Logon and authentication (`pivots/logon.jsonl`)
 
-Logons, failed logons, logoffs, explicit-credential use, privileged logons, Kerberos and NTLM validation, and session reconnects. Also ScreenConnect's accounts. On Linux: login records and the logins, sessions and failures in the auth and audit logs.
+Logons, failed logons, logoffs, explicit-credential use, privileged logons, Kerberos and NTLM validation, and session reconnects. Also ScreenConnect's accounts, and the users and addresses Windows Server's access log names. On Linux: login records and the logins, sessions and failures in the auth and audit logs.
 
 | Rule | Matches | Fields shown | Sources | Evidence |
 |---|---|---|---|---|
@@ -172,6 +180,7 @@ Logons, failed logons, logoffs, explicit-credential use, privileged logons, Kerb
 | `logon.linux_journal_auth`<br>Login, session, su or failed authentication (systemd journal) | systemd journal entry; `/systemd_journal/parsed/action` equals `ssh_login_accepted` or `ssh_login_failed` or `ssh_invalid_user` or `ssh_max_auth_attempts` or `authentication_failure` or `session_opened` or `session_closed` or `su_success` or `su_failed` or `login_accepted` or `login_failed` or `login_session_new` or `login_session_logged_out` or `login_session_removed` | `/systemd_journal/parsed/action`, `/systemd_journal/parsed/user`, `/systemd_journal/parsed/by_user`, `/systemd_journal/parsed/target_user`, `/systemd_journal/parsed/source_ip`, `/systemd_journal/parsed/source_port`, `/systemd_journal/parsed/source_host`, `/systemd_journal/parsed/method`, `/systemd_journal/parsed/key_fingerprint`, `/systemd_journal/parsed/service`, `/systemd_journal/parsed/terminal`, `/systemd_journal/fields/_HOSTNAME`, `/systemd_journal/fields/SYSLOG_IDENTIFIER`, `/systemd_journal/fields/_COMM`, `/systemd_journal/fields/_EXE`, `/systemd_journal/fields/_UID` | [openssh-auth](#ref-openssh-auth), [linux-pam-unix-session](#ref-linux-pam-unix-session), [systemd-journal-fields](#ref-systemd-journal-fields) | 2 cases, 1 look-alike<br>no labelled public sample |
 | `logon.linux_audit`<br>Login, authentication or session (audit) | Linux audit event; `/linux_audit/kind` equals `login` or `logout` or `authentication` or `session_started` or `session_ended` or `login_session` | `/linux_audit/kind`, `/linux_audit/account`, `/linux_audit/operation`, `/linux_audit/result`, `/linux_audit/address`, `/linux_audit/host`, `/linux_audit/terminal`, `/linux_audit/exe`, `/linux_audit/user`, `/linux_audit/login_user`, `/linux_audit/session`, `/linux_audit/node` | [linux-audit-messages](#ref-linux-audit-messages) | 1 case, 1 look-alike<br>no labelled public sample |
 | `logon.screenconnect_account`<br>ScreenConnect account: last login, lockout or password change | ScreenConnect User.xml or user.config event; `/screenconnect_config/kind` equals `account_last_login` or `account_locked_out` or `account_password_changed` | `/screenconnect_config/kind`, `/screenconnect_config/user`, `/screenconnect_config/email` | [kape-screenconnect](#ref-kape-screenconnect) | 1 case, 1 look-alike<br>no labelled public sample |
+| `logon.user_access`<br>User and address that used a server role (User Access Logging) | User Access Logging event; `/user_access_logging/event` equals `client_first_access` or `client_last_access` | `/user_access_logging/event`, `/user_access_logging/user`, `/user_access_logging/address`, `/user_access_logging/role`, `/user_access_logging/client_name`, `/user_access_logging/total_accesses` | [ms-ual](#ref-ms-ual), [crowdstrike-ual](#ref-crowdstrike-ual) | 1 case, 1 look-alike<br>no labelled public sample |
 
 Notes:
 
@@ -183,6 +192,7 @@ Notes:
 - `logon.linux_journal_auth`: Cron and sudo open sessions too; service says which program did. One SSH login gives several of these. Any user can write an entry under any SYSLOG_IDENTIFIER; _UID and _EXE are what journald saw itself.
 - `logon.linux_audit`: result is what the program reported: a failed login is one of these events with result failed.
 - `logon.screenconnect_account`: From the server's User.xml, which keeps only the last of each. Built from published descriptions only: no public file was found to test with.
+- `logon.user_access`: Windows Server 2012 and later, kept for up to two years, often longer than the Security log. Two rows per user, address and role each year: the first and the last access. days in the timeline event has the accesses of every day between them.
 
 ### Persistence (`pivots/persistence.jsonl`)
 
@@ -351,7 +361,7 @@ Every check below runs on Linux and, in CI, natively on Windows x64 (except the 
 failure, which uses a Unix shell file-size limit).
 
 - **Synthetic cases** (`tests/fixtures/pivots/cases.jsonl`, generated by `make_cases.py`
-  beside it): 288 timeline events, each naming exactly the rules it must match (often none).
+  beside it): 299 timeline events, each naming exactly the rules it must match (often none).
   Every rule has at least one true match and at least one look-alike: the same event ID from
   another provider or log (several taken from real records in the pinned benign samples), a
   neighbouring event ID, a near-miss path or value. `tests/pivots.rs` evaluates every case
@@ -386,7 +396,7 @@ failure, which uses a Unix shell file-size limit).
   and of the Linux and Windows runs.
 
 Rules with no labelled public sample, which rest on the synthetic cases and the cited
-documentation (some of them still produce rows in the sample runs, recomputed by the checker): `execution.scheduled_task_action`, `execution.prefetch_file_usn`, `execution.bam_registry`, `execution.userassist_registry`, `logon.special_privileges`, `logon.session_reconnect_disconnect`, `persistence.service_installed_security`, `persistence.scheduled_task_registered`, `persistence.wmi_subscription_wmi_activity`, `persistence.autostart_registry_value`, `persistence.service_registry`, `persistence.startup_folder_lnk`, `lateral_movement.rdp_session`, `lateral_movement.psexec_pipe`, `lateral_movement.scheduled_task_registered`, `lateral_movement.winrs_process_security`, `powershell.module_logging`, `powershell.process_created_security`, `network.wfp_connection_blocked`, `execution.linux_audit_program`, `execution.linux_audit_sudo`, `execution.linux_sudo_command`, `execution.linux_journal_sudo_command`, `execution.linux_cron_command`, `execution.linux_journal_cron_command`, `execution.shell_history`, `logon.linux_login_record`, `logon.linux_login_database`, `logon.linux_auth_log`, `logon.linux_journal_auth`, `logon.linux_audit`, `persistence.linux_account_change`, `persistence.linux_journal_account_change`, `persistence.linux_account_change_audit`, `persistence.linux_crontab_change`, `persistence.linux_journal_crontab_change`, `lateral_movement.linux_ssh_login`, `lateral_movement.linux_journal_ssh_login`, `network.linux_firewall_packet`, `network.linux_journal_firewall_packet`, `execution.defender_scan_record`, `execution.screenconnect_command`, `logon.screenconnect_account`, `lateral_movement.anydesk_session`, `lateral_movement.teamviewer_session`, `lateral_movement.screenconnect_session`, `powershell.command_history`, `network.anydesk_file_transfer`, `execution.live_process`, `network.live_connection`, `persistence.live_wmi_consumer`.
+documentation (some of them still produce rows in the sample runs, recomputed by the checker): `execution.scheduled_task_action`, `execution.prefetch_file_usn`, `execution.bam_registry`, `execution.userassist_registry`, `logon.special_privileges`, `logon.session_reconnect_disconnect`, `persistence.service_installed_security`, `persistence.scheduled_task_registered`, `persistence.wmi_subscription_wmi_activity`, `persistence.autostart_registry_value`, `persistence.service_registry`, `persistence.startup_folder_lnk`, `lateral_movement.rdp_session`, `lateral_movement.psexec_pipe`, `lateral_movement.scheduled_task_registered`, `lateral_movement.winrs_process_security`, `powershell.module_logging`, `powershell.process_created_security`, `network.wfp_connection_blocked`, `execution.linux_audit_program`, `execution.linux_audit_sudo`, `execution.linux_sudo_command`, `execution.linux_journal_sudo_command`, `execution.linux_cron_command`, `execution.linux_journal_cron_command`, `execution.shell_history`, `logon.linux_login_record`, `logon.linux_login_database`, `logon.linux_auth_log`, `logon.linux_journal_auth`, `logon.linux_audit`, `persistence.linux_account_change`, `persistence.linux_journal_account_change`, `persistence.linux_account_change_audit`, `persistence.linux_crontab_change`, `persistence.linux_journal_crontab_change`, `lateral_movement.linux_ssh_login`, `lateral_movement.linux_journal_ssh_login`, `network.linux_firewall_packet`, `network.linux_journal_firewall_packet`, `execution.defender_scan_record`, `execution.screenconnect_command`, `logon.screenconnect_account`, `lateral_movement.anydesk_session`, `lateral_movement.teamviewer_session`, `lateral_movement.screenconnect_session`, `powershell.command_history`, `network.anydesk_file_transfer`, `execution.live_process`, `network.live_connection`, `persistence.live_wmi_consumer`, `execution.app_permission_registry`, `execution.app_permission_database`, `execution.app_interactivity`, `execution.error_report`, `logon.user_access`.
 
 ## Known gaps
 
@@ -423,6 +433,30 @@ Other limits, by choice or for lack of a public source Forensicat could verify:
 ## References
 
 Each reference was read for this work; *Used for* says what each rule takes from it.
+
+<a id="ref-velociraptor-cam"></a>**velociraptor-cam**: [Velociraptor artifact exchange: Windows.Registry.CapabilityAccessManager](https://docs.velociraptor.app/exchange/artifacts/pages/windows.registry.capabilityaccessmanager/)  
+Used for: The ConsentStore registry keys: which program used the camera, the microphone and so on, LastUsedTimeStart and LastUsedTimeStop as FILETIMEs, and # for \ in the key name of a program that is not a package.  
+Cited by: `execution.app_permission_registry`
+
+<a id="ref-dissect-cam"></a>**dissect-cam**: [dissect.target source: plugins/os/windows/cam.py (Capability Access Manager)](https://github.com/fox-it/dissect.target/blob/46c4a45c3548df9e6fa87cedf027a55222af6c2d/dissect/target/plugins/os/windows/cam.py)  
+Used for: The tables of CapabilityAccessManager.db and what their columns hold.  
+Cited by: `execution.app_permission_registry`, `execution.app_permission_database`
+
+<a id="ref-plaso-eventtranscript"></a>**plaso-eventtranscript**: [Plaso source: parsers/sqlite_plugins/windows_eventtranscript.py](https://plaso.readthedocs.io/en/stable/_modules/plaso/parsers/sqlite_plugins/windows_eventtranscript.html)  
+Used for: The events_persisted table, its time, and the event Win32kTraceLogging.AppInteractivitySummary with the program's AppId and AppVersion.  
+Cited by: `execution.app_interactivity`
+
+<a id="ref-ms-wer"></a>**ms-wer**: [Microsoft Learn: Windows Error Reporting](https://learn.microsoft.com/en-us/windows/win32/wer/windows-error-reporting)  
+Used for: What the reports are: user-mode faults, kernel faults and errors a program reports itself.  
+Cited by: `execution.error_report`
+
+<a id="ref-ms-ual"></a>**ms-ual**: [Microsoft Learn: Manage User Access Logging in Windows Server](https://learn.microsoft.com/en-us/windows-server/administration/user-access-logging/manage-user-access-logging)  
+Used for: User Access Logging records the users and addresses that used a server role, and keeps up to two years.  
+Cited by: `logon.user_access`
+
+<a id="ref-crowdstrike-ual"></a>**crowdstrike-ual**: [CrowdStrike: User Access Logging (UAL) Overview (2021)](https://www.crowdstrike.com/en-us/blog/user-access-logging-ual-overview/)  
+Used for: The tables and columns of the User Access Logging databases: CLIENTS with role, user, address, first and last access (UTC) and the accesses per day.  
+Cited by: `logon.user_access`
 
 <a id="ref-plaso-srum"></a>**plaso-srum**: [Plaso source: parsers/esedb_plugins/srum.py (SRUM ESE database plugin)](https://plaso.readthedocs.io/en/stable/_modules/plaso/parsers/esedb_plugins/srum.html)  
 Used for: The network usage table {973F5D5C-1D90-4944-BE8E-24B94231A174}: application, bytes sent and received, interface LUID and user per record; the network connectivity table {DD6636C4-8929-4683-974E-22C046A43763}: ConnectStartTime as the last time the connection was established; TimeStamp as the time the sample was recorded.  

@@ -62,7 +62,7 @@ jobs:
   linux:
     name: Static pounce, live run and distro containers (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

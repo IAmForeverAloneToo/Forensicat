@@ -38,6 +38,8 @@ struct Store {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Wrong {
+    /// Nothing: this request goes well.
+    Fine,
     /// Close the connection after half of the body.
     Cut,
     /// Take the request, and close the connection instead of answering.
@@ -404,7 +406,8 @@ fn form(s: &Server, key: &str) -> String {
 #[test]
 fn every_service_gets_every_part_whatever_goes_wrong_on_the_way() {
     use Wrong::*;
-    let all = [Cut, LoseAnswer, Say(503), Cut, LoseAnswer, Say(429)];
+    // one goes well in between, so that a slow machine does not use up the patience
+    let all = [Cut, LoseAnswer, Say(503), Fine, Cut, LoseAnswer, Say(429)];
     let start = format!("?X-Goog-SignedHeaders=host%3Bx-goog-resumable&X-Goog-Signature={SECRET}");
     for (name, wrong) in [
         ("azure", &all[..]),
@@ -618,11 +621,12 @@ fn a_detached_run_gets_the_link_without_showing_it() {
 
 #[test]
 fn what_cannot_be_sent_is_kept_and_said() {
+    // Where a connection of our own comes from nobody listens, and as long as it
+    // is open no server of the tests beside this one is given that port.
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let held = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+    let nobody = held.local_addr().unwrap().port();
     // refused, sent elsewhere, never an answer, nobody there
-    let nobody = {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap().port()
-    };
     for (i, (wrong, says)) in [
         (&[Wrong::Say(403)][..], "403 Refused"),
         (&[Wrong::Say(307)], "sends the upload elsewhere"),

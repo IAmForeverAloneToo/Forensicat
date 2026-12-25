@@ -6,7 +6,7 @@ usage: compare.py <folder with *.jsonl> <planted.json, or - for none> <before.js
 PowerShell's lists were taken before and after pounce's. What both have, pounce
 must have with the same values. What only pounce has must be in one of the two
 or be explained. Every difference is printed; one with no explanation fails."""
-import collections, contextlib, ctypes, hashlib, ipaddress, json, ntpath, os, re, sys, traceback
+import collections, contextlib, ctypes, datetime, hashlib, ipaddress, json, ntpath, os, re, sys, traceback
 import pefile
 
 FORMAT = "forensicat.live/1"
@@ -82,6 +82,10 @@ def second(t):  # PowerShell gives a socket's time in whole seconds
 
 def micro(t):  # WMI times stop at the microsecond
     return t[:26] if t else None
+
+
+def seconds(t):
+    return datetime.datetime.fromisoformat(t[:19]).timestamp()
 
 
 def compare(name, key, ours, first, last, fields, explained=lambda r: None, changed=lambda r, f, p, q: None):
@@ -504,10 +508,19 @@ with section("WMI"):
 with section("Defender"):
     d = before["defender"]
     if d and os.path.exists(os.path.join(folder, "defender.jsonl")):
-        _, defs, _ = read(folder, "defender")
+        head, defs, problems = read(folder, "defender")
         fails, n = [], 0
+        # Defender updates itself when it likes. Its service then starts anew,
+        # and says that it does not run when it is asked in that moment.
+        engine = [{(p["pid"], p["start"]): p["start"] for p in x["processes"] if low(p["name"]) == "msmpeng.exe"} for x in (before, after)]
+        asked = head["taken_utc"]
+        anew = [at for p, at in engine[1].items() if engine[0] and p not in engine[0] and abs(seconds(at) - seconds(asked)) < 120]
         for cls, part in (("MSFT_MpComputerStatus", "status"), ("MSFT_MpPreference", "preference")):
             r = [x for x in defs if x["class"] == cls][0]["properties"]
+            starting = r.get("AMServiceEnabled") is False if part == "status" else any(x["about"].get("class") == cls for x in problems)
+            if anew and starting:
+                print("  %s not compared: Defender's service began anew at %s, and was asked at %s" % (cls, anew[0], asked))
+                continue
             for k, v in d[part].items():
                 n += 1
                 if not same(r.get(k), v) and not (after["defender"] and same(r.get(k), after["defender"][part][k])):

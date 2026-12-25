@@ -11,6 +11,8 @@ pub mod crypt;
 pub mod layout;
 pub mod live;
 pub mod manifest;
+pub mod ntfs;
+pub mod pick;
 pub mod status;
 pub mod tar;
 pub mod targets;

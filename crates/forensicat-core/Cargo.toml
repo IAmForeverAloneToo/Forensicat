@@ -27,5 +27,9 @@ liblzma = { version = "=0.4.9", default-features = false, features = ["static"] 
 # post-quantum ones (age1pq1...) need no feature. No plugins, no passphrases.
 age = { version = "=0.13.0", default-features = false, features = ["legacy"] }
 
+# The names of files with hard links on an NTFS volume. The same exact version
+# forensicat and pounce read volumes with.
+sootmark-disk = "=0.5.0"
+
 [dev-dependencies]
 age = { version = "=0.13.0", default-features = false, features = ["legacy"] }

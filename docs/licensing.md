@@ -31,7 +31,7 @@ own terms:
 | System call names and numbers, listed with `ausyscall` from [audit](https://github.com/linux-audit/audit-userspace) by Red Hat and Steve Grubb | `src/linux/syscalls.tsv` | the tables are published under LGPL-2.1-or-later; used here under GPL-3.0-only, as section 3 of LGPL-2.1 allows, [LICENSES/GPL-3.0-only.txt](../LICENSES/GPL-3.0-only.txt) |
 | Some collection paths, from [KapeFiles](https://github.com/EricZimmerman/KapeFiles) by Eric Zimmerman and contributors | the targets in `crates/pounce/targets/windows.yaml` whose `upstream` names KapeFiles | MIT, [LICENSES/MIT-KapeFiles.txt](../LICENSES/MIT-KapeFiles.txt) |
 | Some collection paths, from [UAC](https://github.com/tclahr/uac) (Unix-like Artifacts Collector) by Thiago Canozzo Lahr and contributors | the targets in `crates/pounce/targets/linux.yaml` whose `upstream` names UAC | Apache-2.0, [LICENSES/Apache-2.0.txt](../LICENSES/Apache-2.0.txt) |
-| The C library [musl](https://musl.libc.org) 1.2.5 by Rich Felker and contributors | not in the repository; Rust's musl targets link it into `pounce` for Linux | MIT, [LICENSES/MIT-musl.txt](../LICENSES/MIT-musl.txt) |
+| The C library [musl](https://musl.libc.org) 1.2.5 by Rich Felker and contributors | not in the repository; Rust's musl targets link it into both programs for Linux | MIT, [LICENSES/MIT-musl.txt](../LICENSES/MIT-musl.txt) |
 
 Each release package holds the texts that apply to its program in `THIRD-PARTY-LICENSES.txt`; the
 `LICENSES` folder is in the repository only.

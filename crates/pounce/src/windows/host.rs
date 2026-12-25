@@ -10,6 +10,11 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
     GetVolumeNameForVolumeMountPointW, MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT,
 };
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+};
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -36,6 +41,38 @@ pub fn pid_start(pid: u32) -> Option<String> {
             return None;
         }
         Some(ft(t[0]).to_string())
+    }
+}
+
+/// A job of its own for a program pounce starts. Windows closes pounce's only
+/// handle to it when pounce ends, however that happens, and the program ends
+/// with the job.
+pub struct Job(#[allow(dead_code)] Handle);
+
+impl Job {
+    pub fn of(child: &std::process::Child) -> Result<Job, String> {
+        use std::os::windows::io::AsRawHandle;
+        let failed = || Err(error_text(last_error()));
+        unsafe {
+            let h = CreateJobObjectW(null(), null());
+            if h.is_null() {
+                return failed();
+            }
+            let h = Handle(h);
+            let mut i: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            i.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if SetInformationJobObject(
+                h.0,
+                JobObjectExtendedLimitInformation,
+                (&raw const i).cast(),
+                size_of_val(&i) as u32,
+            ) == 0
+                || AssignProcessToJobObject(h.0, child.as_raw_handle()) == 0
+            {
+                return failed();
+            }
+            Ok(Job(h))
+        }
     }
 }
 

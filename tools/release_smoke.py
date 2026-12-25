@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Use the released programs the way a responder does, and check what they say.
 
-  release_smoke.py collect <pounce> <version> <out dir> [--container IMAGE]
+  release_smoke.py collect <pounce> <version> <out dir> [--parse] [--container IMAGE]
       collects this machine (quick profile, in the foreground) and verifies the collection.
+      With --parse, forensicat lies beside pounce and makes the timeline in the same run.
       With --container, pounce runs in a new container of that Debian image instead (Linux).
-  release_smoke.py parse <forensicat> <version> <collection> <out dir>
-      verifies a collection with forensicat, and makes its timeline.
+  release_smoke.py parse <forensicat> <version> <collection> <out dir> [--made]
+      verifies a collection with forensicat, and makes its timeline. With --made the timeline is
+      there already, from `collect --parse`, and is only checked.
 
 The collection must hold what every such machine has, be intact for both programs, name the
 very program that was run (by SHA-256), and leave no snapshot behind; the timeline must have
@@ -51,7 +53,7 @@ def collect(a):
     out = Path(a.out).resolve()
     out.mkdir(parents=True)
     is_version(pounce, "pounce", a.version)
-    options = ["--foreground", "--profile", "quick", "--case", "release-check", "--operator", "ci", "--out"]
+    options = ["--foreground", *(["--parse"] if a.parse else []), "--profile", "quick", "--case", "release-check", "--operator", "ci", "--out"]
     if a.container:
         # a new Debian container has no log with an entry in it; removing a package writes one
         run(["docker", "run", "--rm", "--network", "none", "-v", f"{pounce.parent}:/pkg:ro", "-v", f"{out}:/out", a.container,
@@ -63,6 +65,12 @@ def collect(a):
     said = json.loads(run([pounce, "verify", found[0]], (0, 3)))
     need("pounce finds it intact", said["problems"] == [] and said["contents_checked"] and said["entries_checked"] > 0)
     m = json.loads(Path(str(found[0])[:-len(".tar.zst")] + ".manifest.json").read_text(encoding="utf-8"))
+    if a.parse:
+        st = json.loads(Path(str(found[0])[:-len(".tar.zst")] + ".status.json").read_text(encoding="utf-8"))
+        x = st["parse"]
+        need("the timeline was made, by a forensicat of this version",
+             x["state"].startswith("complete") and x["version"] == a.version)
+        need("and is where the status file says", (Path(x["output"]) / "timeline.jsonl").stat().st_size > 0)
     system = "windows" if os.name == "nt" else "linux"
     print("host:", m["host"]["os"])
     need("the manifest names the program that ran, by SHA-256",
@@ -85,7 +93,8 @@ def collect(a):
 def parse(a):
     is_version(a.forensicat, "forensicat", a.version)
     run([a.forensicat, "verify", a.collection], (0, 3))
-    run([a.forensicat, "timeline", a.collection, "--out", a.out], (0, 3))
+    if not a.made:
+        run([a.forensicat, "timeline", a.collection, "--out", a.out], (0, 3))
     m = json.loads((Path(a.out) / "manifest.json").read_text(encoding="utf-8"))
     c = m["input"]["collection"]
     print("from:", c["host"], c["os"], "by", c["collector"])
@@ -114,12 +123,14 @@ def main():
     c.add_argument("pounce")
     c.add_argument("version")
     c.add_argument("out")
+    c.add_argument("--parse", action="store_true")
     c.add_argument("--container")
     p = sub.add_parser("parse")
     p.add_argument("forensicat")
     p.add_argument("version")
     p.add_argument("collection")
     p.add_argument("out")
+    p.add_argument("--made", action="store_true")
     a = ap.parse_args()
     collect(a) if a.cmd == "collect" else parse(a)
     print("release_smoke: passed")

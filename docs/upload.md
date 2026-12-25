@@ -115,7 +115,9 @@ stops. `PUT` links and forms replace an object of the same name, unless the buck
 ## When the line breaks
 
 A failed request is tried again, with growing pauses, until nothing has got
-through for 15 minutes after the collecting is over. How much has to be sent again:
+through for 15 minutes after the collecting is over. A line that breaks is
+noticed at once; one that goes silent, with no error, after two to four minutes.
+How much has to be sent again:
 
 | | After a break |
 |---|---|

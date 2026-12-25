@@ -116,6 +116,9 @@ class Line:
                     s.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
+                # A socket that is only shut down says nothing to a sender it had no more
+                # room for, and pounce then waits as it does for a line gone silent.
+                s.close()
 
         def back():
             try:

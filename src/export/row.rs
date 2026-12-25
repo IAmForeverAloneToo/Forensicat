@@ -205,7 +205,7 @@ pub(crate) fn flatten(
     }
 }
 
-fn reference(v: &Value) -> Option<String> {
+pub(crate) fn reference(v: &Value) -> Option<String> {
     match (v["entry"].as_u64(), v["sequence"].as_u64()) {
         (Some(e), Some(q)) => Some(format!("{e}-{q}")),
         _ => v["raw"].as_str().map(str::to_string),
@@ -324,6 +324,7 @@ pub fn from_event(v: &Value) -> Result<Row, String> {
         crate::browser::WINDOWS_TIMELINE => windows_timeline(v, &mut row),
         crate::browser::PUSH_NOTIFICATIONS => push_notification(v, &mut row),
         crate::webcache::ARTIFACT => webcache(v, &mut row),
+        a if crate::ntfs::ARTIFACTS.contains(&a) => crate::ntfs::row(a, &v[a], &mut row),
         a @ crate::artifacts::notepad::ARTIFACT => crate::artifacts::notepad::row(&v[a], &mut row),
         a @ crate::artifacts::wer::ARTIFACT => crate::artifacts::wer::row(&v[a], &mut row),
         a @ crate::ual::ARTIFACT => crate::ual::row(&v[a], &mut row),
@@ -438,25 +439,39 @@ fn evtx(v: &Value, row: &mut Row) {
     }
 }
 
+/// The descriptions an event's `macb` stands for.
+pub(crate) fn macb_descriptions(e: &Value) -> Vec<String> {
+    let macb = e["macb"].as_str().unwrap_or("....").as_bytes();
+    let names = [DESC_MODIFICATION, DESC_ACCESS, DESC_METADATA, DESC_CREATION];
+    (0..4)
+        .filter(|&i| macb.get(i).is_some_and(|c| *c != b'.'))
+        .map(|i| names[i].to_string())
+        .collect()
+}
+
 /// $MFT: Plaso data type `fs:stat:ntfs`. One Forensicat event already groups the
 /// attribute's times that share a value; `event.macb` says which.
 fn mft(v: &Value, row: &mut Row) {
     let e = &v["event"];
     row.source_short = "FILE";
     row.source_long = "NTFS file stat".into();
-    let macb = e["macb"].as_str().unwrap_or("....").as_bytes();
-    let names = [DESC_MODIFICATION, DESC_ACCESS, DESC_METADATA, DESC_CREATION];
-    row.descriptions = (0..4)
-        .filter(|&i| macb.get(i).is_some_and(|c| *c != b'.'))
-        .map(|i| names[i].to_string())
-        .collect();
+    row.descriptions = macb_descriptions(e);
     let path = e["path"].as_str().unwrap_or("");
     let attr = e["attribute"].as_str().unwrap_or("");
     let fref = reference(&serde_json::json!({
         "entry": v["locator"]["mft_entry"], "sequence": v["locator"]["mft_sequence"]
     }))
     .unwrap_or_default();
-    row.inode = v["locator"]["mft_entry"].as_u64();
+    // a name left in a record belongs to the file it names, not the record
+    let slack = attr == crate::ntfs::record_slack::FIELD;
+    let fref = match slack {
+        true => reference(&e["file"]).unwrap_or_else(|| "unknown".into()),
+        false => fref,
+    };
+    row.inode = match slack {
+        true => e["file"]["entry"].as_u64(),
+        false => v["locator"]["mft_entry"].as_u64(),
+    };
     row.size = e["logical_size"].as_u64();
     row.short = format!("{path} {fref} {attr}");
     let mut d = format!("{path} File reference: {fref} Attribute name: {attr}");
@@ -466,7 +481,13 @@ fn mft(v: &Value, row: &mut Row) {
     if let Some(p) = reference(&e["parent"]) {
         d.push_str(&format!(" Parent file reference: {p}"));
     }
-    if e["in_use"] == false {
+    if slack {
+        d.push_str(&format!(
+            " (left in record {}) State in the $MFT: {}",
+            e["record"]["entry"],
+            e["mft_state"].as_str().unwrap_or("")
+        ));
+    } else if e["in_use"] == false {
         d.push_str(" (unallocated)");
     }
     if let Some(ps) = e["path_status"].as_str() {
@@ -476,8 +497,8 @@ fn mft(v: &Value, row: &mut Row) {
     }
     row.desc = d;
     // As The Sleuth Kit's `fls -m` names $FILE_NAME times.
-    row.label = if attr == "$FILE_NAME" {
-        format!("{path} ($FILE_NAME)")
+    row.label = if attr != "$STANDARD_INFORMATION" {
+        format!("{path} ({attr})")
     } else {
         path.to_string()
     };

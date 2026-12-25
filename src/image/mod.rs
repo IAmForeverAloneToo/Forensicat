@@ -14,6 +14,7 @@
 
 pub mod targets;
 
+use crate::ntfs::index as ntfs_index;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
@@ -292,6 +293,13 @@ impl Open {
             Fs::Fat(v) => Ok(v.files()),
         }
     }
+    /// The folder indexes that are not wholly inside their `$MFT` record.
+    fn folder_indexes(&mut self) -> io::Result<Vec<FsEntry>> {
+        match &self.fs {
+            Fs::Ntfs(v) => v.directory_indexes(&mut self.src),
+            Fs::Fat(_) => Ok(Vec::new()),
+        }
+    }
     fn read(
         &mut self,
         e: &FsEntry,
@@ -349,8 +357,16 @@ impl Volume {
 /// the first bytes of its content.
 struct Member {
     vol: usize,
-    entry: FsEntry,
+    content: Content,
     head: Vec<u8>,
+}
+
+/// What a spool file is made of.
+enum Content {
+    File(FsEntry),
+    /// Every folder index of the volume, in one file
+    /// (`crate::ntfs::index::frame_head`).
+    FolderIndexes(Vec<FsEntry>),
 }
 
 /// An opened disk image, shared by the workers.
@@ -824,7 +840,52 @@ pub fn open(
                 rel,
                 Member {
                     vol: vi,
-                    entry: e,
+                    content: Content::File(e),
+                    head,
+                },
+            );
+        }
+        // the volume's folder indexes, as one file
+        let mut indexes = match o.folder_indexes() {
+            Ok(l) => l,
+            Err(e) => {
+                run_level.push(warn(
+                    "image.folder_indexes_unreadable",
+                    format!("volume {}: its folder indexes cannot be listed, so deleted names in them were not looked for: {e}", v.label),
+                ));
+                Vec::new()
+            }
+        };
+        let all = indexes.len();
+        indexes.retain(|e| e.kind == StreamKind::DirectoryIndex && e.size <= v.part.len);
+        if indexes.len() < all {
+            run_level.push(warn("image.folder_index_too_large", format!("volume {}: {} folder index(es) declare more bytes than the volume has and were not read", v.label, all - indexes.len())));
+        }
+        let folder_indexes = indexes.len();
+        let rel = format!("{}/$I30", v.label);
+        if !indexes.is_empty() && !members.contains_key(&rel) {
+            indexes.sort_by_key(|e| e.record);
+            let mut size = 0u64;
+            for e in &mut indexes {
+                // found again by record number; the paths would only take memory
+                e.path = Vec::new();
+                size += e.size + ntfs_index::FRAME_LEN;
+            }
+            selected += 1;
+            by_rule.insert("folder_index", 1);
+            found.push(Discovered {
+                rel: rel.clone(),
+                abs: spool_dir.join(format!("i{}", members.len())),
+                kind: Kind::File,
+                size: Some(size),
+                lossy_name: false,
+            });
+            let head = ntfs_index::frame_head(indexes[0].record, indexes[0].size).to_vec();
+            members.insert(
+                rel,
+                Member {
+                    vol: vi,
+                    content: Content::FolderIndexes(indexes),
                     head,
                 },
             );
@@ -835,6 +896,7 @@ pub fn open(
         counts.push(json!({
             "label": v.label, "evidence_instance": v.evidence_instance,
             "files_listed": listed, "files_selected": selected, "selected_by_rule": by_rule,
+            "folder_indexes": folder_indexes,
         }));
         // memory: the listing is rebuilt when the volume is next needed
         drop(o);
@@ -951,6 +1013,75 @@ impl Image {
     }
 }
 
+/// One spool file being written.
+struct SpoolFile<'a> {
+    out: File,
+    /// Runs of zeros may be left as holes.
+    sparse: bool,
+    /// Zeros not written yet.
+    hole: u64,
+    written: u64,
+    /// Why the output could not be written.
+    failed: Option<io::Error>,
+    usage: &'a SpoolUsage,
+    made: &'a mut u64,
+}
+
+impl SpoolFile<'_> {
+    /// An error here is one of the output, kept in `failed`.
+    fn write(&mut self, b: &[u8]) -> io::Result<()> {
+        let n = b.len() as u64;
+        if self.sparse && b.iter().all(|&x| x == 0) {
+            self.hole += n;
+        } else {
+            let s = if self.hole > 0 {
+                self.out
+                    .seek(SeekFrom::Current(self.hole as i64))
+                    .map(|_| ())
+            } else {
+                Ok(())
+            };
+            self.hole = 0;
+            if let Err(e) = s.and_then(|_| self.out.write_all(b)) {
+                self.failed = Some(e);
+                return Err(io::Error::other("spool write failed"));
+            }
+        }
+        self.written += n;
+        *self.made = self.written;
+        let now = self.usage.current.fetch_add(n, Ordering::SeqCst) + n;
+        self.usage.peak.fetch_max(now, Ordering::SeqCst);
+        self.usage.bytes.fetch_add(n, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Copy the content of `e`, at most the size it declares; how much came.
+    fn copy(&mut self, o: &mut Open, e: &FsEntry) -> io::Result<u64> {
+        let before = self.written;
+        o.read(e, &mut |r| {
+            let mut r = r.take(e.size);
+            let mut buf = vec![0u8; BUF];
+            loop {
+                let mut n = 0;
+                while n < buf.len() {
+                    let k = r.read(&mut buf[n..])?;
+                    if k == 0 {
+                        break;
+                    }
+                    n += k;
+                }
+                if n > 0 {
+                    self.write(&buf[..n])?;
+                }
+                if n < buf.len() {
+                    return Ok(());
+                }
+            }
+        })?;
+        Ok(self.written - before)
+    }
+}
+
 /// Copies selected files into spool files for one job and deletes them after.
 pub struct Spooler<'a> {
     img: &'a Image,
@@ -988,7 +1119,7 @@ impl<'a> Spooler<'a> {
         let v = &img.volumes[m.vol];
         self.seq += 1;
         let p = img.spool_dir.join(format!("{}-{}", self.tag, self.seq));
-        let mut out = fs::OpenOptions::new()
+        let out = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&p)
@@ -1005,74 +1136,66 @@ impl<'a> Spooler<'a> {
             })?);
         }
         let o = guard.as_mut().expect("opened above");
-        let want = m.entry.size;
-        let mut written: u64 = 0;
-        let mut hole: u64 = 0;
-        let mut write_err: Option<io::Error> = None;
-        let usage = &img.usage;
-        let idx = self.made.len() - 1;
-        let made = &mut self.made;
-        let r = o.read(&m.entry, &mut |r| {
-            let mut r = r.take(want);
-            let mut buf = vec![0u8; BUF];
-            loop {
-                let mut n = 0;
-                while n < buf.len() {
-                    let k = r.read(&mut buf[n..])?;
-                    if k == 0 {
+        let mut w = SpoolFile {
+            out,
+            sparse,
+            hole: 0,
+            written: 0,
+            failed: None,
+            usage: &img.usage,
+            made: &mut self.made.last_mut().expect("just added").1,
+        };
+        let r = match &m.content {
+            Content::File(e) => w.copy(o, e).and_then(|got| match got == e.size {
+                true => Ok(()),
+                false => Err(io::Error::other(format!(
+                    "volume {} gave {got} of its {} bytes",
+                    v.label, e.size
+                ))),
+            }),
+            Content::FolderIndexes(list) => (|| {
+                for e in list {
+                    w.write(&ntfs_index::frame_head(e.record, e.size))?;
+                    // An index that cannot be read to its end is filled up
+                    // with zeros, and the decoder reports it by its folder.
+                    let before = w.written;
+                    let _ = w.copy(o, e);
+                    if w.failed.is_some() {
                         break;
                     }
-                    n += k;
+                    let got = w.written - before;
+                    let zeros = [0u8; 4096];
+                    let mut left = e.size - got;
+                    while left > 0 {
+                        let n = left.min(zeros.len() as u64);
+                        w.write(&zeros[..n as usize])?;
+                        left -= n;
+                    }
+                    w.write(&ntfs_index::frame_tail(got))?;
                 }
-                if n == 0 {
-                    break;
-                }
-                let res = if sparse && buf[..n].iter().all(|&b| b == 0) {
-                    hole += n as u64;
-                    Ok(())
-                } else {
-                    let s = if hole > 0 {
-                        out.seek(SeekFrom::Current(hole as i64)).map(|_| ())
-                    } else {
-                        Ok(())
-                    };
-                    hole = 0;
-                    s.and_then(|_| out.write_all(&buf[..n]))
-                };
-                if let Err(e) = res {
-                    write_err = Some(e);
-                    return Err(io::Error::other("spool write failed"));
-                }
-                written += n as u64;
-                made[idx].1 = written;
-                let now = usage.current.fetch_add(n as u64, Ordering::SeqCst) + n as u64;
-                usage.peak.fetch_max(now, Ordering::SeqCst);
-                usage.bytes.fetch_add(n as u64, Ordering::SeqCst);
-                if n < buf.len() {
-                    break;
-                }
-            }
-            Ok(())
-        });
+                Ok(())
+            })(),
+        };
+        let SpoolFile {
+            out,
+            failed,
+            written,
+            ..
+        } = w;
         drop(guard);
-        if let Some(e) = write_err {
+        if let Some(e) = failed {
             return Err(SpoolError::Output(e));
         }
         if let Err(e) = r {
             return Err(SpoolError::Member(format!(
-                "reading it from volume {} failed after {written} of {want} bytes: {e}",
-                v.label
-            )));
-        }
-        if written != want {
-            return Err(SpoolError::Member(format!(
-                "volume {} gave {written} of its {want} bytes",
+                "reading it from volume {} failed after {written} bytes: {e}",
                 v.label
             )));
         }
         // a trailing hole: the file still has its full length
         out.set_len(written).map_err(SpoolError::Output)?;
         out.sync_all().map_err(SpoolError::Output)?;
+        let usage = &img.usage;
         usage.members.fetch_add(1, Ordering::SeqCst);
         Ok(p)
     }

@@ -302,6 +302,56 @@ def check_artifact(o, h, n, f, problems, counts):
 TIME_POS = {"created": 0, "modified": 1, "entry_modified": 2, "accessed": 3}
 
 
+def check_left_name(b, at, ev, got):
+    """The $FILE_NAME value of an index entry, or what is left of one, at `at`: its
+    name, and which of its times the event has. The times follow an index entry's
+    header and the folder's reference, the reference alone, or are the first thing left."""
+    for t in (at + 24, at + 8, at):
+        n = b[t + 56] if t + 58 <= len(b) else 0
+        if n and bytes(b[t + 58:t + 58 + 2 * n]).decode("utf-16-le", "replace") == ev["name"]:
+            times = struct.unpack_from("<4Q", b, t)
+            same = sorted(k for k, pos in TIME_POS.items() if times[pos] == got)
+            if same != sorted(ev["timestamps"]):
+                return ["%s have the event's time, event says %s" % (same, ev["timestamps"])]
+            return []
+    return ["no name %r at %d" % (ev["name"], at)]
+
+
+def ntfs_page(h, off, size):
+    """The `size`-byte page `off` is in, with its sector ends put back unless whoever
+    exported it did so, and the offset in it."""
+    h.seek(off - off % size)
+    r = bytearray(h.read(size))
+    if r[:4] in (b"INDX", b"RCRD"):
+        usa_off, usa_n = struct.unpack_from("<HH", r, 4)
+        for i in range(1, usa_n):
+            if i * 512 <= len(r) and r[i * 512 - 2:i * 512] == r[usa_off:usa_off + 2]:
+                r[i * 512 - 2:i * 512] = r[usa_off + 2 * i:usa_off + 2 * i + 2]
+    return r, off % size
+
+
+NTFS_ARTIFACTS = ("ntfs_index", "ntfs_log")
+
+
+def check_ntfs_event(h, o):
+    """Read an exported $I30's entry or a $LogFile record back at the event's offset."""
+    loc = o["locator"]
+    if o["source"]["artifact"] == "ntfs_index":
+        b, at = ntfs_page(h, loc["file_offset"], 4096)
+        t = o["time"]
+        return check_left_name(b, at, o["ntfs_index"], t["filetime"] if t["status"] == "valid" else int(t["raw"]))
+    b, at = ntfs_page(h, loc["file_offset"], 4096)
+    if b[:4] != b"RCRD" or at + 0x30 > len(b):
+        return ["no log page at offset %d" % loc["file_offset"]]
+    lsn, tx = struct.unpack_from("<Q", b, at)[0], struct.unpack_from("<I", b, at + 0x24)[0]
+    want = o["ntfs_log"].get("transaction_id", tx)
+    if lsn != loc["lsn"] or tx != want:
+        return ["log record %d of transaction %d at offset %d, event says %d of %d" % (lsn, tx, loc["file_offset"], loc["lsn"], want)]
+    if lsn not in o["ntfs_log"]["lsns"]:
+        return ["the record's number is not among the event's lsns"]
+    return []
+
+
 def check_mft_event(h, o, f):
     """Read the event's record and attribute from the input file and compare."""
     probs = []
@@ -328,6 +378,14 @@ def check_mft_event(h, o, f):
     want = (ev["record"]["entry"], seq) if is_base else (base & 0xFFFFFFFFFFFF, base >> 48)
     if (loc["mft_entry"], loc["mft_sequence"]) != want:
         probs.append("locator %s-%s, record says %s-%s" % (loc["mft_entry"], loc["mft_sequence"], *want))
+    tf = o["time"]
+    got = tf["filetime"] if tf["status"] == "valid" else int(tf["raw"])
+    if ev["attribute"] == "$FILE_NAME (slack)":
+        at = ev["record_offset"]
+        used = struct.unpack_from("<I", r, 0x18)[0]
+        if at < used:
+            return probs + ["a name in the record's unused end is at %d, before its end %d" % (at, used)]
+        return probs + check_left_name(r, at, ev, got)
     typ = 0x10 if ev["attribute"] == "$STANDARD_INFORMATION" else 0x30
     a = struct.unpack_from("<H", r, 0x14)[0]
     while a + 8 <= rs:
@@ -337,8 +395,6 @@ def check_mft_event(h, o, f):
         if t == typ and r[a + 8] == 0 and struct.unpack_from("<H", r, a + 14)[0] == ev["attribute_instance"]:
             vo = a + struct.unpack_from("<H", r, a + 20)[0] + (8 if typ == 0x30 else 0)
             times = struct.unpack_from("<4Q", r, vo)
-            tf = o["time"]
-            got = tf["filetime"] if tf["status"] == "valid" else int(tf["raw"])
             for name in ev["timestamps"]:
                 if times[TIME_POS[name]] != got:
                     probs.append("%s %s is %d in the record, event says %d" % (ev["attribute"], name, times[TIME_POS[name]], got))
@@ -2019,6 +2075,7 @@ def main(out, inp):
     applog_counts = collections.Counter()
     srum_counts = collections.Counter()
     etl_counts = collections.Counter()
+    ntfs_counts = collections.Counter()
     etl_cache = EtlCache()
     pst_counts = collections.Counter()
     journal_counts = collections.Counter()
@@ -2071,6 +2128,9 @@ def main(out, inp):
                 problems.extend("event line %d: %s" % (n, p) for p in check_mft_event(h, o, f))
             elif s.get("artifact") == "usn":
                 problems.extend(check_usn_record(h, n, f["relative_path"], o))
+            elif s.get("artifact") in NTFS_ARTIFACTS:
+                problems.extend("event line %d: %s" % (n, p) for p in check_ntfs_event(h, o))
+                ntfs_counts[s["artifact"]] += 1
             elif s.get("artifact") in SHELL_ARTIFACTS:
                 problems.extend("event line %d: %s" % (n, p) for p in check_shell_event(h, o, f, shell_counts))
             elif s.get("artifact") in LOG_ARTIFACTS:
@@ -2130,7 +2190,7 @@ def main(out, inp):
                     if ft != o["written_time"].get("filetime") and o["written_time"]["status"] == "valid":
                         problems.append("event line %d: header FILETIME %d, event says %s" % (n, ft, o["written_time"].get("filetime")))
             for tk in ("time", "written_time"):
-                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits", "live_data", "user_access_logging") + WINFILE_ARTIFACTS + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS + PROFILE_SQLITE + PROFILE_FILES:
+                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits", "live_data", "user_access_logging") + WINFILE_ARTIFACTS + NTFS_ARTIFACTS + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS + PROFILE_SQLITE + PROFILE_FILES:
                     continue
                 t = o[tk]
                 if t["status"] == "valid":
@@ -2143,7 +2203,7 @@ def main(out, inp):
                     problems.append("event line %d: bad time status" % n)
             key = (0, o["time"]["filetime"]) if o["time"]["status"] == "valid" else (1, 0)
             # the new artifacts break ties by the event's index in its file
-            tie = loc["item"] if s.get("artifact") in SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS + WINFILE_ARTIFACTS + PROFILE_SQLITE + PROFILE_FILES + ("srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits", "live_data", "user_access_logging") else loc["file_offset"]
+            tie = loc["item"] if s.get("artifact") in NTFS_ARTIFACTS + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS + WINFILE_ARTIFACTS + PROFILE_SQLITE + PROFILE_FILES + ("srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits", "live_data", "user_access_logging") else loc["file_offset"]
             key = key + (s["relative_path"].encode("utf-8"), tie)
             if prev is not None and key < prev:
                 problems.append("event line %d: out of order" % n)

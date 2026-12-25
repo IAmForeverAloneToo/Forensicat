@@ -29,6 +29,9 @@ pub fn select(path: &[String], stream: Option<&str>) -> Option<&'static str> {
     if l == ["$mft"] {
         return Some("mft");
     }
+    if l == ["$logfile"] {
+        return Some("ntfs_log");
+    }
     if name.ends_with(".evtx") {
         return Some("event_log");
     }
@@ -308,6 +311,8 @@ mod tests {
     #[test]
     fn selects_the_decoded_artifacts() {
         assert_eq!(s("$MFT"), Some("mft"));
+        assert_eq!(s("$LogFile"), Some("ntfs_log"));
+        assert_eq!(s("Users/a/$LogFile"), None);
         assert_eq!(s("$Extend/$UsnJrnl:$J"), Some("usn_journal"));
         assert_eq!(s("$Extend/$UsnJrnl:$Max"), None);
         assert_eq!(

@@ -179,7 +179,10 @@ def compare(forensicat_path, plaso_path, root):
             fr, at = FREF.search(r["desc"]), ATTR.search(r["desc"])
             return (rel, fr.group(1) if fr else None, at.group(1) if at else None,
                     r["date"], r["time"], r["MACB"])
-        a = collections.Counter(key(r, r["filename"]) for r in forensicat.get("forensicat/mft", []))
+        # Plaso does not read the unused end of a record
+        mine = [r for r in forensicat.get("forensicat/mft", []) if "$FILE_NAME (slack)" not in r["short"]]
+        cat["mft_names_in_slack_only_in_forensicat"] += len(forensicat.get("forensicat/mft", [])) - len(mine)
+        a = collections.Counter(key(r, r["filename"]) for r in mine)
         b = collections.Counter()
         for r in plaso.get("mft", []):
             if r["sourcetype"] != "NTFS file stat":

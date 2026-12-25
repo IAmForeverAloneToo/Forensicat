@@ -374,6 +374,12 @@ fn tool_meta() -> Value {
                 "source": usn_source::DECODER_SOURCE,
                 "path_resolver": usn_source::PATH_RESOLVER,
             },
+            "ntfs_index": {"decoder": crate::ntfs::INDEX_DECODER, "path_resolver": usn_source::PATH_RESOLVER},
+            "ntfs_log": {
+                "decoder": crate::ntfs::LOG_DECODER,
+                "source": crate::ntfs::LOG_DECODER_SOURCE,
+                "path_resolver": usn_source::PATH_RESOLVER,
+            },
             "registry": {"decoder": crate::registry::DECODER, "source": crate::registry::DECODER_SOURCE},
             "prefetch": {"decoder": crate::artifacts::DECODERS[0].0, "source": crate::artifacts::DECODERS[0].1},
             "lnk": {"decoder": crate::artifacts::DECODERS[1].0, "source": crate::artifacts::DECODERS[1].1},
@@ -469,6 +475,8 @@ struct JobResult {
 /// time zone (for local times), or why there is none.
 pub struct JobCx<'a> {
     pub mfts: &'a [(String, PathBuf)],
+    /// The USN journals, for the `$LogFile` of the same volume.
+    pub journals: &'a [(String, PathBuf)],
     pub zone: Result<crate::localtime::Zone, String>,
     /// Where browser databases are copied with their WAL or journal
     /// (`<out>/.forensicat-work/sqlite`), one subdirectory per job, removed after it.
@@ -764,6 +772,12 @@ fn run_inner(
         .filter(|d| d.kind == Kind::File && named_mft(d))
         .map(|d| (d.rel.clone(), d.abs.clone()))
         .collect();
+    // Every USN journal, for the $LogFile of the same volume.
+    let journals: Vec<(String, PathBuf)> = found
+        .iter()
+        .filter(|d| d.kind == Kind::File && usn_source::is_usn_journal_name(&d.rel))
+        .map(|d| (d.rel.clone(), d.abs.clone()))
+        .collect();
     // Linux systems (the folder above etc/): their time zones and accounts,
     // before any of their logs is read
     let linux = {
@@ -849,6 +863,7 @@ fn run_inner(
         };
         let cx = JobCx {
             mfts: &mfts,
+            journals: &journals,
             zone,
             sqlite_work: &sqlite_work,
             software,
@@ -1307,7 +1322,7 @@ fn run_inner(
         "evidence_instance": ev,
         "input": input_meta,
         "artifact_types_decoded": [
-            "evtx", "mft", "usn", crate::registry::ARTIFACT_HIVE, crate::registry::ARTIFACT_LOG,
+            "evtx", "mft", "usn", crate::ntfs::ARTIFACT_INDEX, crate::ntfs::ARTIFACT_LOG, crate::registry::ARTIFACT_HIVE, crate::registry::ARTIFACT_LOG,
             crate::collector::ARTIFACT_METADATA, crate::collector::ARTIFACT_LOG,
             crate::artifacts::PREFETCH, crate::artifacts::LNK, crate::artifacts::JUMP_LIST, crate::artifacts::RECYCLE_BIN,
             crate::artifacts::PCA, crate::artifacts::SETUPAPI, crate::artifacts::FIREWALL_LOG,
@@ -1931,6 +1946,12 @@ fn process_with(
         } else {
             Err("named like an $MFT export (MFT or *.mft) but no FILE record header in its first 64 KiB; not decoded")
         }
+    } else if crate::ntfs::log::has_log_name(&d.rel) || crate::ntfs::log::has_log_head(&d.abs) {
+        Ok(crate::ntfs::ARTIFACT_LOG)
+    } else if crate::ntfs::index::has_index_name(&d.rel)
+        || crate::ntfs::index::has_index_head(&d.abs)
+    {
+        Ok(crate::ntfs::ARTIFACT_INDEX)
     } else if crate::srum::sidecar_kind(&d.rel).is_some() {
         Err("named like an ESE transaction log, checkpoint or flush map of the SRUM database (SRU*.log, SRU.chk, SRUres*.jrs, SRUDB.jfm) with no SRUDB.dat beside it; ESE logs are not read")
     } else if crate::webcache::sidecar_kind(&d.rel).is_some() {
@@ -1952,7 +1973,7 @@ fn process_with(
                 Ok(k.artifact())
             }
             Ok(crate::artifacts::Detection::Unsupported(why)) => Err(why),
-            _ => Err("not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript, Defender DetectionHistory, scheduled task, BITS queue, Notepad or systemd journal signature, no live-data header, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline, push notification, EventTranscript, app permission and unencrypted Recall databases (SQLite, recognised by their tables), the other files of a browser profile (settings, bookmarks, session files, logins, add-ons and caches), Notepad tab files, Windows error reports (Report.wer), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), scheduled tasks (task XML and .job files), User Access Logging databases (ESE, recognised by their CLIENTS and ROLE_ACCESS tables), BITS databases (ESE, recognised by their Jobs and Files tables) and older BITS queue files, Outlook PST and OST files (recognised by the !BDN header), ETL trace logs, systemd journals (recognised by the LPKSHHRH signature), and Linux login records (wtmp, btmp, utmp, lastlog, lastlog2.db, wtmpdb), syslog files, audit logs, shell histories and package manager logs, and live data (recognised by the forensicat.live/ header)"),
+            _ => Err("not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript, Defender DetectionHistory, scheduled task, BITS queue, Notepad or systemd journal signature, no live-data header, no folder index or $LogFile header, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, $LogFile, exported folder indexes ($I30), registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline, push notification, EventTranscript, app permission and unencrypted Recall databases (SQLite, recognised by their tables), the other files of a browser profile (settings, bookmarks, session files, logins, add-ons and caches), Notepad tab files, Windows error reports (Report.wer), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), scheduled tasks (task XML and .job files), User Access Logging databases (ESE, recognised by their CLIENTS and ROLE_ACCESS tables), BITS databases (ESE, recognised by their Jobs and Files tables) and older BITS queue files, Outlook PST and OST files (recognised by the !BDN header), ETL trace logs, systemd journals (recognised by the LPKSHHRH signature), and Linux login records (wtmp, btmp, utmp, lastlog, lastlog2.db, wtmpdb), syslog files, audit logs, shell histories and package manager logs, and live data (recognised by the forensicat.live/ header)"),
         }
     };
     let artifact = match artifact {
@@ -1974,7 +1995,7 @@ fn process_with(
             });
         }
     };
-    let is_usn = artifact == "usn";
+    let is_ntfs = crate::ntfs::ARTIFACTS.contains(&artifact);
     let src = SourceRef {
         source_id: source_id.clone(),
         relative_path: d.rel.clone(),
@@ -1983,7 +2004,7 @@ fn process_with(
     };
     // The $MFT a journal is paired with, and its identity (hashed before
     // and after, like every input, so a change is caught).
-    let mft_choice = if is_usn {
+    let mft_choice = if artifact == "usn" || is_ntfs {
         match usn_source::choose_mft(&d.rel, cx.mfts) {
             MftChoice::One { rel, abs } => match mat(&rel, &abs) {
                 Ok(abs) => MftChoice::One { rel, abs },
@@ -2004,6 +2025,22 @@ fn process_with(
             .map(|h| (discover::source_id(rel, &h), h)),
         _ => None,
     };
+    // A $LogFile is also compared with the $J of the same volume: the one
+    // journal that is paired with the same $MFT.
+    let mut journal = None;
+    if let (crate::ntfs::ARTIFACT_LOG, MftChoice::One { rel: mft, .. }) = (artifact, &mft_choice) {
+        let mut same = cx.journals.iter().filter(|(j, _)| {
+            matches!(usn_source::choose_mft(j, cx.mfts), MftChoice::One { rel, .. } if rel == *mft)
+        });
+        if let (Some((rel, abs)), None) = (same.next(), same.next()) {
+            journal = match mat(rel, abs) {
+                Ok(abs) => Some((rel.as_str(), abs)),
+                Err(crate::zip_input::SpoolError::Output(e)) => return Err(e),
+                // the journal's own entry reports it
+                Err(crate::zip_input::SpoolError::Member(_)) => None,
+            };
+        }
+    }
     let res = catch_unwind(AssertUnwindSafe(|| match artifact {
         _ if shell_kind.is_some() => {
             let beside: Vec<(&str, &Path)> = beside
@@ -2016,6 +2053,19 @@ fn process_with(
         "mft" => mft_source::process(&d.abs, &src, sink).map(Stats::Mft),
         "usn" => usn_source::process(&d.abs, &src, &mft_choice, mft_identity.clone(), sink)
             .map(Stats::Usn),
+        crate::ntfs::ARTIFACT_LOG => crate::ntfs::log::process(
+            &d.abs,
+            &src,
+            &mft_choice,
+            mft_identity.clone(),
+            journal.as_ref().map(|(rel, abs)| (*rel, abs.as_path())),
+            sink,
+        )
+        .map(|s| Stats::Shell(Box::new(s))),
+        crate::ntfs::ARTIFACT_INDEX => {
+            crate::ntfs::index::process(&d.abs, &src, &mft_choice, mft_identity.clone(), sink)
+                .map(|s| Stats::Shell(Box::new(s)))
+        }
         _ => evtx_source::process(&d.abs, &src, sink).map(Stats::Evtx),
     }));
     let stats = match res {
@@ -2047,11 +2097,19 @@ fn process_with(
         .map(|h| h != sha_before)
         .unwrap_or(true);
     let mut stats = stats;
-    if let (Some(Stats::Usn(u)), MftChoice::One { abs, .. }, Some((_, h))) =
+    if let (Some(s), MftChoice::One { abs, .. }, Some((_, h))) =
         (&mut stats, &mft_choice, &mft_identity)
     {
         if discover::sha256_file(abs).map(|n| &n != h).unwrap_or(true) {
-            u.mft.changed = true;
+            match s {
+                Stats::Usn(u) => u.mft.changed = true,
+                Stats::Shell(s) => {
+                    if let Some(n) = &mut s.ntfs {
+                        n["mft"]["changed"] = true.into();
+                    }
+                }
+                _ => {}
+            }
             changed = true;
         }
     }
@@ -2068,7 +2126,15 @@ fn process_with(
             Disposition::ParsedNoEvents,
             "decoded; the file records no times (no run time, entry or link)".to_string(),
         ),
-        (true, false) if shell_kind.is_some() && unreadable => (
+        (false, false) if artifact == crate::ntfs::ARTIFACT_LOG => (
+            Disposition::ParsedNoEvents,
+            "decoded; the log records no change to a file's name or times".to_string(),
+        ),
+        (false, false) if artifact == crate::ntfs::ARTIFACT_INDEX => (
+            Disposition::ParsedNoEvents,
+            "decoded; the index holds no names to report".to_string(),
+        ),
+        (true, false) if (shell_kind.is_some() || is_ntfs) && unreadable => (
             Disposition::Failed,
             "the file could not be decoded as the format its signature declares; see errors.jsonl"
                 .to_string(),
@@ -2390,6 +2456,16 @@ fn reconcile(
                         || (loc["table"].as_str().is_some()
                             && loc["row"].as_u64().is_some()
                             && loc["page"].as_u64().is_some()))
+            }
+            crate::ntfs::ARTIFACT_INDEX => {
+                off = loc["item"].as_u64();
+                off.is_some()
+                    && (loc["file_offset"].as_u64().is_some()
+                        || loc["index_offset"].as_u64().is_some())
+            }
+            crate::ntfs::ARTIFACT_LOG => {
+                off = loc["item"].as_u64();
+                off.is_some() && loc["lsn"].as_u64().is_some()
             }
             // ETL: the buffer and the record's offset in it (and its file
             // offset when the buffer is not compressed)

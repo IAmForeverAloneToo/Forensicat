@@ -18,7 +18,9 @@ that changed.
 
 This release decodes Windows event logs (`.evtx`), collected `$MFT` files
 ([docs/mft.md](docs/mft.md)), NTFS USN change journals (`$Extend\$UsnJrnl:$J`, collected as a
-file; a journal's records get full paths from the `$MFT` collected with it), and registry hives
+file; a journal's records get full paths from the `$MFT` collected with it), names of deleted files
+in folder indexes (`$I30`) and the changes in the transaction log (`$LogFile`,
+[docs/ntfs-deep.md](docs/ntfs-deep.md)), and registry hives
 (`regf` files such as SYSTEM, SOFTWARE, NTUSER.DAT) with their `.LOG1`/`.LOG2` transaction logs,
 which are replayed in memory only ([docs/registry.md](docs/registry.md)), and Prefetch files
 (Windows XP to 11, compressed ones included), shortcuts (LNK), automatic and custom jump lists and
@@ -214,13 +216,14 @@ logs; every difference is explained in [docs/sigma.md](docs/sigma.md).
 ### Identity and location of every event and error
 
 Every event and error carries `source.source_id`, `source.relative_path` (with `/` separators),
-`source.evidence_instance` and `source.artifact` (`evtx`, `mft`, `usn`, `registry_hive`, `prefetch`, `lnk`, `jump_list`, `recycle_bin`, `pca`, `setupapi`, `firewall_log`, `powershell_transcript`, `defender_detection`, `systemd_journal`, `live_data` and the others named in [docs/exports.md](docs/exports.md)). The source ID is `forensicat-src-` followed by 16 hex
+`source.evidence_instance` and `source.artifact` (`evtx`, `mft`, `usn`, `ntfs_index`, `ntfs_log`, `registry_hive`, `prefetch`, `lnk`, `jump_list`, `recycle_bin`, `pca`, `setupapi`, `firewall_log`, `powershell_transcript`, `defender_detection`, `systemd_journal`, `live_data` and the others named in [docs/exports.md](docs/exports.md)). The source ID is `forensicat-src-` followed by 16 hex
 digits of SHA-256 over the relative path and the file's SHA-256, so it is stable across runs and
 machines and changes when the content does. EVTX events carry `locator.chunk_number`,
 `locator.file_offset` (the byte offset of the record in the file) and `locator.record_number`;
 `$MFT` events carry `locator.file_offset`, `locator.mft_entry` and `locator.mft_sequence` (the
 file's base record reference). USN events carry `locator.file_offset` and `locator.usn` (the
-record's USN). Registry events carry `locator.file_offset` and `cell_offset` of the key and
+record's USN), `$LogFile` events `locator.file_offset` and `locator.lsn`, and folder index entries
+`locator.file_offset`, or `folder_entry` and `index_offset` when read from a disk image. Registry events carry `locator.file_offset` and `cell_offset` of the key and
 `image` (`primary`, or `recovered` after log replay). Prefetch, LNK, jump list and Recycle Bin
 events carry `locator.item` (the event's position in its file) and, where the record has one,
 `file_offset`, a DestList entry number or a custom jump list category and link index. The text logs
@@ -376,6 +379,7 @@ FORENSICAT_SMALL_VOLUME=/mnt/forensicat-small FORENSICAT_PIVOT_SAMPLES=.samples-
 
 - [docs/decoder-evaluation.md](docs/decoder-evaluation.md): why the EVTX decoder is the Rust `evtx` crate.
 - [docs/mft.md](docs/mft.md): `$MFT` input: detection, events, times, paths, damage handling, memory.
+- [docs/ntfs-deep.md](docs/ntfs-deep.md): deleted names in folder indexes and `$MFT` records, and the changes in the `$LogFile`: what a left-over name says, how times and paths are found, and the verification against `dfir_ntfs`, the Sleuth Kit and volumes with known changes.
 - [docs/usn-decoder-evaluation.md](docs/usn-decoder-evaluation.md): why the USN decoder is `sootmark-usn`.
 - [docs/registry.md](docs/registry.md): registry hives, log replay, the evidence time zone, and their verification.
 - [docs/exports.md](docs/exports.md): the l2tcsv and body file exports, their references and their verification.

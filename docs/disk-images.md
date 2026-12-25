@@ -99,11 +99,17 @@ What differs between an image and a collection:
 
 A selected file is then checked by content exactly as in a folder, so a file that only has the
 right name is `unsupported`. The other way round, a PST or a trace renamed to another extension is
-recognised by its content in a folder, but read from an image only with `--image-files all`. `--image-files all` takes every allocated file and stream instead
-(every one is hashed into the manifest; only decodable ones add events).
+recognised by its content in a folder, but read from an image only with `--image-files all`, which takes
+every allocated file and stream (every one is hashed into the manifest; only decodable ones add events).
 A decoder added later needs a target or a rule in the list to be read from images.
 
-Deleted files and slack are not carved; the snapshots are where earlier versions of files come from.
+For an NTFS volume one more file is added, `<volume>/$I30`: the indexes of all its folders, one after
+another, from which deleted names are read ([ntfs-deep.md](ntfs-deep.md)). It is made by Forensicat, so
+it is not counted as a selected file.
+
+The contents of deleted files and the unallocated space are not searched; the snapshots are where
+earlier versions of files come from. The names of deleted files are read from the `$MFT`, the folder
+indexes and the `$LogFile`.
 
 ## How files are read
 

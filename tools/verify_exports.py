@@ -75,6 +75,10 @@ def expected_macb(o):
         return "M..B" if same else "...B"
     if a == "usn":
         return "..C."
+    if a == "ntfs_index":
+        return o["ntfs_index"]["macb"]
+    if a == "ntfs_log":
+        return {"file_created": "...B", "file_deleted": "M..."}.get(o["ntfs_log"]["operation"], "..C.")
     if a == "registry_hive":
         # key_last_write, and the value parsers' times (docs/exports.md)
         return REGISTRY_FIELD_MACB.get(o["time"]["field"], "....")
@@ -256,8 +260,12 @@ REGISTRY_FIELD_MACB = {
 
 def expected_inode(o):
     a = o["source"]["artifact"]
-    if a == "mft":
+    if a == "mft" and o["event"]["attribute"] != "$FILE_NAME (slack)":
         return str(o["locator"]["mft_entry"])
+    if a in ("mft", "ntfs_index", "ntfs_log"):
+        # the file the name or the change is about, when it is known
+        e = o["event" if a == "mft" else a].get("file", {}).get("entry")
+        return "-" if e is None else str(e)
     if a == "usn":
         e = o["usn"]["file_reference"].get("entry")
         return "-" if e is None else str(e)

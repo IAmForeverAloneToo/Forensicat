@@ -29,6 +29,7 @@ on:
       - '!tools/linux-vm/**'
       - '!tools/live-eval/**'
       - '!tools/memory-eval/**'
+      - '!tools/ntfs-eval/**'
       - '!tools/task-bits-eval/**'
       - '!tools/applog-eval/**'
       - '!scripts/ci/scope*.py'

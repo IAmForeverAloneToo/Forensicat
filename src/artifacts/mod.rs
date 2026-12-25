@@ -700,6 +700,10 @@ pub struct Stats {
     /// (`crate::live`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub live: Option<Box<serde_json::Value>>,
+    /// Folder indexes and the transaction log: the paired `$MFT` and what was
+    /// read (`crate::ntfs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ntfs: Option<Box<serde_json::Value>>,
     /// Live data: what the joins of `crate::live::join` need of the file.
     #[serde(skip)]
     pub live_kept: Option<Box<crate::live::Kept>>,

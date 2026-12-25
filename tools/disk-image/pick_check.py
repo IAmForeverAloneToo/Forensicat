@@ -49,7 +49,8 @@ def main():
     read = {}
     for f in out["files"]:
         label, path = f["relative_path"].split("/", 1)
-        if label in labels and not (is_metadata(path) and label in folders):
+        # $I30 is made by forensicat, of the volume's folder indexes
+        if label in labels and path != "$I30" and not (is_metadata(path) and label in folders):
             read[f["relative_path"].lower()] = f["sha256"]
     bad += [f"only pounce takes {p}" for p in sorted(set(took) - set(read))]
     for p in sorted(set(took) & set(read)):

@@ -26,6 +26,7 @@ on:
       - '!tools/linux-vm/**'
       - '!tools/live-eval/**'
       - '!tools/memory-eval/**'
+      - '!tools/ntfs-eval/**'
       - '!tools/windb-eval/**'
       - '!scripts/ci/scope*.py'
       - '!.github/workflows/**'

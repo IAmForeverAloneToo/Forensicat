@@ -78,6 +78,7 @@ By default only the files Forensicat decodes are taken from each volume, chosen 
 |---|---|
 | `mft` | `$MFT` at the volume root |
 | `usn_journal` | `$Extend\$UsnJrnl`, stream `$J` |
+| `ntfs_log` | `$LogFile` at the volume root ([ntfs-deep.md](ntfs-deep.md)) |
 | `event_log` | `*.evtx` anywhere |
 | `registry` | `NTUSER.DAT`, `UsrClass.dat`, `Amcache.hve` anywhere; `SYSTEM`, `SOFTWARE`, `SAM`, `SECURITY`, `DEFAULT` in a `config` or `RegBack` folder; and the `.LOG`, `.LOG1`, `.LOG2` beside each |
 | `prefetch`, `lnk`, `jump_list` | `*.pf`, `*.lnk`, `*.automaticDestinations-ms`, `*.customDestinations-ms` anywhere, and every file in a `CustomDestinations` folder (Explorer's temporary copies; the decoder keeps only those with the custom jump list header and footer) |
@@ -103,7 +104,13 @@ right name is `unsupported`. `--image-files all` takes every allocated file and 
 `input.listing` gives, per volume, the files listed, the files selected and the count per rule.
 A decoder added later needs a rule here to be read from images.
 
-Deleted files and slack are not carved; the snapshots are where earlier versions of files come from.
+For an NTFS volume one more file is added, `<volume>/$I30`: the indexes of all its folders, one after
+another, from which deleted names are read ([ntfs-deep.md](ntfs-deep.md)). It is made by Forensicat, so
+it is not counted as a selected file.
+
+The contents of deleted files and the unallocated space are not searched; the snapshots are where
+earlier versions of files come from. The names of deleted files are read from the `$MFT`, the folder
+indexes and the `$LogFile`.
 
 ## How files are read
 

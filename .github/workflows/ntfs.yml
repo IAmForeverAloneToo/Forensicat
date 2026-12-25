@@ -33,7 +33,7 @@ on:
       - '!.github/workflows/**'
       - .github/workflows/ntfs.yml
   push:
-    branches: [main, claude/project-thread-7s4mkt] # the second one only until the pull request opens
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -47,8 +47,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
-  # names on the test volume are not in the Windows console's code page
-  PYTHONUTF8: "1"
   # dfir_ntfs 1.1.20 (GPL-3.0), a test reference only: fetched here, never shipped
   DFIR_NTFS: ec3ae0884048ade106c91a68dab7c9fb3af393bf
 
@@ -161,12 +159,12 @@ jobs:
           T="$RUNNER_TEMP/truth"; O="$RUNNER_TEMP/out-truth"
           ./target/release/forensicat.exe timeline "$T/truth.vhd" --out "$O" --evidence-instance truth
           rc=0
-          python -I tools/ntfs-eval/volume_truth.py check "$O" "$T/truth.json" --log --at-least 60 || rc=1
+          python -X utf8 -I tools/ntfs-eval/volume_truth.py check "$O" "$T/truth.json" --log --at-least 60 || rc=1
           V="$(python -I -c 'import json, sys; print(next(f["relative_path"] for f in json.load(open(sys.argv[1], encoding="utf-8"))["files"] if f["artifact"] == "ntfs_log").split("/")[0])' "$O/manifest.json")"
           at="$(tr -d '\r\n' < "$T/offset.txt")"
-          python -I tools/ntfs-eval/names_check.py "$RUNNER_TEMP/dfir_ntfs" "$O" "$T/truth.vhd" --offset "$at" || rc=1
-          python -I tools/ntfs-eval/extract.py "$RUNNER_TEMP/dfir_ntfs" "$T/truth.vhd" "$at" "$RUNNER_TEMP/files/$V"
-          python -I tools/ntfs-eval/logfile_check.py "$RUNNER_TEMP/dfir_ntfs" "$O" "$RUNNER_TEMP/files" || rc=1
+          python -X utf8 -I tools/ntfs-eval/names_check.py "$RUNNER_TEMP/dfir_ntfs" "$O" "$T/truth.vhd" --offset "$at" || rc=1
+          python -X utf8 -I tools/ntfs-eval/extract.py "$RUNNER_TEMP/dfir_ntfs" "$T/truth.vhd" "$at" "$RUNNER_TEMP/files/$V"
+          python -X utf8 -I tools/ntfs-eval/logfile_check.py "$RUNNER_TEMP/dfir_ntfs" "$O" "$RUNNER_TEMP/files" || rc=1
           exit $rc
 
       - name: Keep the volume when a check failed

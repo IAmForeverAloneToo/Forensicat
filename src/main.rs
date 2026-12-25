@@ -71,12 +71,14 @@ fn real_main(args: Vec<String>) -> i32 {
     }
     if args.iter().any(|a| a == "-V" || a == "--version") {
         println!(
-            "forensicat {} (EVTX decoder: {} {}; $MFT decoder: {} {})",
+            "forensicat {} (EVTX decoder: {} {}; $MFT decoder: {} {}; $LogFile decoder: {} {})",
             run::TOOL_VERSION,
             run::DECODER,
             run::DECODER_SOURCE,
             forensicat::mft_source::DECODER,
-            forensicat::mft_source::DECODER_SOURCE
+            forensicat::mft_source::DECODER_SOURCE,
+            forensicat::ntfs::LOG_DECODER,
+            forensicat::ntfs::LOG_DECODER_SOURCE
         );
         return 0;
     }

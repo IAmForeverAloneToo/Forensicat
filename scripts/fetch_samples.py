@@ -21,7 +21,7 @@ import urllib.parse
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
-ATTEMPTS = 4
+ATTEMPTS = 6
 
 
 def sha256(path):
@@ -77,7 +77,7 @@ def download(urls, work):
             return {}
         if attempt + 1 < ATTEMPTS:
             print(f"fetch-samples: {len(bad)} of {len(todo)} downloads to repeat", file=sys.stderr)
-            time.sleep(2 * (attempt + 1))
+            time.sleep(5 * 2 ** attempt)  # the server says 503 for a minute or two at times
         todo = bad
     for want, url in todo.items():
         print(f"HASH MISMATCH: got {got[want]} want {want} ({url})", file=sys.stderr)

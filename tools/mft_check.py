@@ -202,7 +202,8 @@ def main(argv):
     with open(os.path.join(out, "timeline.jsonl"), encoding="utf-8") as fh:
         for line in fh:
             o = json.loads(line)
-            if o["source"]["source_id"] in mft_files:
+            # libfsntfs does not read the unused end of a record (tools/ntfs-eval/names_check.py does)
+            if o["source"]["source_id"] in mft_files and o["event"]["attribute"] != "$FILE_NAME (slack)":
                 events[o["source"]["source_id"]].append(o)
     diffs = collections.Counter()
     examples = {}

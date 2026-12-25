@@ -871,11 +871,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sootmark-common",
  "sootmark-defender",
  "sootmark-disk",
  "sootmark-ese",
  "sootmark-ewf",
  "sootmark-journal",
+ "sootmark-ntfslog",
  "sootmark-prefetch",
  "sootmark-recyclebin",
  "sootmark-shell",
@@ -2539,6 +2541,15 @@ name = "sootmark-journal"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63fdcc87fe543caccd99921f9ec635a6907f9d4f7d7b4f84e9c9c6493709d7ed"
+dependencies = [
+ "sootmark-common",
+]
+
+[[package]]
+name = "sootmark-ntfslog"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a168d720c549bb67c3a4380b07731ac5aa58b8dd8a7792100e9f9a4bd8c062bb"
 dependencies = [
  "sootmark-common",
 ]

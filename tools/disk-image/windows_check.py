@@ -12,7 +12,8 @@ with the default selection. Windows is the reference here:
   - every file Forensicat read from p1-vss1 has the SHA-256 Get-FileHash gave before
     the snapshot (before.json), every file it read from p1 the SHA-256 after
     the changes (after.json), and the files are exactly those of each list
-    (plus the volume's own $MFT, $Boot, $LogFile and $Extend/$UsnJrnl): the deleted Prefetch
+    (plus the volume's own $MFT, $Boot, $LogFile and $Extend/$UsnJrnl, and the $I30
+    Forensicat makes of its folder indexes): the deleted Prefetch
     file is in the snapshot only, the new one in the live volume only, and
     the firewall log differs between them
   - every update sequence number fsutil usn readjournal printed is a USN
@@ -70,7 +71,7 @@ def main():
         if s["label"] != "p1-vss1" or s["evidence_instance"] != m["evidence_instance"] + "@p1-vss1":
             bad.append("snapshot label or evidence instance: %s %s" % (s["label"], s["evidence_instance"]))
     files = {f["relative_path"]: f for f in m["files"]}
-    own = {"$MFT", "$Boot", "$LogFile", "$Extend/$UsnJrnl:$J", "$Extend/$UsnJrnl:$Max"}
+    own = {"$MFT", "$Boot", "$LogFile", "$I30", "$Extend/$UsnJrnl:$J", "$Extend/$UsnJrnl:$Max"}
     for label, ref_name in (("p1-vss1", "before.json"), ("p1", "after.json")):
         ref = load(work, ref_name)
         got = {r.split("/", 1)[1]: f for r, f in files.items() if r.split("/", 1)[0] == label}

@@ -1657,6 +1657,210 @@ BROWSER_TIME_COLUMN = {
 }
 
 
+# The other files of a browser profile (docs/browser-profile.md): databases, JSON files, session
+# files and caches, each read here again with Python alone.
+PROFILE_SQLITE = ("chromium_logins", "chromium_top_sites", "chromium_shortcuts", "chromium_favicons",
+                  "chromium_media_history", "chromium_action_predictor", "chromium_site_interactions",
+                  "edge_collections", "firefox_form_history", "firefox_permissions", "firefox_favicons",
+                  "firefox_content_prefs")
+PROFILE_FILES = ("chromium_preferences", "chromium_bookmarks", "chromium_sessions", "chromium_cache",
+                 "firefox_logins", "firefox_addons", "firefox_session", "firefox_cache")
+
+
+def profile_sql_ticks(a, o, db, con, row):
+    """FILETIME ticks of a row's time column, by the unit its browser writes, or None"""
+    loc = o["locator"]
+    col = o["time"]["field"].split()[-1]
+    if a == "chromium_cache":
+        if o[a]["kind"] == "cache_entry_used":
+            return row["last_used"] * 10
+        return http_response(row["head"])[1] * 10
+    if a == "chromium_favicons":   # the newest of the icon's sizes
+        icon = row["icon_id"] if loc["table"] == "icon_mapping" else row["id"]
+        return con.execute("SELECT max(%s) FROM favicon_bitmaps WHERE icon_id = ?" % col, (icon,)).fetchone()[0] * 10
+    if a == "firefox_favicons" and loc["table"] == "moz_pages_w_icons":
+        v = con.execute("SELECT max(i.expire_ms) FROM moz_icons i JOIN moz_icons_to_pages p ON p.icon_id = i.id WHERE p.page_id = ?", (row["id"],)).fetchone()[0]
+    else:
+        v = row[col]
+    if a == "chromium_media_history":
+        return v * 10**7
+    if a.startswith("chromium_"):
+        return v * 10
+    if a == "firefox_form_history":
+        return v * 10 + WEBKIT_DIFF
+    if a == "firefox_content_prefs":
+        return int(v * 1000) * 10**4 + WEBKIT_DIFF
+    if a == "edge_collections" and abs(v) < 10**11:   # a page's creation is in seconds
+        v *= 1000
+    return int(v) * 10**4 + WEBKIT_DIFF
+
+
+def http_response(head):
+    """(request time, response time) of a pickled HttpResponseInfo"""
+    size, flags = struct.unpack_from("<II", head)
+    assert size == len(head) - 4 and flags & 0xff == 3, "not a response"
+    return struct.unpack_from("<qq", head, 12 if flags >> 31 else 8)   # bit 31: a second word of flags
+
+
+def lz4_block(b):
+    out, i = bytearray(), 0
+    while i < len(b):
+        token = b[i]
+        i += 1
+        n = token >> 4
+        if n == 15:
+            while True:
+                n += b[i]
+                i += 1
+                if b[i - 1] != 255:
+                    break
+        out += b[i:i + n]
+        i += n
+        if i >= len(b):
+            break
+        back = b[i] | b[i + 1] << 8
+        i += 2
+        n = token & 15
+        if n == 15:
+            while True:
+                n += b[i]
+                i += 1
+                if b[i - 1] != 255:
+                    break
+        for _ in range(n + 4):
+            out.append(out[-back])
+    return bytes(out)
+
+
+def json_at(doc, path):
+    """The value at Forensicat's json_path; a key may itself hold dots and brackets"""
+    v, rest = doc, path
+    while rest:
+        if isinstance(v, list):
+            i, rest = rest[1:].split("]", 1)
+            v = v[int(i)]
+        else:
+            # the longest key the rest starts with, or one in brackets
+            keys = [k for k in v if rest == k or rest.startswith((k + ".", k + "["))]
+            if keys:
+                k = max(keys, key=len)
+                rest = rest[len(k):]
+            else:
+                k = rest[1:-1]
+                rest = ""
+            v = v[k]
+        if rest.startswith("."):
+            rest = rest[1:]
+    return v
+
+
+def json_ticks(a, field, v):
+    """FILETIME ticks of a JSON time: Chromium's are WebKit microseconds as text, Firefox's milliseconds"""
+    name = field.split()[-1].split(".")[-1]
+    x = v[name] if isinstance(v, dict) and name in v else v["setting"][name] if isinstance(v, dict) else v
+    if a.startswith("firefox_"):
+        return int(x) * 10**4 + WEBKIT_DIFF
+    if isinstance(x, float) and x < 1e11:   # last_used was once seconds since 1970
+        return int(round(x * 10**6)) * 10 + WEBKIT_DIFF
+    return int(x) * 10
+
+
+SNSS_TIME_AT = {("Session", 16): 8, ("Session", 17): 8, ("Session", 21): 8, ("Tabs", 4): 8}
+
+
+def check_profile_file_event(h, o, f, cache):
+    """The time (and for a cache the URL) of an event from one of PROFILE_FILES is where it says."""
+    a, loc, t = o["source"]["artifact"], o["locator"], o["time"]
+    b = o[a]
+    want = None
+    if "json_path" in loc:
+        if f["source_id"] not in cache:
+            h.seek(0)
+            data = h.read()
+            if data[:8] == b"mozLz40\0":
+                data = lz4_block(data[12:])
+            cache[f["source_id"]] = json.loads(data.decode("utf-8-sig", "replace"))
+        try:
+            v = json_at(cache[f["source_id"]], loc["json_path"])
+        except (KeyError, IndexError, ValueError, TypeError):
+            if loc["json_path"] == "profile" and t["status"] == "missing":
+                return []   # what the file says about the profile stands elsewhere in it
+            return ["nothing at %s in %s" % (loc["json_path"], f["relative_path"])]
+        if t["status"] != "valid":
+            return []
+        want = json_ticks(a, t["field"], v)
+    elif a == "chromium_sessions":
+        h.seek(loc["file_offset"])
+        n, i = struct.unpack("<HB", h.read(3))
+        c = h.read(n - 1)
+        if t["status"] != "valid":
+            return [] if "active_ticks_us" not in b or struct.unpack_from("<q", c, 8)[0] == b["active_ticks_us"] else ["other ticks"]
+        ticks = struct.pack("<q", t["filetime"] // 10)
+        at = SNSS_TIME_AT.get(("Tabs" if "tab" in f["relative_path"].rsplit("/", 1)[-1].lower() else "Session", i))
+        if ticks not in c if at is None else c[at:at + 8] != ticks:
+            return ["command %d at %d of %s does not hold %s" % (i, loc["file_offset"], f["relative_path"], t["value"])]
+        if b["record"] == "page" and b["url"].encode() not in c:
+            return ["the command does not hold the page's address"]
+        return []
+    elif a == "firefox_cache":
+        h.seek(loc["file_offset"])
+        w = struct.unpack(">7I", h.read(28))
+        key = h.read((4 if w[0] >= 2 else 0) + w[6])[4 if w[0] >= 2 else 0:]
+        if key.decode("utf-8", "replace") != b["cache_key"]:
+            return ["the key at %d is %r" % (loc["file_offset"], key)]
+        want = w[{"cache_entry_fetched": 2, "cache_entry_modified": 3, "cache_entry_expires": 5}[b["kind"]]] * 10**7 + WEBKIT_DIFF
+    elif "data_file" in loc:
+        want = block_cache_ticks(h.name, loc, b, cache)
+        if isinstance(want, str):
+            return [want]
+    else:   # a simple cache entry: the response is before the last end record
+        h.seek(0)
+        data = h.read()
+        if b["cache_key"].encode() != data[24:24 + struct.unpack_from("<I", data, 12)[0]]:
+            return ["another key in %s" % f["relative_path"]]
+        if t["status"] != "valid":
+            return []
+        flags, _, size = struct.unpack_from("<III", data, len(data) - 16)
+        end = len(data) - 24 - (32 if flags & 2 else 0)
+        want = http_response(data[end - size:end])[1] * 10
+    if t["status"] == "valid" and want != t["filetime"]:
+        return ["%s of %s gives %s, event says %s" % (t["field"], f["relative_path"], want, t["filetime"])]
+    return []
+
+
+def block_cache_ticks(index, loc, b, cache):
+    """An entry of the block files (net/disk_cache/blockfile/disk_format.h), or what is wrong with it"""
+    folder = os.path.dirname(index)
+
+    def data(n):
+        k = (folder, n)
+        if k not in cache:
+            with open(os.path.join(folder, "data_%d" % n), "rb") as fh:
+                cache[k] = fh.read()
+        return cache[k]
+
+    def at(addr, size=None):
+        """The bytes an address leads to; None for a separate file"""
+        kind = addr >> 28 & 7
+        if kind == 0:
+            return None
+        unit = {1: 36, 2: 256, 3: 1024, 4: 4096}[kind]
+        start = 8192 + (addr & 0xffff) * unit
+        return data(addr >> 16 & 0xff)[start:start + (size or unit * ((addr >> 24 & 3) + 1))]
+
+    e = data(int(loc["data_file"][5:]))[loc["file_offset"]:]
+    _, _, node, _, _, _, created, size, long_key = struct.unpack_from("<IIIIIIQII", e)
+    sizes, addrs = struct.unpack_from("<4I", e, 40), struct.unpack_from("<4I", e, 56)
+    key = at(long_key, size) if long_key else e[96:96 + size]
+    if key is not None and key.decode("utf-8", "replace") != b["cache_key"]:
+        return "the entry at %s of %s has another key" % (loc["file_offset"], loc["data_file"])
+    if b["kind"] == "cache_entry_created":
+        return created * 10
+    if b["kind"] == "cache_entry_used":
+        return struct.unpack_from("<Q", at(node))[0] * 10
+    return http_response(at(addrs[0], sizes[0]))[1] * 10
+
+
 class BrowserDb:
     """One database as Python's own SQLite reads it: the file alone
     (immutable, read-only) and, when a -wal or -journal is beside it, a copy
@@ -1731,6 +1935,9 @@ def check_browser_event(o, f, inp, dbs, tmp):
     t = o["time"]
     if t["status"] != "valid":
         return probs
+    if a in PROFILE_SQLITE + PROFILE_FILES:
+        want = profile_sql_ticks(a, o, db, db.con(view), row)
+        return probs if want == t["filetime"] else probs + ["%s of %s row %s gives %s, event says %s" % (t["field"], loc["table"], loc["rowid"], want, t["filetime"])]
     kind = b["kind"]
     col = t.get("field", "").split()[-1] if a in WINDOWS_SQLITE else BROWSER_TIME_COLUMN.get((a, kind), "?")
     if a in LINUX_SQLITE:   # "Lastlog2.Time" seconds, "wtmp.Login" and "wtmp.Logout" microseconds
@@ -1823,6 +2030,7 @@ def main(out, inp):
     import tempfile
     browser_tmp = tempfile.mkdtemp(prefix="forensicat-verify-sqlite-")
     browser_dbs = {}
+    profile_cache = {}
     handles = {}
     prev = None
     n = 0
@@ -1842,15 +2050,19 @@ def main(out, inp):
                 continue
             loc = o["locator"]
             p = os.path.join(inp, *f["relative_path"].split("/"))
-            if s.get("artifact") in BROWSER_ARTIFACTS:
+            in_database = s.get("artifact") in BROWSER_ARTIFACTS + PROFILE_SQLITE or s.get("artifact") in PROFILE_FILES and "table" in loc
+            if in_database:
                 problems.extend("event line %d: %s" % (n, x) for x in check_browser_event(o, f, inp, browser_dbs, browser_tmp))
                 browser_counts[s["artifact"]] += 1
                 h = None
             elif sid not in handles:
                 handles[sid] = open(p, "rb")
             h = handles.get(sid)
-            if s.get("artifact") in BROWSER_ARTIFACTS:
+            if in_database:
                 pass
+            elif s.get("artifact") in PROFILE_FILES:
+                problems.extend("event line %d: %s" % (n, p) for p in check_profile_file_event(h, o, f, profile_cache))
+                browser_counts[s["artifact"]] += 1
             elif s.get("artifact") == "registry_hive" and o["registry"]["event_type"] != "key_last_write":
                 check_artifact(o, h, n, f, problems, reg_counts)
             elif s.get("artifact") == "registry_hive":
@@ -1918,7 +2130,7 @@ def main(out, inp):
                     if ft != o["written_time"].get("filetime") and o["written_time"]["status"] == "valid":
                         problems.append("event line %d: header FILETIME %d, event says %s" % (n, ft, o["written_time"].get("filetime")))
             for tk in ("time", "written_time"):
-                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits", "live_data", "user_access_logging") + WINFILE_ARTIFACTS + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS:
+                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits", "live_data", "user_access_logging") + WINFILE_ARTIFACTS + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS + PROFILE_SQLITE + PROFILE_FILES:
                     continue
                 t = o[tk]
                 if t["status"] == "valid":
@@ -1931,7 +2143,7 @@ def main(out, inp):
                     problems.append("event line %d: bad time status" % n)
             key = (0, o["time"]["filetime"]) if o["time"]["status"] == "valid" else (1, 0)
             # the new artifacts break ties by the event's index in its file
-            tie = loc["item"] if s.get("artifact") in SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS + WINFILE_ARTIFACTS + ("srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits", "live_data", "user_access_logging") else loc["file_offset"]
+            tie = loc["item"] if s.get("artifact") in SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS + WINFILE_ARTIFACTS + PROFILE_SQLITE + PROFILE_FILES + ("srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits", "live_data", "user_access_logging") else loc["file_offset"]
             key = key + (s["relative_path"].encode("utf-8"), tie)
             if prev is not None and key < prev:
                 problems.append("event line %d: out of order" % n)

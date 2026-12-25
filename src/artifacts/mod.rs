@@ -78,7 +78,7 @@ pub const LOCAL_TIME_ARTIFACTS: [&str; 4] = [
     SCHEDULED_TASK,
 ];
 
-pub const DECODERS: [(&str, &str, &str); 8] = [
+pub const DECODERS: [(&str, &str, &str); 9] = [
     (
         "sootmark-prefetch 0.1.1",
         "registry+https://github.com/rust-lang/crates.io-index#sootmark-prefetch@0.1.1",
@@ -119,6 +119,11 @@ pub const DECODERS: [(&str, &str, &str); 8] = [
         "this repository",
         "windows_notepad, windows_error_report",
     ),
+    (
+        crate::browser::FILE_DECODER,
+        "this repository",
+        "chromium_preferences, chromium_bookmarks, chromium_sessions, chromium_cache, firefox_logins, firefox_addons, firefox_session, firefox_cache",
+    ),
 ];
 
 /// These artifacts are small (a Prefetch file is at most a few MiB, a jump
@@ -153,6 +158,8 @@ pub enum Kind {
     BitsQueue,
     Notepad(notepad::NotepadFile),
     ErrorReport,
+    /// A browser's file that is not a database (`crate::browser::files`).
+    Browser(crate::browser::files::BrowserFile),
 }
 
 impl Kind {
@@ -171,6 +178,7 @@ impl Kind {
             Kind::BitsQueue => crate::bits::ARTIFACT,
             Kind::Notepad(_) => notepad::ARTIFACT,
             Kind::ErrorReport => wer::ARTIFACT,
+            Kind::Browser(f) => f.artifact(),
         }
     }
 }
@@ -337,6 +345,9 @@ pub fn detect(rel: &str, size: u64, head: &[u8], tail: &[u8]) -> Detection {
             });
         }
     }
+    if let Some(d) = browser_file(rel, head) {
+        return d;
+    }
     if name == "ukg.db" {
         return Detection::Unsupported(
             "named like Windows Recall's database (ukg.db) but not a readable SQLite database: Recall encrypts it since its release, with a key that is not in the file; not decoded",
@@ -355,6 +366,48 @@ pub fn detect(rel: &str, size: u64, head: &[u8], tail: &[u8]) -> Detection {
         });
     }
     Detection::No
+}
+
+/// A browser's session or cache file. The JSON files and Firefox's cache
+/// entries need more than the first bytes: see [`detect_file`].
+fn browser_file(rel: &str, head: &[u8]) -> Option<Detection> {
+    use crate::browser::{cache, files::BrowserFile, sessions};
+    let found = |f| Some(Detection::Found(Kind::Browser(f)));
+    if sessions::is_encrypted_snss(head) {
+        return Some(Detection::Unsupported(
+            "a Chromium session file, encrypted: the key is kept by the operating system, not in the file, so its tabs cannot be read. Chromium may keep the same session unencrypted in the folder Sessions beside it",
+        ));
+    }
+    if sessions::is_snss(head) {
+        return found(sessions::snss_kind(rel));
+    }
+    if sessions::is_firefox_session(rel, head) {
+        return found(BrowserFile::FirefoxSession);
+    }
+    if sessions::is_encrypted_firefox(rel, head) {
+        return Some(Detection::Unsupported(
+            "a Firefox session file, encrypted (it starts with mozEnc): the key is not in the file, so its tabs cannot be read",
+        ));
+    }
+    if cache::is_index(head) {
+        return found(BrowserFile::CacheIndex);
+    }
+    if cache::is_simple_entry(head) {
+        let name = base_name_lower(rel);
+        return if name.ends_with("_0") {
+            found(BrowserFile::SimpleCacheEntry)
+        } else {
+            Some(Detection::Unsupported(
+                "a further file of a Chromium simple cache entry (<hash>_1 or <hash>_s): more of its content; the address, headers and times are in <hash>_0, and bodies are not read",
+            ))
+        };
+    }
+    if cache::is_block_file(head) {
+        return Some(Detection::Unsupported(
+            "a block file of a Chromium cache (data_<N>) with no index beside it; entries are found through the index, so it is not read on its own",
+        ));
+    }
+    cache::unread_reason(rel).map(Detection::Unsupported)
 }
 
 /// The two folders Windows keeps jump lists in, under a profile's `Recent`.
@@ -541,9 +594,49 @@ pub fn detect_file(rel: &str, path: &Path) -> io::Result<Detection> {
     let mut tail = Vec::with_capacity(4);
     if size >= 4 {
         f.seek(SeekFrom::Start(size - 4))?;
-        f.take(4).read_to_end(&mut tail)?;
+        (&mut f).take(4).read_to_end(&mut tail)?;
     }
-    Ok(detect(rel, size, &head, &tail))
+    let d = detect(rel, size, &head, &tail);
+    if d != Detection::No {
+        return Ok(d);
+    }
+    // the browser files that take more than the start and the end to tell
+    use crate::browser::{cache, files};
+    if cache::is_cache2_name(rel) {
+        let is = cache::is_cache2(size, |at, n| {
+            let mut b = vec![0; n];
+            f.seek(SeekFrom::Start(at)).ok()?;
+            f.read_exact(&mut b).ok()?;
+            Some(b)
+        });
+        match is {
+            Some(false) => {
+                return Ok(Detection::Found(Kind::Browser(
+                    files::BrowserFile::FirefoxCacheEntry,
+                )))
+            }
+            Some(true) => {
+                return Ok(Detection::Unsupported(
+                    "an entry of Firefox's cache, encrypted: the key is not in the file, so its address and times cannot be read",
+                ))
+            }
+            None if rel.contains("cache2/") => {
+                return Ok(Detection::Unsupported(
+                    "named like an entry of Firefox's cache (cache2), but its last bytes do not lead to an entry's metadata: Firefox had not finished it, or it is cut short",
+                ))
+            }
+            None => {}
+        }
+    }
+    if files::is_json_name(rel) && size <= MAX_BYTES {
+        f.seek(SeekFrom::Start(0))?;
+        let mut data = Vec::new();
+        f.take(MAX_BYTES).read_to_end(&mut data)?;
+        if let Some(k) = files::json_kind(rel, &data) {
+            return Ok(Detection::Found(Kind::Browser(k)));
+        }
+    }
+    Ok(d)
 }
 
 /// Per-file decoder statistics, written in the manifest as `details`.
@@ -736,10 +829,12 @@ pub fn read_limited(path: &Path) -> io::Result<Result<Vec<u8>, String>> {
     Ok(Ok(data))
 }
 
-/// Decode one file this module detected.
+/// Decode one file this module detected. `beside` are the files read with it
+/// (a Chromium cache's block files): names and paths.
 pub fn process<S: Sink>(
     kind: Kind,
     path: &Path,
+    beside: &[(&str, &Path)],
     src: &SourceRef,
     zone: &Result<crate::localtime::Zone, String>,
     sink: &mut S,
@@ -770,6 +865,17 @@ pub fn process<S: Sink>(
         Kind::BitsQueue => crate::bits::decode_legacy(&data, &mut em)?,
         Kind::Notepad(which) => notepad::decode(which, &data, &mut em)?,
         Kind::ErrorReport => wer::decode(&data, &mut em)?,
+        Kind::Browser(f) => {
+            use crate::browser::{cache, files, files::BrowserFile as B, sessions};
+            match f {
+                B::Session | B::ClosedTabs => sessions::decode_snss(f, &data, &mut em)?,
+                B::FirefoxSession => sessions::decode_firefox(&data, &mut em)?,
+                B::CacheIndex => cache::decode_blocks(&data, beside, &mut em)?,
+                B::SimpleCacheEntry => cache::decode_simple(&data, &mut em)?,
+                B::FirefoxCacheEntry => cache::decode_cache2(&data, &mut em)?,
+                _ => files::decode_json(f, &data, &mut em)?,
+            }
+        }
     }
     Ok(em.stats)
 }

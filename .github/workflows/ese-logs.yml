@@ -81,10 +81,14 @@ jobs:
         run: |
           rc=0
           python -X utf8 -I tools/ese-log-eval/make_dirty.py "$RUNNER_TEMP/made" 120 || rc=1
-          ./target/release/examples/ese_replay.exe --write "$RUNNER_TEMP"/made/* || rc=1
+          mkdir -p "$RUNNER_TEMP/failed"
+          for d in "$RUNNER_TEMP"/made/*; do
+            ./target/release/examples/ese_replay.exe --write "$d" || { rc=1; cp -r "$d" "$RUNNER_TEMP/failed/"; }
+          done
           exit $rc
 
       - name: Windows finds no wrong checksum in what the replay wrote
+        if: ${{ !cancelled() }}
         run: |
           n=0
           for f in "$RUNNER_TEMP"/made/*/replayed/*.edb; do
@@ -107,10 +111,10 @@ jobs:
           done
           python -X utf8 -I tools/ese-log-eval/same_events.py "$RUNNER_TEMP/out-dirty" "$RUNNER_TEMP/out-recovered"
 
-      - name: Keep the made databases when a check failed
+      - name: Keep the databases that differ
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: ese-made-${{ matrix.os }}
-          path: ${{ runner.temp }}/made
+          path: ${{ runner.temp }}/failed
           retention-days: 3

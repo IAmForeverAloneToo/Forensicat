@@ -125,8 +125,19 @@ fn compare(db: &Path, logs: &[Sidecar], recovered: &Path, write: Option<&Path>) 
                 .zip(b)
                 .position(|(a, b)| a != b)
                 .unwrap_or(a.len().min(b.len()));
-            let show = |v: &[String]| v.get(at).map(|s| s.chars().take(300).collect::<String>());
-            println!("    DIFFERENT {t}: {} and {} rows, first at {at}:\n      ours    {:?}\n      Windows {:?}", a.len(), b.len(), show(a), show(b));
+            // from a little before the first character that differs
+            let empty = String::new();
+            let (x, y) = (a.get(at).unwrap_or(&empty), b.get(at).unwrap_or(&empty));
+            let from = x.chars().zip(y.chars()).take_while(|(x, y)| x == y).count();
+            let show = |v: &[String]| {
+                v.get(at).map(|s| {
+                    s.chars()
+                        .skip(from.saturating_sub(100))
+                        .take(300)
+                        .collect::<String>()
+                })
+            };
+            println!("    DIFFERENT {t}: {} and {} rows, first at {at}, character {from}:\n      ours    {:?}\n      Windows {:?}", a.len(), b.len(), show(a), show(b));
         }
     }
     println!(

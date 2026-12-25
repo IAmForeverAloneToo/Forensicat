@@ -20,6 +20,7 @@ import random
 import shutil
 import subprocess
 import sys
+import threading
 
 PTR = c.c_size_t
 LONG = c.c_uint32
@@ -192,6 +193,14 @@ class Table:
         self.rng.choices((self.insert, self.update, self.delete, self.add), (6, 4, 2, 2))[0]()
 
 
+def end(why):
+    """End this process at once, as a crash would."""
+    if why:
+        print(why)
+    sys.stdout.flush()
+    c.WinDLL("kernel32.dll").TerminateProcess(c.c_void_p(-1), 77)
+
+
 def crash(folder, seed):
     """Work on a new database, and end without closing it."""
     global ESENT
@@ -203,6 +212,11 @@ def crash(folder, seed):
     circular = rng.random() < 0.5
     cache = rng.choice((32, 64, 200, 2000))
     how_long = int(10 ** rng.uniform(1, 3.7))
+    # a crash at a random time: at the end of the work, or before it when that takes long
+    longest = rng.uniform(40, 120)
+    clock = threading.Timer(longest, end, ["seed %d: ended after %d seconds" % (seed, longest)])
+    clock.daemon = True
+    clock.start()
     print(json.dumps({"seed": seed, "page": page, "log_kb": log_kb, "circular": circular, "cache": cache,
                       "transactions": how_long}), flush=True)
     here = os.getcwd() + "\\"
@@ -251,12 +265,12 @@ def crash(folder, seed):
             if x > 0.85:
                 call("JetRollback" if rng.random() < 0.3 else "JetCommitTransaction", other, 0)
                 open_since = None
-        if rng.random() < 0.01:
+        # not while the second session has a transaction open: ESE would wait for it for ever
+        if rng.random() < 0.01 and open_since is None:
             t = Table(ses, db, "Table_%d" % made, rng)
             made += 1
             tables.append(t)
-            if open_since is None:
-                second.append(t.open_from(other, db2))
+            second.append(t.open_from(other, db2))
         if rng.random() < 0.01:
             passes, seconds = LONG(1), LONG(5)
             call("JetDefragmentW", ses, db, None, c.byref(passes), c.byref(seconds), 1, ok=(-2100, -2101, 2102))
@@ -273,9 +287,7 @@ def crash(folder, seed):
         call("JetBeginTransaction", ses)
         tables[0].insert()
         call("JetCommitTransaction", ses, 0)
-    sys.stdout.flush()
-    k = c.WinDLL("kernel32.dll")
-    k.TerminateProcess(c.c_void_p(-1), 77)
+    end("")
 
 
 def main(folder, count, first):
@@ -290,7 +302,12 @@ def main(folder, count, first):
             running[seed] = subprocess.Popen([sys.executable, "-X", "utf8", "-I", script, "--crash", work, str(seed)],
                                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         seed, p = next(iter(running.items()))
-        out = p.communicate(timeout=600)[0].decode("utf-8", "replace").strip()
+        try:
+            out = p.communicate(timeout=600)[0]
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out = p.communicate()[0] + b"\nstopped after 600 seconds"
+        out = out.decode("utf-8", "replace").strip()
         del running[seed]
         print(out, flush=True)
         if p.returncode != 77:

@@ -31,7 +31,7 @@ on:
       - '!.github/workflows/**'
       - .github/workflows/ese-logs.yml
   push:
-    branches: [main]
+    branches: [main, claude/project-thread-7s4mkt]
   workflow_dispatch:
 
 permissions:

@@ -1,4 +1,8 @@
-# Windows target list, compiled into pounce.
+# Windows target list, compiled into pounce and into forensicat.
+#
+# pounce collects what the targets name. forensicat takes the same files out of
+# a disk image (docs/disk-images.md), and what its `anywhere` rules at the end
+# find besides.
 #
 # Ported from the collection steps of the DFIR repository's
 # Invoke-DFIRCollector.ps1 1.34.0 (main 4682c45): the same artifacts, the same
@@ -2209,3 +2213,102 @@ targets:
     path: "{item}"
     items: [inetpub/logs/LogFiles, "{inetpub,logs,LogFiles,IIS,IISLogs}/{W3SVC*,FTPSVC*}"]
     dest: "11_OtherVolumes/{volume_letter}/IIS/{rel}"
+
+# What forensicat reads from a disk image wherever it lies, besides the files
+# the targets take: an image is searched whole, where a live run looks in known
+# places only. pounce does not use these rules. A decoder for a new kind of file
+# needs one when such files can lie where no target looks. Names match whatever
+# their case, `**` stands for any number of folders, and `not` names files that
+# a rule leaves out.
+anywhere:
+  - id: event_log
+    paths: ["**/*.evtx"]
+  - id: registry
+    paths:
+      - "**/{NTUSER.DAT,UsrClass.dat,Amcache.hve}{,.LOG,.LOG1,.LOG2}"
+      - "**/{config,RegBack}/{SYSTEM,SOFTWARE,SAM,SECURITY,DEFAULT}{,.LOG,.LOG1,.LOG2}"
+  - id: prefetch
+    paths: ["**/*.pf"]
+  - id: lnk
+    paths: ["**/*.lnk"]
+  - id: jump_list
+    # Explorer writes a custom jump list to a temporary file in the same folder
+    # before renaming it; the decoder knows one by its content
+    paths:
+      - "**/{*.automaticDestinations-ms,*.customDestinations-ms}"
+      - "**/CustomDestinations/*"
+  - id: recycle_bin
+    paths: ["$Recycle.Bin/*/$I*", "**/{RECYCLER,RECYCLED}/**/INFO2"]
+  - id: pca
+    paths: ["**/{PcaAppLaunchDic.txt,PcaGeneralDb0.txt,PcaGeneralDb1.txt}"]
+  - id: setupapi
+    paths: ["**/setupapi*.log"]
+  - id: firewall_log
+    paths: ["**/pfirewall.log*", "**/Firewall/*.log*"]
+  - id: powershell_transcript
+    paths: ["**/{PowerShell_transcript.*.txt,PowerShell_transcript.txt}"]
+  - id: powershell_history
+    paths: ["**/PSReadLine/**/*_history.txt"]
+  - id: defender_detection_history
+    paths: ["**/Windows Defender/Scans/History/Service/DetectionHistory/**"]
+  - id: defender_log
+    paths: ["**/Windows Defender/**/{MPLog-*.log,MPDetection-*.log}", "**/MpCmdRun.log"]
+  - id: browser_chromium
+    paths:
+      - "**/{User Data,Opera Software}/**/{History,Cookies,Web Data,Extension Activity,Login Data,Login Data For Account,Top Sites,Shortcuts,Favicons,Media History,Network Action Predictor,DIPS,collectionsSQLite}{,-wal,-journal,-shm}"
+      - "**/{User Data,Opera Software}/**/{Preferences,Secure Preferences,Bookmarks,Bookmarks.bak,AccountBookmarks,Current Session,Current Tabs,Last Session,Last Tabs}"
+      - "**/{User Data,Opera Software}/**/Sessions/*"
+  - id: browser_chromium_cache
+    paths: ["**/{User Data,Opera Software}/**/{Cache,Cache_Data}/*"]
+    not: ["f_*"] # bodies alone, which are not read
+  - id: browser_firefox
+    paths:
+      - "**/Profiles/**/{places.sqlite,cookies.sqlite,downloads.sqlite,formhistory.sqlite,permissions.sqlite,favicons.sqlite,content-prefs.sqlite,logins.db}{,-wal,-journal,-shm}"
+      - "**/Profiles/**/{logins.json,logins-backup.json,extensions.json,sessionstore.js,sessionstore.jsonlz4}"
+      - "**/Profiles/**/sessionstore-backups/*"
+  - id: browser_firefox_cache
+    paths: ["**/Profiles/**/cache2/**/entries/*"]
+  - id: srum
+    paths: ["**/sru/*"]
+  - id: windows_timeline
+    paths: ["**/ConnectedDevicesPlatform/**/ActivitiesCache.db{,-wal,-shm,-journal}"]
+  - id: windows_push_notifications
+    paths: ["**/Notifications/wpndatabase.db{,-wal,-shm,-journal}"]
+  - id: webcache
+    paths: ["**/WebCache/{WebCacheV*,V01*}"]
+  - id: user_access_logging
+    paths: ["**/LogFiles/**/Sum/*"]
+  - id: windows_event_transcript
+    paths: ["**/EventTranscript.db{,-wal,-shm,-journal}"]
+  - id: windows_app_permissions
+    paths: ["**/CapabilityAccessManager.db{,-wal,-shm,-journal}"]
+  - id: windows_recall
+    paths: ["**/UKP/**/ukg.db{,-wal,-shm,-journal}"]
+  - id: windows_error_report
+    paths: ["**/*.wer"]
+  - id: windows_notepad
+    paths: ["**/Microsoft.WindowsNotepad_*/**/{TabState,WindowState}/*.bin"]
+  - id: scheduled_task
+    paths: ["**/{System32,SysWOW64}/Tasks/**", "**/Tasks/*.job"]
+  - id: bits
+    # ProgramData, or All Users\Application Data on Windows XP
+    paths: ["**/Network/**/Downloader/{qmgr*,edb*}"]
+  - id: anydesk
+    paths: ["**/AnyDesk/**/{*.trace,connection_trace.txt,file_transfer_trace.txt}"]
+  - id: teamviewer
+    paths: ["**/TeamViewer/**/{Connections*.txt,TeamViewer*_Logfile*}"]
+  - id: screenconnect
+    paths:
+      - "**/ScreenConnect/**/Session.db{,-wal,-shm,-journal}"
+      - "**/ScreenConnect/**/User.xml"
+      - "**/ScreenConnect Client*/**/user.config"
+  - id: intune_log
+    paths: ["**/IntuneManagementExtension/**/*.log*"]
+  - id: outlook_pst
+    # usually under AppData\Local\Microsoft\Outlook or Documents\Outlook Files,
+    # but a PST can be saved anywhere
+    paths: ["**/{*.pst,*.ost}"]
+  - id: etl
+    # the boot and shutdown traces, ReadyBoot's beside Prefetch, and any that an
+    # administrator or a tool recorded
+    paths: ["**/*.etl"]

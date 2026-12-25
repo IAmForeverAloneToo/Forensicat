@@ -254,6 +254,10 @@ fn secrets_are_recorded_and_taken_only_when_asked_for() {
     put(&src, &format!("{ssh}/backup.pub"), misnamed);
     put(&src, "Users/bob/.aws/credentials", b"[default] test");
     put(&src, "Users/bob/.git-credentials", b"https://test");
+    // a secret's sidecar is one too
+    let filezilla = "Users/bob/AppData/Roaming/FileZilla/sitemanager.xml";
+    put(&src, filezilla, b"<Pass>test</Pass>");
+    put(&src, &format!("{filezilla}-wal"), b"<Pass>late</Pass>");
     let public = [
         "authorized_keys",
         "known_hosts.old",
@@ -261,6 +265,8 @@ fn secrets_are_recorded_and_taken_only_when_asked_for() {
         "id_ed25519.pub",
     ];
     const DC: &str = "05_UserData/bob/DeveloperCredentials";
+    const FZ: &str = "05_UserData/bob/FileTransfer/AppData/Roaming/FileZilla";
+    const TRANSFER: &str = "userdata.file_transfer_clients";
     let host_key = "07_Persistence/OpenSSH_Server/ssh_host_ed25519_key";
     // source, collection path, target, content
     let secrets: Vec<(&str, String, &str, &[u8])> = vec![
@@ -293,6 +299,18 @@ fn secrets_are_recorded_and_taken_only_when_asked_for() {
             host_key.into(),
             "persistence.openssh_host_keys",
             b"PRIVATE HOST KEY",
+        ),
+        (
+            r"C:\Users\bob\AppData\Roaming\FileZilla\sitemanager.xml",
+            format!("{FZ}/sitemanager.xml"),
+            TRANSFER,
+            b"<Pass>test</Pass>",
+        ),
+        (
+            r"C:\Users\bob\AppData\Roaming\FileZilla\sitemanager.xml-wal",
+            format!("{FZ}/sitemanager.xml-wal"),
+            TRANSFER,
+            b"<Pass>late</Pass>",
         ),
     ];
     for (n, (args, value, source)) in [
@@ -327,7 +345,7 @@ fn secrets_are_recorded_and_taken_only_when_asked_for() {
             assert!(f.contains_key(&format!("{DC}/.ssh/{p}")), "{args:?} {p}");
         }
         for (from, path, target, data) in &secrets {
-            if quick && *target == "persistence.openssh_host_keys" {
+            if quick && ["persistence.openssh_host_keys", TRANSFER].contains(target) {
                 continue;
             }
             assert_eq!(f.contains_key(path), include, "{args:?} {path}");

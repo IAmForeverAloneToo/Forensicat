@@ -5,10 +5,11 @@ use std::io::{self, Read};
 use std::path::PathBuf;
 use std::time::Instant;
 
+use forensicat_core::pick::NTFS_METADATA;
 use forensicat_core::targets as core_targets;
 use serde_json::json;
 
-use super::{api, ntfs::NTFS_METADATA, open_raw};
+use super::{api, open_raw};
 use crate::log::now_utc;
 use crate::source::{DirSource, Source};
 use crate::{parse_opts, usage_err, VERSION};

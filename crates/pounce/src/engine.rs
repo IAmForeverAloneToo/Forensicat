@@ -10,6 +10,8 @@ use forensicat_core::live::List;
 use forensicat_core::manifest::{
     FileRecord, FileStatus, LinkRecord, Phase, SensitiveFile, TargetResult, TargetStatus, UnixMeta,
 };
+use forensicat_core::pick::{self, Place};
+pub use forensicat_core::pick::{Decision, User};
 use forensicat_core::status::Status;
 use forensicat_core::targets::{
     self, expand_with, fill, glob_match, tree, Cached, Kind, Match, Meta, Scope, Sidecars, Target,
@@ -24,17 +26,6 @@ use crate::source::{Consume, Source};
 use crate::windows::attributes_text;
 use crate::windows::ntfs::NtfsSource;
 use crate::windows::others::Others;
-
-/// A user profile to collect.
-#[derive(Debug, Clone)]
-pub struct User {
-    /// Name inside the collection (the folder name, or `<name>_<SID>` when
-    /// two profiles share a folder name).
-    pub name: String,
-    /// The profile folder, relative to the source root.
-    pub rel: String,
-    pub sid: Option<String>,
-}
 
 /// What the run knows about the host.
 pub struct HostCtx {
@@ -99,51 +90,20 @@ pub struct Selection {
     pub priority: bool,
 }
 
-pub enum Decision {
-    Run,
-    /// A sensitive target: take what holds no secret, and record the rest
-    /// without its contents.
-    Record,
-    Skip(String),
-}
-
 pub fn decide(t: &Target, sel: &Selection) -> Decision {
     if let Some(why) = crate::memory::left_out(t, sel.memory.level, sel.lsass) {
         return Decision::Skip(why);
     }
-    let in_profile = t.profiles.contains(&sel.profile);
-    let asked = |g: &Option<String>| g.as_ref().is_some_and(|g| sel.includes.contains(g));
-    // naming the group of a slow target asks for it, whatever leaves it out
-    let wanted = t.slow && t.group().is_some_and(|g| sel.includes.contains(g));
-    let opted = asked(&t.opt_in) || wanted;
-    if !in_profile && !opted {
-        return Decision::Skip(match &t.opt_in {
-            Some(o) => format!("not in the {} profile; --include {o} adds it", sel.profile),
-            None => format!(
-                "not in the {} profile (runs in {})",
-                sel.profile,
-                t.profiles.join(", ")
-            ),
-        });
-    }
-    if let Some(u) = &t.unless_included {
-        if sel.includes.contains(u) || sel.profile == "full" {
-            return Decision::Skip(format!("replaced by the {u} target, which is included"));
-        }
-    }
-    if let Some(s) = t.skip_option.iter().find(|s| sel.skips.contains(*s)) {
-        return Decision::Skip(format!("--skip {s}"));
-    }
-    if t.slow && sel.priority && !wanted {
-        return Decision::Skip(match t.group() {
-            Some(g) => format!("slow, and left out in priority mode; --include {g} adds it"),
-            None => "slow, and left out in priority mode".into(),
-        });
-    }
-    if t.sensitive && !sel.sensitive {
-        return Decision::Record;
-    }
-    Decision::Run
+    pick::decide(
+        t,
+        &pick::Choice {
+            profile: &sel.profile,
+            includes: &sel.includes,
+            skips: &sel.skips,
+            sensitive: sel.sensitive,
+            priority: sel.priority,
+        },
+    )
 }
 
 /// Whether a target is taken before all others when the run takes memory: the
@@ -1036,9 +996,10 @@ impl<'a> Engine<'a> {
 
     /// Why a target that matched nothing is absent.
     fn nothing_there(&self, t: &Target) -> String {
-        let base = self.bases(t.scope).into_iter().next();
+        let place = self.place();
+        let base = place.bases(t.scope).into_iter().next();
         let mut at: Vec<String> = base
-            .map(|(b, u)| self.patterns(t, &b, u.as_ref()))
+            .map(|(b, u)| place.patterns(t, &b, u.as_ref()))
             .unwrap_or_default()
             .into_iter()
             .map(|(p, _)| p)
@@ -1107,123 +1068,27 @@ impl<'a> Engine<'a> {
         v
     }
 
-    /// The scope's base folders, each with its user (if any).
-    fn bases(&self, scope: Scope) -> Vec<(String, Option<User>)> {
-        match scope {
-            Scope::System | Scope::OtherVolume | Scope::Host => vec![(String::new(), None)],
-            Scope::User => self
-                .host
-                .users
-                .iter()
-                .map(|u| (u.rel.clone(), Some(u.clone())))
-                .collect(),
-            Scope::WindowsOld => {
-                if self.dir_exists("Windows.old") {
-                    vec![("Windows.old".into(), None)]
-                } else {
-                    Vec::new()
-                }
-            }
-            Scope::WindowsOldUser => self
-                .host
-                .windows
-                .old_users
-                .iter()
-                .map(|u| (u.rel.clone(), Some(u.clone())))
-                .collect(),
-            #[cfg(target_os = "linux")]
-            Scope::WebRoot | Scope::DockerRoot => {
-                let roots = self.linux.map(|(_, h)| {
-                    if scope == Scope::WebRoot {
-                        &h.web_roots
-                    } else {
-                        &h.docker_roots
-                    }
-                });
-                roots
-                    .into_iter()
-                    .flatten()
-                    .map(|r| (r.clone(), None))
-                    .collect()
-            }
-            #[cfg(not(target_os = "linux"))]
-            Scope::WebRoot | Scope::DockerRoot => Vec::new(),
+    /// What the target list's scopes and placeholders stand for here.
+    fn place(&self) -> Place<'_> {
+        #[cfg(target_os = "linux")]
+        let (web_roots, docker_roots) = self
+            .linux
+            .map(|(_, h)| (&h.web_roots[..], &h.docker_roots[..]))
+            .unwrap_or_default();
+        #[cfg(not(target_os = "linux"))]
+        let (web_roots, docker_roots) = Default::default();
+        Place {
+            src: &self.cache,
+            users: &self.host.users,
+            old_users: &self.host.windows.old_users,
+            web_roots,
+            docker_roots,
+            vars: self.base_vars(),
         }
     }
 
     pub(crate) fn dir_exists(&self, rel: &str) -> bool {
-        let (parent, leaf) = match rel.rfind('/') {
-            Some(i) => (&rel[..i], &rel[i + 1..]),
-            None => ("", rel),
-        };
-        self.cache
-            .list(parent)
-            .map(|l| {
-                l.iter()
-                    .any(|e| e.is_dir && e.name.eq_ignore_ascii_case(leaf))
-            })
-            .unwrap_or(false)
-    }
-
-    /// Every (pattern, vars) a file, dir, listing or recycle_bin target
-    /// expands to for one base.
-    fn patterns(
-        &self,
-        t: &Target,
-        base: &str,
-        user: Option<&User>,
-    ) -> Vec<(String, BTreeMap<&'static str, String>)> {
-        let mut out = Vec::new();
-        let mut v = self.base_vars();
-        if let Some(u) = user {
-            v.insert("user", u.name.clone());
-            if let Some(s) = &u.sid {
-                v.insert("sid", s.clone());
-            }
-        }
-        let roots: Vec<(String, String)> = if t.roots.is_empty() {
-            vec![(String::new(), String::new())]
-        } else {
-            t.roots.clone()
-        };
-        let items: Vec<String> = if t.items.is_empty() {
-            vec![String::new()]
-        } else {
-            t.items.clone()
-        };
-        let path = t.path.clone().unwrap_or_default();
-        for (rname, rpath) in &roots {
-            for item in &items {
-                let mut v = v.clone();
-                if !t.roots.is_empty() {
-                    v.insert("root", rpath.clone());
-                    v.insert("root_name", rname.clone());
-                    v.insert(
-                        "root_leaf",
-                        rpath.rsplit('/').next().unwrap_or("").to_string(),
-                    );
-                }
-                if !t.items.is_empty() {
-                    let item = fill(item, &v);
-                    v.insert("item", item);
-                }
-                let p = fill(&path, &v);
-                if let Some(a) = p.find("{userfolder:") {
-                    let rest = &p[a + 12..];
-                    let Some(b) = rest.find('}') else { continue };
-                    let folder = &rest[..b];
-                    for (rel, label) in self.userfolders(base, folder) {
-                        let mut v = v.clone();
-                        v.insert("userfolder_label", label);
-                        out.push((format!("{}{}{}", &p[..a], rel, &rest[b + 1..]), v));
-                    }
-                } else {
-                    v.insert("userfolder_label", String::new());
-                    out.push((p, v));
-                }
-            }
-        }
-        out
+        self.place().dir_exists(rel)
     }
 
     fn dest_for(
@@ -1265,8 +1130,8 @@ impl<'a> Engine<'a> {
             _ => false,
         };
         let mut listings: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
-        for (base, user) in self.bases(t.scope) {
-            for (pattern, vars) in self.patterns(t, &base, user.as_ref()) {
+        for (base, user) in self.place().bases(t.scope) {
+            for (pattern, vars) in self.place().patterns(t, &base, user.as_ref()) {
                 let (hits, fails) =
                     expand_with(&self.cache, &base, &pattern, want_dir, t.ignore_case);
                 for f in fails {
@@ -1681,7 +1546,8 @@ impl<'a> Engine<'a> {
             }
         }
         let Some(st) = self.windows_file(t, &m.path, (m.size, &m.meta), dest, acc)? else {
-            return Ok(());
+            // what belongs to a secret is one too
+            return self.sidecars(t, m, dest, true, acc);
         };
         if st == FileStatus::Failed && self.host.live && self.reserve.go_on().is_ok() {
             if let Some(key) = &t.fallback_reg_save {
@@ -1696,53 +1562,42 @@ impl<'a> Engine<'a> {
             }
         }
         if st != FileStatus::Failed {
-            self.sidecars(t, m, dest, acc)?;
+            self.sidecars(t, m, dest, false, acc)?;
         }
         Ok(())
     }
 
-    fn sidecars(&mut self, t: &Target, m: &Match, dest: &str, acc: &mut Acc) -> Result<(), Fatal> {
-        let (suffixes, cap): (&[&str], Option<u64>) = match t.sidecars {
-            Sidecars::None => return Ok(()),
-            Sidecars::HiveLogs => (&[".LOG", ".LOG1", ".LOG2"], None),
-            Sidecars::Sqlite => (&["-wal", "-shm", "-journal"], Some(512 << 20)),
-        };
-        let (parent, leaf) = match m.path.rfind('/') {
-            Some(i) => (m.path[..i].to_string(), m.path[i + 1..].to_string()),
-            None => (String::new(), m.path.clone()),
-        };
-        let Ok(list) = self.cache.list(&parent) else {
-            return Ok(());
-        };
-        for suf in suffixes {
-            let want = format!("{leaf}{suf}");
-            if let Some(e) = list
-                .iter()
-                .find(|e| !e.is_dir && e.name.eq_ignore_ascii_case(&want))
-            {
-                let p = if parent.is_empty() {
-                    e.name.clone()
-                } else {
-                    format!("{parent}/{}", e.name)
-                };
-                if cap.is_some_and(|c| e.size > c) {
-                    acc.notes.push(format!(
-                        "{} not taken: {} bytes, over the 512 MiB sidecar limit",
-                        self.src.host_path(&p),
-                        e.size
-                    ));
-                    continue;
-                }
-                let d = format!("{dest}{}", &e.name[leaf.len()..]);
-                self.store(self.src, &p, &d, &t.id, "api", acc)?;
+    /// The files that belong to `m`, which is a secret or stored.
+    fn sidecars(
+        &mut self,
+        t: &Target,
+        m: &Match,
+        dest: &str,
+        secret: bool,
+        acc: &mut Acc,
+    ) -> Result<(), Fatal> {
+        for s in pick::sidecars(&self.cache, t, m) {
+            if s.too_big {
+                acc.notes.push(format!(
+                    "{} not taken: {} bytes, over the 512 MiB sidecar limit",
+                    self.src.host_path(&s.path),
+                    s.size
+                ));
+                continue;
+            }
+            let d = format!("{dest}{}", s.suffix);
+            if secret {
+                self.sensitive_file(t, &[], &s.path, (s.size, &s.meta), &d, acc)?;
+            } else {
+                self.store(self.src, &s.path, &d, &t.id, "api", acc)?;
             }
         }
         Ok(())
     }
 
     fn one_dir(&mut self, t: &Target, m: &Match, dest: &str, acc: &mut Acc) -> Result<(), Fatal> {
-        let (mut all, fails) = tree(&self.cache, &m.path, &t.exclude, None, false);
-        for f in fails {
+        let found = pick::folder(&self.cache, t, &m.path);
+        for f in found.fails {
             acc.failed += 1;
             acc.notes.push(format!(
                 "could not list {}: {}",
@@ -1750,17 +1605,15 @@ impl<'a> Engine<'a> {
                 f.error
             ));
         }
-        if all.is_empty() {
+        if found.empty {
             acc.notes
                 .push(format!("{} is empty", self.src.host_path(&m.path)));
         }
-        if let Some(cap) = t.cap_bytes {
-            if let Some(note) = newest(&mut all, cap) {
-                acc.notes
-                    .push(format!("{}: {note}", self.src.host_path(&m.path)));
-            }
+        if let Some(note) = found.capped {
+            acc.notes
+                .push(format!("{}: {note}", self.src.host_path(&m.path)));
         }
-        for e in all {
+        for e in found.files {
             let p = format!("{}/{}", m.path, e.path);
             if self.src.unix() {
                 if e.meta.link().is_some() {
@@ -1788,40 +1641,6 @@ impl<'a> Engine<'a> {
         }
         Ok(())
     }
-}
-
-/// Leave the newest of `files` that fit in `cap` bytes, and say what that
-/// left out. The order stays.
-fn newest(files: &mut Vec<Match>, cap: u64) -> Option<String> {
-    let total: u64 = files.iter().map(|f| f.size).sum();
-    if total <= cap {
-        return None;
-    }
-    let mut by_time: Vec<usize> = (0..files.len()).collect();
-    by_time.sort_by_key(|&i| std::cmp::Reverse(files[i].meta.mtime_unix));
-    let mut left = cap;
-    let mut keep = HashSet::new();
-    let mut out = None;
-    for i in by_time {
-        match left.checked_sub(files[i].size) {
-            Some(l) => {
-                left = l;
-                keep.insert(files[i].path.clone());
-            }
-            None => {
-                out.get_or_insert(i);
-            }
-        }
-    }
-    let when = out
-        .and_then(|i| files[i].meta.modified_utc.clone())
-        .unwrap_or_else(|| "an unknown time".into());
-    let n = files.len();
-    files.retain(|f| keep.contains(&f.path));
-    Some(format!(
-        "{total} bytes, over the {cap}-byte limit: {} of {n} files taken, newest first; the newest left out was last written {when}",
-        files.len()
-    ))
 }
 
 fn src_lister(s: &dyn Source) -> &dyn targets::Lister {

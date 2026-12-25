@@ -71,37 +71,37 @@ shadow copy ID and set ID, attributes and originating machine, as recorded in th
 
 ## Which files are read
 
-By default only the files Forensicat decodes are taken from each volume, chosen by path and name
-(`src/image/targets.rs`), case-insensitively:
+By default each volume gives
 
-| Rule | Files |
-|---|---|
-| `mft` | `$MFT` at the volume root |
-| `usn_journal` | `$Extend\$UsnJrnl`, stream `$J` |
-| `event_log` | `*.evtx` anywhere |
-| `registry` | `NTUSER.DAT`, `UsrClass.dat`, `Amcache.hve` anywhere; `SYSTEM`, `SOFTWARE`, `SAM`, `SECURITY`, `DEFAULT` in a `config` or `RegBack` folder; and the `.LOG`, `.LOG1`, `.LOG2` beside each |
-| `prefetch`, `lnk`, `jump_list` | `*.pf`, `*.lnk`, `*.automaticDestinations-ms`, `*.customDestinations-ms` anywhere, and every file in a `CustomDestinations` folder (Explorer's temporary copies; the decoder keeps only those with the custom jump list header and footer) |
-| `recycle_bin` | `$Recycle.Bin\<SID>\$I*`, and `INFO2` under `RECYCLER` or `RECYCLED` |
-| `pca`, `setupapi`, `firewall_log`, `powershell_transcript` | `PcaAppLaunchDic.txt`, `PcaGeneralDb0.txt`, `PcaGeneralDb1.txt`; `setupapi*.log`; `pfirewall.log*` and `*.log*` in a `Firewall` folder; `PowerShell_transcript.*.txt` |
-| `defender_detection_history` | everything under `Windows Defender\Scans\History\Service\DetectionHistory` |
-| `defender_log`, `anydesk`, `teamviewer`, `screenconnect`, `powershell_history`, `intune_log` | `MPLog-*.log`, `MPDetection-*.log` under `Windows Defender` and `MpCmdRun.log` anywhere; `*.trace`, `connection_trace.txt`, `file_transfer_trace.txt` under `AnyDesk`; `Connections*.txt` and `TeamViewer*_Logfile*` under `TeamViewer`; `Session.db` (with `-wal`, `-journal`, `-shm`) and `User.xml` under `ScreenConnect`, `user.config` under `ScreenConnect Client *`; `*_history.txt` under `PSReadLine`; `*.log*` under `IntuneManagementExtension` ([app-logs.md](app-logs.md)) |
-| `browser` | Chromium `History`, `Cookies`, `Web Data`, `Extension Activity` under a `User Data` (or `Opera Software`) folder; Firefox `places.sqlite`, `cookies.sqlite`, `downloads.sqlite` under `Profiles`; the files of [browser-profile.md](browser-profile.md) in the same folders, the caches among them; databases with their `-wal`, `-journal` and `-shm` files |
-| `srum` | every file in a folder named `sru` (`SRUDB.dat` and its ESE logs) |
-| `user_access_logging` | every file in a folder `LogFiles\Sum` ([server-access-logs.md](server-access-logs.md)) |
-| `scheduled_task` | every file under `System32\Tasks` or `SysWOW64\Tasks`, and `*.job` in `Windows\Tasks` ([tasks-bits.md](tasks-bits.md)) |
-| `bits` | `qmgr.db`, `qmgr0.dat`, `qmgr1.dat` and the ESE files beside them in `Microsoft\Network\Downloader` ([tasks-bits.md](tasks-bits.md)) |
-| `windows_timeline`, `windows_push_notifications` | `ActivitiesCache.db` under a `ConnectedDevicesPlatform` folder; `wpndatabase.db` in a `Notifications` folder; with their `-wal`, `-journal` and `-shm` files ([windows-sqlite.md](windows-sqlite.md)) |
-| `windows_event_transcript`, `windows_app_permissions`, `windows_recall` | `EventTranscript.db`; `CapabilityAccessManager.db`; `ukg.db` under a `UKP` folder; with their `-wal`, `-journal` and `-shm` files ([windows-app-activity.md](windows-app-activity.md)) |
-| `windows_notepad`, `windows_error_report` | `*.bin` in the `TabState` and `WindowState` folders of Notepad's package; `*.wer` anywhere ([windows-app-activity.md](windows-app-activity.md)) |
-| `webcache` | `WebCacheV*.dat` and `V01*` files (ESE logs, checkpoint, reserve logs) in a `WebCache` folder ([webcache.md](webcache.md)) |
-| `outlook_pst` | `*.pst` and `*.ost` anywhere (Outlook keeps them under `AppData\Local\Microsoft\Outlook` and `Documents\Outlook Files`, but a PST can be saved anywhere). In a folder a store is recognised by its `!BDN` header whatever its name; from an image, a store renamed to another extension is read only with `--image-files all` |
-| `etl` | `*.etl` anywhere (the WDI boot and shutdown traces, ReadyBoot's beside Prefetch, Windows Error Reporting's, and any an administrator or a tool recorded, see [etl.md](etl.md)). In a folder a trace is recognised by its buffer header whatever its name; from an image, a trace renamed to another extension is read only with `--image-files all` |
+1. **the files `pounce` takes from a running system** in its `standard` profile. Both tools read the
+   same target list, [windows.yaml](../crates/pounce/targets/windows.yaml), with the same code
+   (`forensicat_core::pick`), so an image and a collection of one system give the same files. A volume
+   with a `Windows` folder is a system drive; any other gives what pounce takes from a
+   host's other drives, and the profiles that lie there;
+2. **the files Forensicat decodes, wherever else they lie**, because an image is searched whole: the rules
+   under `anywhere` at the end of the same list, for example every `*.evtx`, `*.pf`, `*.lnk`, `*.etl`,
+   `*.pst` and `NTUSER.DAT`, and browser databases below any `User Data` or `Profiles` folder.
+
+Case does not matter. The manifest's `input.listing` counts, per volume, the files listed, the files
+selected, and how many each target (`selected_by_target`) and each rule (`selected_by_rule`) gave.
+
+Some of the first group has no decoder: it is hashed into the manifest as `unsupported`. **Secrets**
+(private keys, tokens, files with saved passwords; [pounce.md](pounce.md#secrets)) are read to the same
+end: the manifest gives their path, size and SHA-256, and nothing they hold is written to the output.
+
+What differs between an image and a collection:
+
+- What a running system says of itself is not in an image: process and socket lists, the output of
+  commands, folder listings, memory.
+- pounce finds the user profiles in the registry of the running system. In an image they are the folders
+  in `Users`, and any other folder outside `Windows` with an `NTUSER.DAT` in it.
+- Files that change while Windows runs, such as `$LogFile`, differ between any two moments.
 
 A selected file is then checked by content exactly as in a folder, so a file that only has the
-right name is `unsupported`. `--image-files all` takes every allocated file and stream instead
-(every one is hashed into the manifest; only decodable ones add events). The manifest's
-`input.listing` gives, per volume, the files listed, the files selected and the count per rule.
-A decoder added later needs a rule here to be read from images.
+right name is `unsupported`. The other way round, a PST or a trace renamed to another extension is
+recognised by its content in a folder, but read from an image only with `--image-files all`. `--image-files all` takes every allocated file and stream instead
+(every one is hashed into the manifest; only decodable ones add events).
+A decoder added later needs a target or a rule in the list to be read from images.
 
 Deleted files and slack are not carved; the snapshots are where earlier versions of files come from.
 
@@ -140,8 +140,8 @@ too. The manifest's `input` has the same in full (`kind: "disk_image"`).
 
 ## Known limits
 
-- A file with several hard links is listed under one of its names only (the Sleuth Kit and
-  `image_export` list every name).
+- With `--image-files all`, a file with several hard links is listed under one of its names only (the
+  Sleuth Kit and `image_export` list every name). The default selection looks at every name.
 - `$BadClus:$Bad` is read at its full size, as zeros (as `image_export` does; TSK's `icat` reads 0 bytes).
 - A symbolic link or junction is read as its own (empty) data, never followed.
 - The evidence time zone is one per run: if the live and snapshot SYSTEM hives disagree, the report
@@ -189,7 +189,15 @@ too. The manifest's `input` has the same in full (`kind: "disk_image"`).
    and of the live volume against Windows' hashes, and every USN record. `forensicat.exe` must also refuse
    the live shadow copy's device path while the disk is attached. A Linux job then reads the same
    VHDX: byte-identical to the Windows run, and every file against libvshadow + TSK and `image_export`.
-6. **Built in the test.** `tests/image.rs` writes a FAT12 volume in an MBR disk byte by byte, as raw,
+6. **The same files as pounce.** `tools/disk-image/target_tree.py` writes a file for every way a path of
+   every target can be written, on a system drive and on another one, 27,000 in all, each holding its own
+   path. pounce collects from the two drives and Forensicat reads an image of them, and `pick_check.py`
+   compares the lists: every file pounce took or recorded as a secret is read from the image with the same
+   SHA-256, and what Forensicat reads besides is what the `anywhere` rules gave. On Linux
+   (`picks.sh`) pounce reads the drives as NTFS volumes and as mounted folders; on Windows
+   (`windows-picks.ps1`) as folders, and in a live run where one of them is a drive of the machine
+   with two of its users' profiles. Locally, on Linux: 23,210 files taken by both, and 120 besides.
+7. **Built in the test.** `tests/image.rs` writes a FAT12 volume in an MBR disk byte by byte, as raw,
    fixed VHD and monolithic flat VMDK, and checks the runs equal the folder run; and it builds the
    refused cases (Ex01, L01, a fake E01 and raw, a bad VHD checksum, VMDK path escapes, a VMDK parent
    with the wrong content ID).

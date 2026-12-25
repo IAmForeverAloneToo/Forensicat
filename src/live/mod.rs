@@ -460,12 +460,9 @@ pub fn process<S: Sink>(
     Ok((em.stats, Outcome::Read))
 }
 
-fn md(s: &str) -> String {
-    s.replace('|', "\\|").replace(['\n', '\r', '`'], " ")
-}
-
 /// The report's section on live data and the joins.
 pub fn report_section(files: &[crate::run::FileEntry], joined: Option<&join::Joined>) -> String {
+    use crate::report::{code, text};
     use std::fmt::Write;
     let mut s = String::new();
     for f in files {
@@ -479,11 +476,11 @@ pub fn report_section(files: &[crate::run::FileEntry], joined: Option<&join::Joi
         }
         let _ = writeln!(
             s,
-            "| `{}` | {} | {} | {} | {} | {} | {} |",
-            md(&f.relative_path),
-            l["list"].as_str().unwrap_or(""),
-            md(l["host"].as_str().unwrap_or("")),
-            md(l["taken_utc"].as_str().unwrap_or("")),
+            "| {} | {} | {} | {} | {} | {} | {} |",
+            code(&f.relative_path),
+            text(l["list"].as_str().unwrap_or("")),
+            text(l["host"].as_str().unwrap_or("")),
+            text(l["taken_utc"].as_str().unwrap_or("")),
             f.details.as_ref().map_or(0, |d| d.records),
             l["not_read"],
             if l["complete"] == true { "yes" } else { "no" },

@@ -265,7 +265,7 @@ fn rule_dispositions_and_outputs_on_a_tree_without_event_logs() {
     assert_eq!(m["verification"]["sigma_readback"], "passed");
     let report = fs::read_to_string(out.join("report.md")).unwrap();
     assert!(report.contains("## Sigma rules"), "{report}");
-    assert!(report.contains("modifier `expand`"), "{report}");
+    assert!(report.contains("modifier 'expand'"), "{report}");
     assert_eq!(m["outputs"]["sigma/hits.jsonl"]["lines"], 0);
     assert_eq!(m["outputs"]["sigma/rules.jsonl"]["lines"], 9);
 }

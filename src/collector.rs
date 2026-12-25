@@ -10,7 +10,7 @@
 //! that encoding and PowerShell 7 does not, so both are accepted. See
 //! docs/collector-metadata.md.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
@@ -337,6 +337,71 @@ pub struct Collection {
 pub enum Part {
     Metadata(Metadata),
     Log(Log),
+    /// The manifest in a pounce collection: its folder, and for each file in
+    /// it why nothing is read out of it, if nothing is.
+    Unread {
+        relative_path: String,
+        reasons: HashMap<String, String>,
+    },
+}
+
+/// A pounce collection's own manifest and log, which end its archive.
+pub fn pounce_file(path: &Path, rel: &str) -> Option<(&'static str, Option<Part>)> {
+    use forensicat_core::manifest::{Manifest, FORMAT, LOG_ENTRY, MANIFEST_ENTRY};
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    if name == LOG_ENTRY {
+        let mut head = [0u8; 64];
+        let n = File::open(path).ok()?.read(&mut head).ok()?;
+        return String::from_utf8_lossy(&head[..n])
+            .contains("pounce")
+            .then_some((
+                "pounce's log of the collection: what it did, not what happened on the host",
+                None,
+            ));
+    }
+    if name != MANIFEST_ENTRY {
+        return None;
+    }
+    let m: Manifest = serde_json::from_reader(io::BufReader::new(File::open(path).ok()?)).ok()?;
+    (m.format == FORMAT).then(|| {
+        (
+            "pounce's manifest of the collection: read for where each file came from; it holds no timeline events",
+            Some(Part::Unread {
+                relative_path: rel.to_string(),
+                reasons: forensicat_core::unread::reasons(&m),
+            }),
+        )
+    })
+}
+
+/// Gives the files of a pounce collection that no reader took the reason of
+/// the target they came from.
+pub fn explain(parts: &[Part], files: &mut [crate::run::FileEntry]) {
+    for p in parts {
+        let Part::Unread {
+            relative_path,
+            reasons,
+        } = p
+        else {
+            continue;
+        };
+        let root = root_of(relative_path);
+        for f in files
+            .iter_mut()
+            .filter(|f| f.reason == crate::run::NOT_RECOGNISED)
+        {
+            let rel = match root.as_str() {
+                "" => Some(f.relative_path.as_str()),
+                r => f
+                    .relative_path
+                    .strip_prefix(r)
+                    .and_then(|p| p.strip_prefix('/')),
+            };
+            if let Some(why) = rel.and_then(|r| reasons.get(r)) {
+                f.reason = format!("not read: {why}");
+            }
+        }
+    }
 }
 
 /// Groups the parts by collection directory, and lists each one's partial
@@ -347,6 +412,7 @@ pub fn assemble<'a>(parts: Vec<Part>, rels: impl Iterator<Item = &'a str>) -> Ve
         let root = match &p {
             Part::Metadata(m) => root_of(&m.relative_path),
             Part::Log(l) => root_of(&l.relative_path),
+            Part::Unread { .. } => continue,
         };
         let c = by_root.entry(root.clone()).or_insert_with(|| Collection {
             root,
@@ -355,6 +421,7 @@ pub fn assemble<'a>(parts: Vec<Part>, rels: impl Iterator<Item = &'a str>) -> Ve
         match p {
             Part::Metadata(m) => c.metadata = Some(m),
             Part::Log(l) => c.log = Some(l),
+            Part::Unread { .. } => {}
         }
     }
     let rels: Vec<&str> = rels
@@ -373,10 +440,6 @@ pub fn assemble<'a>(parts: Vec<Part>, rels: impl Iterator<Item = &'a str>) -> Ve
             .collect();
     }
     by_root.into_values().collect()
-}
-
-fn md(s: &str) -> String {
-    s.replace('|', "\\|").replace(['\n', '\r'], " ")
 }
 
 fn value_text(v: &Value) -> String {
@@ -410,6 +473,7 @@ const REPORT_NOTICES: usize = 50;
 
 /// The report section ("" when no collection metadata or log was found).
 pub fn report_section(cs: &[Collection]) -> String {
+    use crate::report::{code, text};
     use std::fmt::Write;
     if cs.is_empty() {
         return String::new();
@@ -419,7 +483,7 @@ pub fn report_section(cs: &[Collection]) -> String {
     let _ = writeln!(o, "What the DFIR collector recorded about each collection it made, read from its `{METADATA_NAME}` and `{LOG_NAME}`. These hold no timeline events. Everything here is in `manifest.json` under `collections`, with every field as written.\n");
     for c in cs {
         let root = if c.root.is_empty() { "." } else { &c.root };
-        let _ = writeln!(o, "### Collection `{}`\n", md(root));
+        let _ = writeln!(o, "### Collection {}\n", code(root));
         match &c.metadata {
             None => {
                 let _ = writeln!(o, "No `{METADATA_NAME}` in this directory.\n");
@@ -438,14 +502,19 @@ pub fn report_section(cs: &[Collection]) -> String {
                     }
                 }
                 if let (Some(u), Some(off)) = (&m.collection_time_utc, &m.collection_time_offset) {
-                    let _ = writeln!(o, "- Collection time (UTC): {u} (the collecting machine's offset then: {off})");
+                    let _ = writeln!(
+                        o,
+                        "- Collection time (UTC): {} (the collecting machine's offset then: {})",
+                        text(u),
+                        text(off)
+                    );
                 }
                 let _ = writeln!(o);
                 let _ = writeln!(o, "| Field | Value |");
                 let _ = writeln!(o, "|---|---|");
                 for (k, label) in KNOWN {
                     if let Some(v) = m.content.get(k) {
-                        let _ = writeln!(o, "| {label} | `{}` |", md(&value_text(v)));
+                        let _ = writeln!(o, "| {label} | {} |", code(&value_text(v)));
                     }
                 }
                 for (k, v) in &m.content {
@@ -457,7 +526,7 @@ pub fn report_section(cs: &[Collection]) -> String {
                     {
                         continue;
                     }
-                    let _ = writeln!(o, "| {} | `{}` |", md(k), md(&value_text(v)));
+                    let _ = writeln!(o, "| {} | {} |", text(k), code(&value_text(v)));
                 }
                 let _ = writeln!(o);
                 if let Some(Value::Object(opts)) = m.content.get("Options") {
@@ -468,7 +537,7 @@ pub fn report_section(cs: &[Collection]) -> String {
                     let _ = writeln!(o, "| Option | Value |");
                     let _ = writeln!(o, "|---|---|");
                     for (k, v) in opts {
-                        let _ = writeln!(o, "| {} | `{}` |", md(k), md(&value_text(v)));
+                        let _ = writeln!(o, "| {} | {} |", text(k), code(&value_text(v)));
                     }
                     let _ = writeln!(o);
                 }
@@ -478,7 +547,7 @@ pub fn report_section(cs: &[Collection]) -> String {
                         let _ = writeln!(o, "| Volume | What the collector recorded |");
                         let _ = writeln!(o, "|---|---|");
                         for (k, v) in vols {
-                            let _ = writeln!(o, "| {} | `{}` |", md(k), md(&value_text(v)));
+                            let _ = writeln!(o, "| {} | {} |", text(k), code(&value_text(v)));
                         }
                         let _ = writeln!(o);
                     }
@@ -496,13 +565,13 @@ pub fn report_section(cs: &[Collection]) -> String {
                     .collect();
                 let _ = writeln!(
                     o,
-                    "`{}`: {} line(s): {}; {} continuation line(s). First entry {}, last entry {} (the collecting machine's local clock, no offset recorded; Forensicat does not convert these).\n",
-                    md(&l.relative_path),
+                    "{}: {} line(s): {}; {} continuation line(s). First entry {}, last entry {} (the collecting machine's local clock, no offset recorded; Forensicat does not convert these).\n",
+                    code(&l.relative_path),
                     l.lines,
                     levels.join(", "),
                     l.continuation_lines,
-                    l.first_time_local.as_deref().unwrap_or("-"),
-                    l.last_time_local.as_deref().unwrap_or("-"),
+                    text(l.first_time_local.as_deref().unwrap_or("-")),
+                    text(l.last_time_local.as_deref().unwrap_or("-")),
                 );
                 for level in ["ERROR", "WARN"] {
                     let all: Vec<&Notice> = l.notices.iter().filter(|n| n.level == level).collect();
@@ -512,8 +581,13 @@ pub fn report_section(cs: &[Collection]) -> String {
                     }
                     let _ = writeln!(o, "{level} entries ({total}):\n");
                     for n in all.iter().take(REPORT_NOTICES) {
-                        let _ =
-                            writeln!(o, "- line {}, {}: {}", n.line, n.time_local, md(&n.message));
+                        let _ = writeln!(
+                            o,
+                            "- line {}, {}: {}",
+                            n.line,
+                            text(&n.time_local),
+                            text(&n.message)
+                        );
                     }
                     let shown = all.len().min(REPORT_NOTICES) as u64;
                     if total > shown {
@@ -539,7 +613,7 @@ pub fn report_section(cs: &[Collection]) -> String {
                 crate::discover::PARTIAL_COPY_SUFFIX
             );
             for p in &c.partial_copies {
-                let _ = writeln!(o, "- `{}`", md(p));
+                let _ = writeln!(o, "- {}", code(p));
             }
             let _ = writeln!(o);
         }

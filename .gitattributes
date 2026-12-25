@@ -3,3 +3,4 @@
 *.MFT binary
 *.mft binary
 vendor/notatin/** -text
+tests/fixtures/hostile/** binary

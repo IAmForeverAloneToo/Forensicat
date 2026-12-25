@@ -256,6 +256,24 @@ impl Replay {
         at == before
     }
 
+    /// The change `dbtime` to page `number` of a free space tree is not made.
+    /// A page that went on since may belong to a table now, and is as it is.
+    fn leave(&mut self, number: u32, dbtime: u64) {
+        if number != 0 && self.wants_new(number, dbtime) {
+            self.stale.insert(number);
+        }
+    }
+
+    /// The change `dbtime` is one to a page of a table, which must not be one
+    /// that was left behind.
+    fn not_left(&mut self, number: u32, dbtime: u64) {
+        if self.wants_new(number, dbtime) && self.stale.remove(&number) {
+            self.spoil(number, || {
+                format!("page {number} went from the free space to a table, and how is not known")
+            });
+        }
+    }
+
     /// Whether page `number` still has to be made new by the change `dbtime`.
     fn wants_new(&mut self, number: u32, dbtime: u64) -> bool {
         self.last = self.last.max(dbtime);
@@ -488,9 +506,10 @@ impl Replay {
             _ => {}
         }
         if Self::in_space_tree(r, d(r, 36)) {
-            self.stale.insert(number);
+            self.leave(number, dbtime);
             return Ok(());
         }
+        self.not_left(number, dbtime);
         let wanted = self.wants(number, dbtime, before);
         let mut page = if wanted {
             Some(self.get(number)?)
@@ -803,8 +822,8 @@ impl Replay {
     fn space_root(&mut self, number: u32, object: u32, dbtime: u64, flags: u32) {
         if let Some(p) = self.make_new(number, object, dbtime, flags | FLAG_SPACE_TREE) {
             self.put(p);
+            self.stale.insert(number);
         }
-        self.stale.insert(number);
     }
 
     fn convert_tree(&mut self, r: &[u8]) -> Result<(), String> {
@@ -888,7 +907,9 @@ impl Replay {
         if let Some(leaf) = splits.last() {
             if Self::in_space_tree(leaf, d(leaf, 60)) {
                 for r in &splits {
-                    self.stale.extend([d(r, 4), d(r, 32), d(r, 36)]);
+                    for number in [d(r, 4), d(r, 32), d(r, 36)] {
+                        self.leave(number, q(r, 8));
+                    }
                 }
                 return Ok(());
             }
@@ -898,7 +919,9 @@ impl Replay {
         if let Some(leaf) = merges.last() {
             if Self::in_space_tree(leaf, d(leaf, 68)) {
                 for r in &merges {
-                    self.stale.extend([d(r, 4), d(r, 32), d(r, 44)]);
+                    for number in [d(r, 4), d(r, 32), d(r, 44)] {
+                        self.leave(number, q(r, 8));
+                    }
                 }
                 return Ok(());
             }
@@ -946,6 +969,7 @@ impl Replay {
         let (Some(below), Some(entry)) = (below, entry) else {
             return Err(format!("page {number}: a split with no page to split"));
         };
+        self.not_left(number, dbtime);
         if !self.wants(number, dbtime, q(r, 16)) {
             return Ok(());
         }
@@ -983,6 +1007,7 @@ impl Replay {
         let new_start = take(r, &mut at, w(r, 98));
         let image = take(r, &mut at, d(r, 106) as usize);
 
+        self.not_left(number, dbtime);
         let need_new = self.wants_new(new_number, dbtime);
         let mut source = if self.wants(number, dbtime, q(r, 16)) {
             Some(self.get(number)?)
@@ -1173,6 +1198,7 @@ impl Replay {
         let (number, dbtime, kind) = (d(r, 4), q(r, 8), r[85]);
         let (left, right, from_line) = (d(r, 44), d(r, 32), w(r, 82));
         let image = r.get(96 + w(r, 86)..).unwrap_or_default();
+        self.not_left(number, dbtime);
         let mut source = if self.wants(number, dbtime, q(r, 16)) {
             Some(self.get(number)?)
         } else {
@@ -1417,4 +1443,67 @@ fn apply_difference(old: &[u8], mut diff: &[u8], wide: bool) -> Result<Vec<u8>, 
     }
     out.extend_from_slice(old.get(done..).ok_or(past)?);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHAPE: Shape = Shape {
+        size: 4096,
+        revision: 0x14,
+    };
+
+    /// A replay of a database whose page 5 is a table's, at change 100, with
+    /// the entries `a` and `b`.
+    fn replay() -> Replay {
+        let mut db = vec![0; 8 * SHAPE.size];
+        let mut page = Page::new(SHAPE, 5, 9, 100, FLAG_LEAF);
+        for (n, key) in [b"a", b"b"].into_iter().enumerate() {
+            let node = Node {
+                flags: 0,
+                key: key.to_vec(),
+                data: b"data".to_vec(),
+            };
+            page.insert(n, &node).unwrap();
+        }
+        db[6 * SHAPE.size..7 * SHAPE.size].copy_from_slice(&page.bytes().unwrap());
+        let mut replay = Replay::new(db, SHAPE, [0; SIGNATURE], Some(1), 1 << 20);
+        let s = replay.sessions.entry(2).or_default();
+        (s.begun, s.level) = (true, 1);
+        replay
+    }
+
+    /// The removal of the first entry of page 5.
+    fn delete(dbtime: u64, before: u64, flags: u8) -> Vec<u8> {
+        let mut r = vec![0; 48];
+        r[0] = rec::DELETE;
+        r[1] = 2;
+        r[3] = 1;
+        r[4] = 5;
+        r[8..16].copy_from_slice(&dbtime.to_le_bytes());
+        r[16..24].copy_from_slice(&before.to_le_bytes());
+        r[31] = flags;
+        r[36] = 3;
+        r
+    }
+
+    #[test]
+    fn a_page_that_was_free_space_before_it_was_a_tables_gets_its_changes() {
+        // the page was written after change 100; the one to the free space is older
+        let mut r = replay();
+        r.apply(&delete(50, 40, SPACE)).unwrap();
+        r.apply(&delete(101, 100, 0)).unwrap();
+        assert_eq!(r.page(5).unwrap().nodes().unwrap().len(), 1);
+        assert_eq!(r.finish().unwrap().1.changes, 1);
+    }
+
+    #[test]
+    fn a_page_the_replay_left_behind_is_not_taken_for_a_tables() {
+        let mut r = replay();
+        r.apply(&delete(101, 100, SPACE)).unwrap();
+        r.apply(&delete(102, 101, 0)).unwrap();
+        let why = r.finish().unwrap_err();
+        assert!(why.contains("page 5 went from the free space"), "{why}");
+    }
 }

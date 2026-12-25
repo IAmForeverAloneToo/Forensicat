@@ -213,7 +213,7 @@ def crash(folder, seed):
     cache = rng.choice((32, 64, 200, 2000))
     how_long = int(10 ** rng.uniform(1, 3.7))
     # a crash at a random time: at the end of the work, or before it when that takes long
-    longest = rng.uniform(40, 120)
+    longest = rng.uniform(20, 60)
     clock = threading.Timer(longest, end, ["seed %d: ended after %d seconds" % (seed, longest)])
     clock.daemon = True
     clock.start()

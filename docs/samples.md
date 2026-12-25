@@ -2,6 +2,7 @@
 
 No sample log, `$MFT`, USN journal or hive is committed to this repository.
 `tests/fixtures/samples.lock` (EVTX, `$MFT`), `tests/fixtures/usn-samples.lock` (USN journals),
+`tests/fixtures/ntfs-samples.lock` (folder indexes, `$LogFile` and `$MFT` slack),
 `tests/fixtures/registry-samples.lock` (registry), `tests/fixtures/registry-artifact-samples.lock`
 (registry value parsers), `tests/fixtures/shell-samples.lock` (Prefetch, LNK, jump lists, Recycle
 Bin), `tests/fixtures/logs-samples.lock` (PCA, SetupAPI, firewall log, transcripts, Defender) and
@@ -589,3 +590,17 @@ As with the other sets, a code licence does not state terms for the sample files
 write-ahead log, because no public one was found, and an app permission database with the tables the public
 one leaves empty. `tools/windb-eval/make_synthetic.py` makes both, and Notepad and error report files,
 and lays them out as pounce collects them.
+
+## Folder index, `$LogFile` and `$MFT` slack samples
+
+`tests/fixtures/ntfs-samples.lock` pins 17 files, fetched with `bash scripts/fetch-samples.sh
+.samples-ntfs tests/fixtures/ntfs-samples.lock`:
+
+| Source | Pinned commit | Code license | Files |
+|---|---|---|---|
+| [EricZimmerman/MFTECmd](https://github.com/EricZimmerman/MFTECmd) `MFTECmd.Test/TestFiles/` | `b6b90ae1c613ac71842549d44fd09c678bad48f5` | MIT | 4: an exported `$I30`; the `$MFT`, `$LogFile` and `$J` of the server in the "Stolen Szechuan Sauce" exercise |
+| [Velocidex/go-ntfs](https://github.com/Velocidex/go-ntfs) `parser/test_data/` | `a2e19030512d104d98b91ce2d4710944459faee3` | Apache-2.0 | 1: a 10 MB volume image |
+| [msuhanov/dfir_ntfs](https://github.com/msuhanov/dfir_ntfs) `test_data/` | `ec3ae0884048ade106c91a68dab7c9fb3af393bf` | GPL-3.0 | 12: two volume images, five `$LogFile`s of Windows 7 and 10, five `$MFT`s, one of them from NIST's hacking case |
+
+As with the other sets, a code licence does not state terms for the sample files, so none is committed.
+The known-changes volumes are made by `tools/ntfs-eval/volume_truth.py` when the checks run.

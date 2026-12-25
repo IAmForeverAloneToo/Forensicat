@@ -299,15 +299,15 @@ impl<S: Sink> Ctx<'_, S> {
 /// The paired `$MFT`, opened for path resolution with the `$MFT` decoder's
 /// own resolver (`mft_source::PathResolver`), so USN and `$MFT` events give a
 /// directory the same path.
-struct MftPaths {
-    parser: MftParser<BufReader<File>>,
-    resolver: PathResolver,
+pub(crate) struct MftPaths {
+    pub(crate) parser: MftParser<BufReader<File>>,
+    pub(crate) resolver: PathResolver,
 }
 
 impl MftPaths {
     /// Fails, with the reason, when the file is not an `$MFT` whose root
     /// directory (record 5) can be read: such an `$MFT` resolves nothing.
-    fn open(path: &Path) -> Result<MftPaths, String> {
+    pub(crate) fn open(path: &Path) -> Result<MftPaths, String> {
         let mut parser = MftParser::from_path(path).map_err(|e| e.to_string())?;
         match parser.get_entry(5) {
             Ok(e) if e.header.is_valid() && e.is_dir() && e.is_allocated() => {}
@@ -328,7 +328,7 @@ enum Paths {
 }
 
 /// `usn.path.status` for a resolver result.
-fn status_str(s: PathStatus) -> &'static str {
+pub(crate) fn status_str(s: PathStatus) -> &'static str {
     match s {
         PathStatus::Resolved => "resolved",
         PathStatus::ParentReused => "parent_reused",

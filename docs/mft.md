@@ -62,6 +62,7 @@ the MFT).
 | `event.record` | The record that holds the attribute: `entry`, `sequence`, and `is_base` (false for an extension record). |
 | `event.attribute`, `event.attribute_instance` | `$STANDARD_INFORMATION` or `$FILE_NAME`, and the attribute's instance number in its record. |
 | `event.path`, `event.path_status` | See "Paths". |
+| `locator.record_offset`, `event.mft_state`, `event.name_still_listed`, `event.left_from` | Only with `event.attribute` `$FILE_NAME (slack)`: a name left in the unused end of a record, where it is in the record, and whether the file still exists ([ntfs-deep.md](ntfs-deep.md)). |
 | `event.name`, `event.namespace`, `event.parent` | `$FN` only: the name, its namespace (`Win32`, `DOS`, `Win32AndDos`, `POSIX`) and the parent directory reference (`entry`, `sequence`). |
 | `event.in_use`, `event.is_directory` | Record header flags. `in_use: false` means the file was deleted (the record is free). |
 | `event.file_attributes` | `FILE_ATTRIBUTE_*` flags as stored in this attribute. |
@@ -156,9 +157,9 @@ sort budget:
 
 | Input | Events | Peak RSS |
 |---|---:|---:|
-| 3 × the 13 MB public `samples/MFT` | 171,060 | 15.2 MiB |
-| One 128 MB `$MFT` (130,880 records: the public sample 10 times end to end) | 570,200 | 14.4 MiB |
-| The same with the default 256 MiB budget | 570,200 | 172.5 MiB; identical `timeline.jsonl` |
+| 3 × the 13 MB public `samples/MFT` | 176,952 | 22.9 MiB |
+| One 128 MB `$MFT` (130,880 records: the public sample 10 times end to end) | 589,840 | 26.2 MiB |
+| The same with the default 256 MiB budget | 589,840 | 178.3 MiB; identical `timeline.jsonl` |
 
 ## Verification
 
@@ -166,8 +167,9 @@ See [verification.md](verification.md#mft) for what was run and the results.
 
 ## Not decoded
 
-`$DATA` runs and resident data, `$ATTRIBUTE_LIST` content (not needed, see "Events"), `$I30`
-index entries (slack included), `$LogFile`, `$UsnJrnl`, `$Secure`, object IDs, reparse points and
-extended attributes. Volume-relative cluster data cannot be read from a standalone `$MFT`.
+`$DATA` runs and resident data, `$ATTRIBUTE_LIST` content (not needed, see "Events"), the index
+entries a small folder still lists in its record (those files have records of their own), `$Secure`,
+object IDs, reparse points and extended attributes. `$I30` and `$LogFile` are inputs of their own
+([ntfs-deep.md](ntfs-deep.md)), as is the USN journal. Volume-relative cluster data cannot be read from a standalone `$MFT`.
 `$MFT` files with 4 KiB records (4Kn disks) were not tested: no public sample has them and the
 synthetic generator cannot make them, though the decoder takes the record size from the header.

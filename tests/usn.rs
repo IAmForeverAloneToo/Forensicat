@@ -577,8 +577,8 @@ fn outputs_identical_across_workers_and_working_directory() {
         }
         assert_eq!(strip(&outs[0]), strip(o));
     }
-    // 3 journals of 3,000 records, and the synthetic $MFT's own 2,970 events
-    assert_eq!(manifest(&outs[0])["totals"]["events"], 9000 + 2970);
+    // 3 journals of 3,000 records, and the synthetic $MFT's own 2,975 events
+    assert_eq!(manifest(&outs[0])["totals"]["events"], 9000 + 2975);
 }
 
 /// A collector layout that writes the `$J` stream under the bare name

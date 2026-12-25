@@ -35,6 +35,7 @@ on:
       - '!tools/linux-vm/**'
       - '!tools/live-eval/**'
       - '!tools/memory-eval/**'
+      - '!tools/ntfs-eval/**'
       - '!tools/task-bits-eval/**'
       - '!tools/windb-eval/**'
       - '!scripts/ci/scope*.py'

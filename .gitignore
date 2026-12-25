@@ -24,6 +24,7 @@ image_export-*.log.gz
 .samples-linux/
 .samples-task-bits/
 .samples-applog/
+.samples-ntfs/
 .samples-windb/
 .samples-browser-files/
 .samples-browser-profile-schema/

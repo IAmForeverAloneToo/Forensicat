@@ -171,7 +171,7 @@ fn mft_tree_healthy_complete_damage_located() {
     let h = file(&m, "HOST1/C/$MFT");
     assert_eq!(h["disposition"], "parsed_with_events");
     assert_eq!(h["artifact"], "mft");
-    assert_eq!(h["events"], 2970);
+    assert_eq!(h["events"], 2975);
     assert_eq!(h["errors"], 0);
     assert_eq!(h["mft"]["records"], 405);
     assert_eq!(h["mft"]["record_size"], 1024);
@@ -271,8 +271,15 @@ fn mft_tree_healthy_complete_damage_located() {
     let ev = events_by_file(&out);
     let healthy = &ev["HOST1/C/$MFT"];
     for (rel, t) in &touched {
-        let got: Vec<&Value> = ev[*rel].iter().filter(|v| !t.contains(&rec(v))).collect();
-        let want: Vec<&Value> = healthy.iter().filter(|v| !t.contains(&rec(v))).collect();
+        // a left-over name says what the record of its file holds now
+        let whole = |v: &&Value| {
+            !t.contains(&rec(v))
+                && v["event"]["file"]["entry"]
+                    .as_u64()
+                    .is_none_or(|f| !t.contains(&f))
+        };
+        let got: Vec<&Value> = ev[*rel].iter().filter(whole).collect();
+        let want: Vec<&Value> = healthy.iter().filter(whole).collect();
         if *rel == "damaged/torn.mft" {
             // the torn record keeps its events, with a note
             let torn: Vec<_> = ev[*rel].iter().filter(|v| t.contains(&rec(v))).collect();
@@ -535,7 +542,7 @@ fn mft_random_damage_never_panics() {
     let m = manifest(&out);
     assert_eq!(m["verification"]["readback"], "passed");
     assert_eq!(disposition_of(&m, "healthy/$MFT"), "parsed_with_events");
-    assert_eq!(file(&m, "healthy/$MFT")["events"], 2970);
+    assert_eq!(file(&m, "healthy/$MFT")["events"], 2975);
     for i in 0..24 {
         let f = file(&m, &format!("fuzz/{i:02}.mft"));
         assert!(f["events"].as_u64().unwrap() > 2000, "{f}");

@@ -150,6 +150,10 @@ pub struct MftStats {
     pub attributes_unreadable: u64,
     pub standard_information_attributes: u64,
     pub file_name_attributes: u64,
+    /// Names found in the unused end of records, and more copies there of
+    /// what the record still holds, which are not written as events.
+    pub names_in_slack: u64,
+    pub names_in_slack_repeated: u64,
     /// Timestamps (of the four per attribute) that are zero or not a usable time.
     pub timestamps_invalid: u64,
     /// Events whose path could not be resolved to the root.
@@ -233,7 +237,7 @@ fn read_times(value: &[u8], at: usize) -> Option<[u64; 4]> {
 
 /// Groups the four times by value, in MACB order (Modified, Accessed,
 /// Changed = MFT entry modified, Born = created). Returns (raw, "M.C.", names).
-fn macb_groups(t: [u64; 4]) -> Vec<(u64, String, Vec<&'static str>)> {
+pub(crate) fn macb_groups(t: [u64; 4]) -> Vec<(u64, String, Vec<&'static str>)> {
     // index into the on-disk order for M, A, C, B
     const ORDER: [(usize, char, &str); 4] = [
         (1, 'M', "modified"),
@@ -272,16 +276,16 @@ fn crate_ticks(ts: &jiff::Timestamp) -> i64 {
 // Names
 
 #[derive(Debug, Clone)]
-struct Name {
-    text: String,
+pub(crate) struct Name {
+    pub(crate) text: String,
     /// The UTF-16 held unpaired surrogates, shown as U+FFFD in `text`.
     lossy: bool,
     raw_hex: Option<String>,
     namespace: u8,
-    parent: MftReference,
+    pub(crate) parent: MftReference,
 }
 
-fn namespace_str(ns: u8) -> &'static str {
+pub(crate) fn namespace_str(ns: u8) -> &'static str {
     match ns {
         0 => "POSIX",
         1 => "Win32",
@@ -291,7 +295,7 @@ fn namespace_str(ns: u8) -> &'static str {
     }
 }
 
-fn decode_utf16le(b: &[u8]) -> (String, bool) {
+pub(crate) fn decode_utf16le(b: &[u8]) -> (String, bool) {
     let units = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]));
     let mut lossy = false;
     let s = char::decode_utf16(units)
@@ -337,7 +341,7 @@ fn name_rank(ns: u8) -> u8 {
 
 /// The record's own `$FILE_NAME` names, in attribute order. Attributes that do
 /// not parse are skipped here; the main pass reports them.
-fn record_names(entry: &MftEntry) -> Vec<Name> {
+pub(crate) fn record_names(entry: &MftEntry) -> Vec<Name> {
     let mut out = Vec::new();
     for (h, rec) in entry
         .iter_attribute_records_matching(Some(vec![MftAttributeType::FileName]))
@@ -355,7 +359,7 @@ fn record_names(entry: &MftEntry) -> Vec<Name> {
     out
 }
 
-fn best_of(names: Vec<Name>) -> Option<Name> {
+pub(crate) fn best_of(names: Vec<Name>) -> Option<Name> {
     let mut best: Option<Name> = None;
     for n in names {
         if best
@@ -395,7 +399,7 @@ fn primary_name<R: io::Read + io::Seek>(p: &mut MftParser<R>, entry: &MftEntry) 
 /// it (skipping 0), so a reference to a deleted file is one behind its freed
 /// record. Sequence 0 in a reference is not checked. Same rule as the `mft`
 /// crate's own resolver.
-fn referenced(sequence: u16, record_seq: u16, allocated: bool) -> bool {
+pub(crate) fn referenced(sequence: u16, record_seq: u16, allocated: bool) -> bool {
     let after_free = match sequence.wrapping_add(1) {
         0 => 1,
         n => n,
@@ -1288,6 +1292,143 @@ fn record<S: Sink, R: io::Read + io::Seek>(
             ctx.sink.event(key, bytes)?;
         }
     }
+    left_names(ctx, p, resolver, entry, (owner, owner_seq), &rec_loc, notes)
+}
+
+/// The events of the names left in the unused end of the record
+/// (`crate::ntfs::record_slack`).
+fn left_names<S: Sink, R: io::Read + io::Seek>(
+    ctx: &mut Ctx<'_, S>,
+    p: &mut MftParser<R>,
+    resolver: &mut PathResolver,
+    entry: &MftEntry,
+    (owner, owner_seq): (u64, u16),
+    rec_loc: &Locator,
+    notes: Vec<String>,
+) -> io::Result<()> {
+    use crate::ntfs::{record_slack, FileRef};
+    let h = &entry.header;
+    let i = rec_loc.mft_entry.unwrap_or(owner);
+    let (left, repeats) = record_slack::read(p, entry, i);
+    ctx.stats.names_in_slack_repeated += repeats;
+    for l in left {
+        ctx.stats.names_in_slack += 1;
+        let e = &l.entry;
+        let (name, lossy) = e.name();
+        let mut ev_notes = notes.clone();
+        let own = FileRef {
+            entry: owner,
+            sequence: owner_seq,
+        };
+        let parent = record_slack::folder(e, own, entry.is_dir());
+        let (path, status) = match parent {
+            Some(f) => {
+                let r = resolver.file_path(
+                    p,
+                    MftReference {
+                        entry: f.entry,
+                        sequence: f.sequence,
+                    },
+                    &name,
+                );
+                if r.lossy || lossy {
+                    ev_notes.push(
+                        "a name in the path holds unpaired UTF-16 surrogates, shown as U+FFFD"
+                            .into(),
+                    );
+                }
+                (r.path, crate::usn_source::status_str(r.status))
+            }
+            None => (format!("<unresolved>\\{name}"), "no_parent_reference"),
+        };
+        if l.form.is_none() {
+            ev_notes.push(
+                "the start of this name's entry was overwritten, so which file had it is not known"
+                    .into(),
+            );
+        }
+        if e.parent.is_none() {
+            ev_notes.push(
+                if parent.is_some() {
+                    "the folder's reference was overwritten too; the folder is the one whose record this is"
+                } else {
+                    "the folder's reference was overwritten too"
+                }
+                .into(),
+            );
+        }
+        for (gi, (raw, macb, names)) in macb_groups(e.times).iter().enumerate() {
+            let time = time_from_filetime(*raw, record_slack::FIELD);
+            if time.status == TimeStatus::Valid {
+                let t = time.filetime.unwrap();
+                ctx.stats.first_time = Some(ctx.stats.first_time.map_or(t, |f| f.min(t)));
+                ctx.stats.last_time = Some(ctx.stats.last_time.map_or(t, |l| l.max(t)));
+            } else {
+                ctx.stats.timestamps_invalid += names.len() as u64;
+            }
+            if status != "resolved" {
+                ctx.stats.paths_unresolved += 1;
+            }
+            let mut key =
+                event_sort_key(&time, &ctx.src.relative_path, rec_loc.file_offset.unwrap());
+            key.extend_from_slice(&(e.offset as u32).to_be_bytes());
+            key.push(gi as u8);
+            let mut n = ev_notes.clone();
+            if lossy {
+                n.push(format!(
+                    "name as stored (UTF-16LE hex): {}",
+                    crate::discover::hex(&e.raw_name)
+                ));
+            }
+            let mut event = serde_json::json!({
+                "attribute": record_slack::FIELD,
+                "mft_state": l.state.as_str(),
+                "macb": macb,
+                "timestamps": names,
+                "path": path,
+                "path_status": status,
+                "name": name,
+                "namespace": namespace_str(e.namespace),
+                "in_use": entry.is_allocated(),
+                "is_directory": e.is_folder(),
+                "record": {"entry": i, "sequence": h.sequence, "is_base": h.is_base_record()},
+                "file_attributes": e.attributes,
+                "logical_size": e.size,
+                "allocated_size": e.allocated,
+            });
+            if let Some(f) = l.form {
+                event["left_from"] = f.into();
+            }
+            if let Some(l) = l.still_listed {
+                event["name_still_listed"] = l.into();
+            }
+            if let Some(f) = parent {
+                event["parent"] = f.json();
+            }
+            if let Some(f) = e.file {
+                event["file"] = f.json();
+            }
+            let mut line = serde_json::json!({
+                "forensicat_schema": EVENT_SCHEMA,
+                "time": time,
+                "source": ctx.src,
+                "locator": Locator {
+                    file_offset: rec_loc.file_offset,
+                    mft_entry: Some(owner),
+                    mft_sequence: Some(owner_seq),
+                    ..Default::default()
+                },
+                "event": event,
+            });
+            // two of them in one record can have the same name and times
+            line["locator"]["record_offset"] = e.offset.into();
+            if !n.is_empty() {
+                line["notes"] = n.into();
+            }
+            let bytes = serde_json::to_vec(&line).map_err(io::Error::other)?;
+            ctx.sink.event(key, bytes)?;
+        }
+    }
     Ok(())
 }
 
@@ -1341,7 +1482,7 @@ mod tests {
         let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mft/synth.MFT");
         let a = decode(&p, CACHE_ENTRIES, CACHE_BYTES);
         let b = decode(&p, 1, 0);
-        assert_eq!(a.0.len(), 2970);
+        assert_eq!(a.0.len(), 2975);
         assert!(a.0 == b.0 && a.1 == b.1);
     }
 
@@ -1356,7 +1497,7 @@ mod tests {
         assert!(p.is_file(), "samples missing: run scripts/fetch-samples.sh");
         let a = decode(&p, CACHE_ENTRIES, CACHE_BYTES);
         let b = decode(&p, 16, 4096);
-        assert_eq!(a.0.len(), 57020);
+        assert_eq!(a.0.len(), 58984);
         assert!(a.0 == b.0 && a.1 == b.1);
     }
 

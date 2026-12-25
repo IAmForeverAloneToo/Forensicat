@@ -9,6 +9,7 @@
   "mft_rows_equal": "Same file, file reference, attribute, date, time and MACB.",
   "mft_only_in_plaso_not_file_stat": "Plaso's mft parser also writes the time held in an $OBJECT_ID's version-1 UUID (sourcetype 'System', Droid file identifier). Forensicat does not decode $OBJECT_ID.",
   "mft_only_in_plaso": "Plaso also parsed the volume's $MFTMirr from the image; Forensicat reports $MFTMirr as unsupported by design (it repeats the first $MFT records), and the extracted Forensicat tree does not include it.",
+  "mft_names_in_slack_only_in_forensicat": "Names Forensicat finds in the unused end of $MFT records, which Plaso does not read. tools/ntfs-eval/names_check.py compares them with dfir_ntfs, name by name.",
   "mft_only_in_forensicat": "Single-record $MFT extracts that Plaso cannot open ('unable to open $MFT file', 8 files) or whose $FILE_NAME attributes it stops on ('unable to retrieve path hint', 14 warnings). Forensicat decodes them; the $MFT slice checked them against libfsntfs and the samples' ground truth.",
   "usn_row_equal": "Same USN: date, time, timezone, MACB, type, source, sourcetype, file reference and name agree.",
   "registry_key_equal": "Same hive, key path (Forensicat's path is the end of Plaso's, which adds the mount point such as HKEY_LOCAL_MACHINE\\\\System) and last-write second.",
@@ -86,6 +87,7 @@
    "mft_only_in_forensicat:omerbenamram-mft/testdata/win11/entry_40_logged_utility_stream_dsc": 5,
    "mft_only_in_forensicat:omerbenamram-mft/testdata/win11/entry_45647_hard_links": 4,
    "mft_only_in_forensicat:omerbenamram-mft/testdata/win11/entry_95063_usn_journal": 2,
+   "mft_names_in_slack_only_in_forensicat": 1991,
    "mft_rows_equal": 57245
   }
  },

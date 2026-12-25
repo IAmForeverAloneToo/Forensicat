@@ -5,7 +5,8 @@ No sample log, `$MFT`, USN journal or hive is committed to this repository.
 `tests/fixtures/registry-samples.lock` (registry), `tests/fixtures/registry-artifact-samples.lock`
 (registry value parsers), `tests/fixtures/shell-samples.lock` (Prefetch, LNK, jump lists, Recycle
 Bin), `tests/fixtures/logs-samples.lock` (PCA, SetupAPI, firewall log, transcripts, Defender) and
-`tests/fixtures/browser-samples.lock` with `tests/fixtures/browser-schema.lock` (browser databases)
+`tests/fixtures/browser-samples.lock` with `tests/fixtures/browser-schema.lock` (browser databases),
+`tests/fixtures/browser-files-samples.lock` with `tests/fixtures/browser-profile-schema.lock` (the other browser files)
 and `tests/fixtures/srum-samples.lock` (SRUM databases), `tests/fixtures/pst-samples.lock`
 (Outlook PST and OST files), `tests/fixtures/etl-samples.lock` (ETL trace logs),
 `tests/fixtures/journal-samples.lock` and `tests/fixtures/journal-fuzzed.lock` (systemd journals),
@@ -345,7 +346,7 @@ file whose SHA-256 differs:
 | `plaso/chrome/` | [log2timeline/plaso](https://github.com/log2timeline/plaso) `34d63daad1beee52006f93de75ff17934700e3af`, `test_data/chrome/` | 9 | Apache-2.0 | History at schemas 20 (downloads in seconds, before schema 27), 32, 33 and 36 (Chrome 57 to 59, one with an extra column added), Cookies at schemas 5 and 10 (Chrome 68), Web Data at schema 77 (autofill), Extension Activity |
 | `plaso/firefox/` | the same, `test_data/firefox/` | 6 | Apache-2.0 | places.sqlite at Places schemas 10, 23 (download annotations; the file is named for Firefox 25) and 75 (named for Firefox 118), cookies.sqlite at cookies schemas 5 and 12 (named for Firefox 2 and 10), and downloads.sqlite at schema 8 |
 | `hindsight/chrome/` | [obsidianforensics/hindsight](https://github.com/obsidianforensics/hindsight) `36beb3b929c23f202279c03dbc0ef264a7292a3b`, `tests/fixtures/profiles/{01,10,20,30,60}/History` | 5 | Apache-2.0 | History at schemas 16 (no `visit_source` table), 20, 22 (the downloads table from before schema 27), 28 and 36 |
-| `hindsight/firefox/` | the same, `tests/fixtures/firefox/` | 4 | Apache-2.0 | a synthetic profile made by its `make_fixtures.py`: places.sqlite (Places schema 80, a download annotation, no `moz_items_annos`), cookies.sqlite, and formhistory.sqlite and permissions.sqlite, which Forensicat does not read and must report as `unsupported` |
+| `hindsight/firefox/` | the same, `tests/fixtures/firefox/` | 4 | Apache-2.0 | a synthetic profile made by its `make_fixtures.py`: places.sqlite (Places schema 80, a download annotation, no `moz_items_annos`), cookies.sqlite, formhistory.sqlite and permissions.sqlite |
 
 `tests/fixtures/browser-schema.lock` pins Chromium's own schema dumps of the current History
 (version 70) and Web Data (version 163) databases from
@@ -360,6 +361,27 @@ by `make_synthetic.py` for the comparisons with Plaso and Hindsight, and by `tes
 the bundled SQLite. As with the other sets, a code licence does not state terms for the sample
 files, so none is committed. What Forensicat reads from them and how the output is checked is in
 [browser.md](browser.md).
+
+## Samples of the other browser files
+
+`tests/fixtures/browser-files-samples.lock` pins 38 files of browser profiles, fetched with `bash
+scripts/fetch-samples.sh .samples-browser-files tests/fixtures/browser-files-samples.lock`:
+
+| Source | Pinned commit | Code license | Files |
+|---|---|---|---|
+| [fox-it/dissect.target](https://github.com/fox-it/dissect.target) | `46c4a45c3548df9e6fa87cedf027a55222af6c2d` | AGPL-3.0 | 22: `Login Data`, `Preferences` and `Secure Preferences` of Chrome, Chromium, Edge and Opera, `logins.json` and `extensions.json` of Firefox |
+| [log2timeline/plaso](https://github.com/log2timeline/plaso) | `34d63daad1beee52006f93de75ff17934700e3af` | Apache-2.0 | 13: a `Preferences`, a Chrome cache in block files, five entries of Firefox's cache, one file of its older cache |
+| [obsidianforensics/hindsight](https://github.com/obsidianforensics/hindsight) | `36beb3b929c23f202279c03dbc0ef264a7292a3b` | Apache-2.0 | 3: `logins.json`, `extensions.json` and a cache entry of a made-up Firefox profile |
+
+As with the other sets, a code licence does not state terms for the sample files, so none is committed.
+
+`tests/fixtures/browser-profile-schema.lock` pins four of Chromium's own test databases as SQL
+([chromium/chromium](https://github.com/chromium/chromium) `320e043c27115e490236803d38a3bac84239eff5`,
+BSD-3-Clause) and three of [SQLECmd's maps](https://github.com/EricZimmerman/SQLECmd)
+(`f6898cfb1ea7ed5c747ffaddceac93b9b9126400`, MIT). `tools/browser-eval/make_profile.py` makes profiles
+from them with the kinds of file no public sample was found of. `tools/browser-eval/live_profile.py` makes
+one with a real browser, from a web server on the same computer. What is read and how it is checked is in
+[browser-profile.md](browser-profile.md).
 
 ## SRUM samples
 

@@ -32,9 +32,9 @@ identified by its tables and the columns Forensicat's queries need, the way Plas
 | `firefox_cookies` | `cookies.sqlite` | `moz_cookies` with name, value, host, path, expiry, lastAccessed, creationTime |
 | `firefox_downloads` | `downloads.sqlite` (Firefox 25 and earlier) | `moz_downloads` |
 
-A SQLite database that matches none of these (Firefox `formhistory.sqlite` and `permissions.sqlite`,
-Chromium `Login Data`, `Top Sites`, `Favicons` and the others the collector copies) is
-`unsupported`, and the reason lists its tables. A database whose file cannot be opened or whose
+The other databases and files of a profile (saved logins, form history, permissions, icons, preferences,
+session files, the page cache) are in [browser-profile.md](browser-profile.md). A SQLite database that
+matches none of these is `unsupported`, and the reason lists its tables. A database whose file cannot be opened or whose
 schema cannot be read is `failed` with `sqlite.unreadable`, unless it can with its WAL or journal
 applied: a database that grew can have its newest pages only in the `-wal`, and SQLite refuses the
 file alone. Every record is then the current state's, and the reason says so. A query that stops part way (a damaged
@@ -149,7 +149,8 @@ independent checks and outputs equal to the Linux run (`.github/workflows/ci.yml
   (immutable for the file view; a copy with the sidecar for the current view) and checks that each
   event's row exists in the view it names, that the time column converted independently gives the
   event's FILETIME (the Firefox download end from the metaData JSON), and that the view claims hold.
-  On the public samples all 2,908 events are read back.
+  On the public samples all 2,914 events are read back, six of them form history and permissions
+  ([browser-profile.md](browser-profile.md)).
 - **Plaso 20261027**, event by event: `tools/browser-eval/plaso_browser.py` compares Forensicat's timeline
   with `psort -a -o json_line` for the same files. Every difference is a named category in
   `tests/fixtures/browser-plaso-expected.json`, traced to Plaso's source or its extraction warnings.
@@ -200,11 +201,7 @@ independent checks and outputs equal to the Linux run (`.github/workflows/ci.yml
 
 - Google Analytics cookie values (`__utma`, `__utmb`, `__utmz`): Plaso splits them into visit
   counts and times; Forensicat keeps the raw cookie.
-- Chromium `Preferences` (JSON; Plaso has a `chrome_preferences` parser), the Chromium and Firefox
-  disk caches (Plaso has cache parsers), `Login Data` (saved sign-ins: URL and times), `Top Sites`,
-  `Shortcuts`, `Favicons`, `Media History`, `Network Action Predictor`, `DownloadMetadata`, Edge
-  `Collections`, Firefox `formhistory.sqlite`, `permissions.sqlite`, `favicons.sqlite`, session
-  store files and the add-on inventory. The collector copies all of these; Forensicat reports them as
-  `unsupported`.
+- Files of the profile that no reader takes yet: see
+  [browser-profile.md](browser-profile.md#not-verified-and-not-read).
 - Records deleted from free pages or left in WAL frames that are not the current state.
 - Encrypted cookie values: Forensicat records the size of `encrypted_value` only.

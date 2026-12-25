@@ -28,7 +28,9 @@ PowerShell transcripts and Defender's DetectionHistory files ([docs/text-logs.md
 and the browser databases of Chromium-family browsers (Chrome, Edge, Brave, Vivaldi, Opera) and
 Firefox: history, downloads, cookies, autofill, bookmarks and extension activity, read from the file
 alone and, when the `-wal` or a hot `-journal` was collected beside it, also as the browser would
-see it, with every event saying which ([docs/browser.md](docs/browser.md)), and the System Resource
+see it, with every event saying which ([docs/browser.md](docs/browser.md)), with the tabs that were open,
+saved logins (never the password), form and address bar text, extensions, what sites were allowed, page icons
+and the page cache ([docs/browser-profile.md](docs/browser-profile.md)), and the System Resource
 Usage Monitor database (`SRUDB.dat`): per-application network, CPU, disk, energy and push
 notification records and network connections, with application names and users from the database's
 own id map and user names from the collected SOFTWARE hive ([docs/srum.md](docs/srum.md)),
@@ -329,6 +331,8 @@ scripts/fetch-samples.sh .samples-logs tests/fixtures/logs-samples.lock
 FORENSICAT_LOGS_SAMPLES=.samples-logs cargo test --test logs_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-browser tests/fixtures/browser-samples.lock
 FORENSICAT_BROWSER_SAMPLES=.samples-browser cargo test --test browser_samples -- --include-ignored
+scripts/fetch-samples.sh .samples-browser-files tests/fixtures/browser-files-samples.lock
+FORENSICAT_BROWSER_FILES_SAMPLES=.samples-browser-files cargo test --test browser_files_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-srum tests/fixtures/srum-samples.lock   # needs 7z
 FORENSICAT_SRUM_SAMPLES=.samples-srum cargo test --test srum_samples -- --include-ignored
 scripts/fetch-samples.sh .samples-winact tests/fixtures/winact-samples.lock
@@ -379,6 +383,7 @@ FORENSICAT_SMALL_VOLUME=/mnt/forensicat-small FORENSICAT_PIVOT_SAMPLES=.samples-
 - [docs/text-logs.md](docs/text-logs.md): PCA, SetupAPI, the Windows Firewall log, PowerShell transcripts and Defender detection history: why Forensicat reads them itself, local time conversion, and their verification against Plaso and a second reference.
 - [docs/app-logs.md](docs/app-logs.md): Defender support logs, AnyDesk, TeamViewer, ScreenConnect, PowerShell history and Intune logs: whose clock each time is, what is read and left out, and the verification against Plaso and dissect.target.
 - [docs/browser.md](docs/browser.md): Chromium-family and Firefox databases: what is read, time encodings, write-ahead logs and hot journals, and their verification against Plaso and Hindsight.
+- [docs/browser-profile.md](docs/browser-profile.md): the other files of a browser profile: saved logins, preferences, bookmarks, tabs, form history, permissions, extensions and the page cache.
 - [docs/srum.md](docs/srum.md): the SRUM database: why the ESE reader is `sootmark-ese`, what is read, times, names from the SOFTWARE hive, ESE logs, and the verification against Plaso, dissect.esedb and SrumECmd.
 - [docs/linux-logs.md](docs/linux-logs.md): Linux login records, syslog, audit logs, shell histories and package logs: whose time zone, which year, what is read, damage, and the verification against `last`, `ausearch`, the shells and Plaso.
 - [docs/windows-sqlite.md](docs/windows-sqlite.md): the Windows Timeline and push notification databases: what is read, times (handler times are UTC), write-ahead logs, Plaso's quirks, and the verification against Plaso and dissect.

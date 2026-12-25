@@ -697,6 +697,16 @@ fn run_inner(
         }
         v.sort_by(|&a, &b| found[a].rel.cmp(&found[b].rel));
     }
+    // a Chromium cache's index and its block files
+    for (index, blocks) in crate::browser::cache::pair(&found) {
+        let v = paired.entry(index).or_default();
+        for k in blocks {
+            if !v.contains(&k) {
+                v.push(k);
+            }
+        }
+        v.sort_by(|&a, &b| found[a].rel.cmp(&found[b].rel));
+    }
     // a jump list the collection holds twice (the profile's Recent folder
     // copied whole, and its jump list folders again on their own)
     for (first, copies) in crate::artifacts::pair_jump_list_copies(&found) {
@@ -1586,6 +1596,36 @@ fn process_group(
     {
         return process_webcache_group(i, d, logs, ev, cx, sink);
     }
+    if !logs.is_empty()
+        && logs
+            .iter()
+            .all(|(_, l)| crate::browser::cache::data_file(&l.rel).is_some())
+        && crate::registry::format::read_head(&d.abs, 4)
+            .is_ok_and(|h| crate::browser::cache::is_index(&h))
+    {
+        let beside: Vec<&Discovered> = logs.iter().map(|(_, l)| *l).collect();
+        let mut out = vec![(i, process_with(d, &beside, ev, cx, sink, mat)?)];
+        for (k, l) in logs {
+            sink.reset();
+            let block = crate::registry::format::read_head(&l.abs, 4)
+                .is_ok_and(|h| crate::browser::cache::is_block_file(&h));
+            if !block {
+                out.push((*k, process_with(l, &[], ev, cx, sink, mat)?));
+                continue;
+            }
+            let mut r = ese_sidecar_entry(l, "", &d.rel, ev, sink)?;
+            if r.entry.disposition == Disposition::Unsupported {
+                r.entry.disposition = Disposition::ParsedNoEvents;
+                r.entry.artifact = Some(crate::browser::cache::CHROMIUM_CACHE);
+                r.entry.reason = format!(
+                    "block file of the Chromium cache {}, read with it: its entries are on that file's events",
+                    d.rel
+                );
+            }
+            out.push((*k, r));
+        }
+        return Ok(out);
+    }
     if !sides.is_empty() {
         if sqlite_head(&d.abs) {
             let mut out = process_sqlite(i, d, &sides, ev, cx, sink)?;
@@ -1640,6 +1680,18 @@ enum Stats {
 
 fn process_one(
     d: &Discovered,
+    ev: &str,
+    cx: &JobCx,
+    sink: &mut WorkerSink,
+    mat: &mut Materialize,
+) -> io::Result<JobResult> {
+    process_with(d, &[], ev, cx, sink, mat)
+}
+
+/// [`process_one`] for a file that is read with others `beside` it.
+fn process_with(
+    d: &Discovered,
+    beside: &[&Discovered],
     ev: &str,
     cx: &JobCx,
     sink: &mut WorkerSink,
@@ -1912,7 +1964,7 @@ fn process_one(
                 Ok(k.artifact())
             }
             Ok(crate::artifacts::Detection::Unsupported(why)) => Err(why),
-            _ => Err("not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript, Defender DetectionHistory, scheduled task, BITS queue, Notepad or systemd journal signature, no live-data header, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline, push notification, EventTranscript, app permission and unencrypted Recall databases (SQLite, recognised by their tables), Notepad tab files, Windows error reports (Report.wer), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), scheduled tasks (task XML and .job files), User Access Logging databases (ESE, recognised by their CLIENTS and ROLE_ACCESS tables), BITS databases (ESE, recognised by their Jobs and Files tables) and older BITS queue files, Outlook PST and OST files (recognised by the !BDN header), ETL trace logs, systemd journals (recognised by the LPKSHHRH signature), and Linux login records (wtmp, btmp, utmp, lastlog, lastlog2.db, wtmpdb), syslog files, audit logs, shell histories and package manager logs, and live data (recognised by the forensicat.live/ header)"),
+            _ => Err("not a recognised artifact (no EVTX, $MFT, registry, Prefetch, LNK, jump list, Recycle Bin, SetupAPI, Windows Firewall log, PowerShell transcript, Defender DetectionHistory, scheduled task, BITS queue, Notepad or systemd journal signature, no live-data header, not named like a PCA database, and not named like a USN journal); this release decodes EVTX, $MFT, USN journals, registry hives with their transaction logs, Prefetch, LNK, jump lists, Recycle Bin index files, PCA databases, SetupAPI logs, Windows Firewall logs, PowerShell transcripts, Defender DetectionHistory files, Chromium and Firefox browser databases, Windows Timeline, push notification, EventTranscript, app permission and unencrypted Recall databases (SQLite, recognised by their tables), the other files of a browser profile (settings, bookmarks, session files, logins, add-ons and caches), Notepad tab files, Windows error reports (Report.wer), SRUM databases (ESE, recognised by SruDbIdMapTable), WebCache databases (ESE, recognised by their Containers table), scheduled tasks (task XML and .job files), User Access Logging databases (ESE, recognised by their CLIENTS and ROLE_ACCESS tables), BITS databases (ESE, recognised by their Jobs and Files tables) and older BITS queue files, Outlook PST and OST files (recognised by the !BDN header), ETL trace logs, systemd journals (recognised by the LPKSHHRH signature), and Linux login records (wtmp, btmp, utmp, lastlog, lastlog2.db, wtmpdb), syslog files, audit logs, shell histories and package manager logs, and live data (recognised by the forensicat.live/ header)"),
         }
     };
     let artifact = match artifact {
@@ -1966,7 +2018,11 @@ fn process_one(
     };
     let res = catch_unwind(AssertUnwindSafe(|| match artifact {
         _ if shell_kind.is_some() => {
-            crate::artifacts::process(shell_kind.unwrap(), &d.abs, &src, &cx.zone, sink)
+            let beside: Vec<(&str, &Path)> = beside
+                .iter()
+                .map(|b| (b.rel.as_str(), b.abs.as_path()))
+                .collect();
+            crate::artifacts::process(shell_kind.unwrap(), &d.abs, &beside, &src, &cx.zone, sink)
                 .map(|s| Stats::Shell(Box::new(s)))
         }
         "mft" => mft_source::process(&d.abs, &src, sink).map(Stats::Mft),
@@ -2371,8 +2427,16 @@ fn reconcile(
                 off = loc["item"].as_u64();
                 off.is_some() && loc["line"].as_u64().is_some()
             }
+            // browser files: the place in the file, or in its JSON
+            a if crate::browser::FILE_ARTIFACTS.contains(&a) && loc["table"].is_null() => {
+                off = loc["item"].as_u64();
+                off.is_some()
+                    && (loc["file_offset"].as_u64().is_some() || loc["json_path"].is_string())
+            }
             // browser databases: the table and rowid, and which view
-            a if crate::browser::ARTIFACTS.contains(&a) => {
+            a if crate::browser::ARTIFACTS.contains(&a)
+                || crate::browser::FILE_ARTIFACTS.contains(&a) =>
+            {
                 off = loc["item"].as_u64();
                 off.is_some()
                     && loc["table"].as_str().is_some()
@@ -2674,7 +2738,7 @@ fn process_sqlite(
                     db_sid.clone(),
                     Disposition::Unsupported,
                     format!(
-                        "SQLite database whose tables match none of the databases Forensicat reads (Chromium History, Cookies, Web Data autofill, Extension Activity; Firefox places, cookies, downloads; Windows Timeline ActivitiesCache.db; Windows push notifications wpndatabase.db; EventTranscript.db; CapabilityAccessManager.db; Recall ukg.db; Linux lastlog2.db and wtmpdb's wtmp.db); tables: {}{}",
+                        "SQLite database whose tables match none of the databases Forensicat reads (Chromium History, Cookies, Web Data autofill, Extension Activity, Login Data, Top Sites, Shortcuts, Favicons, Media History, Network Action Predictor, DIPS, cache; Edge Collections; Firefox places, cookies, downloads, form history, permissions, favicons, content-prefs, logins.db; Windows Timeline ActivitiesCache.db; Windows push notifications wpndatabase.db; EventTranscript.db; CapabilityAccessManager.db; Recall ukg.db; Linux lastlog2.db and wtmpdb's wtmp.db); tables: {}{}",
                         if names.is_empty() { "none".to_string() } else { names.join(", ") },
                         if more > 0 { format!(" and {more} more") } else { String::new() }
                     ),
@@ -2712,7 +2776,7 @@ fn process_sqlite(
                 let (uv, ps, meta) = facts.unwrap_or_else(|| browser::header_facts(&file, s));
                 let qs = browser::queries(db, s, uv);
                 let mut st = browser::DbStats {
-                    database: format!("{db:?}"),
+                    database: db.name(),
                     user_version: uv,
                     page_size: ps,
                     chromium_meta_version: meta,
@@ -2720,7 +2784,7 @@ fn process_sqlite(
                     ..Default::default()
                 };
                 let mut em = crate::artifacts::Emitter::new(&src, &mut *sink);
-                em.stats.format = format!("{db:?} SQLite database");
+                em.stats.format = format!("{} SQLite database", db.name());
                 // the sidecars SQLite applies, on a copy in the work directory
                 let mut copy_sides: Vec<(&Path, &str)> = Vec::new();
                 if wal_applies {

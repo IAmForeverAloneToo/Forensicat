@@ -111,9 +111,29 @@ pub enum Op {
 pub struct Cond {
     pub field: String,
     pub op: Op,
-    pub values: Vec<String>,
+    pub values: Vec<Text>,
     #[serde(default)]
     pub negate: bool,
+}
+
+/// A value a condition compares with, folded once when the rules are read
+/// and not again for every event.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(from = "String")]
+pub struct Text {
+    folded: String,
+    /// `folded` and a `\`, for `PathWithin`.
+    below: String,
+}
+
+impl From<String> for Text {
+    fn from(s: String) -> Text {
+        let folded = fold(&s);
+        Text {
+            below: format!("{folded}\\"),
+            folded,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -218,7 +238,9 @@ impl RuleSet {
                     return bad(&e);
                 }
                 if matches!(c.op, Op::PathSuffix | Op::PathWithin)
-                    && c.values.iter().any(|v| !v.starts_with('\\') || v.len() < 2)
+                    && c.values
+                        .iter()
+                        .any(|v| !v.folded.starts_with('\\') || v.folded.len() < 2)
                 {
                     return bad("path_suffix/path_within values must start with \\");
                 }
@@ -348,7 +370,8 @@ pub fn field_values(v: &Value, field: &str) -> Vec<String> {
         .collect()
 }
 
-fn op_holds(op: Op, s: &str, v: &str) -> bool {
+fn op_holds(op: Op, s: &str, t: &Text) -> bool {
+    let v = t.folded.as_str();
     match op {
         Op::Equals => s == v,
         Op::StartsWith => s.starts_with(v),
@@ -356,9 +379,7 @@ fn op_holds(op: Op, s: &str, v: &str) -> bool {
         Op::Contains => s.contains(v),
         Op::PathSuffix => s.ends_with(v) || s == &v[1..],
         Op::PathWithin => {
-            op_holds(Op::PathSuffix, s, v)
-                || s.contains(&format!("{v}\\"))
-                || s.starts_with(&format!("{}\\", &v[1..]))
+            op_holds(Op::PathSuffix, s, t) || s.contains(&t.below) || s.starts_with(&t.below[1..])
         }
     }
 }
@@ -368,7 +389,7 @@ impl Cond {
         let vals = field_values(ev, &self.field);
         let any = vals.iter().any(|s| {
             let s = fold(s);
-            self.values.iter().any(|v| op_holds(self.op, &s, &fold(v)))
+            self.values.iter().any(|v| op_holds(self.op, &s, v))
         });
         any != self.negate
     }
@@ -412,10 +433,20 @@ impl Rule {
         }
         if self.artifact == "evtx" {
             // A record without a provider or channel is never a candidate.
-            if e.provider.is_empty() || !self.provider.iter().any(|p| fold(p) == e.provider) {
+            if e.provider.is_empty()
+                || !self
+                    .provider
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case(&e.provider))
+            {
                 return Verdict::NotCandidate;
             }
-            if e.channel.is_empty() || !self.channel.iter().any(|c| fold(c) == e.channel) {
+            if e.channel.is_empty()
+                || !self
+                    .channel
+                    .iter()
+                    .any(|c| c.eq_ignore_ascii_case(&e.channel))
+            {
                 return Verdict::NotCandidate;
             }
             if !self.event_id.is_empty() && !self.event_id.iter().any(|i| i == e.event_id) {
@@ -443,8 +474,8 @@ mod tests {
 
     #[test]
     fn path_ops() {
-        let ps = |s, v| op_holds(Op::PathSuffix, s, v);
-        let pw = |s, v| op_holds(Op::PathWithin, s, v);
+        let ps = |s, v: &str| op_holds(Op::PathSuffix, s, &Text::from(v.to_string()));
+        let pw = |s, v: &str| op_holds(Op::PathWithin, s, &Text::from(v.to_string()));
         assert!(ps(
             r"software\microsoft\windows\currentversion\run",
             r"\microsoft\windows\currentversion\run"

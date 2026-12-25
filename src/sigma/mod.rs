@@ -21,13 +21,14 @@ pub mod value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{self, BufRead, BufReader};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::discover::hex;
+use crate::lines::{self, Batch, Head, Row, RowReader};
 use crate::output::{self, OutFile, Written};
 use event::Event;
 use rule::{Meta, Outcome, Rule};
@@ -331,26 +332,28 @@ fn rule_row(d: &RuleDoc) -> Value {
     })
 }
 
-/// Run every evaluated rule over `timeline.jsonl` as written to disk.
-/// `expected` is what the timeline writer recorded; the bytes evaluated must
-/// hash to it.
-pub fn build(out: &Path, expected: &Written, rs: &mut RuleSet) -> Result<SigmaRun, String> {
-    let dir = out.join(DIR);
-    fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut hw = OutFile::create(&dir, "hits.jsonl").map_err(|e| format!("{HITS}: {e}"))?;
-    let ix = index(rs);
-    let mut hits = 0u64;
-    let mut evaluated = 0u64;
+/// What one batch of the timeline gives.
+#[derive(Default)]
+struct Part {
+    /// Hit rows, as written to the file.
+    bytes: Vec<u8>,
+    hits: u64,
+    evaluated: u64,
+    /// Candidates and matches by rule document.
+    counts: HashMap<usize, (u64, u64)>,
+}
+
+fn part(rs: &RuleSet, ix: &Index, b: &Batch) -> (Part, Option<String>) {
+    let mut out = Part::default();
     let mut cands: Vec<(usize, usize)> = Vec::new();
     let mut matched: Vec<(usize, usize)> = Vec::new();
-    let mut write_err: Option<String> = None;
-    let read = output::read_lines(&out.join("timeline.jsonl"), |n, line| {
+    let error = b.each(|n, line| {
         let v: Value = serde_json::from_slice(line)
             .map_err(|e| format!("timeline.jsonl line {n}: not JSON: {e}"))?;
         let Some(ev) = Event::from_line(&v) else {
             return Ok(());
         };
-        evaluated += 1;
+        out.evaluated += 1;
         cands.clear();
         cands.extend_from_slice(&ix.any);
         if let Some(v) = ix.by_channel.get(&ev.channel.to_ascii_lowercase()) {
@@ -362,16 +365,14 @@ pub fn build(out: &Path, expected: &Written, rs: &mut RuleSet) -> Result<SigmaRu
         let mut last_rule = usize::MAX;
         let mut counted = usize::MAX;
         for &(ri, bi) in &cands {
-            let d = &rs.docs[ri];
-            let b = &d.rule.as_ref().unwrap().branches[bi];
+            let b = &rs.docs[ri].rule.as_ref().unwrap().branches[bi];
             if !b.selects(&ev) {
                 continue;
             }
             if counted != ri {
-                rs.docs[ri].candidates += 1;
+                out.counts.entry(ri).or_default().0 += 1;
                 counted = ri;
             }
-            let b = &rs.docs[ri].rule.as_ref().unwrap().branches[bi];
             if last_rule != ri && b.matches(&ev) {
                 matched.push((ri, bi));
                 last_rule = ri;
@@ -386,15 +387,55 @@ pub fn build(out: &Path, expected: &Written, rs: &mut RuleSet) -> Result<SigmaRu
             let bname = d.rule.as_ref().unwrap().branches[bi].branch.name;
             let row = hit_row(d, bname, n, &sha, &v);
             let bytes = serde_json::to_vec(&row).map_err(|e| e.to_string())?;
-            if let Err(e) = hw.line(&bytes) {
-                write_err = Some(format!("{HITS}: {e}"));
-                return Err(write_err.clone().unwrap());
-            }
-            rs.docs[ri].matches += 1;
-            hits += 1;
+            lines::push_line(&mut out.bytes, &bytes).map_err(|e| format!("{HITS}: {e}"))?;
+            out.counts.entry(ri).or_default().1 += 1;
+            out.hits += 1;
         }
         Ok(())
     });
+    (out, error)
+}
+
+/// Run every evaluated rule over `timeline.jsonl` as written to disk, with
+/// `workers` threads. `expected` is what the timeline writer recorded; the
+/// bytes evaluated must hash to it.
+pub fn build(
+    out: &Path,
+    expected: &Written,
+    rs: &mut RuleSet,
+    workers: usize,
+) -> Result<SigmaRun, String> {
+    let dir = out.join(DIR);
+    fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut hw = OutFile::create(&dir, "hits.jsonl").map_err(|e| format!("{HITS}: {e}"))?;
+    let ix = index(rs);
+    let mut hits = 0u64;
+    let mut evaluated = 0u64;
+    let mut counts = vec![(0u64, 0u64); rs.docs.len()];
+    let mut write_err: Option<String> = None;
+    let rules: &RuleSet = rs;
+    let read = lines::for_batches(
+        &out.join("timeline.jsonl"),
+        workers,
+        |b| part(rules, &ix, &b),
+        |p| {
+            evaluated += p.evaluated;
+            hits += p.hits;
+            for (ri, (candidates, matches)) in p.counts {
+                counts[ri].0 += candidates;
+                counts[ri].1 += matches;
+            }
+            hw.write_all(&p.bytes).map_err(|e| {
+                let e = format!("{HITS}: {e}");
+                write_err = Some(e.clone());
+                e
+            })
+        },
+    );
+    for (d, (candidates, matches)) in rs.docs.iter_mut().zip(counts) {
+        d.candidates += candidates;
+        d.matches += matches;
+    }
     if let Some(e) = write_err {
         return Err(e);
     }
@@ -421,6 +462,79 @@ pub fn build(out: &Path, expected: &Written, rs: &mut RuleSet) -> Result<SigmaRu
     })
 }
 
+/// The key of a rule document in what is read back.
+fn key(path: &str, doc: u64) -> String {
+    format!("{path}\0{doc}")
+}
+
+/// Check the hit rows that came with a batch of the timeline. Gives the rows
+/// per rule document up to the first wrong row, what is wrong with that one,
+/// and an error if the timeline itself cannot be read.
+fn check_hits(
+    rules: &HashMap<String, (String, u64)>,
+    b: &Batch,
+    rows: &[Row],
+) -> (HashMap<String, u64>, Option<String>, Option<String>) {
+    let mut seen: HashMap<String, u64> = HashMap::new();
+    let mut lines = b.iter().peekable();
+    // the timeline line the rows are at, and the rule of the row before
+    let mut at: Option<(u64, String, Head)> = None;
+    let mut rule_before = String::new();
+    for r in rows {
+        let n = r.names;
+        let row = match serde_json::from_slice::<Value>(&r.bytes) {
+            Ok(v) if v["forensicat_schema"] == HIT_SCHEMA => v,
+            _ => {
+                return (
+                    seen,
+                    Some(format!("{HITS} line {}: not a hit row", r.n)),
+                    None,
+                );
+            }
+        };
+        if n < r.before || row["timeline_line"].as_u64() != Some(n) {
+            let e = format!("{HITS}: rows out of timeline order at line {}", r.n);
+            return (seen, Some(e), None);
+        }
+        if at.as_ref().is_none_or(|a| a.0 != n) {
+            while lines.next_if(|(k, _)| *k < n).is_some() {}
+            at = match lines.next_if(|(k, _)| *k == n) {
+                None => None,
+                Some((_, l)) => match Head::of(l) {
+                    Ok(v) => Some((n, sha_hex(l), v)),
+                    Err(e) => return (seen, None, Some(format!("timeline.jsonl line {n}: {e}"))),
+                },
+            };
+        }
+        let Some((_, sha, v)) = &at else {
+            let e = format!(
+                "{HITS}: row names timeline line {n} which does not exist or is out of order"
+            );
+            return (seen, Some(e), None);
+        };
+        let k = key(
+            row["rule"]["path"].as_str().unwrap_or(""),
+            row["rule"]["doc"].as_u64().unwrap_or(0),
+        );
+        let wrong = if row["timeline_line_sha256"].as_str() != Some(sha.as_str()) {
+            format!("{HITS}: row for timeline line {n} has a different line SHA-256")
+        } else if row["time"] != v.time || row["source"] != v.source || row["locator"] != v.locator
+        {
+            format!("{HITS}: row for timeline line {n} differs in time, source or locator")
+        } else if r.before == n && rule_before == k {
+            format!("{HITS}: rule named twice for timeline line {n}")
+        } else if !matches!(rules.get(&k), Some((disp, _)) if disp == "evaluated") {
+            format!("{HITS}: row for timeline line {n} names a rule that was not evaluated")
+        } else {
+            *seen.entry(k.clone()).or_default() += 1;
+            rule_before = k;
+            continue;
+        };
+        return (seen, Some(wrong), None);
+    }
+    (seen, None, None)
+}
+
 /// Read `sigma/hits.jsonl` and `sigma/rules.jsonl` back from disk and
 /// reconcile them with the timeline and the recorded counts:
 /// - every hit row has the hit schema, names a timeline line that exists,
@@ -429,10 +543,9 @@ pub fn build(out: &Path, expected: &Written, rs: &mut RuleSet) -> Result<SigmaRu
 /// - each rule's hits on disk equal its recorded `matches`, and its rule row
 ///   carries the same count; hits name only evaluated rules;
 /// - both files' line counts and SHA-256 equal what was written.
-pub fn reconcile(out: &Path, rs: &RuleSet, run: &SigmaRun) -> Vec<String> {
+pub fn reconcile(out: &Path, rs: &RuleSet, run: &SigmaRun, workers: usize) -> Vec<String> {
     let mut problems = Vec::new();
     // rule rows
-    let key = |p: &str, d: u64| format!("{p}\0{d}");
     let mut rule_counts: HashMap<String, (String, u64)> = HashMap::new();
     let rr = output::read_lines(&out.join(RULES), |n, line| {
         let v: Value =
@@ -487,117 +600,53 @@ pub fn reconcile(out: &Path, rs: &RuleSet, run: &SigmaRun) -> Vec<String> {
             return problems;
         }
     };
-    let mut hr = BufReader::with_capacity(1 << 20, hf);
-    let mut hh = Sha256::new();
-    let mut hlines = 0u64;
-    let mut hbytes = 0u64;
-    let mut buf = Vec::new();
     let mut seen: HashMap<String, u64> = HashMap::new();
-    let mut pending: Option<Value> = None;
     let mut fail: Option<String> = None;
-    let mut last: (u64, String) = (0, String::new());
-    let mut next_row = |fail: &mut Option<String>| -> Option<Value> {
-        buf.clear();
-        match hr.read_until(b'\n', &mut buf) {
-            Ok(0) => None,
-            Ok(k) => {
-                hh.update(&buf);
-                hbytes += k as u64;
-                hlines += 1;
-                if buf.last() != Some(&b'\n') {
-                    *fail = Some(format!("{HITS}: line {hlines} is not newline-terminated"));
-                    return None;
-                }
-                match serde_json::from_slice::<Value>(&buf[..k - 1]) {
-                    Ok(v) if v["forensicat_schema"] == HIT_SCHEMA => Some(v),
-                    _ => {
-                        *fail = Some(format!("{HITS} line {hlines}: not a hit row"));
-                        None
+    let read = RowReader::open(&out.join("timeline.jsonl"), vec![hf]).and_then(|r| {
+        std::thread::scope(|s| {
+            let mut batches = lines::ordered(s, workers, r, |(b, rows): (Batch, Vec<Row>)| {
+                check_hits(&rule_counts, &b, &rows)
+            });
+            for (part, first_wrong, error) in batches.by_ref() {
+                if fail.is_none() {
+                    for (k, n) in part {
+                        *seen.entry(k).or_default() += n;
                     }
+                    fail = first_wrong;
+                }
+                if let Some(e) = error {
+                    return Err(e);
                 }
             }
-            Err(e) => {
-                *fail = Some(format!("{HITS}: {e}"));
-                None
-            }
-        }
-    };
-    pending = pending.or_else(|| next_row(&mut fail));
-    let tl = output::read_lines(&out.join("timeline.jsonl"), |n, line| {
-        let mut sha: Option<String> = None;
-        let mut parsed: Option<Value> = None;
-        while let Some(row) = &pending {
-            let tl = row["timeline_line"].as_u64().unwrap_or(0);
-            if tl != n {
-                if tl < n && fail.is_none() {
-                    fail = Some(format!("{HITS}: rows out of timeline order at line {n}"));
-                }
-                break;
-            }
-            let sha = sha.get_or_insert_with(|| sha_hex(line));
-            if parsed.is_none() {
-                parsed = Some(
-                    serde_json::from_slice(line)
-                        .map_err(|e| format!("timeline.jsonl line {n}: {e}"))?,
-                );
-            }
-            let v = parsed.as_ref().unwrap();
-            let k = key(
-                row["rule"]["path"].as_str().unwrap_or(""),
-                row["rule"]["doc"].as_u64().unwrap_or(0),
-            );
-            if row["timeline_line_sha256"].as_str() != Some(sha.as_str()) {
-                fail.get_or_insert(format!(
-                    "{HITS}: row for timeline line {n} has a different line SHA-256"
-                ));
-            } else if row["time"] != v["time"]
-                || row["source"] != v["source"]
-                || row["locator"] != v["locator"]
-            {
-                fail.get_or_insert(format!(
-                    "{HITS}: row for timeline line {n} differs in time, source or locator"
-                ));
-            }
-            if last.0 == n && last.1 == k {
-                fail.get_or_insert(format!("{HITS}: rule named twice for timeline line {n}"));
-            }
-            last = (n, k.clone());
-            match rule_counts.get(&k) {
-                Some((disp, _)) if disp == "evaluated" => {}
-                _ => {
-                    fail.get_or_insert(format!(
-                        "{HITS}: row for timeline line {n} names a rule that was not evaluated"
-                    ));
-                }
-            }
-            *seen.entry(k).or_default() += 1;
-            pending = next_row(&mut fail);
-        }
-        Ok(())
+            let (timeline, mut files) = batches.finish().finish();
+            timeline.map(|_| files.remove(0))
+        })
     });
-    if let Err(e) = tl {
-        problems.push(format!("Sigma reconciliation: timeline.jsonl: {e}"));
-    }
-    if let Some(row) = &pending {
-        fail.get_or_insert(format!(
-            "{HITS}: row names timeline line {} which does not exist or is out of order",
-            row["timeline_line"]
-        ));
-    }
     if let Some(f) = fail {
         problems.push(f);
     }
-    let hsha = hex(&hh.finalize());
-    if hlines != run.hits_written.lines
-        || hsha != run.hits_written.sha256
-        || hbytes != run.hits_written.bytes
-    {
+    let on_disk = match read {
+        Ok(Ok(w)) => w,
+        Ok(Err(e)) => {
+            problems.push(format!("{HITS}: {e}"));
+            return problems;
+        }
+        Err(e) => {
+            problems.push(format!("Sigma reconciliation: timeline.jsonl: {e}"));
+            return problems;
+        }
+    };
+    let want = &run.hits_written;
+    if (on_disk.lines, on_disk.bytes, &on_disk.sha256) != (want.lines, want.bytes, &want.sha256) {
         problems.push(format!(
             "{HITS}: file on disk differs from what was written"
         ));
     }
-    if hlines != run.hits {
-        problems.push(format!("{HITS}: {hlines} rows, recorded {}", run.hits));
+    if on_disk.lines != run.hits {
+        problems.push(format!(
+            "{HITS}: {} rows, recorded {}",
+            on_disk.lines, run.hits
+        ));
     }
     for d in &rs.docs {
         let got = seen.get(&key(&d.path, d.doc as u64)).copied().unwrap_or(0);

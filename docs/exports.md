@@ -119,7 +119,7 @@ Each line is `MD5|name|inode|mode_as_string|UID|GID|size|atime|mtime|ctime|crtim
 
 ## How it is written and checked
 
-- **Streaming.** Both files are written in one streaming pass over `timeline.jsonl` as it is on disk, after it has been finalized. One row is in memory at a time, so memory does not grow with the timeline. Each file is written under a temporary name, flushed and renamed, like the other outputs. Before renaming, Forensicat checks that `timeline.jsonl`'s SHA-256 and line count are still the ones it recorded.
+- **Streaming.** Both files are written in one streaming pass over `timeline.jsonl` as it is on disk, after it has been finalized. The timeline is read in batches of whole lines, as many threads as `--workers` says turn them into rows, and the rows are written in the timeline's order: the files do not depend on the number of threads, and memory does not grow with the timeline, because only a few batches exist at a time. Each file is written under a temporary name, flushed and renamed, like the other outputs. Before renaming, Forensicat checks that `timeline.jsonl`'s SHA-256 and line count are still the ones it recorded.
 - **Readback.** Both files are read back from disk before `manifest.json` is written, in lockstep with `timeline.jsonl`. For every row, Forensicat checks:
   - the source ID;
   - the relative path;

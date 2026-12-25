@@ -397,3 +397,88 @@ fn synthetic_rules_on_the_pinned_samples() {
 }
 
 use sha2::Digest as _;
+
+/// `build` on a small timeline with every core and with one, then `reconcile`,
+/// which must notice every way the hits file can be wrong.
+#[test]
+fn hits_are_the_same_with_any_number_of_workers_and_tampering_is_caught() {
+    let base = tmp("sigma-tamper");
+    write(
+        &base,
+        "rules/whoami.yml",
+        "title: whoami\nid: 00000000-0000-4000-8000-000000000001\nlogsource:\n  product: windows\n  service: sysmon\ndetection:\n  s:\n    CommandLine|contains: whoami\n  condition: s\n",
+    );
+    write(
+        &base,
+        "rules/cmd.yml",
+        "title: cmd\nid: 00000000-0000-4000-8000-000000000002\nlogsource:\n  product: windows\n  service: sysmon\ndetection:\n  s:\n    CommandLine|contains: cmd\n  condition: s\n",
+    );
+    let mut text = String::new();
+    for i in 0..3000 {
+        let command = ["cmd.exe /c whoami", "notepad.exe", "cmd.exe"][i % 3];
+        let mut l = evtx_line(
+            SYSMON,
+            "Microsoft-Windows-Sysmon",
+            "1",
+            &[(Some("CommandLine"), "EventData/Data", command)],
+        );
+        l["time"] = json!({"status": "valid", "value": format!("t{i}")});
+        l["locator"] = json!({"record_number": i});
+        text.push_str(&format!("{l}\n"));
+    }
+    let mut files = Vec::new();
+    for workers in [1, 4] {
+        let out = base.join(format!("out-{workers}"));
+        fs::create_dir(&out).unwrap();
+        fs::write(out.join("timeline.jsonl"), &text).unwrap();
+        let w = forensicat::output::read_lines(&out.join("timeline.jsonl"), |_, _| Ok(())).unwrap();
+        let mut rs = forensicat::sigma::load(&[base.join("rules")]).unwrap();
+        let run = forensicat::sigma::build(&out, &w, &mut rs, workers).unwrap();
+        assert_eq!((run.hits, run.events_evaluated), (3000, 3000));
+        assert_eq!(
+            forensicat::sigma::reconcile(&out, &rs, &run, workers),
+            Vec::<String>::new()
+        );
+        let f = out.join("sigma/hits.jsonl");
+        let orig = fs::read_to_string(&f).unwrap();
+        let rows: Vec<&str> = orig.lines().collect();
+        let last = rows[rows.len() - 1];
+        let line = serde_json::from_str::<Value>(last).unwrap()["timeline_line"].to_string();
+        let renamed = |to: &str| {
+            let r = last.replace(
+                &format!("\"timeline_line\":{line},"),
+                &format!("\"timeline_line\":{to},"),
+            );
+            assert_ne!(r, last);
+            r
+        };
+        for (bad, says) in [
+            (format!("{orig}{last}\n"), "rule named twice"),
+            (format!("{orig}{}\n", rows[0]), "out of timeline order"),
+            (format!("{orig}{}\n", renamed("99999")), "does not exist"),
+            (
+                orig.replacen(
+                    "\"timeline_line_sha256\":\"",
+                    "\"timeline_line_sha256\":\"0",
+                    1,
+                ),
+                "different line SHA-256",
+            ),
+            (orig.replacen("\"t0\"", "\"t1\"", 1), "differs in time"),
+            (orig.replacen("cmd.yml", "gone.yml", 1), "was not evaluated"),
+            (format!("{orig}{{}}\n"), "not a hit row"),
+            (orig[..orig.len() - 1].to_string(), "not newline-terminated"),
+            (rows[1..].join("\n") + "\n", "differs from what was written"),
+        ] {
+            fs::write(&f, bad).unwrap();
+            let problems = forensicat::sigma::reconcile(&out, &rs, &run, workers);
+            assert!(
+                problems[0].starts_with("sigma/hits.jsonl") && problems[0].contains(says),
+                "{problems:?} lacks {says:?}"
+            );
+        }
+        files.push((orig, fs::read(out.join("sigma/rules.jsonl")).unwrap()));
+    }
+    assert!(files[0] == files[1]);
+    fs::remove_dir_all(&base).unwrap();
+}

@@ -23,6 +23,7 @@ pub mod model;
 pub mod ntfs;
 pub mod output;
 pub mod pivots;
+pub mod programs;
 pub mod pst;
 pub mod registry;
 pub mod render;

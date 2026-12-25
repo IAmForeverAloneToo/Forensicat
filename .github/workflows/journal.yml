@@ -92,6 +92,7 @@ jobs:
           cat "$O/report.md"
           python3 -I tools/verify_output.py "$O" .samples-journal
           python3 -I tools/verify_pivots.py "$O" src/pivots/rules.json
+          python3 -I tools/verify_programs.py "$O" --expect tests/fixtures/programs-expected.json journal
           python3 -I tools/verify_exports.py "$O" --require l2tcsv,bodyfile > "$RUNNER_TEMP/exports.json" || { cat "$RUNNER_TEMP/exports.json"; exit 1; }
           python3 -I tools/export-eval/mactime_check.py "$O/timeline.body"
 
@@ -108,6 +109,7 @@ jobs:
           test "$(find "$RUNNER_TEMP/fuzz-in" -type f | wc -l)" = 620
           timeout 300 python3 -I tools/peak_rss.py 1024 -- ./target/release/forensicat timeline "$RUNNER_TEMP/fuzz-in" --out "$RUNNER_TEMP/out-fuzz"
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-fuzz" "$RUNNER_TEMP/fuzz-in"
+          python3 -I tools/verify_programs.py "$RUNNER_TEMP/out-fuzz"
 
       - name: 100,000 entries, the same output with 1 and 4 workers, within a memory limit
         run: |
@@ -175,6 +177,7 @@ jobs:
           O="$RUNNER_TEMP/out-made"
           ./target/release/forensicat timeline "$RUNNER_TEMP/made" --out "$O"
           python3 -I tools/verify_output.py "$O" "$RUNNER_TEMP/made"
+          python3 -I tools/verify_programs.py "$O"
           python3 -I tools/journal-eval/compare_journalctl.py --out "$O" --input "$RUNNER_TEMP/made" --exports "$RUNNER_TEMP/exports" --expect files=$n
 
       - name: Damaged copies (every untouched entry is still read, every changed one is flagged)
@@ -185,6 +188,7 @@ jobs:
           python3 -I tools/journal-eval/damage.py check --input "$RUNNER_TEMP/made" --original "$RUNNER_TEMP/out-made" --mutants "$RUNNER_TEMP/damaged" --out "$RUNNER_TEMP/out-damaged"
           python3 -I tools/journal-eval/compare_journalctl.py --out "$RUNNER_TEMP/out-damaged" --input "$RUNNER_TEMP/damaged" --originals "$RUNNER_TEMP/made"
           python3 -I tools/verify_output.py "$RUNNER_TEMP/out-damaged" "$RUNNER_TEMP/damaged"
+          python3 -I tools/verify_programs.py "$RUNNER_TEMP/out-damaged"
 
       - uses: actions/setup-python@v5
         id: py313
@@ -253,3 +257,4 @@ jobs:
           rc=0; ./target/release/forensicat.exe timeline .samples-journal --out "$RUNNER_TEMP/out-journal" --evidence-instance journal-samples || rc=$?
           test "$rc" = 3
           python -I tools/verify_output.py "$RUNNER_TEMP/out-journal" .samples-journal
+          python -I tools/verify_programs.py "$RUNNER_TEMP/out-journal" --expect tests/fixtures/programs-expected.json journal

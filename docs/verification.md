@@ -142,6 +142,7 @@ run that fails in each write phase, in the order Forensicat writes:
 | `errors.jsonl` | 4,000 damaged logs and no events |
 | `timeline.l2t.csv`, `timeline.body` | synthetic `$MFT` (its export rows outweigh its timeline lines) |
 | `pivots/*.jsonl` | the pinned attack samples and two synthetic `$MFT`s |
+| `programs/programs.jsonl`, `programs/programs.csv`, and the work files they are made from | the same |
 | `report.md`, `manifest.json` (finalization) | synthetic `$MFT` |
 | complete | every input, with enough space |
 
@@ -465,6 +466,20 @@ the sample test (`tests/windb_samples.rs`), the independent output check (`tools
 dissect.target and the published Recall queries, with every difference in a counted category. Run in CI
 only: the tests on Windows. Not verified, above all Recall against a real database:
 [windows-app-activity.md](windows-app-activity.md#not-verified-and-not-read).
+
+## One row per program
+
+The rules, the limits and the checks are in [programs.md](programs.md). Run locally on Linux:
+
+- `tests/programs.rs`: the named cases, and random timelines (28 kinds of record, thousands of seeds during
+  development, 80 in CI), each of which `tools/verify_programs.py` must turn into the same rows as the parser.
+- `tools/verify_programs.py` on the output of every public sample set, damaged copies included: every field of every row made
+  again from the timeline, 0 problems. The numbers of rows, runs and signs per source that each set must give are
+  in `tests/fixtures/programs-expected.json`.
+- The same files with 1 and 7 workers and with less sort memory.
+
+Run in CI only: the same checks natively on Windows, and the live data of the runners. Not verified: Task Scheduler
+events 129 and 200 and Recall on real records, of which there is no public sample.
 
 ## Windows Timeline, push notifications and WebCache
 

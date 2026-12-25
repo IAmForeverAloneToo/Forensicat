@@ -1,0 +1,23 @@
+{
+ "applogs": {"by_name": 69, "copies": 0, "defender_behavior": 13, "defender_scan_time": 129, "listed_only": 0, "rows": 25, "runs": 11},
+ "applogs-made": {"by_name": 0, "copies": 1, "defender_scan_time": 2, "listed_only": 0, "rows": 1, "runs": 0},
+ "art": {"app_permission_registry": 8, "by_name": 0, "copies": 0, "listed_only": 1379, "rows": 62, "runs": 65, "userassist": 65},
+ "etl": {"by_name": 2, "copies": 0, "etl_process_seen": 438, "etl_process_start": 141, "listed_only": 0, "rows": 80, "runs": 141},
+ "journal": {"by_name": 0, "copies": 250, "journal_exe": 9248, "journal_sudo": 36, "listed_only": 0, "rows": 120, "runs": 36},
+ "linux": {"audit_event": 19, "audit_exec": 7, "by_name": 0, "copies": 0, "listed_only": 0, "rows": 31, "runs": 26, "syslog_cron": 3, "syslog_sudo": 20},
+ "live": {"by_name": 3041, "copies": 3, "listed_only": 963, "live_process": 1195, "live_process_seen": 3, "prefetch": 60, "rows": 561, "runs": 1737, "security_4688": 522, "security_4688_parent": 126, "security_event": 53264, "srum_app_resource_usage": 2205, "srum_app_timeline": 4270, "srum_network_usage": 182, "sysmon_1": 227, "sysmon_1_parent": 227, "sysmon_event": 187},
+ "logs": {"by_name": 0, "copies": 0, "listed_only": 265, "pca_app_launch": 59, "powershell_transcript": 2, "rows": 58, "runs": 59},
+ "logs-nozone": {"by_name": 0, "copies": 0, "listed_only": 0, "pca_app_launch": 59, "powershell_transcript": 2, "rows": 58, "runs": 59},
+ "none": {"by_name": 0, "copies": 0, "listed_only": 0, "rows": 0, "runs": 0},
+ "pivots": {"by_name": 0, "copies": 0, "listed_only": 0, "rows": 56, "runs": 94, "security_4688": 25, "security_4688_parent": 1, "security_event": 93, "sysmon_1": 69, "sysmon_1_parent": 69, "sysmon_event": 620},
+ "reg": {"bam": 102, "by_name": 6, "copies": 2, "listed_only": 1668, "rows": 83, "runs": 27, "userassist": 27},
+ "regp": {"bam": 97, "by_name": 6, "copies": 0, "listed_only": 1669, "rows": 80, "runs": 26, "userassist": 26},
+ "samples": {"application_error": 3, "by_name": 0, "copies": 2577, "listed_only": 0, "rows": 151, "runs": 1079, "security_4688": 522, "security_4688_parent": 126, "security_event": 55075, "sysmon_1": 583, "sysmon_1_parent": 583, "sysmon_event": 1539},
+ "shell": {"by_name": 0, "copies": 9, "listed_only": 0, "prefetch": 115, "rows": 30, "runs": 115},
+ "shell-damaged": {"by_name": 180, "copies": 903, "listed_only": 0, "prefetch": 112, "rows": 42, "runs": 111},
+ "srum": {"by_name": 10927, "copies": 8180, "listed_only": 0, "rows": 850, "runs": 0, "srum_app_resource_usage": 19765, "srum_app_timeline": 9572, "srum_network_usage": 1059},
+ "winact": {"by_name": 0, "copies": 0, "listed_only": 0, "rows": 52, "runs": 0, "windows_timeline": 294},
+ "windb": {"app_interactivity": 152, "app_permission_database": 4, "app_permission_registry": 8, "by_name": 23, "copies": 0, "error_report": 5, "listed_only": 0, "rows": 53, "runs": 145, "userassist": 23},
+ "windb-made": {"app_permission_database": 5, "by_name": 0, "copies": 0, "error_report": 2, "listed_only": 0, "recall_dwell_time": 1, "recall_window": 5, "rows": 6, "runs": 0},
+ "winsyn": {"by_name": 0, "copies": 0, "listed_only": 0, "rows": 1, "runs": 0, "windows_timeline": 3}
+}

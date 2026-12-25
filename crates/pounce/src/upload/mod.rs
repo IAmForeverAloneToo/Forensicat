@@ -817,7 +817,7 @@ fn launch(args: &[String], o: &Opts, links: &Links, status: &Path, base: &str) -
     let mut a = vec!["send".to_string()];
     a.extend(for_child(args, o, links));
     a.extend(["--run-id".into(), "send".into()]);
-    let child = match crate::run::detach(&a, stdin_of(o, links)) {
+    let mut child = match crate::run::detach(&a, stdin_of(o, links)) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("pounce: cannot start the detached upload: {e}");
@@ -827,12 +827,28 @@ fn launch(args: &[String], o: &Opts, links: &Links, status: &Path, base: &str) -
     println!("pid      {}", child.id());
     println!("status   {}", status.display());
     println!("log      {base}.log");
-    // until the status file is its own
+    // Until the status file is its own. What it says before that may be of an
+    // upload to another place, that ended well long ago.
     let t0 = Instant::now();
     while t0.elapsed() < Duration::from_secs(10) {
         std::thread::sleep(Duration::from_millis(100));
-        let up = Status::read(status).ok().and_then(|s| s.upload);
-        if up.is_some_and(|u| u.pid == Some(child.id()) || u.state == UploadState::Complete) {
+        // asked first, so that the file read after it is as it was left
+        let over = child.try_wait().ok().flatten();
+        let st = Status::read(status).ok();
+        let pid = st.as_ref().and_then(|s| s.upload.as_ref()?.pid);
+        if let Some(how) = over {
+            return match (how.code(), st) {
+                (Some(c @ (0 | NOT_SENT)), Some(st)) => {
+                    println!("state    {}", outcome(&st));
+                    c
+                }
+                _ => {
+                    eprintln!("pounce: the detached upload did not start ({how})");
+                    1
+                }
+            };
+        }
+        if pid == Some(child.id()) {
             println!(
                 "state    sending (check again with: pounce status \"{}\")",
                 status.display()

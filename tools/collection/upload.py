@@ -362,6 +362,7 @@ class Run:
         self.dir = base / name
         self.dir.mkdir()
         self.server, self.said = server, ""
+        self.t0 = time.monotonic()
         self.env = ENV | getattr(server, "env", {})
         self.more = getattr(server, "more", [])
 
@@ -376,6 +377,15 @@ class Run:
     def status(self):
         v = list(self.dir.glob("out/*.status.json"))
         return json.loads(v[0].read_text()) if v else {}
+
+    def took(self):
+        """How long it took; and when that is long, where the time went, by pounce's own log."""
+        n = time.monotonic() - self.t0
+        if n > 60:
+            log = "".join(f.read_text() for f in self.dir.glob("out/*.log"))
+            say = [x[:250] for x in log.splitlines() if re.search(r"upload|sealed|phase|pounce \d", x)]
+            print(f"--- {self.dir.name} took {n:.0f} s:", *say, sep="\n  ", flush=True)
+        return f"{n:.0f} s"
 
     def files(self):
         st = self.status()
@@ -439,7 +449,7 @@ def cut_and_resumed(name, make, part):
     r.quiet()
     how = sorted({f.get("confirmed_by") or "size" for f in up["files"]})
     return (f"{name}: {len(up['files'])} files, {total} bytes; {have} had arrived when the line went dead, {again} bytes "
-            f"were sent to finish; confirmed by {', '.join(how)}")
+            f"were sent to finish; confirmed by {', '.join(how)}; {r.took()}")
 
 
 def refused():
@@ -485,7 +495,7 @@ def live():
     assert st["exit_code"] in (0, 3), st
     up = r.there()
     r.quiet()
-    return f"live: this machine, {sum(f['size'] for f in up['files'])} bytes while it was collected"
+    return f"live: this machine, {sum(f['size'] for f in up['files'])} bytes while it was collected; {r.took()}"
 
 
 log = src / "Windows/System32/LogFiles/Firewall/pfirewall.log"

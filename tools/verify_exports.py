@@ -212,7 +212,12 @@ APPLOG_ARTIFACTS = {"defender_log", "anydesk_log", "teamviewer_log", "screenconn
 
 BROWSER_KIND_MACB_ARTIFACTS = {"chromium_history", "chromium_cookies", "chromium_autofill",
                                "chromium_extension_activity", "firefox_places", "firefox_cookies",
-                               "firefox_downloads"}
+                               "firefox_downloads",
+                               "chromium_logins", "chromium_top_sites", "chromium_shortcuts", "chromium_favicons",
+                               "chromium_media_history", "chromium_action_predictor", "chromium_site_interactions",
+                               "chromium_cache", "chromium_preferences", "chromium_bookmarks", "chromium_sessions",
+                               "edge_collections", "firefox_form_history", "firefox_permissions", "firefox_favicons",
+                               "firefox_content_prefs", "firefox_logins", "firefox_addons", "firefox_cache", "firefox_session"}
 BROWSER_KIND_MACB = {
     "page_visited": ".A..",                  # Last Visited Time
     "download_started": ".A..",              # Start Time
@@ -225,6 +230,13 @@ BROWSER_KIND_MACB = {
     "bookmark_modified": "M...",             # Content Modification Time
     "bookmark_annotation_modified": "M...",  # Content Modification Time
     "bookmark_removed": "M...",              # Content Deletion Time
+    # docs/browser-profile.md
+    **dict.fromkeys(("login_saved", "login_never_save", "collection_created", "cache_entry_created"), "...B"),  # Creation Time
+    "collection_item_added": "...B",         # Added Time
+    **dict.fromkeys(("site_permission_used", "page_opened", "tab_active", "cache_entry_fetched"), ".A.."),  # Last Visited Time
+    **dict.fromkeys(("login_password_changed", "collection_modified", "collection_item_modified", "site_permission_set",
+                     "site_preference_set", "bookmark_folder_modified", "cache_entry_modified"), "M..."),  # Content Modification Time
+    "form_text_deleted": "M...",             # Content Deletion Time
 }
 
 REGISTRY_FIELD_MACB = {
@@ -355,7 +367,7 @@ def check(out, require):
                     want = ["source_id: " + sid, "relative_path: " + clean(rel),
                             "evidence_instance: " + clean(o["source"]["evidence_instance"]),
                             "artifact: " + o["source"]["artifact"],
-                            "locator: " + locator_text(o["locator"])]
+                            "locator: " + clean(locator_text(o["locator"]))]
                     if extra[:5] != want:
                         bad.append("%s: extra starts %r" % (where, extra[:5]))
                     if valid and ("time_utc: " + t["value"]) not in extra:

@@ -855,7 +855,7 @@ targets:
       snap: snap/firefox/common/.mozilla/firefox
       flatpak: ".var/app/*/.mozilla/firefox"
       flatpak_xdg: ".var/app/*/config/mozilla/firefox"
-    items: [places.sqlite, cookies.sqlite, formhistory.sqlite, logins.json, key4.db, downloads.sqlite, permissions.sqlite, favicons.sqlite, sessionstore.jsonlz4, "sessionstore-backups/*.*lz4*", prefs.js, extensions.json, addons.json]
+    items: [places.sqlite, cookies.sqlite, formhistory.sqlite, logins.json, logins-backup.json, logins.db, key4.db, downloads.sqlite, permissions.sqlite, content-prefs.sqlite, favicons.sqlite, sessionstore.jsonlz4, "sessionstore-backups/*.*lz4*", prefs.js, extensions.json, addons.json]
     dest: "rootfs/{path}"
   - id: browser.chromium_local_state
     description: Local State of each Chromium browser
@@ -888,7 +888,7 @@ targets:
     sidecars: sqlite
     path: "{root}/{Default,Profile *}/{item}"
     roots: *chromium
-    items: [History, Cookies, Login Data, Web Data, Bookmarks, Preferences, Visited Links, Top Sites, Favicons, Last Session, Current Session, "Sessions/*", Network/Cookies, Network/Network Persistent State, Network/TransportSecurity]
+    items: [History, Cookies, Login Data, Login Data For Account, Web Data, Bookmarks, Bookmarks.bak, AccountBookmarks, EncryptedBookmarks2, EncryptedAccountBookmarks2, Preferences, Secure Preferences, Visited Links, Top Sites, Shortcuts, Favicons, Media History, Network Action Predictor, DIPS, Collections/collectionsSQLite, Last Session, Last Tabs, Current Session, Current Tabs, "Sessions/*", Network/Cookies, Network/Network Persistent State, Network/TransportSecurity]
     dest: "rootfs/{path}"
 
   # ------------------------------------------------------------- persistence

@@ -80,7 +80,7 @@ pub fn select(path: &[String], stream: Option<&str>) -> Option<&'static str> {
     if l.windows(DETECTION.len()).any(|w| w == DETECTION) {
         return Some("defender_detection_history");
     }
-    if is_browser_database(&l, name) {
+    if is_browser_file(&l, name) {
         return Some("browser");
     }
     if parent == "sru" {
@@ -227,26 +227,67 @@ fn application_log(l: &[&str], name: &str, sqlite_base: &str) -> Option<&'static
     None
 }
 
-/// Chromium's History, Cookies, Web Data and Extension Activity under a
-/// `User Data` folder (Cookies also under the profile's `Network`), Firefox's
-/// places, cookies and downloads databases under `Profiles`, with their
-/// `-wal`, `-journal` and `-shm` files.
-fn is_browser_database(l: &[&str], name: &str) -> bool {
+/// The files of a Chromium browser's profile under a `User Data` or
+/// `Opera Software` folder, and of Firefox's under `Profiles`, that
+/// Forensicat reads (docs/browser.md, docs/browser-profile.md), databases with
+/// their `-wal`, `-journal` and `-shm` files. A cache's `f_xxxxxx` files are
+/// bodies alone, which are not read.
+fn is_browser_file(l: &[&str], name: &str) -> bool {
     let base = ["-wal", "-journal", "-shm"]
         .iter()
         .find_map(|s| name.strip_suffix(s))
         .unwrap_or(name);
-    if matches!(
-        base,
-        "history" | "cookies" | "web data" | "extension activity"
-    ) {
-        return l.contains(&"user data") || l.contains(&"opera software");
+    let parent = l.len().checked_sub(2).map_or("", |i| l[i]);
+    if l.contains(&"user data") || l.contains(&"opera software") {
+        return matches!(
+            base,
+            "history"
+                | "cookies"
+                | "web data"
+                | "extension activity"
+                | "login data"
+                | "login data for account"
+                | "top sites"
+                | "shortcuts"
+                | "favicons"
+                | "media history"
+                | "network action predictor"
+                | "dips"
+                | "collectionssqlite"
+        ) || matches!(
+            name,
+            "preferences"
+                | "secure preferences"
+                | "bookmarks"
+                | "bookmarks.bak"
+                | "accountbookmarks"
+                | "current session"
+                | "current tabs"
+                | "last session"
+                | "last tabs"
+        ) || parent == "sessions"
+            || matches!(parent, "cache" | "cache_data") && !name.starts_with("f_");
     }
-    if matches!(
-        base,
-        "places.sqlite" | "cookies.sqlite" | "downloads.sqlite"
-    ) {
-        return l.contains(&"profiles");
+    if l.contains(&"profiles") {
+        return matches!(
+            base,
+            "places.sqlite"
+                | "cookies.sqlite"
+                | "downloads.sqlite"
+                | "formhistory.sqlite"
+                | "permissions.sqlite"
+                | "favicons.sqlite"
+                | "content-prefs.sqlite"
+                | "logins.db"
+        ) || matches!(
+            name,
+            "logins.json"
+                | "logins-backup.json"
+                | "extensions.json"
+                | "sessionstore.js"
+                | "sessionstore.jsonlz4"
+        ) || parent == "sessionstore-backups"
+            || parent == "entries" && l.contains(&"cache2");
     }
     false
 }
@@ -333,6 +374,62 @@ mod tests {
             Some("browser")
         );
         assert_eq!(s("Users/a/Documents/History"), None);
+        for n in [
+            "Login Data",
+            "Login Data For Account-journal",
+            "Top Sites",
+            "Shortcuts",
+            "Favicons",
+            "Media History",
+            "Network Action Predictor",
+            "DIPS-wal",
+            "Collections/collectionsSQLite",
+            "Preferences",
+            "Secure Preferences",
+            "Bookmarks",
+            "Bookmarks.bak",
+            "AccountBookmarks",
+            "Current Tabs",
+            "Last Session",
+            "Sessions/Tabs_13442623499256851",
+            "Cache/index",
+            "Cache/Cache_Data/data_1",
+            "Cache/Cache_Data/sqldb0",
+        ] {
+            let p = format!("Users/a/AppData/Local/Google/Chrome/User Data/Default/{n}");
+            assert_eq!(s(&p), Some("browser"), "{p}");
+            let p = format!("Users/a/AppData/Roaming/Opera Software/Opera Stable/{n}");
+            assert_eq!(s(&p), Some("browser"), "{p}");
+        }
+        for n in [
+            "Cache/Cache_Data/f_00001a",
+            "GPUCache/data_1",
+            "Visited Links",
+        ] {
+            let p = format!("Users/a/AppData/Local/Google/Chrome/User Data/Default/{n}");
+            assert_eq!(s(&p), None, "{p}");
+        }
+        for n in [
+            "formhistory.sqlite",
+            "permissions.sqlite",
+            "favicons.sqlite-wal",
+            "content-prefs.sqlite",
+            "logins.db",
+            "logins.json",
+            "logins-backup.json",
+            "extensions.json",
+            "sessionstore.jsonlz4",
+            "sessionstore-backups/recovery.baklz4",
+            "cache2/entries/0FC75AE6B4B3A5B1C1C0A7B3C6C3F2B1A0E9D8C7",
+        ] {
+            let p = format!("Users/a/AppData/Local/Mozilla/Firefox/Profiles/x.default/{n}");
+            assert_eq!(s(&p), Some("browser"), "{p}");
+        }
+        for n in ["key4.db", "cache2/index", "prefs.js"] {
+            let p = format!("Users/a/AppData/Local/Mozilla/Firefox/Profiles/x.default/{n}");
+            assert_eq!(s(&p), None, "{p}");
+        }
+        assert_eq!(s("Users/a/Desktop/logins.json"), None);
         assert_eq!(s("Windows/System32/sru/SRUDB.dat"), Some("srum"));
         assert_eq!(s("Windows/System32/sru/SRU.log"), Some("srum"));
         assert_eq!(

@@ -439,13 +439,11 @@ fn damaged_databases_and_lone_sidecars_are_reported() {
     // a SQLite database that is no browser database Forensicat reads
     let other = work.join("other.sqlite");
     let c = Connection::open(&other).unwrap();
-    c.execute_batch(
-        "CREATE TABLE moz_formhistory(id INTEGER PRIMARY KEY, fieldname TEXT, value TEXT);",
-    )
-    .unwrap();
+    c.execute_batch("CREATE TABLE moz_dns_cache(id INTEGER PRIMARY KEY, host TEXT, value TEXT);")
+        .unwrap();
     drop(c);
     put(
-        "u5/Firefox/p.default/formhistory.sqlite",
+        "u5/Firefox/p.default/dns.sqlite",
         &fs::read(&other).unwrap(),
     );
 
@@ -490,12 +488,12 @@ fn damaged_databases_and_lone_sidecars_are_reported() {
         .as_str()
         .unwrap()
         .starts_with("SQLite shared-memory index"));
-    let f = file(&m, "u5/Firefox/p.default/formhistory.sqlite");
+    let f = file(&m, "u5/Firefox/p.default/dns.sqlite");
     assert_eq!(f["disposition"], "unsupported");
     assert!(f["reason"]
         .as_str()
         .unwrap()
-        .contains("tables: moz_formhistory"));
+        .contains("tables: moz_dns_cache"));
     // every error names its file, and errors.jsonl agrees with the manifest
     let errs = lines(&out.join("errors.jsonl"));
     let mut per: BTreeMap<String, u64> = BTreeMap::new();

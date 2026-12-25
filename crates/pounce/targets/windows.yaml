@@ -958,7 +958,7 @@ targets:
       Vivaldi: AppData/Local/Vivaldi/User Data
       Chromium: AppData/Local/Chromium/User Data
     path: "{root}/{Default,Profile *,Guest Profile,System Profile}/{item}"
-    items: &chromium_files [History, Cookies, Web Data, Bookmarks, Login Data, Visited Links, Top Sites, Favicons, Media History, Shortcuts, Network Action Predictor, Last Session, Current Session, Preferences, Extension Cookies, Network/Cookies, Network/Network Persistent State, Network/TransportSecurity, Network/Reporting and NEL, DownloadMetadata, Collections/collectionsSQLite]
+    items: &chromium_files [History, Cookies, Web Data, Bookmarks, Bookmarks.bak, AccountBookmarks, EncryptedBookmarks2, EncryptedAccountBookmarks2, Login Data, Login Data For Account, Visited Links, Top Sites, Favicons, Media History, Shortcuts, Network Action Predictor, DIPS, Last Session, Last Tabs, Current Session, Current Tabs, Preferences, Secure Preferences, Extension Cookies, Network/Cookies, Network/Network Persistent State, Network/TransportSecurity, Network/Reporting and NEL, DownloadMetadata, Collections/collectionsSQLite]
     sidecars: sqlite
     dest: "06_Browser/{user}/{root_name}/{1}/{item}"
   - id: browser.chromium_files_snapshots
@@ -1047,8 +1047,16 @@ targets:
     scope: user
     kind: file
     path: "AppData/Roaming/Mozilla/Firefox/Profiles/*/{item}"
-    items: [places.sqlite, cookies.sqlite, formhistory.sqlite, logins.json, key4.db, sessionstore.jsonlz4, permissions.sqlite, favicons.sqlite, prefs.js, places.sqlite-wal, places.sqlite-shm, cookies.sqlite-wal, cookies.sqlite-shm, formhistory.sqlite-wal, favicons.sqlite-wal, sessionstore-backups/recovery.jsonlz4, sessionstore-backups/recovery.baklz4, sessionstore-backups/previous.jsonlz4, addons.json, addons.sqlite, addons.sqlite-wal, extensions.json, extensions.sqlite, extensions.sqlite-wal, webappsstore.sqlite, webappsstore.sqlite-wal, content-prefs.sqlite, content-prefs.sqlite-wal, handlers.json, search.json.mozlz4]
+    items: [places.sqlite, cookies.sqlite, formhistory.sqlite, logins.json, logins-backup.json, logins.db, logins.db-wal, key4.db, sessionstore.jsonlz4, permissions.sqlite, permissions.sqlite-wal, favicons.sqlite, prefs.js, places.sqlite-wal, places.sqlite-shm, cookies.sqlite-wal, cookies.sqlite-shm, formhistory.sqlite-wal, favicons.sqlite-wal, sessionstore-backups/recovery.jsonlz4, sessionstore-backups/recovery.baklz4, sessionstore-backups/previous.jsonlz4, addons.json, addons.sqlite, addons.sqlite-wal, extensions.json, extensions.sqlite, extensions.sqlite-wal, webappsstore.sqlite, webappsstore.sqlite-wal, content-prefs.sqlite, content-prefs.sqlite-wal, handlers.json, search.json.mozlz4]
     dest: "06_Browser/{user}/Firefox/{1}/{item}"
+  - id: browser.firefox_session_upgrade
+    description: Firefox's copy of the session from before an update
+    upstream: docs/browser-profile.md (Firefox's SessionFile.sys.mjs)
+    phase: browser
+    scope: user
+    kind: file
+    path: "AppData/Roaming/Mozilla/Firefox/Profiles/*/sessionstore-backups/upgrade.jsonlz4-*"
+    dest: "06_Browser/{user}/Firefox/{1}/sessionstore-backups/{name}"
   - id: browser.firefox_dirs
     upstream: DFIR Invoke-DFIRCollector.ps1 1.34.0 @4682c45
     phase: browser

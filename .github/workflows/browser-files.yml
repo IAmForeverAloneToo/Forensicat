@@ -1,0 +1,177 @@
+# The other files of a browser profile (docs/browser-profile.md): saved logins, preferences,
+# bookmarks, session files, form history, permissions, extensions, icons and the page cache.
+#   linux:   format, lint, tests, the pinned public samples and made-up profiles, and every event
+#            against Plaso, Hindsight, dissect.target and SQLECmd's queries
+#            (tools/browser-eval/run_profile.sh).
+#   both:    a profile made by the runner's own Chrome, Edge or Firefox from a web server on the
+#            runner, checked against what was done in it. On Windows, Chrome's and Edge's cache is
+#            in block files, on Linux it is not.
+#   windows: the same tests and samples with the Windows program.
+# ci.yml has the history, cookie, autofill and extension activity databases.
+name: browser-files
+
+on:
+  pull_request:
+    # Everything but what these checks do not read; the last pattern that matches decides. The
+    # scope workflow lists what a change skips. On main everything runs.
+    paths:
+      - '**'
+      - '!crates/pounce/**'
+      - '!docs/**'
+      - '!README.md'
+      - '!eval/**'
+      - '!tools/disk-image/**'
+      - '!tools/etl-eval/**'
+      - '!tools/journal-eval/**'
+      - '!tools/collection/**'
+      - '!tools/linux-collector/**'
+      - '!tools/linux-eval/**'
+      - '!tools/linux-vm/**'
+      - '!tools/live-eval/**'
+      - '!tools/memory-eval/**'
+      - '!tools/task-bits-eval/**'
+      - '!tools/applog-eval/**'
+      - '!scripts/ci/scope*.py'
+      - '!.github/workflows/**'
+      - .github/workflows/browser-files.yml
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer commit on a pull request replaces the run of the older one; every commit on main
+# is run in full (as in ci.yml).
+concurrency:
+  group: browser-files-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  linux:
+    name: Browser profile files, compared with Plaso, Hindsight, dissect.target and SQLECmd's queries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # actions/checkout initialises a SHA-1 repository and cannot fetch from this
+      # SHA-256 repository, so check out with plain git instead.
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Format and lint
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --release -p forensicat --all-targets -- -D warnings
+
+      - name: Unit tests and synthetic tests
+        run: |
+          cargo build --locked --release
+          cargo test --locked --release --lib
+          cargo test --locked --release --test browser --test browser_files
+
+      - name: Public samples (exact counts, inputs unchanged)
+        run: |
+          bash scripts/fetch-samples.sh .samples-browser-files tests/fixtures/browser-files-samples.lock
+          bash scripts/fetch-samples.sh .samples-browser-profile-schema tests/fixtures/browser-profile-schema.lock
+          FORENSICAT_BROWSER_FILES_SAMPLES="$PWD/.samples-browser-files" cargo test --locked --release --test browser_files_samples -- --include-ignored
+
+      - uses: actions/setup-python@v5
+        id: py313
+        with:
+          python-version: "3.13"
+
+      # Hindsight at a newer commit than ci.yml's: this one reads session files and the simple cache
+      - name: Install Plaso 20261027, dissect.target 3.25.1 and Hindsight with their pinned dependencies (test references only)
+        run: |
+          for v in plaso:tools/export-eval/requirements-plaso.txt dissect:tools/windb-eval/requirements-dissect.txt hindsight:tools/browser-eval/requirements-hindsight.txt; do
+            "${{ steps.py313.outputs.python-path }}" -m venv "$RUNNER_TEMP/${v%%:*}-venv"
+            "$RUNNER_TEMP/${v%%:*}-venv/bin/python" -m pip install -q -r "${v#*:}"
+          done
+          commit=94245ad1a6de4117fb9360456c441a789ee73ad9
+          git init -q "$RUNNER_TEMP/hindsight"
+          git -C "$RUNNER_TEMP/hindsight" fetch -q --depth 1 https://github.com/obsidianforensics/hindsight "$commit"
+          git -C "$RUNNER_TEMP/hindsight" checkout -q FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/hindsight" rev-parse HEAD)" = "$commit"
+          "$RUNNER_TEMP/hindsight-venv/bin/python" -m pip install -q --no-deps "$RUNNER_TEMP/hindsight"
+
+      - name: Compare every event with Plaso, Hindsight, dissect.target and SQLECmd's queries
+        run: >
+          tools/browser-eval/run_profile.sh target/release/forensicat .samples-browser-files .samples-browser-profile-schema
+          "$RUNNER_TEMP/eval" "$RUNNER_TEMP/plaso-venv" "$RUNNER_TEMP/dissect-venv" "$RUNNER_TEMP/hindsight-venv" "$RUNNER_TEMP/hindsight"
+
+      - name: Read every event again, and check the exports
+        run: |
+          for x in "out .samples-browser-files" "out-made $RUNNER_TEMP/eval/made/input"; do
+            set -- $x
+            python3 -I tools/verify_output.py "$RUNNER_TEMP/eval/$1" "$2"
+            python3 -I tools/verify_exports.py "$RUNNER_TEMP/eval/$1" --require l2tcsv,bodyfile
+          done
+
+      - name: Profiles made here by Chrome and Firefox, checked against what was done in them
+        run: |
+          python3 -m venv "$RUNNER_TEMP/selenium" && "$RUNNER_TEMP/selenium/bin/python" -m pip install -q selenium==4.55.0
+          bash tools/browser-eval/live.sh target/release/forensicat "$RUNNER_TEMP/selenium/bin/python" "$RUNNER_TEMP/live" chrome firefox
+
+  windows:
+    name: Browser profile files read on Windows, and profiles made there by Chrome, Edge and Firefox
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Lint, unit tests and synthetic tests (native Windows)
+        run: |
+          cargo clippy --locked --release -p forensicat --all-targets -- -D warnings
+          cargo build --locked --release
+          cargo test --locked --release --lib
+          cargo test --locked --release --test browser --test browser_files
+
+      - name: Public samples and made-up profiles, read again independently
+        run: |
+          bash scripts/fetch-samples.sh .samples-browser-files tests/fixtures/browser-files-samples.lock
+          bash scripts/fetch-samples.sh .samples-browser-profile-schema tests/fixtures/browser-profile-schema.lock
+          export FORENSICAT_BROWSER_FILES_SAMPLES="$(cygpath -w "$PWD/.samples-browser-files")"
+          cargo test --locked --release --test browser_files_samples -- --include-ignored
+          python -I tools/browser-eval/make_profile.py make "$RUNNER_TEMP/made" .samples-browser-profile-schema
+          ./target/release/forensicat.exe timeline .samples-browser-files --out "$RUNNER_TEMP/out" --bodyfile
+          ./target/release/forensicat.exe timeline "$RUNNER_TEMP/made/input" --out "$RUNNER_TEMP/out-made" --bodyfile
+          python -I tools/browser-eval/make_profile.py check "$RUNNER_TEMP/made" "$RUNNER_TEMP/out-made"
+          python -I tools/verify_output.py "$RUNNER_TEMP/out" .samples-browser-files
+          python -I tools/verify_output.py "$RUNNER_TEMP/out-made" "$RUNNER_TEMP/made/input"
+          python -I tools/verify_exports.py "$RUNNER_TEMP/out" --require l2tcsv,bodyfile
+          python -I tools/verify_exports.py "$RUNNER_TEMP/out-made" --require l2tcsv,bodyfile
+
+      - name: Profiles made here by Chrome, Edge and Firefox, checked against what was done in them
+        run: |
+          python -m venv "$RUNNER_TEMP/selenium" && "$RUNNER_TEMP/selenium/Scripts/python" -m pip install -q selenium==4.55.0
+          bash tools/browser-eval/live.sh target/release/forensicat.exe "$RUNNER_TEMP/selenium/Scripts/python" "$RUNNER_TEMP/live" chrome edge firefox

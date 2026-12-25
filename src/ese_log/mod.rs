@@ -415,13 +415,13 @@ impl Plan<'_> {
         let mut applied: Vec<&(&Sidecar, Header)> = Vec::new();
         for (n, log) in self.logs.iter().enumerate() {
             let (f, h) = log;
-            let full = n + 1 < self.logs.len();
+            let next = self.logs.get(n + 1).map(|(_, h)| h);
             let in_file = |why: String| format!("{}: {why}", f.rel);
             let bytes = read_log(&f.abs, MAX_LOG_BYTES + 1).map_err(in_file)?;
             if bytes.len() as u64 > MAX_LOG_BYTES {
                 return Err(in_file(format!("larger than {MAX_LOG_BYTES} bytes")));
             }
-            let end = format::records(&bytes, h, full, &mut joiner, &mut |r| redo.apply(r));
+            let end = format::records(&bytes, h, next, &mut joiner, &mut |r| redo.apply(r));
             let end = end.map_err(in_file)?;
             applied.push(log);
             if let End::Damaged(why) = end {

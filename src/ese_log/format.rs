@@ -15,6 +15,8 @@ const MAJOR_WINDOWS_7: u32 = 7;
 const FILE_TYPE_LOG: u32 = 3;
 const ATTACHMENTS: usize = 671;
 const BLOCK_HEADER: usize = 40;
+/// The first format that has a checksum of the log before.
+const WITH_PREVIOUS_CHECKSUM: u32 = 13;
 /// Bytes of a log signature.
 pub const SIGNATURE: usize = 28;
 
@@ -29,6 +31,9 @@ pub struct Header {
     /// When it was made, and the log before it.
     pub created: [u8; 8],
     pub previous_created: [u8; 8],
+    /// The checksums of all blocks of the log before it, added up by XOR.
+    /// Written since Windows 10.
+    previous_checksum: Option<u64>,
     /// The number and the signature of each database it covers.
     pub databases: Vec<(u8, [u8; SIGNATURE])>,
 }
@@ -54,6 +59,8 @@ impl Header {
                 "in an ESE log format that is not known (version {major}, blocks of {block} bytes)"
             ));
         }
+        let minor = u32_at(b, 648).unwrap_or_default();
+        let sum = u64_at(b, 653).filter(|s| *s != 0 && minor >= WITH_PREVIOUS_CHECKSUM);
         let mut databases = Vec::new();
         let mut at = ATTACHMENTS;
         while let Some(&number) = b.get(at).filter(|n| **n != 0) {
@@ -70,6 +77,7 @@ impl Header {
             signature: b[44..72].try_into().expect("28 bytes"),
             created: b[16..24].try_into().expect("8 bytes"),
             previous_created: b[24..32].try_into().expect("8 bytes"),
+            previous_checksum: sum,
             databases,
         })
     }
@@ -103,12 +111,13 @@ fn block(file: &[u8], n: usize, generation: i32) -> Option<&[u8]> {
     whole(n).or_else(|| whole(n + 1))
 }
 
-/// Call `f` with each record of the log file, in order. A `full` one has a
-/// log after it, so its records go on to its end.
+/// Call `f` with each record of the log file, in order. `next` is the log
+/// after it. The blocks at its end can be empty all the same, when the next
+/// record did not fit in, so its checksum tells whether they are all there.
 pub fn records(
     file: &[u8],
     header: &Header,
-    full: bool,
+    next: Option<&Header>,
     joiner: &mut Joiner,
     f: &mut dyn FnMut(&[u8]) -> Result<(), String>,
 ) -> Result<End, String> {
@@ -116,6 +125,17 @@ pub fn records(
     let cut = || {
         let (len, whole) = (file.len(), header.blocks * BLOCK);
         End::Damaged(format!("cut off: {len} of {whole} bytes"))
+    };
+    let mut sum = 0;
+    let expected = next.and_then(|n| n.previous_checksum);
+    let written = |blocks: usize, sum: u64| {
+        match expected.filter(|e| *e != sum) {
+        Some(_) => End::Damaged(format!(
+            "the records of generation {} stop at block {blocks} of {}, and by the checksum in the log after it there were more",
+            header.generation, header.blocks
+        )),
+        None => End::Written,
+    }
     };
     for n in header.first_block..blocks {
         let Some(b) = block(file, n, header.generation) else {
@@ -126,14 +146,10 @@ pub fn records(
                     header.generation
                 )),
                 None if blocks < header.blocks => cut(),
-                // the last block is for the copy of the one before it
-                None if full && n + 1 < blocks => End::Damaged(format!(
-                    "the records of generation {} stop at block {n} of {blocks}, and another log follows it",
-                    header.generation
-                )),
-                None => End::Written,
+                None => written(n, sum),
             });
         };
+        sum ^= u64_at(b, 0).unwrap_or_default();
         let mut at = BLOCK_HEADER;
         while at < BLOCK {
             let rest = &b[at..];
@@ -183,7 +199,7 @@ pub fn records(
     Ok(if blocks < header.blocks {
         cut()
     } else {
-        End::Written
+        written(blocks, sum)
     })
 }
 
@@ -310,4 +326,61 @@ fn record_size(r: &[u8]) -> Option<usize> {
         EXTENT_FREED2 => 19,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A block with no records in it, and its checksum.
+    fn written_block(n: usize, generation: u32) -> (Vec<u8>, u64) {
+        let mut b = vec![0; BLOCK];
+        b[10..12].copy_from_slice(&(n as u16).to_le_bytes());
+        b[12..16].copy_from_slice(&generation.to_le_bytes());
+        let sum = block_checksum(&b, 8, n as u32);
+        b[..8].copy_from_slice(&sum.to_le_bytes());
+        (b, sum)
+    }
+
+    #[test]
+    fn a_log_that_ends_early_is_whole_when_the_next_one_says_so() {
+        let header = Header {
+            generation: 7,
+            first_block: 2,
+            blocks: 8,
+            signature: [0; SIGNATURE],
+            created: [0; 8],
+            previous_created: [0; 8],
+            previous_checksum: None,
+            databases: Vec::new(),
+        };
+        let mut file = vec![0; 8 * BLOCK];
+        let mut sum = 0;
+        for n in 2..6 {
+            let (b, s) = written_block(n, 7);
+            file[n * BLOCK..(n + 1) * BLOCK].copy_from_slice(&b);
+            sum ^= s;
+        }
+        let end = |file: &[u8], sum: Option<u64>| {
+            let next = Header {
+                generation: 8,
+                previous_checksum: sum,
+                ..header.clone()
+            };
+            records(
+                file,
+                &header,
+                Some(&next),
+                &mut Joiner::default(),
+                &mut |_| Ok(()),
+            )
+            .unwrap()
+        };
+        assert_eq!(end(&file, Some(sum)), End::Written);
+        assert_eq!(end(&file, None), End::Written);
+        file[5 * BLOCK..6 * BLOCK].fill(0);
+        assert!(
+            matches!(end(&file, Some(sum)), End::Damaged(why) if why.contains("stop at block 5 of 8"))
+        );
+    }
 }

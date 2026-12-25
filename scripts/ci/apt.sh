@@ -34,7 +34,9 @@ fetch() {
   done
   return 1
 }
-size() { sudo du -sb "$1" | cut -f1; }
+# apt moves its files while du looks: du then complains about the one that went and exits 1,
+# but still gives the total
+size() { { sudo du -sb "$1" 2>/dev/null || true; } | awk '{ n = $1 } END { print n + 0 }'; }
 mirrors=/etc/apt/apt-mirrors.txt
 get() {
   fetch /var/cache/apt/archives sudo apt-get "${opts[@]}" install -y --download-only "$@"

@@ -1229,6 +1229,12 @@ fn run_inner(
         .unwrap_or_default();
     problems.extend(live_problems.iter().cloned());
 
+    // ---- one row per program that ran, read back ----
+    let programs = crate::programs::build(out, &tl_w, opts.sort_memory_bytes, opts.workers.max(1))
+        .map_err(|e| format!("programs: {e}"))?;
+    let program_problems = crate::programs::reconcile(out, &programs);
+    problems.extend(program_problems.iter().cloned());
+
     // ---- Sigma rules over the timeline on disk, read back ----
     let mut sigma_problems = Vec::new();
     let sigma_run = match sigma.as_mut() {
@@ -1284,6 +1290,7 @@ fn run_inner(
             crate::journal::report_section(&files),
             crate::live::report_section(&files, live.as_ref()),
             crate::pivots::report_section(&pivots),
+            programs.report_section(),
             match (&sigma, &sigma_run) {
                 (Some(rs), Some(r)) => crate::sigma::report_section(rs, r),
                 _ => String::new(),
@@ -1304,6 +1311,9 @@ fn run_inner(
         outputs[ex.file] = serde_json::to_value(&ex.written).map_err(|e| e.to_string())?;
     }
     for (name, w) in pivots.outputs() {
+        outputs[name] = serde_json::to_value(w).map_err(|e| e.to_string())?;
+    }
+    for (name, w) in programs.outputs() {
         outputs[name] = serde_json::to_value(w).map_err(|e| e.to_string())?;
     }
     if let Some(j) = &live {
@@ -1343,11 +1353,13 @@ fn run_inner(
         "totals": totals,
         "files": files,
         "pivots": pivots.manifest(),
+        "programs": programs.manifest(),
         "outputs": outputs,
         "exports": crate::export::manifest(&exported, &files),
         "verification": {
             "readback": if verification.problems.is_empty() { "passed" } else { "failed" },
             "pivot_readback": if pivot_problems.is_empty() { "passed" } else { "failed" },
+            "programs_readback": if program_problems.is_empty() { "passed" } else { "failed" },
             "inputs_unchanged": input_changed.is_empty(),
             "problems": problems,
         },

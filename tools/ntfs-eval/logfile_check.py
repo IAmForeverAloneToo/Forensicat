@@ -82,20 +82,24 @@ def index_entry(buf):
 
 
 def record(buf, size):
-    """(sequence, $STANDARD_INFORMATION times, names) of a file record."""
+    """(sequence, $STANDARD_INFORMATION times, names) of a file record. Where
+    the end of the record is lost, of the attributes that are there whole."""
+    si, names = None, []
     try:
         frs = MFT.FileRecordSegment(buf + bytes(max(0, size - len(buf))), False)
-        si, names = None, []
+    except MFT.MasterFileTableException:
+        return None
+    try:
         for a in frs.attributes():
-            if type(a) is MFT.AttributeRecordNonresident:
+            if type(a) is MFT.AttributeRecordNonresident or a.value not in buf:
                 continue
             if a.type_code == 0x10:
                 si = struct.unpack("<4Q", a.value[:32])
             elif a.type_code == 0x30:
                 names.append(file_name(a.value))
-        return struct.unpack_from("<H", buf, 16)[0], si, [n for n in names if n]
     except MFT.MasterFileTableException:
-        return None
+        pass
+    return struct.unpack_from("<H", buf, 16)[0], si, [n for n in names if n]
 
 
 def si_update(rec):
@@ -322,9 +326,30 @@ def others(log, path, known):
     return out
 
 
+class Log(L.LogFileParser):
+    """dfir_ntfs stops at a record of which less than the 32 bytes that every
+    record starts with are left, because it goes on in a page overwritten
+    since. Here such a record is passed over, as one of an unknown type is."""
+
+    def __init__(self, f):
+        super().__init__(f)
+        self.cut = {}
+
+    def get_client_data(self, lsn):
+        r = super().get_client_data(lsn)
+        if r.record_type == L.LfsClientRecord and len(r.buf) < 32:
+            page, at = self.lsn_to_offset(lsn)
+            n = self.get_log_record_page_by_number(page).get_log_record_at_offset(
+                at, self.record_header_length).get_client_data_length()
+            if n > len(r.buf):
+                self.cut[lsn] = f"{len(r.buf)} of {n} bytes left"
+                r.record_type = None
+        return r
+
+
 def expected(path):
     with open(path, "rb") as f:
-        log = L.LogFileParser(f)
+        log = Log(f)
         records = {}
         for r in log.parse_ntfs_records():
             page, at = log.lsn_to_offset(r.lsn)
@@ -332,6 +357,8 @@ def expected(path):
                 at, log.record_header_length).get_client_previous_lsn()
             records[r.lsn] = r
         more = others(log, path, records)
+    if log.cut:
+        print(f"  records dfir_ntfs cannot read: {log.cut}")
     print(f"  {len(records)} log records listed by dfir_ntfs, {len(more.keys() - records.keys())} more found by their numbers")
     open_, done = {}, []
     for r in sorted({**records, **more}.values(), key=lambda r: r.lsn):

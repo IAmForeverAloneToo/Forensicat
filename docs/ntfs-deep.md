@@ -170,6 +170,9 @@ A `$LogFile` that was never used is `parsed_no_events`.
 
    All agree but for one listed difference: 15 names of the NIST sample have a time from before 1997,
    which `dfir_ntfs` does not accept.
+   `dfir_ntfs` stops at a record of which almost nothing is left because the next page was
+   overwritten; the comparison passes over such a record and goes on. On 2026-12-25 the log of the
+   Windows volume below was also compared 150 times with 12 random pages wiped: no difference.
 2. **Against The Sleuth Kit.** Every deleted name `fls -rd` gives for the images must be on the
    timeline. The file made of a volume's folder indexes is built again from `fls`, `istat` and
    `icat`, and must be the same byte for byte (`tools/disk-image/folder_indexes.py`).

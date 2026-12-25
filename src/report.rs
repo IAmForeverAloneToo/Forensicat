@@ -23,14 +23,70 @@ pub struct ReportInput<'a> {
     pub extra_sections: &'a [String],
 }
 
-fn md(s: &str) -> String {
-    s.replace('|', "\\|").replace(['\n', '\r'], " ")
+/// What evidence says goes through one of these two. A file name, a host name
+/// or a message can hold anything, and must not become a picture that a viewer
+/// fetches, a link, HTML or a table of its own.
+///
+/// As prose. Exact values are in the JSON outputs.
+pub fn text(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    let mut c = visible(s).peekable();
+    let mut last = ' ';
+    while let Some(x) = c.next() {
+        match x {
+            '`' => o.push('\''),
+            // `\\|` would end a table's cell
+            '|' if last == '\\' => o.push_str("&#124;"),
+            '|' => o.push_str("\\|"),
+            '(' if last == ']' => o.push_str("&#40;"),
+            '<' if c
+                .peek()
+                .is_some_and(|n| n.is_ascii_alphabetic() || "/!?".contains(*n)) =>
+            {
+                o.push_str("&lt;")
+            }
+            _ => o.push(x),
+        }
+        last = x;
+    }
+    o
+}
+
+/// As code, with what marks it as that.
+pub fn code(s: &str) -> String {
+    if !s.contains('`') && !s.contains("\\|") {
+        return format!("`{}`", visible(s).collect::<String>().replace('|', "\\|"));
+    }
+    let mut o = String::from("<code>");
+    for c in visible(s) {
+        if c.is_ascii_punctuation() {
+            let _ = write!(o, "&#{};", c as u32);
+        } else {
+            o.push(c);
+        }
+    }
+    o + "</code>"
+}
+
+/// No line breaks or other controls, and what turns the direction of the text
+/// around is spelled out.
+pub(crate) fn visible(s: &str) -> impl Iterator<Item = char> + '_ {
+    s.chars().flat_map(|c| {
+        let mark = matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        let one = if c.is_control() { ' ' } else { c };
+        let spelled = mark.then(|| format!("(U+{:04X})", c as u32).into_bytes());
+        spelled
+            .into_iter()
+            .flatten()
+            .map(char::from)
+            .chain((!mark).then_some(one))
+    })
 }
 
 pub fn render(r: &ReportInput) -> String {
     let mut o = String::new();
     let _ = writeln!(o, "# Forensicat timeline report\n");
-    let _ = writeln!(o, "- Evidence instance: `{}`", md(r.evidence_instance));
+    let _ = writeln!(o, "- Evidence instance: {}", code(r.evidence_instance));
     let _ = writeln!(o, "- Forensicat version: {}", r.tool_version);
     let _ = writeln!(o, "- EVTX decoder: {} (`{}`)", r.decoder, r.decoder_source);
     let _ = writeln!(
@@ -182,8 +238,8 @@ pub fn render(r: &ReportInput) -> String {
     for f in r.files {
         let _ = writeln!(
             o,
-            "| `{}` | `{}` | {} | {} | {} | {} | {} | {} |",
-            md(&f.relative_path),
+            "| {} | `{}` | {} | {} | {} | {} | {} | {} |",
+            code(&f.relative_path),
             f.source_id,
             f.disposition.as_str(),
             f.events,
@@ -207,10 +263,10 @@ pub fn render(r: &ReportInput) -> String {
         for f in notes {
             let _ = writeln!(
                 o,
-                "- `{}`: {} ({})",
-                md(&f.relative_path),
+                "- {}: {} ({})",
+                code(&f.relative_path),
                 f.disposition.as_str(),
-                md(&f.reason)
+                text(&f.reason)
             );
         }
         let _ = writeln!(o);
@@ -231,14 +287,14 @@ pub fn render(r: &ReportInput) -> String {
                 .map(|(k, v)| format!("{k}: {v}"))
                 .collect();
             let mft = match (u.mft.status, &u.mft.relative_path) {
-                ("paired", Some(p)) => format!("`{}`", md(p)),
-                (s, Some(p)) => format!("{s} (`{}`)", md(p)),
+                ("paired", Some(p)) => code(p),
+                (s, Some(p)) => format!("{s} ({})", code(p)),
                 ("ambiguous", None) => format!(
                     "ambiguous ({})",
                     u.mft
                         .candidates
                         .iter()
-                        .map(|c| format!("`{}`", md(c)))
+                        .map(|c| code(c))
                         .collect::<Vec<_>>()
                         .join(", ")
                 ),
@@ -246,8 +302,8 @@ pub fn render(r: &ReportInput) -> String {
             };
             let _ = writeln!(
                 o,
-                "| `{}` | {}/{}/{} | {} | {} | {} | {} | {} | {} |",
-                md(&f.relative_path),
+                "| {} | {}/{}/{} | {} | {} | {} | {} | {} | {} |",
+                code(&f.relative_path),
                 u.records_v2,
                 u.records_v3,
                 u.records_v4,
@@ -273,7 +329,7 @@ pub fn render(r: &ReportInput) -> String {
         let _ = writeln!(o, "| Code | Severity | Lines |");
         let _ = writeln!(o, "|---|---|---:|");
         for ((code, sev), n) in r.error_codes {
-            let _ = writeln!(o, "| `{}` | {} | {} |", md(code), sev, n);
+            let _ = writeln!(o, "| `{}` | {} | {} |", code, sev, n);
         }
         let _ = writeln!(o, "\nEvery line in `errors.jsonl` names its source file (or is a run-level discovery error) and, where known, its file offset and its EVTX chunk and record number or $MFT entry.\n");
     }
@@ -293,7 +349,7 @@ pub fn render(r: &ReportInput) -> String {
                 } else {
                     "warning"
                 },
-                md(&e.message)
+                text(&e.message)
             );
         }
         let _ = writeln!(o);
@@ -306,9 +362,9 @@ pub fn render(r: &ReportInput) -> String {
         for e in walk_level {
             let _ = writeln!(
                 o,
-                "- `{}`: {}",
-                md(if e.rel.is_empty() { "." } else { &e.rel }),
-                md(&e.message)
+                "- {}: {}",
+                code(if e.rel.is_empty() { "." } else { &e.rel }),
+                text(&e.message)
             );
         }
         let _ = writeln!(o);
@@ -335,7 +391,7 @@ pub fn render(r: &ReportInput) -> String {
     if !r.problems.is_empty() {
         let _ = writeln!(o, "## Verification problems\n");
         for p in r.problems {
-            let _ = writeln!(o, "- {}", md(p));
+            let _ = writeln!(o, "- {}", text(p));
         }
         let _ = writeln!(o);
     }
@@ -355,4 +411,48 @@ pub fn render(r: &ReportInput) -> String {
         "- Symbolic links are not followed and are listed as `excluded`."
     );
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evidence_stays_text() {
+        assert_eq!(code(r"C:\Users\a|b"), r"`C:\Users\a\|b`");
+        assert_eq!(text("[E01] a < b, `x` | y"), r"[E01] a < b, 'x' \| y");
+        assert_eq!(
+            text("invoice\u{202e}fdp.exe\n# x"),
+            "invoice(U+202E)fdp.exe # x"
+        );
+        for s in [
+            "a`<img src=//evil/x.png>",
+            r"a\|<img src=//evil/x.png>",
+            "a`![x](//evil/x.png)`",
+            "a\n\n<script>x</script>",
+        ] {
+            let c = code(s);
+            let inner = c
+                .strip_prefix("<code>")
+                .and_then(|c| c.strip_suffix("</code>"))
+                .or_else(|| c.strip_prefix('`').and_then(|c| c.strip_suffix('`')))
+                .unwrap();
+            assert!(
+                !inner.contains(['`', '\n']) && !inner.contains(r"\\|"),
+                "{c}"
+            );
+            assert!(
+                c.starts_with('`') || !inner.contains(['<', '[', '|']),
+                "{c}"
+            );
+            let t = text(s);
+            assert!(
+                !t.contains("<img")
+                    && !t.contains("<s")
+                    && !t.contains("](")
+                    && !t.contains(['`', '\n']),
+                "{t}"
+            );
+        }
+    }
 }

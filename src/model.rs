@@ -235,7 +235,11 @@ pub fn error_sort_key(
     let mut k = Vec::new();
     k.extend_from_slice(relative_path.unwrap_or("").as_bytes());
     k.push(0);
-    k.extend_from_slice(&loc.file_offset.map(|o| o + 1).unwrap_or(0).to_be_bytes());
+    k.extend_from_slice(
+        &loc.file_offset
+            .map_or(0, |o| o.saturating_add(1))
+            .to_be_bytes(),
+    );
     k.extend_from_slice(code.as_bytes());
     k.push(0);
     k.extend_from_slice(message.as_bytes());

@@ -405,6 +405,8 @@ FORENSICAT_SMALL_VOLUME=/mnt/forensicat-small FORENSICAT_PIVOT_SAMPLES=.samples-
 - [docs/zip-input.md](docs/zip-input.md): reading a collection's ZIP in place, and the collector's metadata and log.
 - [docs/disk-images.md](docs/disk-images.md): disk images and Volume Shadow Copies: formats, names and evidence instances, which files are read, limits, and the verification against the Sleuth Kit, libvshadow, Plaso and Windows.
 - [docs/programs.md](docs/programs.md): the table of programs that ran: what counts as a sign in each source, how names are tied to paths, how copies and runs are counted, and its limits.
+- [docs/unread.md](docs/unread.md): what of a pounce collection is not read, and why.
+- [docs/hostile-input.md](docs/hostile-input.md): evidence made to break or mislead the programs: what they do about it, the random input tests of each night, and what is not covered.
 - [docs/samples.md](docs/samples.md): sample provenance, hashes and redistribution terms.
 - [docs/verification.md](docs/verification.md): what was checked, how, the results, and what is not verified.
 - [docs/release.md](docs/release.md): the release packages of both programs: contents, build, checks, and a check to run on your own PC.

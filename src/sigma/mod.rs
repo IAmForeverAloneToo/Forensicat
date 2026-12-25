@@ -691,10 +691,6 @@ pub fn outputs(run: &SigmaRun) -> Vec<(String, Written)> {
     ]
 }
 
-fn md(s: &str) -> String {
-    s.replace('|', "\\|").replace(['\n', '\r'], " ")
-}
-
 const LEVELS: [&str; 6] = ["critical", "high", "medium", "low", "informational", ""];
 
 fn level_rank(l: Option<&str>) -> usize {
@@ -723,6 +719,7 @@ fn reason_group(r: &str) -> String {
 }
 
 pub fn report_section(rs: &RuleSet, run: &SigmaRun) -> String {
+    use crate::report::{code, text};
     let mut o = String::new();
     let _ = writeln!(o, "## Sigma rules\n");
     let _ = writeln!(
@@ -730,7 +727,7 @@ pub fn report_section(rs: &RuleSet, run: &SigmaRun) -> String {
         "{} rule document(s) in {} file(s) from {}; rule set SHA-256 `{}`. {} event log record(s) evaluated; {} hit(s) in `{HITS}`. A hit is a lead for review, not a verdict. Every rule document is listed in `{RULES}` with what Forensicat did with it and why; `docs/sigma.md` gives the semantics and the log source mapping.\n",
         rs.docs.len(),
         rs.files,
-        rs.sources.iter().map(|s| format!("`{}`", md(s))).collect::<Vec<_>>().join(", "),
+        rs.sources.iter().map(|s| code(s)).collect::<Vec<_>>().join(", "),
         rs.sha256,
         run.events_evaluated,
         run.hits
@@ -770,7 +767,7 @@ pub fn report_section(rs: &RuleSet, run: &SigmaRun) -> String {
         let _ = writeln!(o, "| Disposition | Reason | Rules |");
         let _ = writeln!(o, "|---|---|---:|");
         for ((d, r), n) in &reasons {
-            let _ = writeln!(o, "| {} | {} | {} |", d.as_str(), md(r), n);
+            let _ = writeln!(o, "| {} | {} | {} |", d.as_str(), text(r), n);
         }
         let _ = writeln!(o);
     }
@@ -789,10 +786,10 @@ pub fn report_section(rs: &RuleSet, run: &SigmaRun) -> String {
         for d in matched {
             let _ = writeln!(
                 o,
-                "| {} | {} (`{}`) | {} | {} |",
-                d.meta.level.as_deref().unwrap_or("-"),
-                md(d.meta.title.as_deref().unwrap_or("(untitled)")),
-                md(d.meta.id.as_deref().unwrap_or(&d.path)),
+                "| {} | {} ({}) | {} | {} |",
+                text(d.meta.level.as_deref().unwrap_or("-")),
+                text(d.meta.title.as_deref().unwrap_or("(untitled)")),
+                code(d.meta.id.as_deref().unwrap_or(&d.path)),
                 d.matches,
                 d.candidates
             );

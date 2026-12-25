@@ -1283,7 +1283,7 @@ impl Joined {
             let _ = writeln!(
                 s,
                 "| {} | {} | {} | {} | {} | {} | {} | {} | {} |",
-                super::md(l["host"].as_str().unwrap_or("")),
+                crate::report::text(l["host"].as_str().unwrap_or("")),
                 l["processes"],
                 or_dash(&l["with_creation_event"], creations != 0),
                 n("prefetch"),
@@ -1297,8 +1297,8 @@ impl Joined {
         for p in &self.not_joined {
             let _ = writeln!(
                 s,
-                "\n`{}` was not joined: the same collection has {LISTS_PER_ROOT} other process lists.",
-                super::md(p)
+                "\n{} was not joined: the same collection has {LISTS_PER_ROOT} other process lists.",
+                crate::report::code(p)
             );
         }
         s

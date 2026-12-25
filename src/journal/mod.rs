@@ -1033,12 +1033,9 @@ fn time_from_micros(us: u64) -> TimeField {
     t
 }
 
-fn md(s: &str) -> String {
-    s.replace('|', "\\|").replace(['\n', '\r'], " ")
-}
-
 /// The report's section on the journals read: one line per file.
 pub fn report_section(files: &[crate::run::FileEntry]) -> String {
+    use crate::report::{code, text};
     use std::fmt::Write;
     let mut s = String::new();
     for f in files {
@@ -1052,10 +1049,10 @@ pub fn report_section(files: &[crate::run::FileEntry]) -> String {
         }
         let _ = writeln!(
             s,
-            "| `{}` | {} | {} | {} | {} | {} | {} | {} |",
-            md(&f.relative_path),
-            j["machine_id"].as_str().unwrap_or(""),
-            j["state"].as_str().unwrap_or(""),
+            "| {} | {} | {} | {} | {} | {} | {} | {} |",
+            code(&f.relative_path),
+            text(j["machine_id"].as_str().unwrap_or("")),
+            text(j["state"].as_str().unwrap_or("")),
             j["entries"],
             j["entries_recovered"],
             j["boots"].as_array().map_or(0, Vec::len),

@@ -158,17 +158,18 @@ echo "forensicat: complete: all of it" >&2"#;
     fn too_little_room_to_unpack_is_said_before_the_parser_starts() {
         let k = Kit::new("parse-room");
         parser(&k, GOOD);
-        // sparse: it takes no room here, and would, unpacked
+        // sparse: it takes no room here, and would, unpacked. A GiB to spare each
+        // way: tests beside this one come and go with copies of pounce, 100 MB each
         let big = k.dir.join("src/Windows/System32/winevt/Logs/Big.evtx");
         fs::create_dir_all(big.parent().unwrap()).unwrap();
-        fs::File::create(&big).unwrap().set_len(1 << 30).unwrap();
+        fs::File::create(&big).unwrap().set_len(2 << 30).unwrap();
         let o = Command::new("df")
             .args(["--output=avail", "-B1", k.dir.to_str().unwrap()])
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&o.stdout).into_owned();
         let free: u64 = said.lines().nth(1).unwrap().trim().parse().unwrap();
-        let keep = (free - (700 << 20)).to_string();
+        let keep = (free - (1 << 30)).to_string();
         let (c, t) = k.collect(&["--parse", "--min-free-space", &keep]);
         assert_eq!(c, 6, "{t}");
         let (_, st) = k.status();

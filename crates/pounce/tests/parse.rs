@@ -156,36 +156,22 @@ echo "forensicat: complete: all of it" >&2"#;
 
     #[test]
     fn too_little_room_to_unpack_is_said_before_the_parser_starts() {
-        const BIG: u64 = 1 << 30;
-        let free = |k: &Kit| -> u64 {
-            let o = Command::new("df")
-                .args(["--output=avail", "-B1", k.dir.to_str().unwrap()])
-                .output()
-                .unwrap();
-            let said = String::from_utf8_lossy(&o.stdout).into_owned();
-            said.lines().nth(1).unwrap().trim().parse().unwrap()
-        };
-        let mut tries = 0;
-        let (k, t) = loop {
-            tries += 1;
-            let k = Kit::new(&format!("parse-room-{tries}"));
-            parser(&k, GOOD);
-            // sparse: it takes no room here, and would, unpacked
-            let big = k.dir.join("src/Windows/System32/winevt/Logs/Big.evtx");
-            fs::create_dir_all(big.parent().unwrap()).unwrap();
-            fs::File::create(&big).unwrap().set_len(BIG).unwrap();
-            let keep = free(&k) - (700 << 20);
-            let (c, t) = k.collect(&["--parse", "--min-free-space", &keep.to_string()]);
-            // The disk is not this test's alone. Where something else gave so much
-            // room back that the file fits, there was not too little: once more.
-            let now = free(&k);
-            if c == 0 && now >= keep + BIG && tries < 5 {
-                eprintln!("{} bytes were freed meanwhile", now - keep - (700 << 20));
-                continue;
-            }
-            assert_eq!(c, 6, "{now} bytes free, {keep} to keep: {t}");
-            break (k, t);
-        };
+        let k = Kit::new("parse-room");
+        parser(&k, GOOD);
+        // sparse: it takes no room here, and would, unpacked. A GiB to spare each
+        // way: tests beside this one come and go with copies of pounce, 100 MB each
+        let big = k.dir.join("src/Windows/System32/winevt/Logs/Big.evtx");
+        fs::create_dir_all(big.parent().unwrap()).unwrap();
+        fs::File::create(&big).unwrap().set_len(2 << 30).unwrap();
+        let o = Command::new("df")
+            .args(["--output=avail", "-B1", k.dir.to_str().unwrap()])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&o.stdout).into_owned();
+        let free: u64 = said.lines().nth(1).unwrap().trim().parse().unwrap();
+        let keep = (free - (1 << 30)).to_string();
+        let (c, t) = k.collect(&["--parse", "--min-free-space", &keep]);
+        assert_eq!(c, 6, "{t}");
         let (_, st) = k.status();
         let p = st.parse.unwrap();
         assert_eq!((st.state, p.state), (State::Complete, ParseState::NotRun));

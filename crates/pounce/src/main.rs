@@ -79,11 +79,12 @@ COLLECT OPTIONS
                                    web_content, containers, live_data,
                                    commands, package_checks)
   --memory none|triage|targeted|full
-                                   Windows: none; the live lists; and dumps of the
-                                   processes the target list's rules pick; and an image of
-                                   the physical memory. Default: the profile's (quick
-                                   triage, standard targeted, full full), or full when one
-                                   go-winpmem is beside pounce
+                                   none; the live lists; and dumps of the processes the
+                                   target list's rules pick; and an image of the physical
+                                   memory. Default: the profile's (quick triage, standard
+                                   targeted, full full). On Windows the image needs a tool,
+                                   and one go-winpmem beside pounce makes full the default;
+                                   on Linux pounce takes it itself
   --memory-tool <exe>              Windows: take the image with this program (implies
                                    --memory full); go-winpmem needs nothing more
   --memory-tool-args \"<args>\"       its switches, {out} standing for the image's path
@@ -481,9 +482,19 @@ fn load_targets(o: &Opts) -> Result<Loaded, String> {
     Ok((list, notes, Some(sha256_bytes(text.as_bytes()))))
 }
 
-/// What the run does about memory. Only a run on a live Windows host takes
-/// any, and only there is a tool beside pounce looked for.
+/// What the run does about memory. Only a run on a live host takes any, and
+/// only on Windows is a tool beside pounce looked for.
 fn memory_plan(o: &Opts, profile: &str) -> Result<memory::Plan, String> {
+    let from_file = |p: &memory::Plan| {
+        p.source == "flag" && !o.given.contains("memory") && !o.given.contains("memory_tool")
+    };
+    if os_of(o) == Os::Linux {
+        let mut p = memory::plan_linux(&o.memory, profile);
+        if from_file(&p) {
+            p.source = config::NAME;
+        }
+        return Ok(p);
+    }
     let dir = exe_dir();
     let mut beside = Vec::new();
     let mut notes = Vec::new();
@@ -516,9 +527,8 @@ fn memory_plan(o: &Opts, profile: &str) -> Result<memory::Plan, String> {
     match memory::plan(&o.memory, profile, &dir, &beside) {
         Ok(mut p) => {
             p.notes.extend(notes);
-            if p.source == "flag" && !o.given.contains("memory") && !o.given.contains("memory_tool")
-            {
-                p.source = "pounce.toml";
+            if from_file(&p) {
+                p.source = config::NAME;
             }
             Ok(p)
         }
@@ -798,15 +808,11 @@ fn cmd_targets(args: &[String]) -> i32 {
         text.push_str(&format!("# {n}\n"));
     }
     text.push_str(&format!(
-        "# {}, profile {}, {}{}; {} targets\n",
+        "# {}, profile {}, {}, memory {}; {} targets\n",
         os_of(&o).name(),
         sel.profile,
         pace_name(sel.priority),
-        if os_of(&o) == Os::Windows {
-            format!(", memory {}", sel.memory.level.name())
-        } else {
-            String::new()
-        },
+        sel.memory.level.name(),
         list.len()
     ));
     for t in &list {

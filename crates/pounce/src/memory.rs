@@ -1,14 +1,18 @@
 //! What memory a run takes: the level, the tool for a full image, the rules
 //! that pick processes, and the reader that turns a memory driver's ranges
-//! into one image. Nothing here needs Windows; the calls into it are in
-//! `windows/memory/`.
+//! into one image. Nothing here asks the system for memory: that is in
+//! `windows/memory/` and `linux/memory/`, and what those two share around it
+//! in `take.rs`.
+
+#[cfg(any(windows, target_os = "linux"))]
+pub mod take;
 
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-use forensicat_core::targets::{path_match, Kind, Select, Target};
+use forensicat_core::targets::{glob_match, path_match, Kind, Select, Target};
 
 /// How much memory work a run does. Each level includes the ones before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -89,6 +93,15 @@ impl Asked {
         .find(|x| x.0)
         .map(|x| x.1)
     }
+
+    /// The first option given that only a Windows host has a use for.
+    pub fn for_windows(&self) -> Option<&'static str> {
+        Asked {
+            level: None,
+            ..self.clone()
+        }
+        .first()
+    }
 }
 
 /// What the run will do about memory, settled before it starts.
@@ -117,7 +130,18 @@ fn is_other_tool(name: &str) -> bool {
             .any(|p| n.starts_with(p))
 }
 
-/// Settle the level and the tool. `beside` holds the names of the files in
+/// Settle the level on Linux, where pounce reads the memory itself.
+pub fn plan_linux(a: &Asked, profile: &str) -> Plan {
+    Plan {
+        level: a.level.unwrap_or(Level::of_profile(profile)),
+        source: if a.level.is_some() { "flag" } else { "default" },
+        tool: None,
+        sha256: None,
+        notes: Vec::new(),
+    }
+}
+
+/// Settle the level and the tool on Windows. `beside` holds the names of the files in
 /// pounce's own folder `dir`. A flag wins over a tool found there, and that
 /// over the profile.
 pub fn plan(a: &Asked, profile: &str, dir: &Path, beside: &[String]) -> Result<Plan, String> {
@@ -266,20 +290,28 @@ pub fn left_out(t: &Target, level: Level, lsass: bool) -> Option<String> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Proc {
     pub pid: u32,
-    /// When it started, as a FILETIME: with the ID, which process it is.
+    /// When it started, as a FILETIME (Linux: in clock ticks since boot):
+    /// with the ID, which process it is.
     pub created: u64,
     pub start_utc: Option<String>,
     pub name: String,
-    /// Its program file (`C:\...`).
+    /// Its program file (`C:\...`, `/...`).
     pub path: Option<String>,
+    /// Linux: its file had no name any more when the process was read.
+    pub deleted: bool,
+    /// Linux: its program file, or its open files with its sockets, could not
+    /// be read for want of a right.
+    pub path_denied: bool,
+    pub sockets_denied: bool,
     /// The public addresses it is connected to.
     pub outside: Vec<String>,
 }
 
 /// What the rules ask about a program file.
 pub trait Files {
-    /// Whether the file is there; `None` when that cannot be told.
-    fn exists(&self, path: &str) -> Option<bool>;
+    /// Whether the process's program file is there; `None` when that cannot
+    /// be told.
+    fn exists(&self, p: &Proc) -> Option<bool>;
     /// Whether it carries a valid signature.
     fn signed(&self, path: &str) -> Result<bool, String>;
 }
@@ -291,27 +323,37 @@ pub fn pick<'p>(
     lsass: &str,
     files: &dyn Files,
 ) -> (Vec<(&'p Proc, String)>, Vec<String>) {
-    let named = |p: &Proc| t.items.iter().any(|i| i.eq_ignore_ascii_case(&p.name));
+    // on Linux a process can name itself what it likes, so its program counts
+    // too; and `python*` stands for each version of it
+    let named = |p: &Proc| {
+        let file = p.path.as_deref().and_then(|p| p.rsplit(['/', '\\']).next());
+        t.items
+            .iter()
+            .any(|i| glob_match(i, &p.name) || file.is_some_and(|f| glob_match(i, f)))
+    };
+    let inside = |path: &str| {
+        let p = path.replace('\\', "/").to_lowercase();
+        let p = p.trim_start_matches('/');
+        t.items.iter().any(|f| {
+            let f = f.to_lowercase();
+            path_match(&format!("{}/**", f.trim_start_matches('/')), p)
+        })
+    };
     let mut notes = Vec::new();
     let mut out = Vec::new();
     for p in procs {
-        // 0 is the idle process and 4 the kernel
-        if p.pid == 0 || p.pid == 4 || p.pid == std::process::id() {
+        // on Windows 0 is the idle process and 4 the kernel
+        if p.pid == 0 || (cfg!(windows) && p.pid == 4) || p.pid == std::process::id() {
             continue;
         }
         let path = p.path.as_deref().unwrap_or_default();
-        let is_lsass = path.eq_ignore_ascii_case(lsass);
+        let is_lsass = !lsass.is_empty() && path.eq_ignore_ascii_case(lsass);
         let why = match t.select {
             Some(Select::Lsass) => is_lsass.then(|| "asked for with --lsass".to_string()),
-            Some(Select::ImageDeleted) => (!path.is_empty() && files.exists(path) == Some(false))
+            Some(Select::ImageDeleted) => (!path.is_empty() && files.exists(p) == Some(false))
                 .then(|| format!("its program file {path} is gone")),
             Some(Select::Unsigned) => {
-                let p = path.replace('\\', "/").to_lowercase();
-                let inside = t
-                    .items
-                    .iter()
-                    .any(|f| path_match(&format!("{}/**", f.to_lowercase()), &p));
-                if !inside || files.exists(path) == Some(false) {
+                if !inside(path) || files.exists(p) == Some(false) {
                     None
                 } else {
                     match files.signed(path) {
@@ -323,6 +365,8 @@ pub fn pick<'p>(
                     }
                 }
             }
+            Some(Select::InFolder) => inside(path)
+                .then(|| format!("its program {path} is in a folder others can write to")),
             Some(Select::OutsideConnection) => (named(p) && !p.outside.is_empty())
                 .then(|| format!("connected to {}", p.outside.join(", "))),
             Some(Select::Named) => named(p).then(|| "named by the target list".to_string()),
@@ -337,6 +381,20 @@ pub fn pick<'p>(
         }
     }
     (out, notes)
+}
+
+/// How many processes a target's rule could not judge, because what it goes by
+/// could not be read.
+pub fn unjudged(t: &Target, procs: &[Proc]) -> usize {
+    procs
+        .iter()
+        .filter(|p| p.pid != std::process::id())
+        .filter(|p| match t.select {
+            Some(Select::ImageDeleted | Select::InFolder) => p.path_denied,
+            Some(Select::OutsideConnection) => p.sockets_denied,
+            _ => false,
+        })
+        .count()
 }
 
 /// Whether an address (an IPv6 one may carry `%scope`) is on the public
@@ -380,6 +438,32 @@ pub const PAGE: u64 = 4096;
 pub trait Physical {
     /// Read at a physical address; fails when any page cannot be read.
     fn read_at(&mut self, at: u64, buf: &mut [u8]) -> io::Result<usize>;
+}
+
+/// Fill `buf` with whole pages from `start` on. One page that cannot be read
+/// fails a whole read, so then each is read alone; those that fail are zeros
+/// and are added to `lost`, joined where they touch: (start, length).
+pub fn read_pages(
+    read: &mut dyn FnMut(u64, &mut [u8]) -> bool,
+    start: u64,
+    buf: &mut [u8],
+    page: usize,
+    lost: &mut Vec<(u64, u64)>,
+) {
+    if read(start, buf) {
+        return;
+    }
+    for (i, b) in buf.chunks_mut(page).enumerate() {
+        let (at, n) = (start + (i * page) as u64, b.len() as u64);
+        if read(at, b) {
+            continue;
+        }
+        b.fill(0);
+        match lost.last_mut() {
+            Some(l) if l.0 + l.1 == at => l.1 += n,
+            _ => lost.push((at, n)),
+        }
+    }
 }
 
 /// One image of the memory ranges, from address 0 to the last range's end:
@@ -442,30 +526,20 @@ impl<'d> Image<'d> {
         self.unreadable.iter().map(|r| r.1).sum()
     }
 
-    fn lost(&mut self, at: u64, n: u64) {
-        match self.unreadable.last_mut() {
-            Some(l) if l.0 + l.1 == at => l.1 += n,
-            _ => self.unreadable.push((at, n)),
-        }
-    }
-
     /// Fill the buffer with memory at `pos`, `n` bytes of one range.
     fn fill(&mut self, n: usize) {
         self.buf.clear();
         self.buf.resize(n, 0);
         self.at = 0;
         let start = self.pos;
-        if matches!(self.dev.read_at(start, &mut self.buf), Ok(k) if k == n) {
-            return;
-        }
-        // one page the driver cannot read fails the whole read
-        for i in (0..n).step_by(PAGE as usize) {
-            let page = &mut self.buf[i..i + PAGE as usize];
-            if !matches!(self.dev.read_at(start + i as u64, page), Ok(k) if k as u64 == PAGE) {
-                page.fill(0);
-                self.lost(start + i as u64, PAGE);
-            }
-        }
+        let dev = &mut *self.dev;
+        read_pages(
+            &mut |at, b| matches!(dev.read_at(at, b), Ok(k) if k == b.len()),
+            start,
+            &mut self.buf,
+            PAGE as usize,
+            &mut self.unreadable,
+        );
     }
 }
 
@@ -604,7 +678,8 @@ mod tests {
 
     struct Fake;
     impl Files for Fake {
-        fn exists(&self, p: &str) -> Option<bool> {
+        fn exists(&self, p: &Proc) -> Option<bool> {
+            let p = p.path.as_deref().unwrap();
             if p.starts_with(r"\\") {
                 return None;
             }
@@ -656,6 +731,79 @@ mod tests {
         );
         assert_eq!(pids("select: named, items: [y.exe]"), (vec![18], 0));
         assert_eq!(pids("select: lsass"), (vec![15], 0));
+    }
+
+    #[test]
+    fn rules_pick_processes_on_linux() {
+        let p = |pid, name: &str, path: &str, outside: &[&str]| Proc {
+            pid,
+            name: name.into(),
+            path: (!path.is_empty()).then(|| path.into()),
+            outside: beside(outside),
+            ..Default::default()
+        };
+        let procs = [
+            p(2, "kthreadd", "", &[]),
+            p(4, "x", "/tmp/x", &[]),
+            p(10, "kworker/u8:2", "/dev/shm/.a/gone", &[]),
+            p(11, "worker", "/usr/bin/python3.12", &["8.8.8.8"]),
+            p(12, "bash", "/usr/bin/bash", &[]),
+            p(13, "a", "/tmpfiles/a", &["8.8.8.8"]),
+            p(14, "x", "/memfd:gone", &[]),
+        ];
+        let pids = |rule: &str| {
+            let t = targets::parse(&format!(
+                "targets:\n- {{id: a, phase: memory, scope: host, kind: process_dump, dest: d, {rule}}}"
+            ))
+            .unwrap();
+            let (v, notes) = pick(&t[0], &procs, "", &Fake);
+            assert!(notes.is_empty(), "{notes:?}");
+            v.iter().map(|x| x.0.pid).collect::<Vec<_>>()
+        };
+        assert_eq!(pids("select: image_deleted"), [10, 14]);
+        assert_eq!(
+            pids("select: in_folder, items: [/tmp, /dev/shm]"),
+            if cfg!(windows) { vec![10] } else { vec![4, 10] }
+        );
+        assert_eq!(
+            pids("select: outside_connection, items: [bash, 'python*']"),
+            [11]
+        );
+        assert_eq!(pids("select: named, items: [bash]"), [12]);
+        assert_eq!(pids("select: lsass"), [0u32; 0]);
+    }
+
+    #[test]
+    fn processes_a_rule_cannot_judge_are_counted() {
+        let procs = [
+            Proc {
+                pid: 10,
+                path_denied: true,
+                sockets_denied: true,
+                ..Default::default()
+            },
+            Proc {
+                pid: 11,
+                sockets_denied: true,
+                ..Default::default()
+            },
+            Proc {
+                pid: 12,
+                ..Default::default()
+            },
+        ];
+        for (rule, n) in [
+            ("select: image_deleted", 1),
+            ("select: in_folder, items: [/tmp]", 1),
+            ("select: outside_connection, items: [bash]", 2),
+            ("select: named, items: [bash]", 0),
+        ] {
+            let t = targets::parse(&format!(
+                "targets:\n- {{id: a, phase: memory, scope: host, kind: process_dump, dest: d, {rule}}}"
+            ))
+            .unwrap();
+            assert_eq!(unjudged(&t[0], &procs), n, "{rule}");
+        }
     }
 
     /// Memory whose bytes are its page number, with some pages unreadable.

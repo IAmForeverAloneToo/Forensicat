@@ -263,6 +263,53 @@ targets:
     path: sys/fs/bpf
     dest: 09_LiveData/bpf_pinned.csv
 
+  # ------------------------------------------------------------ memory
+  # Which of these run depends on the memory level (--memory), not on the
+  # profile. With them, what is above and changes by the second is stored
+  # first, then the memory, then everything else.
+  - id: memory.image
+    description: The physical memory, read by AVML, which is built in
+    upstream: none, new here (docs/pounce-linux.md, "Memory")
+    phase: memory
+    scope: host
+    kind: memory_image
+    dest: 12_Memory
+  - id: memory.process_deleted_image
+    description: Processes whose program file is gone, or was only ever in memory
+    upstream: none, new here (docs/pounce-linux.md, "Memory")
+    phase: memory
+    scope: host
+    kind: process_dump
+    select: image_deleted
+    max_count: 10
+    max_file_bytes: 2GiB
+    cap_bytes: 8GiB
+    dest: 12_Memory/processes
+  - id: memory.process_open_folder
+    description: Processes running a program from a folder that everyone, or a web server, can write to
+    upstream: none, new here (docs/pounce-linux.md, "Memory")
+    phase: memory
+    scope: host
+    kind: process_dump
+    select: in_folder
+    items: [/tmp, /var/tmp, /dev/shm, /dev/mqueue, /run/user, /run/lock, /run/screen, /var/crash, /var/www, /srv/www, /usr/share/nginx/html]
+    max_count: 10
+    max_file_bytes: 2GiB
+    cap_bytes: 8GiB
+    dest: 12_Memory/processes
+  - id: memory.process_outside_connection
+    description: Shells, script interpreters and transfer tools connected to a public address
+    upstream: none, new here (docs/pounce-linux.md, "Memory")
+    phase: memory
+    scope: host
+    kind: process_dump
+    select: outside_connection
+    items: [bash, sh, dash, ash, zsh, "ksh*", busybox, "python*", "perl*", "ruby*", "php*", "lua*", nc, "nc.*", ncat, netcat, socat, telnet, curl, wget, openssl]
+    max_count: 10
+    max_file_bytes: 2GiB
+    cap_bytes: 8GiB
+    dest: 12_Memory/processes
+
   # ------------------------------------------------------------ file systems
   # before anything is copied, so that its access times are the host's
   - id: filesystem.walk

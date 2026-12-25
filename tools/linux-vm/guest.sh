@@ -5,6 +5,8 @@
 #   reference                       what find, sha256sum, stat and getcap say is there
 #   root | service | user           collect as root, as a systemd service, as an ordinary user
 #   finish                          wait for the detached run, look at what is left
+#   memory <pounce> <marker>        the memory steps; also alone, on a machine without the others.
+#                                   The last one: the kernel's lockdown cannot be undone
 # Results go to /out.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,7 +18,7 @@ files_atime() { find /data /home/ann -type f -printf '%A@ %p\n' | sort -k 2; }
 
 service() { # <name> <command>: run it as a systemd service, and write how that ended to /out/<name>.txt
     name=$1; shift
-    printf '[Service]\nExecStart=%s\nRemainAfterExit=yes\n' "$*" > "/run/systemd/system/$name.service"
+    printf '[Service]\nExecStart=%s\nRemainAfterExit=yes\n%b' "$*" "${LIMITS:-}" > "/run/systemd/system/$name.service"
     systemctl daemon-reload
     systemctl start "$name" || :
     sleep 1
@@ -25,8 +27,7 @@ service() { # <name> <command>: run it as a systemd service, and write how that 
     systemctl stop "$name" || :
 }
 
-case $step in
-prepare)
+settled() {
     # let the first boot finish, so that it does not write while we compare
     if command -v cloud-init > /dev/null; then timeout 900 cloud-init status --wait > /dev/null 2>&1 || :; fi
     # and the services that boot started: Rocky's kdump builds an initramfs in /var/tmp, whose
@@ -37,6 +38,20 @@ prepare)
         *) break ;;
         esac
     done
+}
+
+refusals() { # what SELinux or AppArmor refused, to pounce or because of it
+    { cat /var/log/audit/audit.log 2>/dev/null; journalctl -b --no-pager 2>/dev/null; dmesg; } |
+        grep -aiE '(avc: +denied|apparmor="DENIED")' || :
+}
+
+# only the memory steps: what else is collected has its own run
+image() { pounce --foreground --out "/out/$1" --profile quick --memory full \
+    --skip filesystem_walk --skip commands --skip containers > "/out/$1.txt" 2>&1 && c=0 || c=$?; echo $c > "/out/$1.rc"; }
+
+case $step in
+prepare)
+    settled
     systemctl list-jobs --no-legend 2>/dev/null || :
     # timers that would install, index or rotate in the middle of the test
     for t in $(systemctl list-timers --all --no-legend 2>/dev/null | grep -o '[^ ]*\.timer'); do systemctl stop "$t" || :; done
@@ -98,7 +113,7 @@ reference)
     ;;
 root)
     code=0
-    pounce --foreground --out /out/root --profile full > /out/root.txt 2>&1 || code=$?
+    pounce --foreground --out /out/root --profile full --memory targeted > /out/root.txt 2>&1 || code=$?
     echo $code > /out/root.rc
     files_atime > /out/atime-after.txt
     # and that this would have shown: read one file the ordinary way
@@ -138,10 +153,49 @@ finish)
     echo $code > /out/detached.rc
     kill "$(cat /out/gone.pid)"
     pgrep -l pounce > /out/left.txt || :
-    # what SELinux or AppArmor refused, to pounce or because of it
-    { cat /var/log/audit/audit.log 2>/dev/null; journalctl -b --no-pager 2>/dev/null; dmesg; } |
-        grep -aiE '(avc: +denied|apparmor="DENIED")' > /out/denied.txt || :
+    refusals > /out/denied.txt
     # who made systemd mount a disk that it mounts on first use
     journalctl -b --no-pager 2>/dev/null | grep -a 'Got automount request' > /out/automount-requests.txt || :
+    ;;
+memory)
+    settled
+    mkdir -p /out/planted
+    install -m 755 "$1" /usr/local/bin/pounce
+    # the kernel moves even locked pages to make room for large ones: 1,499 of 2,048 on Fedora
+    # while the image was taken. Such a page proves nothing, so ask it not to
+    [ ! -e /proc/sys/vm/compact_unevictable_allowed ] || echo 0 > /proc/sys/vm/compact_unevictable_allowed || :
+    # three processes, one for each rule that picks processes to dump
+    install -m 755 "$2" /var/tmp/vm-marker
+    setsid /var/tmp/vm-marker 2048 /out/planted/marker > /dev/null 2>&1 < /dev/null &
+    marker=$!
+    install -m 755 "$2" /tmp/vm-gone
+    setsid /tmp/vm-gone 64 /out/planted/gone > /dev/null 2>&1 < /dev/null &
+    gone=$!
+    # a UDP socket "connected" to a public address sends nothing
+    setsid bash -c 'exec 3<> /dev/udp/8.8.8.8/53; sleep 86400; :' > /dev/null 2>&1 < /dev/null &
+    outside=$!
+    for f in marker gone; do until [ -e /out/planted/$f.1 ]; do sleep 0.2; done; done
+    rm /tmp/vm-gone
+    echo $marker > /out/planted/marker.pid; echo $gone > /out/planted/gone.pid; echo $outside > /out/planted/outside.pid
+    cat /proc/iomem > /out/planted/iomem.txt
+    uname -r > /out/planted/kernel.txt
+    image memory
+    kill -USR1 $marker
+    until [ -e /out/planted/marker.2 ]; do sleep 0.2; done
+    # as a service that may neither read physical memory nor use devices
+    LIMITS='CapabilityBoundingSet=~CAP_SYS_RAWIO\nDevicePolicy=closed\n' service memory-refused \
+        /usr/local/bin/pounce --foreground --out /out/refused --profile quick --memory full \
+        --skip filesystem_walk --skip commands --skip containers
+    lockdown=$(cat /sys/kernel/security/lockdown 2>/dev/null || echo none)
+    secure=$(od -An -tu1 -j4 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null | tr -d ' ' || :)
+    # and with the kernel locked down as far as it goes
+    case $lockdown in *confidentiality*)
+        echo confidentiality > /sys/kernel/security/lockdown
+        image locked
+        ;;
+    esac
+    kill $marker $gone $outside
+    refusals | grep pounce > /out/memory-denied.txt || :
+    printf '{"kernel":"%s","secure_boot":"%s","lockdown":"%s"}\n' "$(uname -r)" "${secure:-none}" "$lockdown"
     ;;
 esac

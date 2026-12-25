@@ -23,6 +23,7 @@ on:
       - docs/live-data-format.md
       - '!README.md'
       - '!eval/**'
+      - '!fuzz/**'
       - '!.github/workflows/**'
       - .github/workflows/live-data.yml
   push:

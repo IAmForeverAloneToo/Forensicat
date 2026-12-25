@@ -29,6 +29,7 @@ on:
       - '!docs/**'
       - '!README.md'
       - '!eval/**'
+      - '!fuzz/**'
       - '!tools/applog-eval/**'
       - '!tools/disk-image/**'
       - '!tools/ese-log-eval/**'

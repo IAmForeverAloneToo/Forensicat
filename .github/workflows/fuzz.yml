@@ -1,0 +1,136 @@
+name: fuzz
+
+# Random input for every reader of both programs, each night (docs/hostile-input.md). A find fails
+# the run and is kept as an artifact; it then becomes a file in tests/fixtures/hostile, which ci.yml
+# reads on every change. A pull request that touches the fuzzing itself tries each reader briefly.
+
+on:
+  pull_request:
+    # These checks name what they read: the rest is fuzzed the night after.
+    paths:
+      - fuzz/**
+      - crates/pounce/src/fuzz.rs
+      - .github/workflows/fuzz.yml
+  schedule:
+    - cron: '41 1 * * *'
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds for each reader
+        default: '600'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    name: Build the fuzzing and what it starts from
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # actions/checkout cannot fetch from this SHA-256 repository (see ci.yml).
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --format='checked out %H %s'
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml) and cargo-fuzz
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo install cargo-fuzz --version 0.13.2 --locked
+
+      - name: Build the fuzzing and pounce
+        run: |
+          fuzz/build.sh
+          git diff --exit-code fuzz/Cargo.lock
+          cargo build --locked --release -p pounce
+
+      - name: Fetch the pinned samples (verified by SHA-256) and make the first inputs of them
+        run: |
+          bash scripts/ci/apt.sh faketime ntfs-3g mtools dosfstools exfatprogs fdisk qemu-utils
+          S="$RUNNER_TEMP/samples" C="$RUNNER_TEMP/seeds"
+          mkdir "$S" "$C"
+          python3 -I fuzz/seeds.py --sets | xargs -P 4 -I{} bash scripts/fetch-samples.sh "$S/{}" tests/fixtures/{}.lock
+          python3 -I fuzz/seeds.py "$S" "$C" --pounce target/release/pounce
+          mkdir programs && cp fuzz/target/x86_64-unknown-linux-gnu/release/{parser,pounce} programs
+          tar -caf fuzzing.tar.zst programs -C "$RUNNER_TEMP" seeds
+          ls -l fuzzing.tar.zst
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fuzzing
+          path: fuzzing.tar.zst
+          retention-days: 7
+          compression-level: 0
+
+  run:
+    name: Fuzz the readers, part ${{ matrix.part }} of 4
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: fuzzing
+
+      # what earlier nights learnt; only main's nights write it, so a pull request changes nothing
+      - uses: actions/cache/restore@v4
+        with:
+          path: corpus
+          key: fuzz-corpus-${{ matrix.part }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.part }}-
+
+      - name: Give each reader its random input (a find ends with an error)
+        env:
+          SECONDS_EACH: ${{ github.event_name == 'pull_request' && '10' || inputs.seconds || '600' }}
+          PART: ${{ matrix.part }}
+          MERGE: ${{ github.event_name == 'schedule' && '1' || '0' }}
+        run: |
+          tar -xaf fuzzing.tar.zst
+          sudo mkdir /mnt/fuzz && sudo mount -t tmpfs -o size=6G,mode=1777 tmpfs /mnt/fuzz
+          readers=$(python3 -I -c 'import json, sys; print(*list(json.load(open("fuzz/readers.json")))[int(sys.argv[1]) - 1::4])' "$PART")
+          mkdir -p corpus
+          for r in $readers; do mkdir -p "corpus/$r" && cp seeds/"$r"/* "corpus/$r/"; done
+          JOBS=4 FUZZ_DIR=/mnt/fuzz fuzz/run.sh programs corpus finds "$SECONDS_EACH" $readers
+
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        with:
+          path: corpus
+          key: fuzz-corpus-${{ matrix.part }}-${{ github.run_id }}
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: finds-${{ matrix.part }}
+          path: finds
+          retention-days: 30

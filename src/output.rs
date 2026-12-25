@@ -47,7 +47,7 @@ impl OutFile {
         self.w.write_all(b)?;
         self.h.update(b);
         self.bytes += b.len() as u64;
-        self.lines += b.iter().filter(|&&c| c == b'\n').count() as u64;
+        self.lines += crate::lines::newlines(b);
         Ok(())
     }
 

@@ -30,7 +30,8 @@ seconds in UTC and keep the full time in a text column.
 
 options:
   --out <dir>                  output directory (required)
-  --workers <n>                files decoded in parallel (default: CPU count, max 16)
+  --workers <n>                threads that decode files, write the exports and
+                               build the pivots (default: CPU count, max 16)
   --evidence-instance <label>  label stored on every event and error
                                (default: the input directory's name, or the
                                ZIP's or image's name without its extension)

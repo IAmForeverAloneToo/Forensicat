@@ -44,11 +44,13 @@ decoded. Sigma rules are a separate, optional input: `--sigma`, see [sigma.md](s
 
 ### How pivots are built and checked
 
-The pivots are built after the timeline is written and reconciled: Forensicat streams
-`timeline.jsonl` from disk one line at a time, evaluates every rule on each line and appends
-rows to the six files (each written to a `.partial` file, flushed and renamed when complete).
-Memory does not grow with the input: the only state is six output buffers and per-rule
-counters. While streaming, Forensicat hashes the timeline again and refuses to continue if its hash
+The pivots are built after the timeline is written and reconciled: Forensicat reads
+`timeline.jsonl` from disk in batches of whole lines, evaluates every rule on each line and
+appends rows to the six files (each written to a `.partial` file, flushed and renamed when
+complete). The batches are worked on by as many threads as `--workers` says and their rows are
+written in the timeline's order, so the files do not depend on the number of threads. Memory does
+not grow with the input: the only state is the few batches in progress and per-rule counters.
+While reading, Forensicat hashes the timeline again and refuses to continue if its hash
 or line count differs from what it wrote.
 
 Then it reads the timeline and all six pivot files back together and checks that every row is

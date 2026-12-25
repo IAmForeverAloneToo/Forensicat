@@ -110,7 +110,8 @@ PC: [docs/release.md](docs/release.md).
 forensicat timeline <input-directory | collection.zip | disk image | pounce collection> --out <output-directory> [options]
 
   --out <dir>                  output directory (required; must not exist yet or be empty)
-  --workers <n>                files decoded in parallel (default: CPU count, max 16)
+  --workers <n>                threads that decode files, write the exports and
+                               build the pivots (default: CPU count, max 16)
   --evidence-instance <label>  label stored on every event and error
                                (default: the input directory's name, or the ZIP's or
                                image's name without its extension)

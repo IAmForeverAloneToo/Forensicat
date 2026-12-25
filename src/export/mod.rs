@@ -3,7 +3,8 @@
 //! itself, not against any viewer) and, on request, a TSK body file. Both are written in
 //! one streaming pass over `timeline.jsonl` as it is on disk, so they hold
 //! exactly its events, in its order, and memory does not grow with the
-//! timeline. Both are then read back and reconciled with `timeline.jsonl` and
+//! timeline. Every core works on that pass ([`crate::lines`]); what is written
+//! does not depend on how many there are. Both are then read back and reconciled with `timeline.jsonl` and
 //! the manifest's per-file counts. See docs/exports.md.
 //!
 //! `timeline.jsonl` stays the authoritative output: these formats cannot hold
@@ -15,14 +16,14 @@ pub mod row;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::ops::Range;
 use std::path::Path;
 
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::output::{self, OutFile, Written};
+use crate::lines::{self, Batch, Head, LineReader};
+use crate::output::{OutFile, Written};
 use crate::run::FileEntry;
 
 pub const L2TCSV_FILE: &str = "timeline.l2t.csv";
@@ -74,9 +75,93 @@ fn io_err(name: &str) -> impl Fn(std::io::Error) -> String + '_ {
     move |e| format!("{name}: {e}")
 }
 
+/// What one batch of the timeline adds to one export.
+#[derive(Default)]
+struct Part {
+    bytes: Vec<u8>,
+    rows: u64,
+    skipped: BTreeMap<&'static str, u64>,
+    per_source: BTreeMap<String, (u64, u64)>,
+}
+
+impl Part {
+    fn source(&mut self, id: &str) -> &mut (u64, u64) {
+        if !self.per_source.contains_key(id) {
+            self.per_source.insert(id.to_string(), (0, 0));
+        }
+        self.per_source.get_mut(id).unwrap()
+    }
+
+    fn row(&mut self, id: &str, line: &str) -> Result<(), String> {
+        lines::push_line(&mut self.bytes, line.as_bytes())?;
+        self.rows += 1;
+        self.source(id).0 += 1;
+        Ok(())
+    }
+
+    fn skip(&mut self, id: &str, why: &'static str) {
+        self.source(id).1 += 1;
+        *self.skipped.entry(why).or_default() += 1;
+    }
+}
+
+impl Writer {
+    fn add(&mut self, p: Part) -> Result<(), String> {
+        self.f.write_all(&p.bytes).map_err(io_err(self.ex.file))?;
+        self.ex.rows += p.rows;
+        for (why, n) in p.skipped {
+            *self.ex.skipped.entry(why).or_default() += n;
+        }
+        for (id, (rows, skipped)) in p.per_source {
+            let c = self.ex.per_source.entry(id).or_default();
+            c.0 += rows;
+            c.1 += skipped;
+        }
+        Ok(())
+    }
+}
+
+/// The rows one batch of the timeline gives in each export.
+fn parts(b: &Batch, opts: Options) -> ([Part; 2], Option<String>) {
+    let [mut l2t, mut body] = [Part::default(), Part::default()];
+    let error = b.each(|n, line| {
+        let v: Value = serde_json::from_slice(line)
+            .map_err(|e| format!("exports: timeline.jsonl line {n}: {e}"))?;
+        let r =
+            row::from_event(&v).map_err(|e| format!("exports: timeline.jsonl line {n}: {e}"))?;
+        // A local time Forensicat could not convert to UTC has no place in a UTC
+        // export: it is counted as skipped in both formats.
+        if r.time.status == "local" {
+            l2t.skip(&r.source_id, SKIP_LOCAL_TIME);
+            body.skip(&r.source_id, SKIP_LOCAL_TIME);
+            return Ok(());
+        }
+        if opts.l2tcsv {
+            l2t.row(&r.source_id, &l2tcsv::line(&r))
+                .map_err(|e| format!("{L2TCSV_FILE}: {e}"))?;
+        }
+        if opts.bodyfile {
+            match bodyfile::line(&r) {
+                Ok(l) => body
+                    .row(&r.source_id, &l)
+                    .map_err(|e| format!("{BODYFILE_FILE}: {e}"))?,
+                Err(why) => body.skip(&r.source_id, why),
+            }
+        }
+        Ok(())
+    });
+    ([l2t, body], error)
+}
+
 /// Write the requested exports from `out/timeline.jsonl`. `timeline` is what
-/// was written to it; the pass also checks the file still matches.
-pub fn write(out: &Path, timeline: &Written, opts: Options) -> Result<Vec<Exported>, String> {
+/// was written to it; the pass also checks the file still matches. The rows
+/// are made by `workers` threads and written in the timeline's order.
+pub fn write(
+    out: &Path,
+    timeline: &Written,
+    opts: Options,
+    workers: usize,
+) -> Result<Vec<Exported>, String> {
     let mut l2t = if opts.l2tcsv {
         let mut f = OutFile::create(out, L2TCSV_FILE).map_err(io_err(L2TCSV_FILE))?;
         f.line(l2tcsv::header().as_bytes())
@@ -99,42 +184,19 @@ pub fn write(out: &Path, timeline: &Written, opts: Options) -> Result<Vec<Export
     if l2t.is_none() && body.is_none() {
         return Ok(Vec::new());
     }
-    let read = output::read_lines(&out.join("timeline.jsonl"), |n, line| {
-        let v: Value = serde_json::from_slice(line)
-            .map_err(|e| format!("exports: timeline.jsonl line {n}: {e}"))?;
-        let r =
-            row::from_event(&v).map_err(|e| format!("exports: timeline.jsonl line {n}: {e}"))?;
-        // A local time Forensicat could not convert to UTC has no place in a UTC
-        // export: it is counted as skipped in both formats.
-        if r.time.status == "local" {
-            for w in [l2t.as_mut(), body.as_mut()].into_iter().flatten() {
-                w.ex.per_source.entry(r.source_id.clone()).or_default().1 += 1;
-                *w.ex.skipped.entry(SKIP_LOCAL_TIME).or_default() += 1;
-            }
-            return Ok(());
-        }
-        if let Some(w) = l2t.as_mut() {
-            w.f.line(l2tcsv::line(&r).as_bytes())
-                .map_err(io_err(L2TCSV_FILE))?;
-            w.ex.rows += 1;
-            w.ex.per_source.entry(r.source_id.clone()).or_default().0 += 1;
-        }
-        if let Some(w) = body.as_mut() {
-            let c = w.ex.per_source.entry(r.source_id.clone()).or_default();
-            match bodyfile::line(&r) {
-                Ok(l) => {
-                    c.0 += 1;
-                    w.ex.rows += 1;
-                    w.f.line(l.as_bytes()).map_err(io_err(BODYFILE_FILE))?;
-                }
-                Err(why) => {
-                    c.1 += 1;
-                    *w.ex.skipped.entry(why).or_default() += 1;
+    let read = lines::for_batches(
+        &out.join("timeline.jsonl"),
+        workers,
+        |b| parts(&b, opts),
+        |[for_l2t, for_body]| {
+            for (w, part) in [(l2t.as_mut(), for_l2t), (body.as_mut(), for_body)] {
+                if let Some(w) = w {
+                    w.add(part)?;
                 }
             }
-        }
-        Ok(())
-    })?;
+            Ok(())
+        },
+    )?;
     if read.lines != timeline.lines || read.sha256 != timeline.sha256 {
         return Err("exports: timeline.jsonl changed after it was written".into());
     }
@@ -181,32 +243,188 @@ pub const SKIP_LOCAL_TIME: &str = "local_time_not_converted";
 /// What a reader expects for one timeline event, taken from the JSON text
 /// (not from the code that wrote the exports).
 struct Expect {
+    /// The line of `timeline.jsonl`.
+    n: u64,
     source_id: String,
-    relative_path: String,
     /// `time.value` when the time is valid.
     value: Option<String>,
-    /// A local time not converted to UTC: no row in either format.
-    local: bool,
+    row: ExpectRow,
 }
 
-fn expect(n: u64, line: &[u8]) -> Result<Expect, String> {
-    let v: Value = serde_json::from_slice(line)
-        .map_err(|e| format!("timeline.jsonl line {n}: not JSON: {e}"))?;
-    let sid = v["source"]["source_id"].as_str();
-    let rel = v["source"]["relative_path"].as_str();
+enum ExpectRow {
+    /// No row: a local time not converted to UTC, or no time a body file holds.
+    None,
+    L2t {
+        date: String,
+        time: String,
+        timezone: &'static str,
+        filename: String,
+    },
+    Body {
+        seconds: i64,
+        /// Text the name must hold.
+        path: String,
+    },
+}
+
+fn expect(n: u64, line: &[u8], is_l2t: bool) -> Result<Expect, String> {
+    let v = Head::of(line).map_err(|e| format!("timeline.jsonl line {n}: not JSON: {e}"))?;
+    let sid = v.source["source_id"].as_str();
+    let rel = v.source["relative_path"].as_str();
     let (Some(sid), Some(rel)) = (sid, rel) else {
         return Err(format!("timeline.jsonl line {n}: no source"));
     };
-    let value = match (v["time"]["status"].as_str(), v["time"]["value"].as_str()) {
+    let value = match (v.time["status"].as_str(), v.time["value"].as_str()) {
         (Some("valid"), Some(t)) => Some(t.to_string()),
         _ => None,
     };
+    let local = v.time["status"].as_str() == Some("local");
+    let seconds = value.as_deref().and_then(unix_seconds_of);
+    let row = if local {
+        ExpectRow::None
+    } else if is_l2t {
+        let (date, time, timezone) = match &value {
+            Some(t) if t.len() >= 19 => (
+                format!("{}/{}/{}", &t[5..7], &t[8..10], &t[0..4]),
+                t[11..19].to_string(),
+                l2tcsv::TIME_ZONE,
+            ),
+            _ => (l2tcsv::NO_DATE.into(), l2tcsv::NO_TIME.into(), "-"),
+        };
+        ExpectRow::L2t {
+            date,
+            time,
+            timezone,
+            filename: l2tcsv::sanitize(rel),
+        }
+    } else {
+        match seconds {
+            Some(seconds) if seconds > 0 => ExpectRow::Body {
+                seconds,
+                path: format!(
+                    "relative_path={}; ",
+                    bodyfile::controls_to_caret(rel).replace('\\', "/")
+                ),
+            },
+            _ => ExpectRow::None,
+        }
+    };
     Ok(Expect {
+        n,
         source_id: sid.to_string(),
-        relative_path: rel.to_string(),
         value,
-        local: v["time"]["status"].as_str() == Some("local"),
+        row,
     })
+}
+
+/// One line of an export as read back. The fields of an `l2tcsv` row are
+/// places in the batch it was read with.
+enum Back {
+    Header,
+    L2t {
+        date: Range<usize>,
+        time: Range<usize>,
+        timezone: Range<usize>,
+        filename: Range<usize>,
+        source_id: Range<usize>,
+    },
+    Body(bodyfile::ReadLine),
+}
+
+/// The rows of a batch of an export: each parsed, or why it could not be.
+struct BackRows {
+    b: Batch,
+    rows: std::vec::IntoIter<Result<Back, String>>,
+}
+
+fn read_back(b: Batch, is_l2t: bool) -> BackRows {
+    let start = b.bytes().as_ptr() as usize;
+    let place = |s: &str| {
+        let at = s.as_ptr() as usize - start;
+        at..at + s.len()
+    };
+    let rows: Vec<Result<Back, String>> = b
+        .iter()
+        .map(|(n, l)| {
+            let l = std::str::from_utf8(l).map_err(|e| format!("not UTF-8: {e}"))?;
+            if is_l2t && n == 1 {
+                return if l == l2tcsv::header() {
+                    Ok(Back::Header)
+                } else {
+                    Err(format!("header is {l:?}"))
+                };
+            }
+            if !is_l2t {
+                return bodyfile::parse(l).map(Back::Body);
+            }
+            let r = l2tcsv::parse(l)?;
+            Ok(Back::L2t {
+                date: place(r.date),
+                time: place(r.time),
+                timezone: place(r.timezone),
+                filename: place(r.filename),
+                source_id: place(r.source_id),
+            })
+        })
+        .collect();
+    BackRows {
+        rows: rows.into_iter(),
+        b,
+    }
+}
+
+/// Whether a row says what its event says.
+fn compare(want: &Expect, got: &Back, b: &Batch) -> Result<(), String> {
+    let text = |r: &Range<usize>| std::str::from_utf8(&b.bytes()[r.clone()]).unwrap_or("");
+    match (&want.row, got) {
+        (
+            ExpectRow::L2t {
+                date,
+                time,
+                timezone,
+                filename,
+            },
+            Back::L2t {
+                date: d,
+                time: t,
+                timezone: z,
+                filename: f,
+                source_id,
+            },
+        ) => {
+            if (text(d), text(t), text(z)) != (date.as_str(), time.as_str(), *timezone) {
+                return Err(format!(
+                    "date/time/timezone {},{},{} but the event's time is {:?}",
+                    text(d),
+                    text(t),
+                    text(z),
+                    want.value
+                ));
+            }
+            if text(source_id) != want.source_id {
+                return Err("source_id differs from timeline.jsonl".into());
+            }
+            if text(f) != filename {
+                return Err("filename differs from the relative path".into());
+            }
+        }
+        (ExpectRow::Body { seconds, path }, Back::Body(r)) => {
+            if r.source_id != want.source_id {
+                return Err("source_id differs from timeline.jsonl".into());
+            }
+            if r.times.iter().any(|&t| t != 0 && t != *seconds) || r.times.iter().all(|&t| t == 0) {
+                return Err(format!(
+                    "times {:?} but the event's time is {:?} ({seconds})",
+                    r.times, want.value
+                ));
+            }
+            if !r.name.contains(path) {
+                return Err("name lacks the relative path".into());
+            }
+        }
+        _ => return Err("not a row of this format".into()),
+    }
+    Ok(())
 }
 
 /// Whole seconds since 1970 for a canonical Forensicat UTC text, rounded toward the
@@ -219,112 +437,47 @@ fn unix_seconds_of(text: &str) -> Option<i64> {
 /// Read every export back from disk and reconcile it line by line with
 /// `timeline.jsonl` and with the manifest's per-file event counts. Returns
 /// the problems found; none means the exports are complete and consistent.
-pub fn reconcile(out: &Path, files: &[FileEntry], exported: &[Exported]) -> Vec<String> {
+pub fn reconcile(
+    out: &Path,
+    files: &[FileEntry],
+    exported: &[Exported],
+    workers: usize,
+) -> Vec<String> {
     let mut problems = Vec::new();
     for ex in exported {
-        if let Err(e) = reconcile_one(out, files, ex) {
+        if let Err(e) = reconcile_one(out, files, ex, workers) {
             problems.push(format!("{}: {e}", ex.file));
         }
     }
     problems
 }
 
-fn reconcile_one(out: &Path, files: &[FileEntry], ex: &Exported) -> Result<(), String> {
-    let path = out.join(ex.file);
-    let f = File::open(&path).map_err(|e| e.to_string())?;
-    let mut lines = BufReader::with_capacity(1 << 20, f).lines();
-    let mut next = |what: &str| -> Result<Option<String>, String> {
-        lines
-            .next()
-            .transpose()
-            .map_err(|e| format!("reading {what}: {e}"))
-    };
+fn reconcile_one(
+    out: &Path,
+    files: &[FileEntry],
+    ex: &Exported,
+    workers: usize,
+) -> Result<(), String> {
     let is_l2t = ex.format == "l2tcsv";
-    if is_l2t {
-        match next("header")? {
-            Some(h) if h == l2tcsv::header() => {}
-            other => return Err(format!("header is {other:?}")),
-        }
-    }
-    let mut counts: BTreeMap<String, (u64, u64)> = BTreeMap::new();
-    let mut rows = 0u64;
-    let mut skipped = 0u64;
-    let mut line_no = ex.header_lines;
-    output::read_lines(&out.join("timeline.jsonl"), |n, line| {
-        let e = expect(n, line)?;
-        let c = counts.entry(e.source_id.clone()).or_default();
-        let secs = e.value.as_deref().and_then(unix_seconds_of);
-        if e.local || (!is_l2t && secs.is_none_or(|s| s <= 0)) {
-            c.1 += 1;
-            skipped += 1;
-            return Ok(());
-        }
-        let Some(l) = next("row")? else {
-            return Err(format!("ends before timeline.jsonl line {n}"));
-        };
-        line_no += 1;
-        let at = |m: String| format!("line {line_no} (timeline.jsonl line {n}): {m}");
-        if is_l2t {
-            let r = l2tcsv::parse(&l).map_err(at)?;
-            let (date, time, tz) = match &e.value {
-                Some(t) if t.len() >= 19 => (
-                    format!("{}/{}/{}", &t[5..7], &t[8..10], &t[0..4]),
-                    t[11..19].to_string(),
-                    l2tcsv::TIME_ZONE,
-                ),
-                _ => (l2tcsv::NO_DATE.into(), l2tcsv::NO_TIME.into(), "-"),
-            };
-            if (r.date, r.time, r.timezone) != (date.as_str(), time.as_str(), tz) {
-                return Err(at(format!(
-                    "date/time/timezone {},{},{} but the event's time is {:?}",
-                    r.date, r.time, r.timezone, e.value
-                )));
-            }
-            if r.source_id != e.source_id {
-                return Err(at("source_id differs from timeline.jsonl".into()));
-            }
-            if r.filename != l2tcsv::sanitize(&e.relative_path) {
-                return Err(at("filename differs from the relative path".into()));
-            }
-        } else {
-            let r = bodyfile::parse(&l).map_err(at)?;
-            if r.source_id != e.source_id {
-                return Err(at("source_id differs from timeline.jsonl".into()));
-            }
-            let s = secs.unwrap();
-            if r.times.iter().any(|&t| t != 0 && t != s) || r.times.iter().all(|&t| t == 0) {
-                return Err(at(format!(
-                    "times {:?} but the event's time is {:?} ({s})",
-                    r.times, e.value
-                )));
-            }
-            if !r.name.contains(&format!(
-                "relative_path={}; ",
-                bodyfile::controls_to_caret(&e.relative_path).replace('\\', "/")
-            )) {
-                return Err(at("name lacks the relative path".into()));
-            }
-        }
-        c.0 += 1;
-        rows += 1;
-        Ok(())
+    let timeline = LineReader::open(&out.join("timeline.jsonl"))?;
+    let export = LineReader::open(&out.join(ex.file))?;
+    // reading a row back costs much less than reading an event
+    let for_rows = workers.div_ceil(4);
+    let (counts, w) = std::thread::scope(|s| {
+        let mut events = lines::ordered(s, (workers - for_rows).max(1), timeline, |b: Batch| {
+            let mut want = Vec::new();
+            let error = b.each(|n, line| {
+                want.push(expect(n, line, is_l2t)?);
+                Ok(())
+            });
+            (want, error)
+        });
+        let mut rows = lines::ordered(s, for_rows, export, |b| read_back(b, is_l2t));
+        let counts = in_step(&mut events, &mut rows, ex)?;
+        events.finish().finish()?;
+        Ok::<_, String>((counts, rows.finish().finish()?))
     })?;
-    if let Some(l) = next("trailer")? {
-        return Err(format!(
-            "has more lines than timeline.jsonl events: {:.60}",
-            l
-        ));
-    }
-    if rows != ex.rows {
-        return Err(format!("{rows} rows read back, {} written", ex.rows));
-    }
-    if ex.skipped.values().sum::<u64>() != skipped {
-        return Err(format!(
-            "{skipped} events without a line read back, {} recorded",
-            ex.skipped.values().sum::<u64>()
-        ));
-    }
-    let w = output::read_lines(&path, |_, _| Ok(()))?;
+    let rows: u64 = counts.values().map(|c| c.0).sum();
     if w.lines != ex.written.lines || w.sha256 != ex.written.sha256 {
         return Err("on disk differs from what was written".into());
     }
@@ -354,6 +507,73 @@ fn reconcile_one(out: &Path, files: &[FileEntry], ex: &Exported) -> Result<(), S
         return Err("rows for a source the manifest does not list".into());
     }
     Ok(())
+}
+
+/// Goes through the timeline and an export side by side. Gives the rows and
+/// the skipped events of each source.
+fn in_step(
+    events: impl Iterator<Item = (Vec<Expect>, Option<String>)>,
+    mut back: impl Iterator<Item = BackRows>,
+    ex: &Exported,
+) -> Result<BTreeMap<String, (u64, u64)>, String> {
+    // the batch of the export being compared, and its next row
+    let mut batch: Option<BackRows> = None;
+    let mut next = |batch: &mut Option<BackRows>| loop {
+        if let Some(r) = batch.as_mut().and_then(|b| b.rows.next()) {
+            return Some(r);
+        }
+        *batch = Some(back.next()?);
+    };
+    if ex.header_lines > 0 {
+        match next(&mut batch) {
+            Some(Ok(Back::Header)) => {}
+            Some(Err(e)) => return Err(e),
+            _ => return Err("header is None".into()),
+        }
+    }
+    let mut counts: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    let (mut rows, mut skipped) = (0u64, 0u64);
+    for (want, error) in events {
+        for e in want {
+            if !counts.contains_key(&e.source_id) {
+                counts.insert(e.source_id.clone(), (0, 0));
+            }
+            let c = counts.get_mut(&e.source_id).unwrap();
+            if matches!(e.row, ExpectRow::None) {
+                c.1 += 1;
+                skipped += 1;
+                continue;
+            }
+            let (Some(got), Some(b)) = (next(&mut batch), &batch) else {
+                return Err(format!("ends before timeline.jsonl line {}", e.n));
+            };
+            c.0 += 1;
+            rows += 1;
+            got.and_then(|g| compare(&e, &g, &b.b)).map_err(|m| {
+                format!(
+                    "line {} (timeline.jsonl line {}): {m}",
+                    ex.header_lines + rows,
+                    e.n
+                )
+            })?;
+        }
+        if let Some(e) = error {
+            return Err(e);
+        }
+    }
+    if next(&mut batch).is_some() {
+        return Err("has more lines than timeline.jsonl events".into());
+    }
+    if rows != ex.rows {
+        return Err(format!("{rows} rows read back, {} written", ex.rows));
+    }
+    if ex.skipped.values().sum::<u64>() != skipped {
+        return Err(format!(
+            "{skipped} events without a line read back, {} recorded",
+            ex.skipped.values().sum::<u64>()
+        ));
+    }
+    Ok(counts)
 }
 
 /// The manifest's `exports` object.
@@ -498,13 +718,13 @@ mod tests {
     #[test]
     fn writes_and_reconciles() {
         let (d, w) = setup("ok");
-        let ex = write(&d, &w, BOTH).unwrap();
+        let ex = write(&d, &w, BOTH, 2).unwrap();
         assert_eq!(ex.len(), 2);
         assert_eq!((ex[0].rows, ex[1].rows), (3, 2));
         assert_eq!(ex[1].skipped[bodyfile::SKIP_NO_VALID_TIME], 1);
-        assert!(reconcile(&d, &[entry(3)], &ex).is_empty());
+        assert!(reconcile(&d, &[entry(3)], &ex, 2).is_empty());
         // a manifest that counts differently is caught
-        let p = reconcile(&d, &[entry(4)], &ex);
+        let p = reconcile(&d, &[entry(4)], &ex, 2);
         assert_eq!(p.len(), 2, "{p:?}");
         assert!(p[0].contains("manifest says 4 event(s)"), "{p:?}");
         fs::remove_dir_all(&d).unwrap();
@@ -513,7 +733,7 @@ mod tests {
     #[test]
     fn tampered_exports_are_caught() {
         let (d, w) = setup("tamper");
-        let ex = write(&d, &w, BOTH).unwrap();
+        let ex = write(&d, &w, BOTH, 2).unwrap();
         let l2t = d.join(L2TCSV_FILE);
         let good = fs::read_to_string(&l2t).unwrap();
         // a wrong date
@@ -522,22 +742,22 @@ mod tests {
             good.replacen("07/08/2016,18:12:52", "07/08/2016,18:12:53", 1),
         )
         .unwrap();
-        let p = reconcile(&d, &[entry(3)], &ex);
+        let p = reconcile(&d, &[entry(3)], &ex, 2);
         assert!(p.iter().any(|x| x.contains("date/time/timezone")), "{p:?}");
         // a missing last row
         let cut: Vec<&str> = good.lines().collect();
         fs::write(&l2t, cut[..cut.len() - 1].join("\n") + "\n").unwrap();
-        let p = reconcile(&d, &[entry(3)], &ex);
+        let p = reconcile(&d, &[entry(3)], &ex, 2);
         assert!(p.iter().any(|x| x.contains("ends before")), "{p:?}");
         // an extra row
         fs::write(&l2t, format!("{good}{}\n", cut[1])).unwrap();
-        let p = reconcile(&d, &[entry(3)], &ex);
+        let p = reconcile(&d, &[entry(3)], &ex, 2);
         assert!(p.iter().any(|x| x.contains("more lines")), "{p:?}");
         // a body file line whose time moved
         let body = d.join(BODYFILE_FILE);
         let b = fs::read_to_string(&body).unwrap();
         fs::write(&body, b.replace("|1468001572|", "|1468001573|")).unwrap();
-        let p = reconcile(&d, &[entry(3)], &ex);
+        let p = reconcile(&d, &[entry(3)], &ex, 2);
         assert!(
             p.iter()
                 .any(|x| x.contains("timeline.body") && x.contains("times")),
@@ -551,28 +771,28 @@ mod tests {
         // the export cannot be created (a leftover temporary file is in the way)
         let (d, w) = setup("fail-create");
         fs::write(d.join(format!("{BODYFILE_FILE}.partial")), b"").unwrap();
-        let e = write(&d, &w, BOTH).unwrap_err();
+        let e = write(&d, &w, BOTH, 2).unwrap_err();
         assert!(e.contains(BODYFILE_FILE), "{e}");
         assert!(!d.join(BODYFILE_FILE).exists() && !d.join(L2TCSV_FILE).exists());
         fs::remove_dir_all(&d).unwrap();
         // timeline.jsonl is not what was written
         let (d, mut w) = setup("fail-changed");
         w.sha256 = "0".repeat(64);
-        let e = write(&d, &w, BOTH).unwrap_err();
+        let e = write(&d, &w, BOTH, 2).unwrap_err();
         assert!(e.contains("changed"), "{e}");
         assert!(!d.join(L2TCSV_FILE).exists());
         fs::remove_dir_all(&d).unwrap();
         // timeline.jsonl cannot be read
         let (d, w) = setup("fail-read");
         fs::remove_file(d.join("timeline.jsonl")).unwrap();
-        assert!(write(&d, &w, BOTH).is_err());
+        assert!(write(&d, &w, BOTH, 2).is_err());
         fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
     fn delimiters_in_values_cannot_shift_fields() {
         let (d, w) = setup("delims");
-        let ex = write(&d, &w, BOTH).unwrap();
+        let ex = write(&d, &w, BOTH, 2).unwrap();
         let l2t = fs::read_to_string(d.join(L2TCSV_FILE)).unwrap();
         assert!(l2t.lines().all(|l| l.split(',').count() == 17));
         assert!(
@@ -582,7 +802,7 @@ mod tests {
         let body = fs::read_to_string(d.join(BODYFILE_FILE)).unwrap();
         assert!(body.lines().all(|l| l.split('|').count() == 11));
         assert!(body.contains("/a, b%7Cc%25d.txt (forensicat: "), "{body}");
-        assert!(reconcile(&d, &[entry(3)], &ex).is_empty());
+        assert!(reconcile(&d, &[entry(3)], &ex, 2).is_empty());
         fs::remove_dir_all(&d).unwrap();
     }
 }

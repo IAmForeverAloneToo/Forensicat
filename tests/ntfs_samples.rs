@@ -35,7 +35,7 @@ fn summary(out: &Path) -> Vec<String> {
         .unwrap()
         .iter()
         .map(|f| {
-            let (keys, d): (&[&str], &Value) = match f["artifact"].as_str().unwrap() {
+            let (keys, d): (&[&str], &Value) = match f["artifact"].as_str().unwrap_or("") {
                 "mft" => (&["names_in_slack", "names_in_slack_repeated"], &f["mft"]),
                 "ntfs_index" => (
                     &["names_listed", "names_recovered", "repeats_left_out"],
@@ -125,12 +125,17 @@ fn images_give_exact_counts() {
     assert_eq!(
         got,
         [
+            "test.ntfs.dd volume/$Boot unsupported 0 []",
             "test.ntfs.dd volume/$I30 parsed_no_events 0 [16 0 0]",
             "test.ntfs.dd volume/$LogFile parsed_with_events 61 [454 2 0]",
             "test.ntfs.dd volume/$MFT parsed_with_events 86 [0 1]",
+            "test.ntfs.dd volume/$RECYCLE.BIN/S-1-5-21-2378245050-552909339-522783033-1001/desktop.ini unsupported 0 []",
+            "ntfs_index.raw p1/$Boot unsupported 0 []",
             "ntfs_index.raw p1/$I30 parsed_with_events 4 [41 2 8]",
             "ntfs_index.raw p1/$LogFile parsed_with_events 147 [220 2 0]",
             "ntfs_index.raw p1/$MFT parsed_with_events 192 [3 1]",
+            "ntfs_index.raw p1/$RECYCLE.BIN/S-1-5-21-2341207468-2645333676-3461800803-1001/desktop.ini unsupported 0 []",
+            "ntfs3_attrlist.raw volume/$Boot unsupported 0 []",
             "ntfs3_attrlist.raw volume/$I30 parsed_with_events 14 [108 14 0]",
             "ntfs3_attrlist.raw volume/$LogFile parsed_no_events 0 [0 0 0]",
             "ntfs3_attrlist.raw volume/$MFT parsed_with_events 447 [0 0]"

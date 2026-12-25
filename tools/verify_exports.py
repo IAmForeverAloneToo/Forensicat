@@ -164,6 +164,15 @@ def expected_macb(o):
         if e == "CreationTime":
             return "...B"
         return "M..." if e == "ModifiedTime" else "...."
+    if a == "user_access_logging":
+        # Plaso's user_access_logging plugin: "Last Access Time" .A..,
+        # "Creation Time" ...B, first access, first and last seen no letter
+        return {"client_last_access": ".A..", "virtual_machine_created": "...B",
+                "system_identity_recorded": "...B", "system_boot": ".A.."}.get(o[a]["event"], "....")
+    if a == "windows_app_permissions":
+        return ".A.." if o[a]["kind"] == "permission_use_started" else "...."  # Start Time
+    if a == "windows_notepad":
+        return "M..."  # Content Modification Time: the file's
     if a in ("linux_login_records", "linux_login_database"):
         # docs/linux-logs.md: Plaso's utmp plugin gives "Content Modification
         # Time"; lastlog and lastlog2 hold a last login, "Last Connection Time"
@@ -229,6 +238,7 @@ REGISTRY_FIELD_MACB = {
     "bam last execution time": ".A..",
     "userassist last execution time": ".A..",
     "device last arrival date": ".A..",
+    "ConsentStore LastUsedTimeStart": ".A..",
 }
 
 

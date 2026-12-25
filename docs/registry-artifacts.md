@@ -17,6 +17,7 @@ points at the bytes the time came from, so every one of them can be checked agai
 | `shellbag_entry` | NTUSER.DAT `Software\Microsoft\Windows\Shell\BagMRU`, `ShellNoRoam\BagMRU`; UsrClass.dat `Local Settings\Software\Microsoft\Windows\Shell\BagMRU` | numbered value (one folder) | `shell item modification time`, `shell item creation time`, `shell item access time` |
 | `service` | SYSTEM `ControlSetNNN\Services\<name>` with both `Type` and `Start` values | service or driver | key last-write |
 | `usb_device` | SYSTEM `ControlSetNNN\Enum\USBSTOR\<device>\<instance>`, `Enum\USB\<device>\<instance>` | device instance | key last-write; `device install date`, `device first install date`, `device last arrival date`, `device last removal date`, `device firmware date` |
+| `app_permission_use` | NTUSER.DAT `Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\<permission>`, and the same in SOFTWARE | program and time | `ConsentStore LastUsedTimeStart`, `ConsentStore LastUsedTimeStop` ([windows-app-activity.md](windows-app-activity.md#app-permissions)) |
 
 An entry that holds no valid time is still one event, with `time.status` `missing` and the reason,
 so nothing a parser read is left out of the timeline. A parser never fails a hive: data it cannot

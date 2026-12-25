@@ -55,6 +55,11 @@ It also reads Microsoft Defender's support logs (`MPLog`, `MPDetection`, `MpCmdR
 AnyDesk and TeamViewer, a ScreenConnect server's accounts and sessions, PowerShell's command history and
 Intune's logs: remote sessions with the other side's address, files copied, programs Defender scanned and
 what it found ([docs/app-logs.md](docs/app-logs.md)).
+From a Windows server it reads who used which role from which address (User Access Logging,
+[docs/server-access-logs.md](docs/server-access-logs.md)), and from Windows 10 and 11 the diagnostic events
+in `EventTranscript.db`, which program used the camera, the microphone or the location, unencrypted Recall
+databases, the text of Notepad's tabs, unsaved ones included, and error reports
+([docs/windows-app-activity.md](docs/windows-app-activity.md)).
 From a Linux host it reads login records (`wtmp`, `btmp`, `utmp`, `lastlog` and the databases that
 replace them), syslog files, the audit log, shell histories and package manager logs, compressed ones
 included, each with its own system's time zone; a log that writes no year or no zone gets one only
@@ -367,6 +372,8 @@ FORENSICAT_SMALL_VOLUME=/mnt/forensicat-small FORENSICAT_PIVOT_SAMPLES=.samples-
 - [docs/srum.md](docs/srum.md): the SRUM database: why the ESE reader is `sootmark-ese`, what is read, times, names from the SOFTWARE hive, ESE logs, and the verification against Plaso, dissect.esedb and SrumECmd.
 - [docs/linux-logs.md](docs/linux-logs.md): Linux login records, syslog, audit logs, shell histories and package logs: whose time zone, which year, what is read, damage, and the verification against `last`, `ausearch`, the shells and Plaso.
 - [docs/windows-sqlite.md](docs/windows-sqlite.md): the Windows Timeline and push notification databases: what is read, times (handler times are UTC), write-ahead logs, Plaso's quirks, and the verification against Plaso and dissect.
+- [docs/server-access-logs.md](docs/server-access-logs.md): User Access Logging on Windows Server: what is read, times, role names, and the verification against Plaso and dissect.target.
+- [docs/windows-app-activity.md](docs/windows-app-activity.md): EventTranscript, app permissions, Recall, Notepad tabs and error reports: what is read and what is not, and the verification against Plaso, dissect.target and published queries.
 - [docs/webcache.md](docs/webcache.md): `WebCacheV01.dat`: tables and times, dirty and damaged databases, and the verification against Plaso, dissect.esedb and libesedb.
 - [docs/tasks-bits.md](docs/tasks-bits.md): scheduled tasks and BITS jobs: what is read, local times, deleted jobs, and the verification against Plaso, BitsParser, bits_parser, dissect and Windows itself.
 - [docs/etl.md](docs/etl.md): ETL trace logs: why Forensicat has its own reader, the source of every structure, times, what is decoded and what is not and why, damage, and the verification against dissect.etl, etl-parser and Windows' tracerpt.

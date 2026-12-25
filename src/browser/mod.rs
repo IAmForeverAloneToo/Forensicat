@@ -22,6 +22,7 @@
 //! event whose time is missing, so it is not lost.
 
 pub mod sqlite;
+pub mod winapps;
 pub mod windows;
 
 use std::collections::BTreeMap;
@@ -51,11 +52,12 @@ pub const PUSH_NOTIFICATIONS: &str = windows::PUSH_NOTIFICATIONS;
 /// A `-wal` or `-journal` file read together with its database.
 pub const SQLITE_SIDECAR: &str = "sqlite_sidecar";
 
-/// Every artifact read through SQLite: the browser databases and the two
-/// Windows databases (Timeline, push notifications) and Linux's lastlog2 and
+/// Every artifact read through SQLite: the browser databases, the two
+/// Windows databases (Timeline, push notifications), those of [`winapps`],
+/// and Linux's lastlog2 and
 /// wtmpdb (`crate::linux::databases`), which use the same
 /// reader, views and record locator.
-pub const ARTIFACTS: [&str; 11] = [
+pub const ARTIFACTS: [&str; 14] = [
     CHROMIUM_HISTORY,
     CHROMIUM_COOKIES,
     CHROMIUM_AUTOFILL,
@@ -65,6 +67,9 @@ pub const ARTIFACTS: [&str; 11] = [
     FIREFOX_DOWNLOADS,
     WINDOWS_TIMELINE,
     PUSH_NOTIFICATIONS,
+    winapps::EVENT_TRANSCRIPT,
+    winapps::APP_PERMISSIONS,
+    winapps::RECALL,
     crate::linux::LOGIN_DATABASE,
     crate::applogs::SCREENCONNECT_DATABASE,
 ];
@@ -151,6 +156,11 @@ pub enum Db {
     FirefoxDownloads,
     WindowsTimeline,
     PushNotifications,
+    /// `EventTranscript.db`, `CapabilityAccessManager.db` and Recall's
+    /// `ukg.db`, see [`winapps`].
+    EventTranscript,
+    AppPermissions,
+    Recall,
     /// `lastlog2.db` and wtmpdb's `wtmp.db`, see `crate::linux::databases`.
     Lastlog2,
     Wtmpdb,
@@ -170,6 +180,9 @@ impl Db {
             Db::FirefoxDownloads => FIREFOX_DOWNLOADS,
             Db::WindowsTimeline => WINDOWS_TIMELINE,
             Db::PushNotifications => PUSH_NOTIFICATIONS,
+            Db::EventTranscript => winapps::EVENT_TRANSCRIPT,
+            Db::AppPermissions => winapps::APP_PERMISSIONS,
+            Db::Recall => winapps::RECALL,
             Db::Lastlog2 | Db::Wtmpdb => crate::linux::LOGIN_DATABASE,
             Db::ScreenConnect => crate::applogs::SCREENCONNECT_DATABASE,
         }
@@ -302,6 +315,7 @@ pub fn identify(s: &Schema) -> Option<Db> {
         return Some(Db::FirefoxDownloads);
     }
     windows::identify(s)
+        .or_else(|| winapps::identify(s))
         .or_else(|| crate::linux::databases::identify(s))
         .or_else(|| crate::applogs::screenconnect::identify(s))
 }
@@ -383,6 +397,9 @@ pub struct Query {
     /// Binary columns holding UTF-8 text (JSON, XML): shown as the text, or
     /// as hex with `<name>_not_utf8` set when the bytes are not UTF-8.
     pub utf8: Vec<String>,
+    /// Statements that make a small temporary lookup table first, in memory,
+    /// for tables the database keeps no index on (each view makes its own).
+    pub lookups: Vec<String>,
 }
 
 impl Query {
@@ -420,8 +437,13 @@ impl Q {
                 times: Vec::new(),
                 hex: Vec::new(),
                 utf8: Vec::new(),
+                lookups: Vec::new(),
             },
         }
+    }
+    pub(crate) fn lookup(mut self, sql: &str) -> Q {
+        self.q.lookups.push(sql.to_string());
+        self
     }
     pub(crate) fn c(mut self, expr: &str, alias: &str) -> Q {
         self.q.cols.push((expr.to_string(), alias.to_string()));
@@ -470,6 +492,7 @@ pub fn queries(db: Db, s: &Schema, user_version: i64) -> Vec<Query> {
     match db {
         Db::ChromiumHistory => chromium_history(s),
         Db::WindowsTimeline | Db::PushNotifications => windows::queries(db, s),
+        Db::EventTranscript | Db::AppPermissions | Db::Recall => winapps::queries(db, s),
         Db::Lastlog2 | Db::Wtmpdb => crate::linux::databases::queries(db),
         Db::ScreenConnect => crate::applogs::screenconnect::queries(s),
         Db::ChromiumCookies => {
@@ -1199,6 +1222,9 @@ fn enrich(db: Db, record: &str, body: &mut Map<String, Value>) {
     let int = |b: &Map<String, Value>, k: &str| b.get(k).and_then(Value::as_i64);
     match (db, record) {
         (Db::WindowsTimeline | Db::PushNotifications, _) => windows::enrich(db, record, body),
+        (Db::EventTranscript | Db::AppPermissions | Db::Recall, _) => {
+            winapps::enrich(db, record, body)
+        }
         (Db::Lastlog2 | Db::Wtmpdb, _) => crate::linux::databases::enrich(db, body),
         (Db::ScreenConnect, _) => crate::applogs::screenconnect::enrich(record, body),
         (Db::ChromiumHistory, "visit") => {
@@ -1467,6 +1493,25 @@ pub fn read_records<S: Sink>(
     for q in qs {
         let all = q.all_sql();
         let one = q.one_sql();
+        if !q.lookups.is_empty() {
+            let views = [
+                ("current state", current.map(|c| c.0)),
+                (
+                    "file",
+                    (!matches!(current, Some((_, _, false)))).then_some(file),
+                ),
+            ];
+            let mut failed = false;
+            for (view, c) in views {
+                if let Some(Err(e)) = c.map(|c| sqlite::make_lookups(c, &q.lookups)) {
+                    query_error(em, q, view, &e)?;
+                    failed = true;
+                }
+            }
+            if failed {
+                continue;
+            }
+        }
         match current {
             None => {
                 let r = sqlite::for_each_row(file, &all, &mut |row| {
@@ -1756,7 +1801,8 @@ pub fn path_hint(rel: &str) -> Value {
 /// browsers, [`windows::user_hint`] for the two Windows databases.
 pub fn path_hint_for(db: Db, rel: &str) -> Value {
     match db {
-        Db::WindowsTimeline | Db::PushNotifications => windows::user_hint(rel),
+        Db::WindowsTimeline | Db::PushNotifications | Db::Recall => windows::user_hint(rel),
+        Db::EventTranscript | Db::AppPermissions => Value::Null,
         Db::Lastlog2 | Db::Wtmpdb | Db::ScreenConnect => Value::Null,
         _ => path_hint(rel),
     }

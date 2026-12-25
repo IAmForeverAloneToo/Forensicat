@@ -142,34 +142,46 @@ def main():
     from selenium.webdriver.common.by import By
     t0 = time.time()
     steps = []
+    began = [t0]
 
+    # a page is opened somewhere between the call for it and the step written down after it: the
+    # first one of a browser that has just started can take many seconds to load
     def step(what, **k):
-        steps.append({"what": what, "time": time.time(), **k})
+        steps.append({"what": what, "began": began[0], "time": time.time(), **k})
+
+    def begin():
+        began[0] = time.time()
 
     d = driver_for(a, work)
     version = d.capabilities.get("browserVersion")
     try:
         for path in ("/", "/article", "/form"):
+            begin()
             d.get(base + path)
             step("visit", url=base + path, title=d.title)
             time.sleep(1.2)
         d.find_element(By.ID, "f").send_keys("forensicat typed this")
+        begin()
         d.find_element(By.ID, "go").click()
         time.sleep(1.5)
         step("visit", url=d.current_url, title=d.title)
+        begin()
         d.get(base + "/media")
         d.execute_script("document.getElementById('a').play()")
         step("visit", url=base + "/media", title=d.title)
         time.sleep(11)
         step("played", url=base + "/media")
         d.switch_to.new_window("tab")
+        begin()
         d.get(base + "/closed")
         time.sleep(1.5)
         step("visit", url=base + "/closed", title=d.title)
+        begin()
         d.close()
         step("closed_tab", url=base + "/closed")
         d.switch_to.window(d.window_handles[0])
         d.switch_to.new_window("tab")
+        begin()
         d.get(base + "/last")
         step("visit", url=base + "/last", title=d.title)
         time.sleep(4)

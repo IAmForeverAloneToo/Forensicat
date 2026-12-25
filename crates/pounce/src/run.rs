@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::process::Child;
 use std::time::{Duration, Instant};
 
 use forensicat_core::crypt::{self, Recipients};
@@ -12,7 +13,7 @@ use forensicat_core::manifest::{
     Clock, Collector, Compression, Encryption, FileStatus, FreeSpace, Host, Manifest, Setting,
     TargetStatus, FORMAT, FORMAT_VERSION,
 };
-use forensicat_core::status::{Parse, State, Status, STATUS_FORMAT};
+use forensicat_core::status::{Parse, State, Status, Upload, STATUS_FORMAT};
 use forensicat_core::targets::List;
 use forensicat_core::writer::{
     is_stopped, sha256_bytes, sha256_file, Codec, CollectionWriter, Output, DEFAULT_SEGMENT_TARGET,
@@ -24,6 +25,8 @@ use crate::log::{now_utc, Log};
 use crate::memory::Level;
 use crate::reserve::{self, Reserve};
 use crate::source::{NoFiles, Source};
+use crate::upload::link::is_link;
+use crate::upload::{self, Settings, Uploader};
 use crate::windows::{self, Opened};
 use crate::{cleanup, clock, config, os, parse, stop};
 use crate::{exe_dir, os_of, pace_name, selection, settle, usage_err, Opts, Os, VERSION};
@@ -58,6 +61,8 @@ struct Paths {
     status: PathBuf,
     log: PathBuf,
     work: PathBuf,
+    /// The addresses of started uploads.
+    sessions: PathBuf,
     /// Where the parser writes, with --parse.
     timeline: PathBuf,
 }
@@ -77,6 +82,7 @@ fn paths(out: &Path, name: &str, codec: Codec, parts: bool, encrypted: bool) -> 
         status: out.join(format!("{name}.status.json")),
         log: out.join(format!("{name}.log")),
         work: out.join(format!("{name}.work")),
+        sessions: out.join(format!("{name}{}", upload::SESSIONS)),
         timeline: out.join(format!("{name}{}", cleanup::TIMELINE)),
     }
 }
@@ -193,6 +199,13 @@ pub fn cmd_collect(args: &[String]) -> i32 {
         }
     }
     let child = o.run_id.is_some();
+    let upload = match Settings::of(&o) {
+        Ok(u) => u,
+        Err(e) => return usage_err(&e),
+    };
+    if let Some(Err(e)) = upload.as_ref().map(|u| u.fits(part_size(&o).is_some())) {
+        return usage_err(&e);
+    }
     // said now, not after hours of collecting
     if o.parse && !child {
         if let Some(e) = parse::refused(!o.encrypt_to.is_empty()) {
@@ -269,9 +282,10 @@ pub fn cmd_collect(args: &[String]) -> i32 {
             &p,
             live,
             &host_name,
+            upload,
         );
     }
-    launch(args, &name, &p)
+    launch(args, &o, upload.as_ref(), &name, &p)
 }
 
 fn keep_of(o: &Opts) -> u64 {
@@ -305,34 +319,21 @@ fn new_status(name: &str, p: &Paths, state: State) -> Status {
 /// How the launcher detached the collector, passed to it in its environment.
 const DETACH_NOTE_ENV: &str = "POUNCE_DETACH_NOTE";
 
-/// Start a detached copy of this program and report where to look.
-fn launch(args: &[String], name: &str, p: &Paths) -> i32 {
-    let st = new_status(name, p, State::Starting);
-    if let Err(e) = write_status(&st, &p.status) {
-        eprintln!("pounce: cannot write {}: {e}", p.status.display());
-        return 1;
-    }
-    let exe = match std::env::current_exe() {
-        Ok(e) => e,
-        Err(e) => {
-            eprintln!("pounce: cannot find this program's path: {e}");
-            return 1;
-        }
-    };
-    let mut child_args: Vec<String> = args.to_vec();
-    if child_args.first().map(String::as_str) == Some("collect") {
-        child_args.remove(0);
-    }
-    child_args.push("--run-id".into());
-    child_args.push(name.into());
+/// Start a detached copy of this program, which reads `input` first.
+pub fn detach(child_args: &[String], input: Option<String>) -> Result<Child, String> {
+    let exe =
+        std::env::current_exe().map_err(|e| format!("cannot find this program's path: {e}"))?;
     // The child owns the status file from its first write, so how it was
     // detached reaches it in its environment rather than through the file
     // (a launcher write after the spawn would race the child's).
     let spawn = |flags: u32, note: &str| {
         let mut c = std::process::Command::new(&exe);
-        c.args(&child_args)
+        c.args(child_args)
             .env(DETACH_NOTE_ENV, note)
-            .stdin(std::process::Stdio::null())
+            .stdin(match input {
+                Some(_) => std::process::Stdio::piped(),
+                None => std::process::Stdio::null(),
+            })
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         #[cfg(windows)]
@@ -356,28 +357,53 @@ fn launch(args: &[String], name: &str, p: &Paths) -> i32 {
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
     let base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
-    let child = match spawn(
+    let child = spawn(
         base | CREATE_BREAKAWAY_FROM_JOB,
         if cfg!(windows) {
             "detached: own process group, no console, broken away from any job object"
         } else {
             "detached: own session, no terminal"
         },
-    ) {
-        Ok(c) => c,
-        Err(e1) if cfg!(windows) => match spawn(
+    )
+    .or_else(|e1| {
+        if !cfg!(windows) {
+            return Err(e1);
+        }
+        spawn(
             base,
             &format!(
                 "detached without leaving the launcher's job object (breakaway refused: {e1}); if the \
                  live response tool ends its job when the command returns, this run ends with it"
             ),
-        ) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("pounce: cannot start the detached collector: {e}");
-                return 1;
-            }
-        },
+        )
+    });
+    let mut child = child.map_err(|e| e.to_string())?;
+    if let (Some(t), Some(mut to)) = (&input, child.stdin.take()) {
+        std::io::Write::write_all(&mut to, t.as_bytes())
+            .map_err(|e| format!("it does not take the upload link: {e}"))?;
+    }
+    Ok(child)
+}
+
+/// Start the detached collector and report where to look.
+fn launch(args: &[String], o: &Opts, upload: Option<&Settings>, name: &str, p: &Paths) -> i32 {
+    let st = new_status(name, p, State::Starting);
+    if let Err(e) = write_status(&st, &p.status) {
+        eprintln!("pounce: cannot write {}: {e}", p.status.display());
+        return 1;
+    }
+    let mut child_args: Vec<String> = match upload {
+        Some(u) => upload::for_child(args, o, &u.links),
+        None => args.to_vec(),
+    };
+    if child_args.first().map(String::as_str) == Some("collect") {
+        child_args.remove(0);
+    }
+    child_args.push("--run-id".into());
+    child_args.push(name.into());
+    let input = upload.and_then(|u| upload::stdin_of(o, &u.links));
+    let child = match detach(&child_args, input) {
+        Ok(c) => c,
         Err(e) => {
             eprintln!("pounce: cannot start the detached collector: {e}");
             return 1;
@@ -416,6 +442,7 @@ fn collect(
     p: &Paths,
     live: bool,
     host_name: &str,
+    upload: Option<Settings>,
 ) -> i32 {
     let started = now_utc();
     stop::watch();
@@ -428,6 +455,11 @@ fn collect(
     st.pid_start = os::pid_start(std::process::id());
     st.started_utc = started.clone();
     st.parse = o.parse.then(Parse::default);
+    st.upload = upload.as_ref().map(|u| Upload {
+        service: u.links.service().name().into(),
+        to: u.links.safe(),
+        ..Upload::default()
+    });
     if o.run_id.is_some() {
         if let Some(n) = std::env::var_os(DETACH_NOTE_ENV) {
             st.notes.push(n.to_string_lossy().into_owned());
@@ -456,8 +488,11 @@ fn collect(
     ));
     log.info(&format!(
         "arguments: {}",
-        std::env::args().skip(1).collect::<Vec<_>>().join(" ")
+        upload::shown_args(&std::env::args().skip(1).collect::<Vec<_>>())
     ));
+    if o.given.contains("upload") && o.upload.iter().any(|u| is_link(u)) {
+        log.warn("the upload link was given on the command line, which this host's process list, shell history and logs can keep; give it in a file or on standard input (--upload -)");
+    }
     #[cfg(target_os = "linux")]
     if let Some(Err(e)) = session {
         log.warn(&format!(
@@ -598,9 +633,22 @@ fn collect(
             Err(e) => return fail_early(&mut st, p, &format!("--encrypt-to: {e}")),
         },
     };
+    // from here on, so that its thread and its first question are not in the
+    // way of what changes by the second
+    let up_settings = upload
+        .as_ref()
+        .map(|u| (u.links.service().name(), u.links.safe()));
+    let uploader = match upload
+        .map(|u| Uploader::start(u, None, &p.sessions))
+        .transpose()
+    {
+        Ok(u) => u,
+        Err(e) => return fail_early(&mut st, p, &format!("--upload: {e}")),
+    };
     let output = Output {
         part_size: part_size(o),
         recipients,
+        finished: uploader.as_ref().map(Uploader::as_they_come),
     };
     let mut writer = match CollectionWriter::create_as(&p.collection, codec, seg_target, output) {
         Ok(w) => w,
@@ -641,6 +689,7 @@ fn collect(
     let keeping = Reserve::new(out_dir, keep);
     let mut engine = Engine::new(&NoFiles, &before, writer, p.work.clone(), keeping, &mut log);
     engine.priority = sel.priority;
+    engine.upload = uploader;
     engine.secrets = list.clone();
     #[cfg(windows)]
     if let Some(mut l) = live_data {
@@ -777,6 +826,7 @@ fn collect(
         phases,
         status,
         warnings: more,
+        upload: uploader,
         ..
     } = engine;
     warnings.extend(more);
@@ -801,6 +851,12 @@ fn collect(
             log.info(&told);
         }
         c.check = Some(got);
+    }
+    if let Some(u) = &uploader {
+        u.say(&mut |l, m| log.line(l, m));
+        if let (Some(said), Some(c)) = (u.clock(), &mut clock) {
+            c.sources.push(said);
+        }
     }
     let free_after = os::free_space(out_dir);
 
@@ -927,6 +983,17 @@ fn collect(
     }
     set("cleanup", json!(o.cleanup), "cleanup", "default");
     set("parse", json!(o.parse), "parse", "default");
+    set(
+        "upload",
+        // the link itself is a secret
+        json!(up_settings.map(|(service, to)| json!({"service": service, "to": to}))),
+        "upload",
+        "default",
+    );
+    if uploader.is_some() {
+        set("bandwidth", json!(o.bandwidth), "bandwidth", "default");
+        set("proxy", json!(o.proxy), "proxy", "default");
+    }
     set(
         "segment_target_bytes",
         json!(seg_target),
@@ -1065,6 +1132,7 @@ fn collect(
             st.error = Some(format!("finishing the collection failed: {e}"));
             st.exit_code = Some(1);
             parse::never(&mut st);
+            upload::never(&mut st);
             st.finished_utc = Some(now_utc());
             st.updated_utc = now_utc();
             let _ = write_status(&st, &p.status);
@@ -1170,6 +1238,7 @@ fn collect(
     st.warnings = log.warnings;
     if !good {
         parse::never(&mut st);
+        upload::never(&mut st);
     }
     let _ = write_status(&st, &p.status);
     if o.foreground {
@@ -1187,6 +1256,17 @@ fn collect(
     }
     // the collection's own result is final and written down before this
     let mut said = code;
+    if let (true, Some(mut u)) = (good, uploader) {
+        u.offer(&st.parts);
+        let sha = st.manifest_file_sha256.as_ref().unwrap_or(&msha);
+        if let Err(e) = u.offer_manifest(&p.manifest, sha) {
+            log.after_seal("ERROR", &format!("the manifest is not sent: {e}"));
+        }
+        u.finish(&mut st, &p.status, &mut log);
+        if o.foreground {
+            println!("upload      {}", upload::outcome(&st));
+        }
+    }
     if good && o.parse {
         parse::Job {
             collection: &p.first,
@@ -1211,8 +1291,19 @@ fn collect(
             }
         }
     }
+    if good && upload::missing(&st) {
+        said = upload::NOT_SENT;
+    }
     if o.cleanup {
-        if matches!(code, 0 | 3) {
+        if matches!(code, 0 | 3) && upload::missing(&st) {
+            log.after_seal(
+                "WARN",
+                "--cleanup: pounce and the file with the upload link are kept, because pounce send has to go on with the upload",
+            );
+        } else if matches!(code, 0 | 3) {
+            let mut o = o.clone();
+            upload::note_files(&mut o);
+            let o = &o;
             if !cleanup::tools(o, Some(log)) {
                 st.notes
                     .push("--cleanup did not remove everything it should: see the log".into());
@@ -1345,6 +1436,7 @@ fn end_early(st: &mut Status, p: &Paths, state: State, msg: &str) -> i32 {
     st.error = Some(msg.into());
     st.exit_code = Some(1);
     parse::never(st);
+    upload::never(st);
     st.updated_utc = now_utc();
     st.finished_utc = Some(st.updated_utc.clone());
     // first, so that the status can be written when the disk was full

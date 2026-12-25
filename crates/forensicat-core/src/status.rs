@@ -134,6 +134,72 @@ pub struct Parse {
     pub error: Option<String>,
 }
 
+/// How sending the collection (`--upload`) is doing. The local copy stays
+/// as it is, whatever becomes of this.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UploadState {
+    /// Nothing of it can be sent yet.
+    #[default]
+    Waiting,
+    Running,
+    /// The service has said of every file that it has it.
+    Complete,
+    /// Not all of it is there: see `error`. `pounce send` goes on.
+    Failed,
+    /// It was stopped, or ended with the run. `pounce send` goes on.
+    Interrupted,
+    /// It was never started: see `error`.
+    NotRun,
+}
+
+impl UploadState {
+    /// Whether it is still to come to an end.
+    pub fn pending(self) -> bool {
+        matches!(self, UploadState::Waiting | UploadState::Running)
+    }
+}
+
+/// One file of an upload.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Sent {
+    pub file_name: String,
+    pub size: u64,
+    pub sha256: String,
+    /// How much of it the service has confirmed.
+    pub sent: u64,
+    /// The service has said that it has the whole file.
+    pub complete: bool,
+    /// The checksum with which the service confirmed the content, if it
+    /// gave one: `md5` or `md5 of each block`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed_by: Option<String>,
+    /// Which object it went to: the SHA-256 of its address without what is
+    /// secret in it, so that a later `pounce send` knows it again.
+    pub object: String,
+    pub finished_utc: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Upload {
+    pub state: UploadState,
+    pub service: String,
+    /// Where it goes, without what is secret in the link.
+    pub to: String,
+    /// The collection's files in the order they are sent; the manifest is
+    /// the last, so where it is, the rest is too.
+    pub files: Vec<Sent>,
+    /// The process that sends, when it is not the collector itself.
+    pub pid: Option<u32>,
+    pub pid_start: Option<String>,
+    pub started_utc: Option<String>,
+    pub finished_utc: Option<String>,
+    /// What went wrong last, while it is still being tried again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<String>,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Status {
     pub format: String,
@@ -185,6 +251,9 @@ pub struct Status {
     /// With `--parse` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parse: Option<Parse>,
+    /// With `--upload`, or after `pounce send`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<Upload>,
     pub notes: Vec<String>,
 }
 

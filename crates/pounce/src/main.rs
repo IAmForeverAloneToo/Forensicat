@@ -20,6 +20,7 @@ mod reserve;
 mod run;
 mod source;
 mod stop;
+mod upload;
 mod windows;
 
 use std::collections::BTreeSet;
@@ -49,6 +50,8 @@ USAGE
   pounce verify <collection>       check a collection against its manifest (any file of
                                    it will do; --identity <key file> opens an encrypted
                                    one, --manifest-sha256 <hex> is what it should be)
+  pounce send <collection> --upload <where>
+                                   send a finished collection, or what is left of one
   pounce cleanup [run] [options]   remove what a run that was killed left on this host
   pounce targets [options]         list the targets and whether a run would take them
   pounce selftest-vss [--out DIR]  Windows: snapshot, raw NTFS and file API reads agree
@@ -98,6 +101,15 @@ COLLECT OPTIONS
   --min-free-space <size>          stop taking files when less than this is free where the
                                    collection goes (default 1GiB; 0 turns this off)
   --time-server <host[:port]>      ask this time server once how wrong the host's clock is
+  --upload <where>                 send the collection to Azure, Google, Amazon S3 or any HTTPS
+                                   address, and keep it here too. <where> is a file with a link
+                                   in it that allows writing only, - for standard input, or the
+                                   link itself (which this host's process list then shows).
+                                   Parts go while the rest is still being collected. pounce
+                                   send goes on with an upload that was cut off
+  --bandwidth <size>               send at most this much a second (5MiB; default: no limit)
+  --proxy <host:port>              send through this HTTP proxy (default: the one the
+                                   environment or Windows names)
   --parse                          when the collection is finished, have the forensicat beside
                                    pounce make its timeline, in <name>.timeline. This needs far
                                    more disk and time on the host than collecting does. What
@@ -134,7 +146,8 @@ the status file, and exits. Exit codes: 0 complete, 3 complete with partial or f
 files or targets (named in the manifest), 2 the collection does not verify, 1 the run stopped
 on an error or was stopped, 64 usage. verify: also 4, encrypted and only compared with the
 hashes in the status file, for want of --identity. status: 5 still running. With --parse, a run and
-its status: 6, the collection is finished and good but there is no timeline. cleanup: 0 nothing is
+its status: 6, the collection is finished and good but there is no timeline. With --upload, and of
+send: 7, it is finished and good here, but not all of it is at the storage service. cleanup: 0 nothing is
 left, 3 something is, 5 a run is still going.";
 
 fn main() -> ExitCode {
@@ -150,6 +163,7 @@ fn main() -> ExitCode {
         }
         Some("status") => cmd_status(&args[1..]),
         Some("verify") => cmd_verify(&args[1..]),
+        Some("send") => upload::cmd_send(&args[1..]),
         Some("cleanup") => cleanup::cmd_cleanup(&args[1..]),
         Some("targets") => cmd_targets(&args[1..]),
         #[cfg(windows)]
@@ -166,6 +180,8 @@ fn main() -> ExitCode {
 }
 
 fn usage_err(msg: &str) -> i32 {
+    // what it quotes can hold an upload link
+    let msg = upload::link::hide_links(msg);
     eprintln!("pounce: {msg}\n\nRun pounce --help for the options.");
     64
 }
@@ -220,6 +236,14 @@ struct Opts {
     time_server: Option<String>,
     cleanup: bool,
     parse: bool,
+    /// Links, files with links, or `-`.
+    upload: Vec<String>,
+    /// The files that the links came from, told to a detached copy.
+    upload_files: Vec<PathBuf>,
+    bandwidth: Option<u64>,
+    proxy: Option<String>,
+    /// For tests: how many seconds an upload goes on without progress.
+    upload_patience: Option<u64>,
     config: Option<PathBuf>,
     no_config: bool,
     // of `pounce cleanup`
@@ -366,6 +390,27 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             }
             "--cleanup" => o.cleanup = true,
             "--parse" => o.parse = true,
+            "--upload" => o.upload.push(val(&mut i, a)?),
+            "--upload-file" => o.upload_files.push(PathBuf::from(val(&mut i, a)?)),
+            "--upload-patience" => {
+                o.upload_patience = Some(
+                    val(&mut i, a)?
+                        .parse()
+                        .map_err(|_| "--upload-patience: not a number of seconds")?,
+                )
+            }
+            "--bandwidth" => {
+                let v = val(&mut i, a)?;
+                let n = v.strip_suffix("/s").unwrap_or(&v);
+                o.bandwidth = Some(targets::parse_size(n).ok_or_else(|| {
+                    format!("--bandwidth {v}: not a size (write 5MiB, 500KiB or bytes a second)")
+                })?);
+            }
+            "--proxy" => {
+                let v = val(&mut i, a)?;
+                upload::proxy(&v)?;
+                o.proxy = Some(v);
+            }
             "--config" => o.config = Some(PathBuf::from(val(&mut i, a)?)),
             "--no-config" => o.no_config = true,
             "--output" => o.output = true,
@@ -693,12 +738,21 @@ fn cmd_status(args: &[String]) -> i32 {
     if let cleanup::Now::Gone(_) = now {
         st.state = State::Interrupted;
     }
-    if let cleanup::Now::Gone(why) | cleanup::Now::Unparsed(why) = &now {
+    if let cleanup::Now::Gone(why) | cleanup::Now::Unfinished(why) = &now {
         parse::gone(&mut st, why);
+        upload::gone(&mut st, why);
     }
     let mut text = serde_json::to_string_pretty(&st).unwrap_or_default();
     let code = match now {
-        cleanup::Now::Finished => match st.state {
+        cleanup::Now::Finished | cleanup::Now::Unfinished(_) => match st.state {
+            State::Complete | State::CompleteWithProblems if upload::missing(&st) => {
+                text.push_str(&format!(
+                    "\n\nthe collection is finished; its upload is {}. pounce send \"{}\" --upload <where> goes on with it",
+                    upload::outcome(&st),
+                    path.display()
+                ));
+                upload::NOT_SENT
+            }
             State::Complete | State::CompleteWithProblems if parse::missing(&st) => {
                 text.push_str(
                     "\n\nthe collection is finished; its timeline was not made (see parse)",
@@ -709,16 +763,16 @@ fn cmd_status(args: &[String]) -> i32 {
             State::CompleteWithProblems => 3,
             _ => 1,
         },
-        cleanup::Now::Unparsed(why) => {
-            text.push_str(&format!(
-                "\n\nthe collection is finished; its timeline was not made: {why}"
-            ));
-            parse::NO_TIMELINE
-        }
         cleanup::Now::Running if !matches!(st.state, State::Starting | State::Running) => {
-            text.push_str(
-                "\n\nthe collection is finished and can be fetched; its timeline is being made",
-            );
+            let sending = st.upload.as_ref().is_some_and(|u| u.state.pending());
+            text.push_str(&format!(
+                "\n\nthe collection is finished and can be fetched; it is being {}",
+                if sending {
+                    "uploaded"
+                } else {
+                    "parsed: its timeline is being made"
+                }
+            ));
             5
         }
         cleanup::Now::Gone(why) => {

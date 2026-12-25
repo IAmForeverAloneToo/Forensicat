@@ -98,7 +98,12 @@ pub struct Output {
     pub part_size: Option<u64>,
     /// Encrypt each file to these public keys.
     pub recipients: Option<Recipients>,
+    /// Told of each file but the last as soon as it is finished and on the
+    /// disk, while the rest is still to come. Nothing changes it any more.
+    pub finished: Option<OnFinished>,
 }
+
+pub type OnFinished = Box<dyn FnMut(&Part) + Send>;
 
 /// The smallest part size: every part has to hold whole segments.
 pub const LEAST_PART: u64 = 1 << 20;
@@ -234,6 +239,15 @@ impl Sink {
         Ok(())
     }
 
+    /// End a part when another follows it.
+    fn next_part(&mut self) -> io::Result<()> {
+        self.close_part()?;
+        if let (Some(f), Some(p)) = (&mut self.out.finished, self.done.last()) {
+            f(p);
+        }
+        Ok(())
+    }
+
     /// The parts that are finished, and the one that is open or comes next.
     fn parts(&self) -> Vec<Part> {
         let mut v = self.done.clone();
@@ -274,7 +288,7 @@ impl Sink {
             self.write_all(&self.codec.nothing_between())?;
         }
         if ends {
-            self.close_part()?;
+            self.next_part()?;
         }
         self.flush()?;
         Ok((length, hash))
@@ -287,7 +301,7 @@ impl Write for Sink {
             return Ok(0);
         }
         if self.cur.is_some() && self.room() == 0 {
-            self.close_part()?;
+            self.next_part()?;
         }
         if self.cur.is_none() {
             self.open_part()?;

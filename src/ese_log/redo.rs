@@ -132,7 +132,8 @@ pub struct Replay {
     pub changed: HashSet<u32>,
     /// The last change in the logs.
     last: u64,
-    /// Changes made, and changes of unfinished transactions taken back.
+    /// Changes made to pages, and changes of unfinished transactions taken
+    /// back.
     pub made: u64,
     pub undone: u64,
 }
@@ -181,6 +182,13 @@ impl Replay {
     }
 
     fn put(&mut self, page: Page) {
+        // a page image can stand in for a page that went on since
+        let known = self.page(page.number).map(|p| p.dbtime());
+        let newer = known.is_some_and(|at| at > page.dbtime());
+        if newer && !self.bad.contains_key(&page.number) {
+            return;
+        }
+        self.made += 1;
         self.bad.remove(&page.number);
         self.stale.remove(&page.number);
         self.changed.insert(page.number);
@@ -470,7 +478,6 @@ impl Replay {
                     scrub(&mut page, r)?;
                     page.set_dbtime(dbtime);
                     self.put(page);
-                    self.made += 1;
                 }
                 return Ok(());
             }
@@ -494,7 +501,6 @@ impl Replay {
         if let Some(mut page) = page {
             page.set_dbtime(dbtime);
             self.put(page);
-            self.made += 1;
         }
         Ok(())
     }
@@ -699,6 +705,7 @@ impl Replay {
         if let Some(why) = self.bad.values().next() {
             return Err(format!("{why} ({} such pages)", self.bad.len()));
         }
+        let made = self.made;
         let mut undo: Vec<Undo> = sessions.into_values().flat_map(|s| s.undo).collect();
         undo.sort_by_key(|u| std::cmp::Reverse(u.id));
         for u in &undo {
@@ -712,7 +719,7 @@ impl Replay {
         self.write_back()?;
         let done = Done {
             pages: self.changed.len(),
-            changes: self.made,
+            changes: made,
             undone: self.undone,
             open_transactions: open,
             newer_pages: self.newer_pages(),
@@ -784,7 +791,6 @@ impl Replay {
             let unique = r[31] & UNIQUE != 0;
             p.set_own_value(&space_header(pages, parent, multiple, unique, space));
             self.put(p);
-            self.made += 1;
         }
         if multiple {
             for number in [d(r, 36), d(r, 40)] {
@@ -810,7 +816,6 @@ impl Replay {
             page.set_space_header(&header);
             page.set_dbtime(dbtime);
             self.put(page);
-            self.made += 1;
         }
         let flags = d(r, 64) | FLAG_ROOT | FLAG_LEAF;
         for space in [d(r, 36), d(r, 40)] {
@@ -847,7 +852,7 @@ impl Replay {
                 self.put(page);
             }
         }
-        if let Some(mut page) = source {
+        if let Some(mut page) = source.filter(|_| need_from) {
             page.empty();
             page.set_dbtime(dbtime);
             self.put(page);
@@ -870,7 +875,6 @@ impl Replay {
             page.set_dbtime(dbtime);
             self.put(page);
         }
-        self.made += 1;
         Ok(())
     }
 
@@ -889,7 +893,6 @@ impl Replay {
                 return Ok(());
             }
             let node = records.iter().find(|r| r[0] != rec::SPLIT2);
-            self.made += 1;
             return self.split(&splits, node.map(Vec::as_slice));
         }
         if let Some(leaf) = merges.last() {
@@ -899,7 +902,6 @@ impl Replay {
                 }
                 return Ok(());
             }
-            self.made += 1;
             return self.merge(&merges);
         }
         records.iter().try_for_each(|r| self.change(r))

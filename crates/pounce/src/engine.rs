@@ -21,6 +21,7 @@ use sha2::{Digest as _, Sha256};
 use crate::log::{now_utc, Log};
 use crate::reserve::Reserve;
 use crate::source::{Consume, Source};
+use crate::upload::Uploader;
 use crate::windows::attributes_text;
 use crate::windows::ntfs::NtfsSource;
 use crate::windows::others::Others;
@@ -288,6 +289,8 @@ pub struct Engine<'a> {
     pub reserve: Reserve,
     /// For the manifest.
     pub warnings: Vec<String>,
+    /// With --upload.
+    pub upload: Option<Uploader>,
     pub(crate) last_status: Instant,
     pub bytes_read: u64,
 }
@@ -304,6 +307,7 @@ pub(crate) struct Progress<'r, 's> {
     pub(crate) status: &'s mut Option<(Status, PathBuf)>,
     pub(crate) last: &'s mut Instant,
     pub(crate) reserve: &'s mut Reserve,
+    pub(crate) upload: Option<&'s Uploader>,
 }
 
 impl Read for Progress<'_, '_> {
@@ -318,6 +322,7 @@ impl Read for Progress<'_, '_> {
                 st.updated_utc = now_utc();
                 st.bytes_read = self.base + self.n;
                 st.file = Some(self.file.to_string());
+                st.upload = self.upload.map(Uploader::now).or(st.upload.take());
                 let _ = write_status(st, path);
             }
         }
@@ -373,6 +378,7 @@ impl<'a> Engine<'a> {
             priority: false,
             reserve,
             warnings: Vec::new(),
+            upload: None,
             last_status: Instant::now() - Duration::from_secs(60),
             bytes_read: 0,
         }
@@ -397,6 +403,9 @@ impl<'a> Engine<'a> {
         let parts = self.w.parts();
         let warnings = self.log.warnings;
         let read = self.bytes_read;
+        if let Some(u) = &self.upload {
+            u.say(&mut |level, m| self.log.line(level, m));
+        }
         if let Some((st, path)) = &mut self.status {
             if let Some(p) = phase {
                 st.phase = Some(p.to_string());
@@ -412,6 +421,7 @@ impl<'a> Engine<'a> {
             st.warnings = warnings;
             st.segments = segs;
             st.parts = parts;
+            st.upload = self.upload.as_ref().map(|u| u.now()).or(st.upload.take());
             let _ = write_status(st, path);
         }
     }
@@ -501,6 +511,7 @@ impl<'a> Engine<'a> {
             let status = &mut self.status;
             let last_status = &mut self.last_status;
             let reserve = &mut self.reserve;
+            let upload = self.upload.as_ref();
             let base = self.bytes_read;
             let res = read(&mut |r: &mut dyn Read, size: u64, meta: &Meta| {
                 let mtime = meta.mtime_unix.unwrap_or(0).max(0) as u64;
@@ -512,6 +523,7 @@ impl<'a> Engine<'a> {
                     status: &mut *status,
                     last: &mut *last_status,
                     reserve: &mut *reserve,
+                    upload,
                 };
                 let got = if second {
                     w.add(dest, size, mtime, &mut r).map(Some)
@@ -661,6 +673,7 @@ impl<'a> Engine<'a> {
             status: &mut self.status,
             last: &mut self.last_status,
             reserve: &mut self.reserve,
+            upload: self.upload.as_ref(),
         };
         let (s, _) = self.w.add(&dest, size, now, &mut r).map_err(Fatal)?;
         let rec = FileRecord {
@@ -2017,6 +2030,7 @@ mod tests {
             status: &mut status,
             last: &mut last,
             reserve: &mut Reserve::new(&dir, 0),
+            upload: None,
         };
         let mut buf = [0u8; 4096];
         assert_eq!(p.read(&mut buf).unwrap(), 4096);

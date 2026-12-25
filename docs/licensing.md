@@ -42,14 +42,15 @@ Public sample files are not in the repository. The tests fetch them, and
 ## Why these fit together
 
 Every license in the programs has to allow the whole to be passed on under AGPL-3.0. Checked on
-2026-12-24 over every crate of the workspace for Windows and Linux, build and test dependencies
+2026-12-25 over every crate of the workspace for Windows and Linux, build and test dependencies
 included. The Free Software Foundation's
 [license list](https://www.gnu.org/licenses/license-list.html) is the reference:
 
 | License | What the reference says |
 |---|---|
-| MIT, BSD-2-Clause, BSD-3-Clause, Zlib, BSL-1.0, Unlicense, CC0-1.0, 0BSD, MIT-0, Unicode data files | compatible with the GNU GPL |
+| MIT, BSD-2-Clause, BSD-3-Clause, Zlib, BSL-1.0, Unlicense, CC0-1.0, 0BSD, ISC, MIT-0, Unicode data files | compatible with the GNU GPL |
 | Apache-2.0 | compatible with version 3 of the GNU GPL, not with version 2 |
+| CDLA-Permissive-2.0 | not listed. It is a license for data, here Mozilla's list of certificate authorities (`webpki-root-certs`, in pounce). It asks only that its text goes along (section 2.1), which `THIRD-PARTY-LICENSES.txt` does |
 | LGPL-2.1 | compatible with GPLv3 |
 | GPL-3.0 | sections 13 of GPL-3.0 and AGPL-3.0 allow the two to be combined; each part keeps its license |
 

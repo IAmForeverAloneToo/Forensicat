@@ -21,6 +21,9 @@ enum Shape {
     Size,
     /// One text, or a list of them.
     List,
+    /// The same of upload links and of files that hold them, which are
+    /// relative to the settings file's own folder.
+    Links,
     /// `true` is the option; `false` is the default.
     Switch,
 }
@@ -51,6 +54,9 @@ const KEYS: &[(&str, Shape, For)] = &[
     ("min_free_space", Shape::Size, For::Any),
     ("cleanup", Shape::Switch, For::Any),
     ("parse", Shape::Switch, For::Any),
+    ("upload", Shape::Links, For::Any),
+    ("bandwidth", Shape::Size, For::Any),
+    ("proxy", Shape::Text, For::Any),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,7 +80,7 @@ fn option(key: &str) -> String {
     format!("--{}", key.replace('_', "-"))
 }
 
-fn text(b: &[u8]) -> Result<&str, String> {
+pub fn text(b: &[u8]) -> Result<&str, String> {
     if b.starts_with(&[0xff, 0xfe]) || b.starts_with(&[0xfe, 0xff]) {
         return Err(
             "it is UTF-16 text (Windows PowerShell's > writes that); save it as UTF-8".into(),
@@ -109,6 +115,13 @@ fn items(b: &[u8], dir: &Path) -> Result<Vec<Item>, String> {
         };
         let wrong = |what: &str| Err(format!("{key} must be {what}"));
         let o = option(key);
+        let place = |s: &str| {
+            if crate::upload::link::is_link(s) {
+                s.to_string()
+            } else {
+                dir.join(s).to_string_lossy().into_owned()
+            }
+        };
         let args = match (shape, v) {
             (Shape::Text, Value::String(s)) if *key == "pace" => match s.as_str() {
                 "priority" | "low-impact" => vec![format!("--{s}")],
@@ -122,14 +135,22 @@ fn items(b: &[u8], dir: &Path) -> Result<Vec<Item>, String> {
             (Shape::Size, Value::Integer(n)) if *n >= 0 => vec![o, n.to_string()],
             (Shape::Switch, Value::Boolean(true)) => vec![o],
             (Shape::Switch, Value::Boolean(false)) => Vec::new(),
+            (Shape::Links, Value::String(s)) if s == "-" => {
+                return wrong("a link or the path of a file with one")
+            }
+            (Shape::Links, Value::String(s)) => vec![o, place(s)],
             (Shape::List, Value::String(s)) => vec![o, s.clone()],
-            (Shape::List, Value::Array(a)) => {
+            (Shape::List | Shape::Links, Value::Array(a)) => {
                 let mut v = Vec::new();
                 for x in a {
                     let Some(s) = x.as_str() else {
                         return wrong("a name or a list of names");
                     };
-                    v.extend([o.clone(), s.to_string()]);
+                    let s = match shape {
+                        Shape::Links => place(s),
+                        _ => s.to_string(),
+                    };
+                    v.extend([o.clone(), s]);
                 }
                 v
             }
@@ -138,6 +159,7 @@ fn items(b: &[u8], dir: &Path) -> Result<Vec<Item>, String> {
             (Shape::Size, _) => return wrong("a size, such as \"2GiB\", or a number of bytes"),
             (Shape::Switch, _) => return wrong("true or false"),
             (Shape::List, _) => return wrong("a name or a list of names"),
+            (Shape::Links, _) => return wrong("a link or the path of a file with one"),
         };
         // a size that is none would count as something else
         if !parse_opts(&args)?.positional.is_empty() {
@@ -289,6 +311,9 @@ mod tests {
             min_free_space = "2GiB"
             cleanup = true
             parse = true
+            upload = ["https://store.example/up/", "links.txt"]
+            bandwidth = "5MiB"
+            proxy = "proxy.example:8080"
         "#;
         let got = items(all.as_bytes(), Path::new("/kit")).unwrap();
         assert_eq!(got.len(), KEYS.len());
@@ -299,6 +324,9 @@ mod tests {
         assert_eq!(o.min_free_space, Some(2 << 30));
         assert_eq!(o.part_size, Some(2 << 30));
         assert_eq!(o.encrypt_to.len(), 1);
+        assert_eq!(o.upload[0], "https://store.example/up/");
+        assert_eq!(Path::new(&o.upload[1]), Path::new("/kit/links.txt"));
+        assert_eq!(o.bandwidth, Some(5 << 20));
         assert!(o.cleanup && o.parse && o.no_vss && o.foreground && o.memory.lsass);
         assert!(o.notes.is_empty(), "{:?}", o.notes);
     }
@@ -358,6 +386,9 @@ mod tests {
             ("encrypt_to = \"age1x\"", "not an age public key"),
             ("out = \"\"", "out must be a path"),
             ("profile = quick", "line 1"),
+            ("upload = \"-\"", "upload must be a link"),
+            ("bandwidth = \"fast\"", "--bandwidth fast: not a size"),
+            ("proxy = \"http://a:b@c\"", "HTTPS_PROXY"),
             ("profile = \"quick\"\nprofile = \"full\"", "duplicate"),
         ] {
             let e = with(f, &[]).unwrap_err();

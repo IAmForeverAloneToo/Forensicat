@@ -184,6 +184,13 @@ jobs:
           check plain --part-size 1MiB
           check locked --part-size 1MiB --encrypt-to "$(age-keygen -y "$K")"
 
+      - name: Uploaded to other people's storage servers over a line that is cut
+        # Google's storage-testbench is for x86-64 only
+        if: ${{ !cancelled() && matrix.arch == 'x86_64' }}
+        run: |
+          mkdir "$RUNNER_TEMP/up"
+          sudo python3 -I tools/collection/upload.py "target/$TARGET/release/pounce" "$RUNNER_TEMP/up" --live
+
       - name: Killed at every write of its status, a full disk, the priority and the clock
         if: "!cancelled()"
         run: |

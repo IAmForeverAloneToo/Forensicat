@@ -618,6 +618,9 @@ crate changes, and every week. When a pull request does not run it, the `scope` 
 ([hostile-input.md](hostile-input.md)). It names what it reads too: a pull request runs it only when
 it changes the fuzzing itself.
 
+`docs.yml` runs every command of the documents on Linux and Windows and compares what it prints with
+what they show ([building.md](building.md#documents)).
+
 To add a check, write it as a shell function in the script of its artifact and start it with
 `par "name" function` next to the others. `scripts/ci/par.sh` runs as many at once as the runner has
 processors, prints each one's output and exit status, and fails the step when any of them failed,

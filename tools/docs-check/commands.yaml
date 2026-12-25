@@ -1,0 +1,253 @@
+# Every block of the documents that is not in a guide or on a page of docs/artifacts, found by how
+# it starts, with one of:
+#   run:         docs_check.py reference runs it as it stands. Bash; in it `pounce`, `pounce.exe` and
+#                `forensicat` are the programs under test, and collecting reads the folder `host`
+#                (made by `made_host`) in place of the computer. setup and then: what comes before and the
+#                checks after; replace: what the reader fills in; samples: lock files whose files are
+#                in $SAMPLES/<name>; repo: it runs in the repository; host: it collects the
+#                computer itself, so only with --host.
+#   windows:     the same in Windows PowerShell, by docs_check.py reference-windows.
+#   checked_by:  the step of a workflow that runs it, and what that has to have in it.
+#   not_run:     nothing runs it, and why. options: a help text that must name every option it uses.
+#   no_command:  it is no command.
+
+# ---- docs/building.md
+- doc: docs/building.md
+  starts: cargo build --release
+  checked_by:
+    - {workflow: ci.yml, step: "Build the release binary, and cross-build the static Windows x64 one (MinGW-w64)", runs: ["cargo build --locked --release", "--target x86_64-pc-windows-gnu"]}
+    - {workflow: ci.yml, step: "Build release binary (MSVC, static CRT)", runs: ["cargo build --locked --release"]}
+- doc: docs/building.md
+  starts: cargo test
+  checked_by:
+    - workflow: ci.yml
+      step: "Sample tests (every artifact, determinism, damage, write failure)"
+      files: [scripts/ci/sample-tests.sh]
+      runs: ["--include-ignored", "for f in tests/*.rs"]
+- doc: docs/building.md
+  starts: FORENSICAT_SMALL_VOLUME
+  checked_by:
+    - {workflow: ci.yml, step: "Disk full in every write phase (64 MiB tmpfs, real ENOSPC)", runs: ["--test disk_full -- --include-ignored --nocapture"]}
+- doc: docs/building.md
+  starts: python3 -I tools/docs-check/docs_check.py static
+  checked_by:
+    - {workflow: docs.yml, step: "Links, tables, and that every command is run", runs: ["docs_check.py static"]}
+    - {workflow: docs.yml, step: "The example of every artifact page", runs: ["docs_check.py examples target/release/forensicat"]}
+    - {workflow: docs.yml, step: "The commands of the other documents", runs: ["docs_check.py reference target/release"]}
+
+# ---- docs/forensicat.md
+- doc: docs/forensicat.md
+  starts: forensicat timeline <input-directory
+  no_command: the usage; docs_check.py reference compares its options with forensicat --help
+- doc: docs/forensicat.md
+  starts: forensicat verify
+  no_command: the usage; the guides run it
+
+# ---- docs/pounce.md, docs/pounce-linux.md
+- doc: docs/pounce.md
+  starts: pounce.exe --profile standard
+  run:
+    setup: made_host windows
+    then: |
+      for e in tar.zst manifest.json status.json log; do ls collected/pounce_*.$e; done
+- doc: docs/pounce.md
+  starts: pounce_<HOST>_
+  no_command: names of files; the entry above checks them
+- doc: docs/pounce.md
+  starts: pounce.exe --part-size
+  run:
+    setup: |
+      made_host windows
+      age-keygen -pq -o key.txt 2>/dev/null || age-keygen -o key.txt
+    replace: {"age1pq1...": '"$(age-keygen -y key.txt)"'}
+    then: |
+      test "$(ls collected/*.tar.zst.0001 | wc -l)" = 2
+      ls collected/*.tar.zst.age
+- doc: docs/pounce.md
+  starts: forensicat verify <any part>
+  run:
+    setup: |
+      made_host windows
+      age-keygen -o key.txt
+      pounce --part-size 1MiB --encrypt-to "$(age-keygen -y key.txt)"
+    replace: {"<any part>": "collected/*.0002.age", "<folder>": out}
+    then: |
+      jq 'select(.source.artifact == "evtx")' out/timeline.jsonl > events.json
+      test -s events.json
+- doc: docs/pounce.md
+  starts: pounce.exe --profile quick --parse
+  run:
+    setup: made_host windows
+    then: |
+      ls collected/pounce_*.timeline/timeline.jsonl collected/pounce_*.timeline/report.md
+- doc: docs/pounce.md
+  starts: pounce cleanup
+  run:
+    setup: |
+      made_host windows
+      pounce
+      cp "$PROGRAMS/pounce" pounce-here
+      POUNCE=$PWD/pounce-here
+    replace: {"<folder|status file|collection>": collected, "<status file>": "collected/*.status.json"}
+    then: |
+      test -z "$(ls -A collected)"
+      test ! -e pounce-here
+- doc: docs/pounce.md
+  starts: 'mkdir C:\Windows\Temp\pounce'
+  not_run: needs a CrowdStrike RTR session; nobody has tried it yet, as the page says
+- doc: docs/pounce.md
+  starts: 'runscript -Raw'
+  not_run: needs a CrowdStrike RTR session; nobody has tried it yet, as the page says
+- doc: docs/pounce.md
+  starts: 'get "C:'
+  not_run: needs a CrowdStrike RTR session; nobody has tried it yet, as the page says
+- doc: docs/pounce.md
+  starts: '.\pounce.exe selftest-vss'
+  checked_by:
+    - {workflow: collector.yml, step: "Snapshot self-test (raw NTFS reads of a live shadow copy against file API reads)", runs: ["pounce.exe selftest-vss --out"]}
+- doc: docs/pounce-linux.md
+  starts: sudo ./pounce --profile standard
+  run:
+    host: true
+    setup: |
+      cp "$PROGRAMS/pounce" pounce
+      sudo mkdir -p /mnt/usb
+    then: |
+      for i in $(seq 240); do sudo ./pounce status /mnt/usb > status.json && rc=0 || rc=$?; [ $rc = 5 ] || break; sleep 5; done
+      test $rc = 0 -o $rc = 3
+      jq '{state, files_stored, files_failed, exit_code}' status.json
+      sudo rm -r /mnt/usb
+
+# ---- docs/collection-format.md
+- doc: docs/collection-format.md
+  starts: zstd -dc
+  run:
+    setup: |
+      made_host windows
+      pounce
+      pounce --compression xz --out collected-xz
+      mv collected/*.tar.zst pounce_HOST_20261214T101500Z.tar.zst
+      mv collected-xz/*.tar.xz pounce_HOST_20261214T101500Z.tar.xz
+    then: cmp 03_EventLogs/security.evtx host/Windows/System32/winevt/Logs/security.evtx
+- doc: docs/collection-format.md
+  starts: cat pounce_HOST
+  run:
+    setup: |
+      made_host windows
+      pounce --part-size 1MiB
+      for f in collected/*.tar.zst.*; do mv "$f" "pounce_HOST_20261214T101500Z.tar.zst.${f##*.}"; done
+      ls pounce_HOST_*.0002
+    then: cmp 03_EventLogs/security.evtx host/Windows/System32/winevt/Logs/security.evtx
+- doc: docs/collection-format.md
+  starts: age -d
+  run:
+    setup: |
+      made_host windows
+      age-keygen -o key.txt
+      pounce --encrypt-to "$(age-keygen -y key.txt)"
+      pounce --part-size 1MiB --encrypt-to "$(age-keygen -y key.txt)" --out in-parts
+      mv collected/*.tar.zst.age pounce_HOST_20261214T101500Z.tar.zst.age
+      mv collected/*.manifest.json.age pounce_HOST_20261214T101500Z.manifest.json.age
+      for f in in-parts/*.tar.zst.*.age; do mv "$f" "pounce_HOST_20261214T101500Z.${f#*Z.}"; done
+      ls pounce_HOST_*.0002.age
+    then: cmp 03_EventLogs/security.evtx host/Windows/System32/winevt/Logs/security.evtx
+
+# ---- docs/disk-images.md, docs/zip-input.md
+- doc: docs/disk-images.md
+  starts: forensicat timeline HOST.E01
+  run:
+    samples: [image-samples, ntfs-samples]
+    setup: |
+      ewfacquire -u -q -t HOST "$SAMPLES/ntfs-samples/images/test.ntfs.dd" > /dev/null
+      cp "$SAMPLES/image-samples/dfvfs/ntfs-dynamic.vhdx" HOST.vhdx
+      cp "$SAMPLES/image-samples/dfvfs/vss.raw" HOST.raw
+    then: |
+      for d in from-e01 from-vhdx from-raw; do test -s $d/timeline.jsonl; done
+- doc: docs/zip-input.md
+  starts: forensicat timeline DFIR_HOST
+  run:
+    setup: |
+      made_host windows
+      mv host DFIR_HOST_20260820_010101
+      (cd DFIR_HOST_20260820_010101 && python3 -I -m zipfile -c ../DFIR_HOST_20260820_010101.zip *)
+    then: |
+      test -s from-zip/timeline.jsonl
+      cmp from-zip/timeline.jsonl from-folder/timeline.jsonl
+      cmp from-zip/report.md from-folder/report.md
+
+# ---- docs/upload.md
+- doc: docs/upload.md
+  starts: pounce.exe --upload link.txt
+  checked_by:
+    - {workflow: linux-collector.yml, step: "Collector tests", files: [crates/pounce/tests/upload.rs], runs: ["cargo test --locked -p forensicat-core -p pounce", "--upload", "--bandwidth", '"send"']}
+- doc: docs/upload.md
+  starts: pounce send
+  checked_by:
+    - {workflow: linux-collector.yml, step: "Upload, cut, resume and compare", files: [crates/pounce/tests/upload.rs], runs: ['"send"', "--upload"]}
+- doc: docs/upload.md
+  starts: az storage container generate-sas
+  not_run: needs an Azure account
+  options: az storage container generate-sas --help
+- doc: docs/upload.md
+  starts: gcloud storage sign-url
+  not_run: needs a Google Cloud account
+  options: gcloud storage sign-url --help
+- doc: docs/upload.md
+  starts: import boto3, json
+  run:
+    replace: {"<bucket>": case-bucket, "<case>": IR-123}
+    python: true  # signing needs no account: it happens on this machine, here with a made-up key
+    setup: export AWS_ACCESS_KEY_ID=made-up AWS_SECRET_ACCESS_KEY=made-up AWS_DEFAULT_REGION=us-east-1
+    then: |
+      jq -e '(.url | startswith("https://")) and (.fields.key | endswith("${filename}"))' printed.txt
+
+# ---- the rest
+- doc: docs/app-logs.md
+  starts: Started On
+  no_command: lines of a log
+- doc: docs/unread.md
+  starts: "not read:"
+  no_command: a line of the report
+- doc: docs/registry.md
+  starts: scripts/fetch-samples.sh .samples-registry
+  run:
+    repo: true
+    replace: {.samples-registry: '"$WORK/registry"'}
+    then: test -n "$(ls "$WORK/registry/input/regipy")"
+- doc: docs/hostile-input.md
+  starts: fuzz/build.sh
+  checked_by:
+    - {workflow: fuzz.yml, step: "Build the fuzzing and pounce", runs: ["fuzz/build.sh"]}
+    - {workflow: fuzz.yml, step: "Fetch the pinned samples (verified by SHA-256) and make the first inputs of them", runs: ["fuzz/seeds.py", "--pounce target/release/pounce"]}
+- doc: docs/hostile-input.md
+  starts: python3 -I fuzz/try.py
+  not_run: only somebody with a find needs it, and it takes the fuzzing build; run by hand on 25 December 2026 with tests/fixtures/hostile/etl/pointer-size, which try.py read and the minimizer said does not crash, as that fault is fixed
+- doc: docs/dependency-proof-mft-registry.md
+  starts: python3 -I tools/mk_ntfs_synth.py
+  not_run: a record of what was run on 9 December 2026 to choose the libraries; dependency-proof.yml runs the comparison (ci_cases.py) when eval/dependency-proof changes
+- doc: docs/release.md
+  starts: (Get-FileHash .\forensicat
+  windows: {}
+- doc: docs/release.md
+  starts: Expand-Archive .\forensicat
+  windows: {prints: "forensicat 0.3.0"}
+- doc: docs/release.md
+  starts: 'New-Item -ItemType Directory $HOME\forensicat-check\in'
+  windows: {prints: 5f29a03cf8c1b4bfbd82c4074ccc81ecfe85d7ee15375afc352ed5025c9a4d8d}
+- doc: docs/release.md
+  starts: '& $HOME\forensicat-check'
+  windows: {prints: c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb}
+- doc: docs/artifacts/README.md
+  starts: jq -r -f filter.jq
+  windows:
+    setup: |
+      New-Item -ItemType Directory with-jq | Out-Null
+      Set-Location with-jq
+      New-Item -ItemType Directory out | Out-Null
+      Copy-Item $HOME\forensicat-check\out\timeline.jsonl out
+      # the example of docs/artifacts/event-logs.md is long; this one has quotes and lines too
+      @'
+      select(.source.artifact == "evtx" and .event.event_id == "4624")
+        | [.time.value, .event.computer] | join("  ")
+      '@ | Set-Content -Encoding ascii filter.jq
+    prints: "Z  "

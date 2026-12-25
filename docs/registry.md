@@ -215,7 +215,7 @@ The gate itself is unit-tested (`load_gate_keeps_concurrent_bytes_under_budget`)
 Windows itself recovered, as references) from three repositories, pinned by commit and SHA-256 in
 `tests/fixtures/registry-samples.lock` and not committed (terms in [samples.md](samples.md)):
 
-```
+```sh
 scripts/fetch-samples.sh .samples-registry tests/fixtures/registry-samples.lock
 ```
 

@@ -16,7 +16,7 @@ its own [release package](release.md). It needs no
 library, no shell and no other program on the host, and it writes only to its
 output folder.
 
-```
+```sh
 sudo ./pounce --profile standard --case IR-123 --operator analyst1 --out /mnt/usb
 ```
 

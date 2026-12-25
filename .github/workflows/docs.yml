@@ -1,0 +1,126 @@
+# The user documentation: every command in it is run and what it prints is compared with what the
+# documents show (tools/docs-check/docs_check.py; docs/building.md, "Documents").
+#   linux:   links and tables, the example of each page of docs/artifacts on public samples, the
+#            commands of the other documents, and the Linux quick start from download to clean-up.
+#   windows: the Windows quick start in Windows PowerShell, and the PC check of docs/release.md.
+# The quick starts use the published packages, as a reader does. The rest uses this commit's programs.
+name: docs
+
+on:
+  pull_request:
+    # Everything but what these checks do not read; the last pattern that matches decides. The
+    # scope workflow lists what a change skips. On main everything runs.
+    paths:
+      - '**'
+      - '!tests/**'
+      - 'tests/fixtures/*.lock'
+      - '!eval/**'
+      - '!fuzz/**'
+      - '!tools/applog-eval/**'
+      - '!tools/browser-eval/**'
+      - '!tools/collection/**'
+      - '!tools/disk-image/**'
+      - '!tools/ese-log-eval/**'
+      - '!tools/etl-eval/**'
+      - '!tools/journal-eval/**'
+      - '!tools/linux-collector/**'
+      - '!tools/linux-eval/**'
+      - '!tools/linux-vm/**'
+      - '!tools/live-eval/**'
+      - '!tools/memory-eval/**'
+      - '!tools/ntfs-eval/**'
+      - '!tools/task-bits-eval/**'
+      - '!tools/windb-eval/**'
+      - '!scripts/ci/scope*.py'
+      - '!.github/workflows/**'
+      - .github/workflows/docs.yml
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer commit on a pull request replaces the run of the older one; every commit on main
+# is run in full (as in ci.yml).
+concurrency:
+  group: docs-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  linux:
+    name: Every command of the documents, on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # actions/checkout initialises a SHA-1 repository and cannot fetch from this
+      # SHA-256 repository, so check out with plain git instead.
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install the pinned Rust toolchain and what the commands need
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          bash scripts/ci/apt.sh jq zstd xz-utils ewf-tools 7zip
+          bash scripts/ci/age.sh
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install -q --require-hashes -r tools/docs-check/requirements.txt
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+
+      - name: Links, tables, and that every command is run
+        run: python3 -I tools/docs-check/docs_check.py static
+
+      - name: Build forensicat and pounce
+        run: cargo build --locked --release --workspace
+
+      - name: The example of every artifact page
+        run: python3 -I tools/docs-check/docs_check.py examples target/release/forensicat "$RUNNER_TEMP/samples" "$RUNNER_TEMP/examples"
+
+      - name: The commands of the other documents
+        if: "!cancelled()"
+        run: python3 -I tools/docs-check/docs_check.py reference target/release "$RUNNER_TEMP/samples" "$RUNNER_TEMP/reference" --host
+
+      - name: The Linux quick start, with the published packages
+        if: "!cancelled()"
+        run: python3 -I tools/docs-check/docs_check.py guide docs/quick-start-linux.md "$RUNNER_TEMP/quick-start"
+
+  windows:
+    name: Every command of the documents, on Windows
+    runs-on: windows-2025
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install what the check needs
+        run: python -m pip install -q --require-hashes -r tools/docs-check/requirements.txt && jq --version
+
+      - name: The Windows quick start, with the published packages
+        run: python -I tools/docs-check/docs_check.py guide docs/quick-start-windows.md "$(cygpath -w "$RUNNER_TEMP/quick-start")"
+
+      - name: The commands of the other documents that need Windows
+        if: "!cancelled()"
+        run: python -I tools/docs-check/docs_check.py reference-windows "$(cygpath -w "$RUNNER_TEMP/quick-start")"

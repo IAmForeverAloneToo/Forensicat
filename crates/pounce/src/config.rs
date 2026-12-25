@@ -50,6 +50,7 @@ const KEYS: &[(&str, Shape, For)] = &[
     ("time_server", Shape::Text, For::Live),
     ("min_free_space", Shape::Size, For::Any),
     ("cleanup", Shape::Switch, For::Any),
+    ("parse", Shape::Switch, For::Any),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -287,6 +288,7 @@ mod tests {
             time_server = "ntp.example"
             min_free_space = "2GiB"
             cleanup = true
+            parse = true
         "#;
         let got = items(all.as_bytes(), Path::new("/kit")).unwrap();
         assert_eq!(got.len(), KEYS.len());
@@ -297,7 +299,7 @@ mod tests {
         assert_eq!(o.min_free_space, Some(2 << 30));
         assert_eq!(o.part_size, Some(2 << 30));
         assert_eq!(o.encrypt_to.len(), 1);
-        assert!(o.cleanup && o.no_vss && o.foreground && o.memory.lsass);
+        assert!(o.cleanup && o.parse && o.no_vss && o.foreground && o.memory.lsass);
         assert!(o.notes.is_empty(), "{:?}", o.notes);
     }
 

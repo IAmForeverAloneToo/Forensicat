@@ -75,6 +75,7 @@ import os
 import re
 import struct
 import sys
+import zlib
 import uuid
 
 EPOCH = datetime.datetime(1601, 1, 1)
@@ -1352,6 +1353,124 @@ def check_webcache_event(h, o, f):
     return probs
 
 
+def check_ual_event(h, o, f):
+    """A User Access Logging event against its file and its own body: an ESE
+    database, a leaf page, and the time is the column the field names (a
+    FILETIME; the last boot is CIM text). The values themselves are compared
+    with Plaso and dissect (tools/windb-eval)."""
+    probs = []
+    loc, b, t = o["locator"], o["user_access_logging"], o["time"]
+    if b.get("table") != loc.get("table"):
+        probs.append("body table differs from the locator")
+    h.seek(4)
+    if h.read(4) != b"\xef\xcd\xab\x89":
+        return probs + ["%s has no ESE header" % f["relative_path"]]
+    h.seek(236)
+    ps = struct.unpack("<I", h.read(4))[0]
+    h.seek((loc["page"] + 1) * ps + 36)
+    fl = h.read(4)
+    if len(fl) < 4 or not struct.unpack("<I", fl)[0] & 2:
+        probs.append("locator page %d is not a leaf page" % loc["page"])
+    if t["status"] != "valid":
+        return probs
+    _, table, col = t["field"].split()
+    v = b["columns"].get(col)
+    if table != b["table"]:
+        probs.append("time field %r is of another table" % t["field"])
+    if col == "OSLastBootUpTime":   # 20211105142036.500000+000: local time and minutes from UTC
+        d = datetime.datetime.strptime(v[:21], "%Y%m%d%H%M%S.%f") - datetime.timedelta(minutes=int(v[21:]))
+        v = ((d - datetime.datetime(1601, 1, 1)) // datetime.timedelta(microseconds=1)) * 10
+    elif b["columns"].get(col + "_utc") != t["value"]:
+        probs.append("%s_utc differs from the event time" % col)
+    if v != t["filetime"]:
+        probs.append("%s %r is not the event time %r" % (col, v, t["filetime"]))
+    return probs
+
+
+WINFILE_ARTIFACTS = ("windows_notepad", "windows_error_report")
+
+
+def check_winfile_event(h, o):
+    """A Notepad tab or window file, or an error report, read again: the
+    CRC-32 with zlib, the file's path, time and hash, the text when nothing was
+    typed after it; the report's time line."""
+    a = o["source"]["artifact"]
+    b, t = o[a], o["time"]
+    h.seek(0)
+    data = h.read()
+    if a == "windows_error_report":
+        text = data[2:].decode("utf-16-le") if data[:2] == b"\xff\xfe" else data.decode("utf-16-le", "replace")
+        name = "EventTime=" if b["kind"] == "error_report" else "UploadTime="
+        lines = [x for x in text.splitlines() if x.startswith(name)]
+        got = lines[0][len(name):] if lines else None
+        probs = [] if t["status"] != "valid" or got == str(t["filetime"]) else ["%s%s is not the event's time" % (name, got)]
+        if t["status"] == "missing" and got not in (None, "0"):
+            probs.append("the report has %s%s but the event no time" % (name, got))
+        for line, key in (("EventType=", "event_type"), ("AppPath=", "app_path"), ("ReportIdentifier=", "report_id")):
+            want = next((x[len(line):] for x in text.splitlines() if x.startswith(line)), None)
+            if b.get(key) != want:
+                probs.append("%s%s, the event says %r" % (line, want, b.get(key)))
+        return probs
+
+    at = 2
+
+    def num():
+        nonlocal at
+        v = shift = 0
+        while True:
+            c = data[at]
+            at += 1
+            v |= (c & 0x7F) << shift
+            shift += 7
+            if c < 0x80:
+                return v
+
+    if data[:2] != b"NP":
+        return ["no NP at the start"]
+    probs = []
+    if num() != b["sequence"]:
+        probs.append("sequence number differs")
+    start = at
+    second = num()
+    if b["kind"] in ("notepad_tab_state", "notepad_window"):
+        start, end = 2, at + second
+    else:
+        if (second == 1) != (b["kind"] == "notepad_file_tab"):
+            probs.append("type %d is not a %s" % (second, b["kind"]))
+        if second == 1:
+            n = num()
+            path = data[at:at + 2 * n].decode("utf-16-le", "replace")
+            at += 2 * n
+            size = num()
+            at += 2
+            when = num()
+            sha = data[at:at + 32].hex()
+            at += 34
+            if (path, size, when) != (b["path"], b["file_size"], b["file_time_raw"]):
+                probs.append("path, size or time differs from the file's")
+            if (b["file_sha256"] or "0" * 64) != sha:
+                probs.append("SHA-256 differs from the file's")
+            if t["status"] == "valid" and t["filetime"] != when:
+                probs.append("event time is not the file's %d" % when)
+        else:
+            at += 1
+        num(), num()
+        at += 3
+        n = num()
+        at += n
+        n = num()
+        text = data[at:at + 2 * n].decode("utf-16-le", "replace")
+        end = at + 2 * n + 1
+        if b["changes"] == 0 and (b["content"] or "") != text:
+            probs.append("text differs from the file's")
+        if b["changes"] and b["content_before_changes"] != text:
+            probs.append("text before the changes differs from the file's")
+    ok = zlib.crc32(data[start:end]).to_bytes(4, "big") == data[end:end + 4]
+    if ok != b.get("checksum_ok", True):
+        probs.append("CRC-32 matches: %s, the event says otherwise" % ok)
+    return probs
+
+
 PST_TIME_FIELDS = {
     "submitted": "PidTagClientSubmitTime", "delivered": "PidTagMessageDeliveryTime",
     "created": "PidTagCreationTime", "modified": "PidTagLastModificationTime",
@@ -1491,7 +1610,8 @@ def check_pst_event(h, o, f):
 
 BROWSER_ARTIFACTS = ("chromium_history", "chromium_cookies", "chromium_autofill", "chromium_extension_activity", "linux_login_database",
                      "firefox_places", "firefox_cookies", "firefox_downloads",
-                     "windows_timeline", "windows_push_notifications", "screenconnect_database")
+                     "windows_timeline", "windows_push_notifications", "windows_event_transcript",
+                     "windows_app_permissions", "windows_recall", "screenconnect_database")
 # Windows' own SQLite databases name the time column in the event's field
 # ("Timeline Activity StartTime"): the Timeline keeps Unix seconds, the
 # notification table FILETIMEs and the handler table SQLite UTC text
@@ -1499,7 +1619,7 @@ BROWSER_ARTIFACTS = ("chromium_history", "chromium_cookies", "chromium_autofill"
 # Plaso and dissect (tools/winact-eval).
 LINUX_SQLITE = ("linux_login_database",)
 NET_SQLITE = ("screenconnect_database",)   # ScreenConnect keeps .NET ticks: 100 ns since the year 1
-WINDOWS_SQLITE = ("windows_timeline", "windows_push_notifications")
+WINDOWS_SQLITE = ("windows_timeline", "windows_push_notifications", "windows_event_transcript", "windows_app_permissions", "windows_recall")
 WEBKIT_DIFF = 11644473600 * 10**7   # 1601 to 1970 in FILETIME ticks
 # (artifact, kind) -> the column the time is in. The encoding is the browser's:
 # Chromium base::Time is microseconds since 1601 (sql/statement.cc ColumnTime),
@@ -1629,8 +1749,9 @@ def check_browser_event(o, f, inp, dbs, tmp):
         v = row[col]
         if a == "windows_timeline":
             want = v * 10**7 + WEBKIT_DIFF if isinstance(v, int) else None
+        elif a == "windows_recall":
+            want = v * 10**4 + WEBKIT_DIFF if isinstance(v, int) else None   # milliseconds since 1970
         elif isinstance(v, str):
-            import datetime
             try:
                 d = datetime.datetime.fromisoformat(v.replace(" ", "T"))
                 epoch = datetime.datetime(1601, 1, 1)
@@ -1695,6 +1816,7 @@ def main(out, inp):
     pst_counts = collections.Counter()
     journal_counts = collections.Counter()
     webcache_counts = collections.Counter()
+    windb_counts = collections.Counter()
     task_bits_counts = collections.Counter()
     live_counts = collections.Counter()
     browser_counts = collections.Counter()
@@ -1757,6 +1879,12 @@ def main(out, inp):
             elif s.get("artifact") == "webcache":
                 problems.extend("event line %d: %s" % (n, p) for p in check_webcache_event(h, o, f))
                 webcache_counts[o["webcache"]["record"]] += 1
+            elif s.get("artifact") == "user_access_logging":
+                problems.extend("event line %d: %s" % (n, p) for p in check_ual_event(h, o, f))
+                windb_counts["ual " + o["user_access_logging"]["record"]] += 1
+            elif s.get("artifact") in WINFILE_ARTIFACTS:
+                problems.extend("event line %d: %s" % (n, p) for p in check_winfile_event(h, o))
+                windb_counts[o[s["artifact"]]["kind"]] += 1
             elif s.get("artifact") == "scheduled_task":
                 problems.extend("event line %d: %s" % (n, p) for p in check_task_event(h, o, f))
                 task_bits_counts["%s %s" % (o["scheduled_task"]["format"], o["scheduled_task"]["kind"])] += 1
@@ -1790,7 +1918,7 @@ def main(out, inp):
                     if ft != o["written_time"].get("filetime") and o["written_time"]["status"] == "valid":
                         problems.append("event line %d: header FILETIME %d, event says %s" % (n, ft, o["written_time"].get("filetime")))
             for tk in ("time", "written_time"):
-                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits", "live_data") + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS:
+                if tk not in o and s.get("artifact") in ("mft", "usn", "registry_hive", "srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits", "live_data", "user_access_logging") + WINFILE_ARTIFACTS + SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS:
                     continue
                 t = o[tk]
                 if t["status"] == "valid":
@@ -1803,7 +1931,7 @@ def main(out, inp):
                     problems.append("event line %d: bad time status" % n)
             key = (0, o["time"]["filetime"]) if o["time"]["status"] == "valid" else (1, 0)
             # the new artifacts break ties by the event's index in its file
-            tie = loc["item"] if s.get("artifact") in SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS + ("srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits", "live_data") else loc["file_offset"]
+            tie = loc["item"] if s.get("artifact") in SHELL_ARTIFACTS + LOG_ARTIFACTS + BROWSER_ARTIFACTS + LINUX_ARTIFACTS + APPLOG_ARTIFACTS + WINFILE_ARTIFACTS + ("srum", "outlook_pst", "etl", "webcache", "systemd_journal", "scheduled_task", "bits", "live_data", "user_access_logging") else loc["file_offset"]
             key = key + (s["relative_path"].encode("utf-8"), tie)
             if prev is not None and key < prev:
                 problems.append("event line %d: out of order" % n)
@@ -1873,6 +2001,7 @@ def main(out, inp):
         "outlook_pst_events_read_back": dict(sorted(pst_counts.items())),
         "journal_read_back": dict(sorted(journal_counts.items())),
         "webcache_events_read_back": dict(sorted(webcache_counts.items())),
+        "windows_database_events_read_back": dict(sorted(windb_counts.items())),
         "live_data_events_read_back": dict(sorted(live_counts.items())),
         "task_and_bits_events_read_back": dict(sorted(task_bits_counts.items())),
         "problems": problems[:50],

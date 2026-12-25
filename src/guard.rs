@@ -24,6 +24,11 @@ pub fn live_source_reason(input: &Path) -> Option<String> {
             "shadow-copy or device paths are not read; copy the artifacts out first".into(),
         );
     }
+    // A collection is a copy wherever it lies, and pounce, run as SYSTEM, may
+    // well have left it in C:\Windows\Temp.
+    if forensicat_core::verify::looks_like_collection(input) {
+        return None;
+    }
     if cfg!(windows) {
         // A drive root such as C:\ (normalised "c:").
         if n.len() <= 2 && n.ends_with(':') {
@@ -113,6 +118,27 @@ mod tests {
             r"\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy3\Windows"
         ))
         .is_some());
+    }
+
+    #[test]
+    fn a_collection_is_a_copy_wherever_it_lies() {
+        // by its name and its first bytes, and only the file, not the folder it is in
+        let name = "pounce_HOST_20260101T000000Z.tar.zst";
+        let shadow =
+            format!(r"\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy3\Windows\Temp\{name}");
+        assert!(live_source_reason(Path::new(&shadow)).is_some());
+        #[cfg(target_os = "linux")]
+        {
+            let d = PathBuf::from(format!("/dev/shm/forensicat-guard-{}", std::process::id()));
+            std::fs::create_dir_all(&d).unwrap();
+            let c = d.join(name);
+            std::fs::write(&c, [0x28, 0xb5, 0x2f, 0xfd, 0, 0, 0, 0]).unwrap();
+            let other = d.join("System.evtx");
+            std::fs::write(&other, b"ElfFile\0").unwrap();
+            let said = [&c, &other, &d].map(|p| live_source_reason(p).is_some());
+            std::fs::remove_dir_all(&d).unwrap();
+            assert_eq!(said, [false, true, true]);
+        }
     }
 
     #[cfg(not(windows))]

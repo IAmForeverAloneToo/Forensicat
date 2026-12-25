@@ -77,6 +77,63 @@ pub struct Made {
     pub before: Vec<String>,
 }
 
+/// How the parser that a run starts after itself (`--parse`) is doing. What
+/// becomes of it changes nothing about the collection, whose `state` is
+/// final before the parser starts.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ParseState {
+    /// The collection is not finished yet.
+    #[default]
+    Waiting,
+    Running,
+    /// Every file was read without an error.
+    Complete,
+    /// The timeline is whole, but some files could not be read, or only in
+    /// part. Most collections of a running host have one.
+    CompleteWithProblems,
+    /// There is no timeline: see `error`.
+    Failed,
+    /// It was stopped, or ended with the run.
+    Interrupted,
+    /// It was never started: see `error`.
+    NotRun,
+}
+
+impl ParseState {
+    /// Whether there is a timeline to use.
+    pub fn good(self) -> bool {
+        matches!(
+            self,
+            ParseState::Complete | ParseState::CompleteWithProblems
+        )
+    }
+    /// Whether it is still to come to an end.
+    pub fn pending(self) -> bool {
+        matches!(self, ParseState::Waiting | ParseState::Running)
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Parse {
+    pub state: ParseState,
+    /// The program, its version and its SHA-256.
+    pub parser: Option<String>,
+    pub version: Option<String>,
+    pub sha256: Option<String>,
+    pub pid: Option<u32>,
+    pub pid_start: Option<String>,
+    pub started_utc: Option<String>,
+    pub finished_utc: Option<String>,
+    /// The folder it writes to, for as long as the run knows it to be there.
+    pub output: Option<String>,
+    /// The parser's own exit code.
+    pub exit_code: Option<i32>,
+    /// The parser's last line.
+    pub said: Option<String>,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Status {
     pub format: String,
@@ -125,6 +182,9 @@ pub struct Status {
     pub parts: Vec<Part>,
     #[serde(default)]
     pub made: Vec<Made>,
+    /// With `--parse` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parse: Option<Parse>,
     pub notes: Vec<String>,
 }
 

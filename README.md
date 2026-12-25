@@ -5,10 +5,10 @@ Portable, offline command-line tools for incident responders, in two programs:
 - **`forensicat`**, the parser (this page). It reads a directory of already-collected Windows
   or Linux artifacts and produces one forensic timeline, structured errors and a coverage report. It never
   collects evidence and never reads live host logs, hives, profiles, disks or shadow copies. It is
-  one Windows x64 file, `forensicat.exe`: no installation, admin rights, Python, Docker or WSL.
+  one file, for Windows x64 or for Linux: no installation, admin rights, Python, Docker or WSL.
 - **`pounce`**, the collector, which copies a Windows or Linux host's artifacts into one hashed
   collection that `forensicat` reads ([docs/pounce.md](docs/pounce.md),
-  [Linux](docs/pounce-linux.md)).
+  [Linux](docs/pounce-linux.md)). With `--parse` it has the parser make the timeline in the same run.
 
 Forensicat was called Windows Log Parser (WLP), and the parser `wlp`, up to and including the
 v0.1.0 pre-release. Output written by `wlp` has the same content under the old names
@@ -55,6 +55,11 @@ It also reads Microsoft Defender's support logs (`MPLog`, `MPDetection`, `MpCmdR
 AnyDesk and TeamViewer, a ScreenConnect server's accounts and sessions, PowerShell's command history and
 Intune's logs: remote sessions with the other side's address, files copied, programs Defender scanned and
 what it found ([docs/app-logs.md](docs/app-logs.md)).
+From a Windows server it reads who used which role from which address (User Access Logging,
+[docs/server-access-logs.md](docs/server-access-logs.md)), and from Windows 10 and 11 the diagnostic events
+in `EventTranscript.db`, which program used the camera, the microphone or the location, unencrypted Recall
+databases, the text of Notepad's tabs, unsaved ones included, and error reports
+([docs/windows-app-activity.md](docs/windows-app-activity.md)).
 From a Linux host it reads login records (`wtmp`, `btmp`, `utmp`, `lastlog` and the databases that
 replace them), syslog files, the audit log, shell histories and package manager logs, compressed ones
 included, each with its own system's time zone; a log that writes no year or no zone gets one only
@@ -89,11 +94,12 @@ file to unpack and run, with its SHA-256 beside it:
 | Package | Program | Runs on |
 |---|---|---|
 | `forensicat-<version>-windows-x64.zip` | `forensicat.exe`, the parser | Windows x64, and Windows 11 on ARM64 |
-| `pounce-<version>-windows-x64.zip` | `pounce.exe`, the collector | the same |
+| `forensicat-<version>-linux-x86_64.tar.gz`, `forensicat-<version>-linux-aarch64.tar.gz` | `forensicat`, the parser | Linux, no library needed |
+| `pounce-<version>-windows-x64.zip` | `pounce.exe`, the collector | Windows x64, and Windows 11 on ARM64 |
 | `pounce-<version>-linux-x86_64.tar.gz`, `pounce-<version>-linux-aarch64.tar.gz` | `pounce`, the collector | Linux, no library needed |
 
-There is no Linux package of the parser: `forensicat.exe` reads Linux collections on Windows. What the
-packages hold, how they are built and checked, what is not verified, and how to check one on your own
+Version 0.2.0 and earlier have no Linux package of the parser. Every parser reads Windows and Linux
+evidence alike. What the packages hold, how they are built and checked, what is not verified, and how to check one on your own
 PC: [docs/release.md](docs/release.md).
 
 ## Usage
@@ -122,7 +128,8 @@ Forensicat refuses (exit 64, nothing written) when the output directory is insid
 other way round, when the output directory is not empty, and when the input is a live system
 location: the Windows directory (`%SystemRoot%`, which holds the live logs and hives), a drive
 root, a shadow-copy or device path, or the user profile root. On Linux and macOS it refuses `/`,
-`/proc`, `/sys` and `/dev`. Symbolic links and other special files are recorded as `excluded` and
+`/proc`, `/sys` and `/dev`. A pounce collection is a copy and is read wherever it lies, but for a
+shadow copy. Symbolic links and other special files are recorded as `excluded` and
 never followed.
 
 ### Exit status
@@ -367,6 +374,8 @@ FORENSICAT_SMALL_VOLUME=/mnt/forensicat-small FORENSICAT_PIVOT_SAMPLES=.samples-
 - [docs/srum.md](docs/srum.md): the SRUM database: why the ESE reader is `sootmark-ese`, what is read, times, names from the SOFTWARE hive, ESE logs, and the verification against Plaso, dissect.esedb and SrumECmd.
 - [docs/linux-logs.md](docs/linux-logs.md): Linux login records, syslog, audit logs, shell histories and package logs: whose time zone, which year, what is read, damage, and the verification against `last`, `ausearch`, the shells and Plaso.
 - [docs/windows-sqlite.md](docs/windows-sqlite.md): the Windows Timeline and push notification databases: what is read, times (handler times are UTC), write-ahead logs, Plaso's quirks, and the verification against Plaso and dissect.
+- [docs/server-access-logs.md](docs/server-access-logs.md): User Access Logging on Windows Server: what is read, times, role names, and the verification against Plaso and dissect.target.
+- [docs/windows-app-activity.md](docs/windows-app-activity.md): EventTranscript, app permissions, Recall, Notepad tabs and error reports: what is read and what is not, and the verification against Plaso, dissect.target and published queries.
 - [docs/webcache.md](docs/webcache.md): `WebCacheV01.dat`: tables and times, dirty and damaged databases, and the verification against Plaso, dissect.esedb and libesedb.
 - [docs/tasks-bits.md](docs/tasks-bits.md): scheduled tasks and BITS jobs: what is read, local times, deleted jobs, and the verification against Plaso, BitsParser, bits_parser, dissect and Windows itself.
 - [docs/etl.md](docs/etl.md): ETL trace logs: why Forensicat has its own reader, the source of every structure, times, what is decoded and what is not and why, damage, and the verification against dissect.etl, etl-parser and Windows' tracerpt.

@@ -1,0 +1,69 @@
+{
+ "plaso": {
+  "explanations": {
+   "_about": "Categories of tools/windb-eval/plaso_windb.py: Forensicat's User Access Logging and EventTranscript events against Plaso 20261027's on the samples of tests/fixtures/windb-samples.lock. Every event of either tool is in exactly one category. Counts are exact; a change fails CI."
+  },
+  "counts": {
+   "EventTranscript: same": 2526,
+   "UAL: a folder Plaso finds nothing in (ual/plaso)": 2,
+   "UAL: same": 79,
+   "UAL: the machine's last start, which Plaso does not read": 11
+  }
+ },
+ "dissect": {
+  "explanations": {
+   "_about": "Categories of tools/windb-eval/dissect_windb.py: Forensicat's events against dissect.target 3.25.1's on the same samples, one record per row, report or tab.",
+   "Notepad: changes after a flag that says there are none, only Forensicat applies them": "docs/windows-app-activity.md, Notepad: in these files, made with Notepad still open, changes follow although the flag before them is 0; each has its own CRC-32, which matches",
+   "Notepad: dissect stops with NotImplementedError, only Forensicat reads it": "Notepad 11.2504.62.0 writes three option bytes; dissect knows at most two. tools/verify_output.py reads the text and CRC-32 of these files again",
+   "Notepad: the cursor at the start, which dissect takes for no text, only Forensicat has it": "dissect takes the start and end of the selection for the length of the text; tools/verify_output.py reads the text of these files again",
+   "error report: a name given twice, of which dissect keeps the first, only Forensicat has both": "the report's own signature has 'OsVersion' or 'OSVersion' and Windows' part of it 'OS Version'; dissect gives both one name"
+  },
+  "counts": {
+   "Notepad, all of it typed: same": 8,
+   "Notepad, typed after a save: same": 3,
+   "Notepad: a tab's state or window file, which dissect does not read": 14,
+   "Notepad: changes after a flag that says there are none, only Forensicat applies them": 2,
+   "Notepad: dissect stops with NotImplementedError, only Forensicat reads it": 10,
+   "Notepad: same": 23,
+   "Notepad: the cursor at the start, which dissect takes for no text, only Forensicat has it": 8,
+   "UAL: same": 139,
+   "app permissions, database: same": 3,
+   "app permissions, registry: a permission without a use, no event": 127,
+   "app permissions, registry: same": 4,
+   "error report: a name given twice, of which dissect keeps the first, only Forensicat has both": 4,
+   "error report: same": 6,
+   "error report: the time it was sent, which dissect does not turn into a time": 5
+  }
+ },
+ "dissect-made": {
+  "explanations": {
+   "_about": "The same on the made-up files of tools/windb-eval/make_synthetic.py.",
+   "Notepad, typed after a save: different content, removed": "dissect applies changes to an empty text and puts the result after the text already there",
+   "app permissions, database: different path": "made up: the path's row is missing, which Forensicat shows as the row's number"
+  },
+  "counts": {
+   "Notepad, typed after a save: different content, removed": 1,
+   "Notepad, typed after a save: same": 1,
+   "app permissions, database: different path": 1,
+   "app permissions, database: same": 4,
+   "error report: same": 2
+  }
+ },
+ "recall": {
+  "explanations": {
+   "_about": "Categories of tools/windb-eval/recall_sql.py: Forensicat's Recall events against TotalRecall's and Velociraptor's published queries on the made-up database."
+  },
+  "counts": {
+   "file alone, TotalRecall's text: same": 2,
+   "file alone, TotalRecall's windows and images: same": 5,
+   "file alone, Velociraptor's captures: same": 2,
+   "file alone, Velociraptor's window events: same": 6,
+   "with the log, TotalRecall's text: same": 2,
+   "with the log, TotalRecall's windows and images: same": 6,
+   "with the log, Velociraptor's captures: same": 2,
+   "with the log, Velociraptor's window events: a window number two programs used, neither named here": 1,
+   "with the log, Velociraptor's window events: a window number two programs used, the event's own program among them": 2,
+   "with the log, Velociraptor's window events: same": 5
+  }
+ }
+}

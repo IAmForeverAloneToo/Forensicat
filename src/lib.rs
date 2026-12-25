@@ -31,6 +31,7 @@ pub mod sigma;
 pub mod sorter;
 pub mod srum;
 pub mod timefmt;
+pub mod ual;
 pub mod usn_source;
 pub mod webcache;
 pub mod zip_input;

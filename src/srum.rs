@@ -589,19 +589,23 @@ pub enum Outcome {
     WebCache,
     /// Read as BITS (`crate::bits`; events and errors written).
     Bits,
+    /// Read as User Access Logging (`crate::ual`; events and errors written).
+    Ual,
 }
 
 /// The paired SOFTWARE hive, or why there is none.
 pub type SoftwareChoice<'a> = Result<(&'a SoftwareHive, &'static str), String>;
 
 /// Read one SRUM database. `sidecars` are the ESE files collected beside
-/// it (relative paths). Writes nothing unless the outcome is
+/// it (relative paths), `roles` the names of a server's roles found there
+/// (`crate::ual`). Writes nothing unless the outcome is
 /// [`Outcome::Srum`].
 pub fn process<S: Sink>(
     path: &Path,
     src: &SourceRef,
     sidecars: &[String],
     software: SoftwareChoice,
+    roles: Option<&crate::ual::Roles>,
     sink: &mut S,
 ) -> io::Result<(Stats, Outcome)> {
     let size = match std::fs::metadata(path) {
@@ -638,6 +642,13 @@ pub fn process<S: Sink>(
         let mut em = Emitter::new(&bsrc, sink);
         crate::bits::decode(&db, &data, sidecars, &mut em)?;
         return Ok((em.stats, Outcome::Bits));
+    }
+    if db.table(ID_MAP_TABLE).is_none() && crate::ual::is_ual(&db) {
+        let mut usrc = src.clone();
+        usrc.artifact = crate::ual::ARTIFACT;
+        let mut em = Emitter::new(&usrc, sink);
+        crate::ual::decode(&db, sidecars, roles, &mut em)?;
+        return Ok((em.stats, Outcome::Ual));
     }
     if db.table(ID_MAP_TABLE).is_none() {
         let names = db

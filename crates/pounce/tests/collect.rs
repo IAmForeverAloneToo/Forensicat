@@ -460,6 +460,9 @@ fn keys_are_found_wherever_they_hide() {
             ],
         ),
     ] {
+        if os == "linux" && cfg!(windows) {
+            continue; // a Linux tree is read on Linux only
+        }
         let src = tmp(&format!("hide-src-{os}"));
         if os == "windows" {
             windows_tree(&src);

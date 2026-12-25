@@ -55,7 +55,7 @@ jobs:
               --jq '"\(.conclusion): \(.name)"'
           done < "$RUNNER_TEMP/skipped.txt"
 
-      # The release packages hold README.md and every docs/*.md: a change of documents alone skips
+      # The release packages hold README.md and every document under docs: a change of documents alone skips
       # the packaging, so check here that they can be packaged (with a stand-in program).
       - name: The documents fit the release packages
         run: |
@@ -64,3 +64,8 @@ jobs:
             python3 -I "$GITHUB_WORKSPACE/tools/package_release.py" build --repo "$GITHUB_WORKSPACE" --package "$p" --exe stand-in.exe --stand-in \
               --licenses none.txt --build-info none.txt --timestamp 2026-01-01T00:00:00Z --out-dir stand-in
           done
+
+      # Also in docs.yml, which a change of another workflow does not run. The list of what runs each
+      # command of the documents names steps of the workflows.
+      - name: The documents' links and tables, and that every command in them is run
+        run: python3 -I tools/docs-check/docs_check.py static

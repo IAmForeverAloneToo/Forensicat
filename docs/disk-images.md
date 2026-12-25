@@ -4,10 +4,10 @@
 FAT and exFAT volume in place, and decodes the same artifacts it decodes in a collected folder.
 Each NTFS volume's Volume Shadow Copies are read too, each as a separate evidence instance.
 
-```
-forensicat timeline HOST.E01 --out case-out                 # E01 (+ .E02 ...), found beside it
-forensicat timeline HOST.vhdx --out case-out --no-vss       # the live volumes only
-forensicat timeline HOST.raw --out case-out --image-files all
+```sh
+forensicat timeline HOST.E01 --out from-e01                 # E01 (+ .E02 ...), found beside it
+forensicat timeline HOST.vhdx --out from-vhdx --no-vss      # the live volumes only
+forensicat timeline HOST.raw --out from-raw --image-files all
 ```
 
 Forensicat never opens a live disk, a live volume or a live shadow copy: device and shadow copy paths

@@ -33,7 +33,7 @@ the log itself states, or else with the collection's own time zone (from its SYS
 Microsoft does not document the format. Each start of the service writes the same moment twice, in
 local time and in UTC:
 
-```
+```text
 Started On 07-01-2024 08:00:00
 Current time: 07/01/2024 06:00:00.123456700 UTC (22593 ms since boot)
 ```

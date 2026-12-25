@@ -2,9 +2,9 @@
 
 `forensicat timeline` takes either a collection directory or a ZIP of one:
 
-```
-forensicat timeline DFIR_HOST_20260820_010101.zip --out case-out
-forensicat timeline DFIR_HOST_20260820_010101     --out case-out
+```sh
+forensicat timeline DFIR_HOST_20260820_010101.zip --out from-zip
+forensicat timeline DFIR_HOST_20260820_010101     --out from-folder
 ```
 
 Both runs give the same `timeline.jsonl`, `errors.jsonl`, `report.md`, exports and pivots, byte

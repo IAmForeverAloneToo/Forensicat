@@ -31,6 +31,7 @@ on:
       - '!tools/memory-eval/**'
       - '!tools/task-bits-eval/**'
       - '!tools/windb-eval/**'
+      - '!tools/docs-check/**'
       - '!scripts/ci/scope*.py'
       - '!.github/workflows/**'
       - .github/workflows/ntfs.yml

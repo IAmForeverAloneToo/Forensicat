@@ -6,7 +6,7 @@
 //! (`ERROR_DISK_FULL` / `ENOSPC`), with no fault injection. A bisection over
 //! the free space finds a run that fails in every write phase, in order:
 //! timeline.jsonl, errors.jsonl, timeline.l2t.csv, timeline.body, the pivot
-//! files, report.md and manifest.json (finalization), and one that succeeds.
+//! files, the table of programs, report.md and manifest.json (finalization), and one that succeeds.
 //!
 //! Every failed run must: exit 2; say FAILED and never "complete"; print
 //! nothing on stdout; leave the file it failed on absent under its final name;
@@ -27,13 +27,14 @@ use std::process::Output;
 use common::*;
 
 /// Write phases in the order Forensicat writes them; `SUCCESS` is a complete run.
-const PHASES: [&str; 8] = [
+const PHASES: [&str; 9] = [
     "before any output (decode, sort spill)",
     "timeline.jsonl",
     "errors.jsonl",
     "timeline.l2t.csv",
     "timeline.body",
     "pivots",
+    "programs",
     "report.md",
     "manifest.json",
 ];
@@ -57,7 +58,11 @@ fn phase_files(p: usize) -> Vec<String> {
         .iter()
         .map(|n| format!("pivots/{n}.jsonl"))
         .collect(),
-        6 => vec!["report.md".into()],
+        6 => vec![
+            "programs/programs.jsonl".into(),
+            "programs/programs.csv".into(),
+        ],
+        7 => vec!["report.md".into()],
         _ => vec![],
     }
 }
@@ -66,8 +71,10 @@ fn phase_files(p: usize) -> Vec<String> {
 fn phase_of(msg: &str) -> usize {
     let starts = |p: &str| msg.starts_with(p);
     if starts("manifest.json") {
-        7
+        8
     } else if starts("report.md") {
+        7
+    } else if starts("programs") {
         6
     } else if starts("pivots") {
         5
@@ -307,7 +314,7 @@ impl Volume {
 
 fn read_tree(out: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut m = BTreeMap::new();
-    for p in (1..=6).flat_map(phase_files) {
+    for p in (1..=7).flat_map(phase_files) {
         if let Ok(b) = fs::read(out.join(&p)) {
             m.insert(p, b);
         }
@@ -357,7 +364,7 @@ fn check(out: &Path, o: &Output, baseline: &BTreeMap<String, Vec<u8>>, what: &st
             );
         }
     }
-    for p in phase + 1..=6 {
+    for p in phase + 1..=7 {
         for f in phase_files(p) {
             assert!(
                 !present.contains_key(&f),
@@ -366,7 +373,9 @@ fn check(out: &Path, o: &Output, baseline: &BTreeMap<String, Vec<u8>>, what: &st
         }
     }
     for f in phase_files(phase) {
-        let named = msg.starts_with(&f) || msg.starts_with(&format!("pivots: {f}"));
+        let named = [&f, &format!("pivots: {f}"), &format!("programs: {f}")]
+            .iter()
+            .any(|n| msg.starts_with(*n));
         assert!(
             !(named && present.contains_key(&f)),
             "{ctx}\n{f} failed but exists"
@@ -411,7 +420,7 @@ impl Case<'_> {
             );
         }
         let baseline = read_tree(&out);
-        assert_eq!(baseline.len(), 11, "{name}: {:?}", baseline.keys());
+        assert_eq!(baseline.len(), 13, "{name}: {:?}", baseline.keys());
         let total = walk_size(&out);
         vol.remove_out(&out);
         let mut c = Case {
@@ -495,7 +504,8 @@ fn synth_mft(dir: &Path) {
 /// - `mft`: the synthetic `$MFT`, whose l2tcsv and body file rows are larger
 ///   than its timeline lines: timeline.jsonl, timeline.l2t.csv,
 ///   timeline.body, report.md, manifest.json.
-/// - `pivots`: the attack samples (rows in all six pivots) and two `$MFT`s.
+/// - `pivots`: the attack samples (rows in all six pivots, and programs that ran)
+///   and two `$MFT`s: the pivot files, and the table of programs with its work files.
 /// - `errors`: 4,000 damaged logs and no events, so errors.jsonl (1.5 MB) is the
 ///   bulk and outgrows the 1 MiB write buffer while the sorted runs still exist.
 #[test]
@@ -518,10 +528,10 @@ fn disk_full_in_every_write_phase_is_surfaced() {
     let mut cases = Vec::new();
 
     let mut c = Case::new(&mut vol, "mft", mft_in.clone());
-    c.find(&mut vol, &[1, 3, 4, 6, 7]);
+    c.find(&mut vol, &[1, 3, 4, 7, 8]);
     cases.push(c);
     let mut c = Case::new(&mut vol, "pivots", piv_in.clone());
-    c.find(&mut vol, &[5]);
+    c.find(&mut vol, &[5, 6]);
     cases.push(c);
     let mut c = Case::new(&mut vol, "errors", err_in.clone());
     c.find(&mut vol, &[2]);

@@ -142,6 +142,7 @@ run that fails in each write phase, in the order Forensicat writes:
 | `errors.jsonl` | 4,000 damaged logs and no events |
 | `timeline.l2t.csv`, `timeline.body` | synthetic `$MFT` (its export rows outweigh its timeline lines) |
 | `pivots/*.jsonl` | the pinned attack samples and two synthetic `$MFT`s |
+| `programs/programs.jsonl`, `programs/programs.csv`, and the work files they are made from | the same |
 | `report.md`, `manifest.json` (finalization) | synthetic `$MFT` |
 | complete | every input, with enough space |
 
@@ -466,6 +467,20 @@ dissect.target and the published Recall queries, with every difference in a coun
 only: the tests on Windows. Not verified, above all Recall against a real database:
 [windows-app-activity.md](windows-app-activity.md#not-verified-and-not-read).
 
+## One row per program
+
+The rules, the limits and the checks are in [programs.md](programs.md). Run locally on Linux:
+
+- `tests/programs.rs`: the named cases, and random timelines (28 kinds of record, thousands of seeds during
+  development, 80 in CI), each of which `tools/verify_programs.py` must turn into the same rows as the parser.
+- `tools/verify_programs.py` on the output of every public sample set, damaged copies included: every field of every row made
+  again from the timeline, 0 problems. The numbers of rows, runs and signs per source that each set must give are
+  in `tests/fixtures/programs-expected.json`.
+- The same files with 1 and 7 workers and with less sort memory.
+
+Run in CI only: the same checks natively on Windows, and the live data of the runners. Not verified: Task Scheduler
+events 129 and 200 and Recall on real records, of which there is no public sample.
+
 ## Windows Timeline, push notifications and WebCache
 
 The checks and their results on the 28 pinned files are in
@@ -546,9 +561,9 @@ hash Windows gave it. How each is checked, with the local results, and the known
 <a id="ci-layout"></a>
 ## Speed
 
-Once `timeline.jsonl` is written, the exports, the pivots, the Sigma hits, the joins of running
-processes and the checks that read all of them back work on every core. The bytes written are the
-same as when one core did it. Measured on a cloud machine with 4 cores (Intel Xeon, 2.1 GHz) with
+Once `timeline.jsonl` is written, the exports, the pivots, the Sigma hits, the table of programs, the
+joins of running processes and the checks that read them back work on every core. The bytes written
+are the same as when one core did it. Measured on a cloud machine with 4 cores (Intel Xeon, 2.1 GHz) with
 public samples only, the program before this change (commit 3e81ab2) against the one after it:
 
 | Input | Events | Before | After |

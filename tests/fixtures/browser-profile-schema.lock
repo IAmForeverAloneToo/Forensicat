@@ -1,0 +1,13 @@
+# What tools/browser-eval/make_profile.py and sqlecmd_profile.py need (docs/browser-profile.md). Not
+# redistributed here: scripts/fetch-samples.sh .samples-browser-profile-schema
+# tests/fixtures/browser-profile-schema.lock fetches them.
+# Chromium's own test databases as SQL (chromium/chromium, BSD-3-Clause), and the queries of
+# SQLECmd's maps (EricZimmerman/SQLECmd, MIT).
+# columns: local_path<TAB>upstream_repo<TAB>commit<TAB>upstream_path<TAB>bytes<TAB>sha256
+Shortcuts.v1.sql	chromium/chromium	320e043c27115e490236803d38a3bac84239eff5	components/test/data/omnibox/Shortcuts.v1.sql	2277	2e785c192ec3b7554f5d3d45e75af9b7ee94c53d40548afcf622c98f91683996
+TopSites.v5.sql	chromium/chromium	320e043c27115e490236803d38a3bac84239eff5	components/test/data/history/TopSites.v5.sql	705	6586038a90ad2fdb052f91c1b2edae687f8c24f2c84fa3c2bc92689635a1bcf2
+v9.sql	chromium/chromium	320e043c27115e490236803d38a3bac84239eff5	content/test/data/btm/v9.sql	1712	92270592c6a7edfde1f7eedb70b500f5833da244e6400d00c23ae6db5aa13cea
+Favicons.v8.sql	chromium/chromium	320e043c27115e490236803d38a3bac84239eff5	components/test/data/history/Favicons.v8.sql	2124	bf1f1284f2de5f4dc50bda1c4bf8e011661d13fb93ebf1a2351dc1271297e36a
+Windows_ChromiumBrowser_Favicons.smap	EricZimmerman/SQLECmd	f6898cfb1ea7ed5c747ffaddceac93b9b9126400	SQLMap/Maps/Windows_ChromiumBrowser_Favicons.smap	1875	563e75a496802a079d25e65430b7323565207c85419b1ff3e9807098d817ef61
+Windows_EdgeBrowser_Collections.smap	EricZimmerman/SQLECmd	f6898cfb1ea7ed5c747ffaddceac93b9b9126400	SQLMap/Maps/Windows_EdgeBrowser_Collections.smap	4854	bc599bd3ef2f6c769addeed1ea3a3d5694f768779362e06e9ad6ae3a85165b84
+Windows_Firefox_Favicons.smap	EricZimmerman/SQLECmd	f6898cfb1ea7ed5c747ffaddceac93b9b9126400	SQLMap/Maps/Windows_Firefox_Favicons.smap	1532	794b9578352d64117f874eb9cf8f2a7a5b6d2ed42bd11484db2a3e7ff89bd9ee

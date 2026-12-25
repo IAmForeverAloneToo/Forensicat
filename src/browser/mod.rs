@@ -21,6 +21,11 @@
 //! One event per set time of a record; a record with no set time gives one
 //! event whose time is missing, so it is not lost.
 
+pub mod cache;
+pub mod files;
+mod pickle;
+pub mod profile;
+pub mod sessions;
 pub mod sqlite;
 pub mod winapps;
 pub mod windows;
@@ -57,7 +62,7 @@ pub const SQLITE_SIDECAR: &str = "sqlite_sidecar";
 /// and Linux's lastlog2 and
 /// wtmpdb (`crate::linux::databases`), which use the same
 /// reader, views and record locator.
-pub const ARTIFACTS: [&str; 14] = [
+pub const ARTIFACTS: [&str; 27] = [
     CHROMIUM_HISTORY,
     CHROMIUM_COOKIES,
     CHROMIUM_AUTOFILL,
@@ -72,7 +77,36 @@ pub const ARTIFACTS: [&str; 14] = [
     winapps::RECALL,
     crate::linux::LOGIN_DATABASE,
     crate::applogs::SCREENCONNECT_DATABASE,
+    profile::LOGINS,
+    profile::TOP_SITES,
+    profile::SHORTCUTS,
+    profile::FAVICONS,
+    profile::MEDIA_HISTORY,
+    profile::ACTION_PREDICTOR,
+    profile::SITE_INTERACTIONS,
+    profile::EDGE_COLLECTIONS,
+    profile::FORM_HISTORY,
+    profile::PERMISSIONS,
+    profile::FIREFOX_FAVICONS,
+    profile::CONTENT_PREFS,
+    cache::CHROMIUM_CACHE,
 ];
+
+/// The artifacts read from files that are not databases ([`files`],
+/// [`sessions`], [`cache`]). `chromium_cache` and `firefox_logins` have both
+/// forms.
+pub const FILE_ARTIFACTS: [&str; 8] = [
+    files::PREFERENCES,
+    files::BOOKMARKS,
+    files::FIREFOX_LOGINS,
+    files::FIREFOX_ADDONS,
+    sessions::CHROMIUM_SESSIONS,
+    sessions::FIREFOX_SESSION,
+    cache::CHROMIUM_CACHE,
+    cache::FIREFOX_CACHE,
+];
+
+pub const FILE_DECODER: &str = "Forensicat's browser file readers (src/browser/files.rs, sessions.rs, cache.rs, after the browsers' own sources)";
 
 /// The reader named in the report; `sqlite_version_is_the_one_named` checks
 /// the SQLite version against the library actually linked.
@@ -166,6 +200,8 @@ pub enum Db {
     Wtmpdb,
     /// `Session.db`, see `crate::applogs::screenconnect`.
     ScreenConnect,
+    /// The other databases of a browser profile, see [`profile`].
+    Profile(profile::ProfileDb),
 }
 
 impl Db {
@@ -185,6 +221,15 @@ impl Db {
             Db::Recall => winapps::RECALL,
             Db::Lastlog2 | Db::Wtmpdb => crate::linux::LOGIN_DATABASE,
             Db::ScreenConnect => crate::applogs::SCREENCONNECT_DATABASE,
+            Db::Profile(p) => p.artifact(),
+        }
+    }
+
+    /// The database's name in the manifest and in messages.
+    pub fn name(self) -> String {
+        match self {
+            Db::Profile(p) => format!("{p:?}"),
+            _ => format!("{self:?}"),
         }
     }
 }
@@ -318,6 +363,7 @@ pub fn identify(s: &Schema) -> Option<Db> {
         .or_else(|| winapps::identify(s))
         .or_else(|| crate::linux::databases::identify(s))
         .or_else(|| crate::applogs::screenconnect::identify(s))
+        .or_else(|| profile::identify(s).map(Db::Profile))
 }
 
 /// How a time column is encoded.
@@ -325,6 +371,8 @@ pub fn identify(s: &Schema) -> Option<Db> {
 pub enum Enc {
     /// Microseconds since 1601-01-01 UTC (Chromium `base::Time`).
     WebKit,
+    /// Seconds since 1601-01-01 UTC.
+    WebKitSeconds,
     /// Microseconds since 1970-01-01 UTC (Firefox `PRTime`).
     UnixMicros,
     UnixMillis,
@@ -342,6 +390,7 @@ impl Enc {
     fn name(self) -> &'static str {
         match self {
             Enc::WebKit => "microseconds since 1601-01-01 UTC",
+            Enc::WebKitSeconds => "seconds since 1601-01-01 UTC",
             Enc::UnixMicros => "microseconds since 1970-01-01 UTC",
             Enc::UnixMillis => "milliseconds since 1970-01-01 UTC",
             Enc::UnixSeconds => "seconds since 1970-01-01 UTC",
@@ -354,6 +403,7 @@ impl Enc {
     pub fn ticks(self, v: i64) -> Option<i64> {
         match self {
             Enc::WebKit => v.checked_mul(10),
+            Enc::WebKitSeconds => v.checked_mul(10_000_000),
             Enc::UnixMicros => v.checked_mul(10)?.checked_add(FILETIME_UNIX_DIFF_TICKS),
             Enc::UnixMillis => v.checked_mul(10_000)?.checked_add(FILETIME_UNIX_DIFF_TICKS),
             Enc::UnixSeconds => v
@@ -495,6 +545,7 @@ pub fn queries(db: Db, s: &Schema, user_version: i64) -> Vec<Query> {
         Db::EventTranscript | Db::AppPermissions | Db::Recall => winapps::queries(db, s),
         Db::Lastlog2 | Db::Wtmpdb => crate::linux::databases::queries(db),
         Db::ScreenConnect => crate::applogs::screenconnect::queries(s),
+        Db::Profile(p) => profile::queries(p, s),
         Db::ChromiumCookies => {
             let mut q = Q::new("cookie", "cookies", "cookies")
                 .c("cookies.creation_utc", "creation_utc")
@@ -1227,6 +1278,7 @@ fn enrich(db: Db, record: &str, body: &mut Map<String, Value>) {
         }
         (Db::Lastlog2 | Db::Wtmpdb, _) => crate::linux::databases::enrich(db, body),
         (Db::ScreenConnect, _) => crate::applogs::screenconnect::enrich(record, body),
+        (Db::Profile(p), _) => profile::enrich(p, record, body),
         (Db::ChromiumHistory, "visit") => {
             if let Some(t) = int(body, "transition") {
                 let core = (t & 0xff) as u8;
@@ -1682,7 +1734,7 @@ fn emit_row<S: Sink>(
     loc.insert("table".into(), json!(q.table));
     loc.insert("rowid".into(), rowid);
     loc.insert("view".into(), json!(view.name()));
-    let times: Vec<(TimeField, &'static str)> = q
+    let mut times: Vec<(TimeField, &'static str)> = q
         .times
         .iter()
         .map(|t| {
@@ -1690,38 +1742,16 @@ fn emit_row<S: Sink>(
             let kind = match db {
                 Db::Wtmpdb => crate::linux::databases::kind(&body, t.kind),
                 Db::ScreenConnect => crate::applogs::screenconnect::kind(&body, t.kind),
+                Db::Profile(_) => profile::kind(&body, t.kind),
                 _ => t.kind,
             };
             (time_of(v, t.enc, t.field), kind)
         })
         .collect();
-    let any = times
-        .iter()
-        .any(|(t, _)| t.status != crate::timefmt::TimeStatus::Missing);
-    let mut emitted = false;
-    for (t, kind) in &times {
-        if t.status == crate::timefmt::TimeStatus::Missing {
-            continue;
-        }
-        let mut b = body.clone();
-        b.insert("kind".into(), json!(kind));
-        em.event(t.clone(), loc.clone(), kind, Value::Object(b), Vec::new())?;
-        emitted = true;
+    if let Db::Profile(p) = db {
+        times.extend(profile::extra_times(p, &body));
     }
-    if !any && !emitted {
-        if let Some((t, kind)) = times.into_iter().next() {
-            let mut b = body;
-            b.insert("kind".into(), json!(kind));
-            em.event(
-                t,
-                loc,
-                kind,
-                Value::Object(b),
-                vec!["the record has no time set".into()],
-            )?;
-        }
-    }
-    Ok(())
+    files::emit_times(em, loc, body, times)
 }
 
 /// Reads `PRAGMA user_version`, the page size and, for Chromium, the

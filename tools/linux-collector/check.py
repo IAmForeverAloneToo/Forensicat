@@ -146,6 +146,8 @@ if a.planted:
                   ".mozilla/firefox/ab12.default/places.sqlite-wal", ".config/google-chrome/Local State",
                   ".config/google-chrome/Default/History", ".config/google-chrome/Default/History-wal",
                   ".config/google-chrome/Default/Network/Cookies", ".config/google-chrome/Profile 1/Bookmarks",
+                  ".mozilla/firefox/ab12.default/logins.db", ".config/google-chrome/Default/DIPS",
+                  ".config/google-chrome/Default/Secure Preferences",
                   ".vscode-server/data/logs/20261223T000000/remoteagent.log",
                   ".vscode-server/extensions/extensions.json", ".vscode/cli/code_tunnel.json",
                   ".config/gh/config.yml", ".claude/settings.json", ".claude/hooks/pre/run.sh",

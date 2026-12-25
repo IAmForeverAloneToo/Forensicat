@@ -1,0 +1,119 @@
+{
+ "plaso": {
+  "explanations": {
+   "_about": "Categories of tools/browser-eval/plaso_profile.py: Forensicat's events against Plaso 20261027's on the samples of tests/fixtures/browser-files-samples.lock. Every event of either tool is in exactly one category. Counts are exact; a change fails CI.",
+   "cache2: only Forensicat has it": "plaso/firefox_cache/cache2: 0FC75AE... and FIXTURE... hold the entries' metadata; Plaso opens the first as gzip and leaves out the second, whose name is not hexadecimal. tools/verify_output.py reads both again",
+   "cache2: only Plaso has it": "an expiration time of 4294967295 (nsICacheEntry::NO_EXPIRATION_TIME), which Forensicat does not take for a time",
+   "cache: only Forensicat has it": "the entry's key lies outside its record (long_key); Plaso gives an empty one, the next category",
+   "cache: only Plaso has it": "the same two entries without their key"
+  },
+  "counts": {
+   "Firefox's cache before version 32, which Forensicat says it does not read": 1668,
+   "browser events: same": 3,
+   "cache2: only Forensicat has it": 5,
+   "cache2: only Plaso has it": 2,
+   "cache2: same": 7,
+   "cache: cache_entry_used, which Plaso does not read": 217,
+   "cache: cache_response, which Plaso does not read": 217,
+   "cache: only Forensicat has it": 2,
+   "cache: only Plaso has it": 2,
+   "cache: same": 215,
+   "extensions: same": 20,
+   "preferences: a file Plaso's parser does not take, without a browser or extensions part": 152,
+   "preferences: browser_closed, which Plaso does not read": 1,
+   "preferences: browser_session, which Plaso does not read": 38,
+   "preferences: download_completed, which Plaso does not read": 3,
+   "preferences: profile_created, which Plaso does not read": 5,
+   "preferences: profile_last_used, which Plaso does not read": 3,
+   "preferences: site_permission_set, which Plaso does not read": 31,
+   "preferences: site_used, which Plaso does not read": 10,
+   "site settings: same": 7
+  }
+ },
+ "hindsight": {
+  "explanations": {
+   "_about": "Categories of tools/browser-eval/hindsight_profile.py: the same events against Hindsight 2026.11's (commit 94245ad, 2026-12-23)."
+  },
+  "counts": {
+   "cache: cache_entry_created, which Hindsight has no row for": 217,
+   "cache: cache_entry_expires, compared with Plaso": 2,
+   "cache: cache_entry_modified, compared with Plaso": 5,
+   "cache: cache_entry_used, which Hindsight has no row for": 217,
+   "cache: same": 222,
+   "extensions: Hindsight's inventory, whose times are compared": 55,
+   "extensions: in Opera's own list, which Hindsight does not read": 66,
+   "extensions: in Preferences, where Hindsight does not look": 20,
+   "extensions: last updated when it was installed, for which Hindsight has one row": 29,
+   "extensions: one without a time, which Hindsight has no row for": 25,
+   "extensions: same": 42,
+   "logins: Hindsight's second row, for the password": 14,
+   "logins: login_password_changed at the time it was saved, for which Hindsight has one row": 5,
+   "logins: login_password_changed, which Hindsight has no row for": 14,
+   "logins: login_used at the time it was saved, for which Hindsight has one row": 5,
+   "logins: same": 23,
+   "preferences: Hindsight's table of settings, without times": 30,
+   "preferences: a profile whose file has no creation time, which Hindsight has no row for": 2,
+   "preferences: a setting deeper than Hindsight looks": 2,
+   "preferences: a time of the browser's own housekeeping, which Forensicat leaves out": 50,
+   "preferences: same": 50,
+   "site settings: last_used, which Hindsight has no row for": 7,
+   "site settings: same": 41
+  }
+ },
+ "hindsight-made": {
+  "explanations": {
+   "_about": "The same on the made-up profiles of tools/browser-eval/make_profile.py.",
+   "favicons: pages: only Hindsight has it": "Hindsight has a row for each icon of a page, Forensicat one for the page with all its icons",
+   "permissions: only Forensicat has it": "moz_hosts, the table of Firefox 41 and earlier, which Hindsight does not read",
+   "favicons: Hindsight reads Firefox's only": "Chromium's Favicons are compared with the queries of SQLECmd's maps"
+  },
+  "counts": {
+   "action predictor: same": 2,
+   "bookmarks: bookmark_folder_modified, which Hindsight has no row for": 1,
+   "bookmarks: bookmark_used, which Hindsight has no row for": 2,
+   "bookmarks: same": 4,
+   "cache: an entry without a response, which Hindsight leaves out": 1,
+   "cache: same": 2,
+   "favicons: Hindsight reads Firefox's only": 7,
+   "favicons: an icon of no page, which Hindsight has no row for": 1,
+   "favicons: pages: only Hindsight has it": 1,
+   "favicons: pages: same": 1,
+   "form history: form_text_deleted, which Hindsight has no row for": 1,
+   "form history: form_text_last_used, which Hindsight has no row for": 1,
+   "form history: same": 1,
+   "logins: logins.db, which Hindsight does not read": 3,
+   "media history: a session, which Hindsight joins to the playback": 1,
+   "media history: same": 2,
+   "permissions: only Forensicat has it": 1,
+   "permissions: same": 2,
+   "sessions: Hindsight's summary of a window, whose pages are compared": 1,
+   "sessions: a page written again, the same page and time in Hindsight's rows": 1,
+   "sessions: pages: same": 3,
+   "sessions: tabs and windows: same": 4,
+   "shortcuts: same": 8,
+   "site interactions: same": 12,
+   "top sites: same": 3
+  }
+ },
+ "dissect": {
+  "explanations": {
+   "_about": "Categories of tools/browser-eval/dissect_profile.py: saved logins and Firefox add-ons against dissect.target 3.25.1's on the public samples."
+  },
+  "counts": {
+   "extensions: in Chromium's Preferences, at which dissect stops; compared with Hindsight": 171,
+   "extensions: same": 11,
+   "logins.json: a login, for which dissect needs the profile's key; compared with Hindsight": 18,
+   "logins: same": 29
+  }
+ },
+ "sqlecmd-made": {
+  "explanations": {
+   "_about": "Categories of tools/browser-eval/sqlecmd_profile.py: page icons and Edge collections against the queries of SQLECmd's maps (commit f6898cf) on the made-up profiles."
+  },
+  "counts": {
+   "collections: same": 6,
+   "page icons: an icon of no page, which the map leaves out": 3,
+   "page icons: same": 6
+  }
+ }
+}

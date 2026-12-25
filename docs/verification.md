@@ -401,10 +401,21 @@ The checks, their results on the 24 pinned databases and on the synthetic write-
 journal tree, and every difference from Plaso and from Hindsight are in
 [browser.md](browser.md#verification). Run locally on Linux: the synthetic tests
 (`tests/browser.rs`), the public-sample test (`tests/browser_samples.rs`), the independent re-read
-with Python's `sqlite3` (`tools/verify_output.py`, all 2,908 public and 44 synthetic events read
+with Python's `sqlite3` (`tools/verify_output.py`, all 2,914 public and 44 synthetic events read
 back), the synthetic tree's own ground truth (`make_synthetic.py check`, 44 of 44), the pivot
 check, the Plaso comparisons (event by event, and l2tcsv) and the Hindsight comparison, each with
 every difference in an explained category. Not verified outside CI: the native Windows runs.
+
+## The other files of a browser profile
+
+The checks and their results are in [browser-profile.md](browser-profile.md#verification). Run locally on
+Linux: `tests/browser_files.rs`, the sample test (`tests/browser_files_samples.rs`), the independent output
+check (`tools/verify_output.py`, all 994 events of the 38 pinned files and 71 made-up ones), the export check,
+`tools/browser-eval/run_profile.sh` (Plaso, Hindsight, dissect.target and SQLECmd's queries, with every
+difference in a counted category) and profiles made with Chrome 159 and Firefox 162
+(`tools/browser-eval/live.sh`). Run in CI only: the tests on Windows, and profiles made there with Chrome,
+Edge and Firefox. Not verified, above all Edge's collections against a real database:
+[browser-profile.md](browser-profile.md#not-verified-and-not-read).
 
 ## SRUM
 
@@ -567,9 +578,9 @@ and a short last job compares their outputs:
 | `ez-reference` | `windows-build` | Eric Zimmerman's tools |
 
 The collector, live data, memory capture, ETL, disk image, systemd journal, scheduled task and BITS,
-Linux log, application log and Windows database checks have workflows of their own (`collector.yml`, `linux-collector.yml`,
-`live-data.yml`, `memory.yml`, `etl.yml`, `disk-image.yml`, `journal.yml`, `tasks-bits.yml`,
-`linux-logs.yml`, `app-logs.yml`, `windb.yml`).
+Linux log, application log, Windows database and browser file checks have workflows of their own
+(`collector.yml`, `linux-collector.yml`, `live-data.yml`, `memory.yml`, `etl.yml`, `disk-image.yml`, `journal.yml`, `tasks-bits.yml`,
+`linux-logs.yml`, `app-logs.yml`, `windb.yml`, `browser-files.yml`).
 
 `linux-vm.yml` boots ten Linux systems and tests `pounce` in each
 ([pounce-linux.md](pounce-linux.md#virtual-machines)). It is the one workflow that names what it

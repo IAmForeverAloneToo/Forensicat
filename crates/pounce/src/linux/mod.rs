@@ -374,6 +374,17 @@ pub fn looks_like_linux(root: &Path) -> bool {
         })
 }
 
+/// What `fuzz.rs` gives random bytes to.
+#[cfg(fuzzing)]
+pub fn fuzz(what: &str, b: &[u8]) {
+    match what {
+        "walk" => walk::fuzz(b),
+        "shadow" => targets::fuzz(b),
+        "maps" => memory::fuzz(b),
+        _ => live::fuzz(what, b),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

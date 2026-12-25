@@ -10,6 +10,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use forensicat_core::manifest::FileRecord;
+use forensicat_core::private;
 use forensicat_core::status::{Parse, ParseState, State, Status};
 use forensicat_core::writer::sha256_file;
 
@@ -203,6 +204,7 @@ impl Job<'_> {
         p.started_utc = Some(now_utc());
         st.parse = Some(p.clone());
         self.write(st);
+        private::dir(self.out).map_err(io)?;
         let (mut child, with_us) = start(c, !self.priority).map_err(|e| (ParseState::Failed, e))?;
         let said = std::thread::spawn(move || last_lines(from));
         if let Err(e) = &with_us {

@@ -22,19 +22,50 @@ mod imp {
     use windows_sys::Win32::Storage::FileSystem::{
         FindClose, FindFirstFileW, GetDiskFreeSpaceExW, WIN32_FIND_DATAW,
     };
+    use windows_sys::Win32::System::LibraryLoader::{
+        SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
         HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ,
         RRF_RT_REG_MULTI_SZ, RRF_RT_REG_SZ,
     };
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, GetCurrentThread, GetExitCodeProcess, OpenProcess, OpenProcessToken,
         SetThreadPriority, PROCESS_QUERY_LIMITED_INFORMATION, THREAD_MODE_BACKGROUND_BEGIN,
         THREAD_MODE_BACKGROUND_END,
     };
+    use windows_sys::Win32::System::WindowsProgramming::GetComputerNameW;
 
     fn wide(s: &str) -> Vec<u16> {
         OsStr::new(s).encode_wide().chain(Some(0)).collect()
+    }
+
+    /// The drive and folder of Windows and the computer's name from Windows
+    /// itself, put where this process and those it starts look for them, and
+    /// libraries from System32 only. A user can set all of these variables in
+    /// `HKCU\\Environment`, and an elevated pounce would take them over: the
+    /// programs it runs would come from a folder of theirs.
+    pub fn own_ground() {
+        crate::windows::host::private_output();
+        unsafe {
+            SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+            let mut b = [0u16; 512];
+            let n = GetSystemWindowsDirectoryW(b.as_mut_ptr(), b.len() as u32) as usize;
+            if (3..b.len()).contains(&n) {
+                let dir = String::from_utf16_lossy(&b[..n]);
+                std::env::set_var("SystemDrive", dir.get(..2).unwrap_or("C:"));
+                std::env::set_var("windir", &dir);
+                std::env::set_var("ComSpec", format!(r"{dir}\System32\cmd.exe"));
+                std::env::set_var("SystemRoot", dir);
+            }
+            let mut n = b.len() as u32;
+            if GetComputerNameW(b.as_mut_ptr(), &mut n) != 0 {
+                let name = String::from_utf16_lossy(&b[..n as usize]);
+                std::env::set_var("COMPUTERNAME", name);
+            }
+        }
     }
 
     pub fn is_elevated() -> bool {

@@ -13,6 +13,7 @@ use forensicat_core::manifest::{
     Clock, Collector, Compression, Encryption, FileStatus, FreeSpace, Host, Manifest, Setting,
     TargetStatus, FORMAT, FORMAT_VERSION,
 };
+use forensicat_core::private;
 use forensicat_core::status::{Parse, State, Status, Upload, STATUS_FORMAT};
 use forensicat_core::targets::List;
 use forensicat_core::writer::{
@@ -615,7 +616,7 @@ fn collect(
             &mut log,
         )
     });
-    if let Err(e) = std::fs::create_dir_all(&p.work) {
+    if let Err(e) = private::dir(&p.work) {
         return fail_early(
             &mut st,
             p,
@@ -1152,7 +1153,7 @@ fn collect(
         if !o.encrypt_to.is_empty() {
             st.manifest_file_sha256 = Some(sha256_bytes(&b));
         }
-        std::fs::write(&p.manifest, b)
+        std::io::Write::write_all(&mut private::file(&p.manifest)?, &b)
     });
     if let Err(e) = written {
         log.after_seal(

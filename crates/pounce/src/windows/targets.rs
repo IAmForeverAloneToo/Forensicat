@@ -60,14 +60,8 @@ impl Engine<'_> {
         }
         for e in found.taken() {
             let p = format!("{}/{}", m.path, e.path);
-            self.store(
-                self.src,
-                &p,
-                &format!("{dest}/{}", e.path),
-                &t.id,
-                "api",
-                acc,
-            )?;
+            let d = format!("{dest}/{}", e.path);
+            self.windows_file(t, &p, (e.size, &e.meta), &d, acc)?;
         }
         if let Some(ld) = &listing {
             let csv = csv(&LISTING_HEADER, &rows);

@@ -1,14 +1,24 @@
 //! What pounce asks of the running Windows about itself: processes, the
 //! clock, who owns a file, and deleting one that is in use.
 
-use std::path::Path;
+use std::fs::File;
+use std::io;
+use std::os::windows::io::FromRawHandle;
+use std::path::{Component, Path, Prefix};
 use std::ptr::{null, null_mut};
 
 use forensicat_core::manifest::Clock;
-use windows_sys::Win32::Foundation::FILETIME;
+use forensicat_core::private;
+use windows_sys::Win32::Foundation::{LocalFree, FILETIME, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::Storage::FileSystem::{
-    GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
-    GetVolumeNameForVolumeMountPointW, MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT,
+    CreateDirectoryW, CreateFileW, GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives,
+    GetVolumeInformationW, GetVolumeNameForVolumeMountPointW, MoveFileExW, CREATE_NEW,
+    FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_DATA, MOVEFILE_DELAY_UNTIL_REBOOT,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -23,7 +33,9 @@ use windows_sys::Win32::System::Time::{
 };
 
 use super::api::{owner_sid, time_service};
-use super::live::sys::{boot_utc, error_text, ft, last_error, until_nul, user_sid, wide, Handle};
+use super::live::sys::{
+    boot_utc, error_text, ft, is_remote_drive, last_error, until_nul, user_sid, wide, Handle,
+};
 use super::others::Drive;
 use crate::log::{now_utc, Log};
 
@@ -73,6 +85,104 @@ impl Job {
             }
             Ok(Job(h))
         }
+    }
+}
+
+/// What a run writes is for the system, administrators and the account it runs
+/// as, whatever the folder it lies in lets others do.
+pub fn private_output() {
+    private::set(private::Maker {
+        file: |path, append| {
+            // winnt.h; what Rust's own `append` and `write` ask for
+            const APPEND: u32 = (FILE_GENERIC_WRITE & !FILE_WRITE_DATA) | FILE_READ_ATTRIBUTES;
+            let access = if append { APPEND } else { FILE_GENERIC_WRITE };
+            let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+            let p = wide_path(path);
+            with_access(path, "", |sa| unsafe {
+                let h = CreateFileW(
+                    p.as_ptr(),
+                    access,
+                    share,
+                    sa,
+                    CREATE_NEW,
+                    FILE_ATTRIBUTE_NORMAL,
+                    null_mut(),
+                );
+                if h == INVALID_HANDLE_VALUE {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(File::from_raw_handle(h))
+            })
+        },
+        dir: |path| {
+            let p = wide_path(path);
+            with_access(path, "OICI", |sa| {
+                match unsafe { CreateDirectoryW(p.as_ptr(), sa) } {
+                    0 => Err(io::Error::last_os_error()),
+                    _ => Ok(()),
+                }
+            })
+        },
+    });
+}
+
+/// A path as Windows takes it, one over 260 characters too.
+fn wide_path(p: &Path) -> Vec<u16> {
+    let full = std::path::absolute(p).unwrap_or_else(|_| p.into());
+    let s = full.to_string_lossy().into_owned();
+    if s.len() < 240 || s.starts_with(r"\\") {
+        wide(&s)
+    } else {
+        wide(&format!(r"\\?\{s}"))
+    }
+}
+
+/// Call `make` with the access list for a new file or folder, which leaves
+/// out what the folder above would hand down. On a share the other computer
+/// decides, whose accounts mean nothing here.
+fn with_access<T>(
+    path: &Path,
+    inherit: &str,
+    make: impl FnOnce(*const SECURITY_ATTRIBUTES) -> io::Result<T>,
+) -> io::Result<T> {
+    let full = std::path::absolute(path)?;
+    let remote = match full.components().next() {
+        Some(Component::Prefix(p)) => match p.kind() {
+            Prefix::Disk(d) | Prefix::VerbatimDisk(d) => {
+                is_remote_drive(&format!("{}:\\", char::from(d)))
+            }
+            _ => true,
+        },
+        _ => true,
+    };
+    if remote {
+        return make(null());
+    }
+    let me = user_sid().unwrap_or_else(|| "BA".into());
+    let list: String = ["SY", "BA", &me]
+        .iter()
+        .map(|who| format!("(A;{inherit};FA;;;{who})"))
+        .collect();
+    let text = wide(&format!("D:P{list}"));
+    let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+    unsafe {
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            text.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            null_mut(),
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd,
+            bInheritHandle: 0,
+        };
+        let r = make(&sa);
+        LocalFree(sd);
+        r
     }
 }
 
@@ -239,6 +349,90 @@ pub fn clock() -> Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The access list of a file or folder, as text.
+    fn access(p: &Path) -> String {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
+        use windows_sys::Win32::Security::{GetKernelObjectSecurity, DACL_SECURITY_INFORMATION};
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let f = File::options()
+            .read(true)
+            .custom_flags(BACKUP_SEMANTICS)
+            .open(p)
+            .unwrap();
+        let mut b = vec![0u64; 512];
+        let (mut n, mut text) = (0, null_mut());
+        unsafe {
+            let ok = GetKernelObjectSecurity(
+                f.as_raw_handle(),
+                DACL_SECURITY_INFORMATION,
+                b.as_mut_ptr().cast(),
+                4096,
+                &mut n,
+            );
+            assert_ne!(ok, 0);
+            let ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                b.as_mut_ptr().cast(),
+                SDDL_REVISION_1,
+                DACL_SECURITY_INFORMATION,
+                &mut text,
+                &mut n,
+            );
+            assert_ne!(ok, 0);
+            let s = std::slice::from_raw_parts(text, n as usize);
+            String::from_utf16_lossy(until_nul(s))
+        }
+    }
+
+    #[test]
+    fn what_a_run_writes_is_not_for_everybody() {
+        private_output();
+        let d = std::env::temp_dir().join(format!("pounce-private-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        // as the root of a drive hands it down
+        let open = std::process::Command::new("icacls")
+            .arg(&d)
+            .args([
+                "/grant",
+                "*S-1-5-11:(OI)(CI)M",
+                "/grant",
+                "*S-1-5-32-545:(OI)(CI)RX",
+            ])
+            .output()
+            .unwrap();
+        assert!(open.status.success(), "{open:?}");
+        let long = d.join("n".repeat(200)).join("m".repeat(100));
+        private::dir(long.parent().unwrap()).unwrap();
+        let (file, log, dir) = (d.join("file"), d.join("log"), d.join("dir"));
+        let mut f = private::file(&file).unwrap();
+        io::Write::write_all(&mut f, b"abc").unwrap();
+        let mut l = private::log(&log).unwrap();
+        io::Write::write_all(&mut l, b"abc").unwrap();
+        private::file(&long).unwrap();
+        private::dir(&dir).unwrap();
+        std::fs::write(dir.join("in it"), b"x").unwrap();
+        for p in [&file, &log, &long, &dir, &dir.join("in it")] {
+            let a = access(p);
+            assert!(a.contains(";SY)") && a.contains(";BA)"), "{a}");
+            // Authenticated Users, Users, Everyone
+            for who in [";AU)", ";BU)", ";WD)"] {
+                assert!(!a.contains(who), "{}: {a}", p.display());
+            }
+        }
+        // it can be read back, and nothing takes its place
+        assert_eq!(std::fs::read(&file).unwrap(), b"abc");
+        assert_eq!(
+            private::file(&file).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert!(private::dir(&dir).is_err());
+        drop((f, l));
+        io::Write::write_all(&mut private::again(&file).unwrap(), b"d").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"d");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn the_system_drive_is_none_of_the_others() {

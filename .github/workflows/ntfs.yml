@@ -1,0 +1,178 @@
+# What NTFS keeps of deleted and changed files: folder indexes, $LogFile and the unused ends of $MFT
+# records (docs/ntfs-deep.md).
+#   linux:   tests, the pinned public samples, and every name and change against dfir_ntfs and The
+#            Sleuth Kit; a volume with known changes made through ntfs-3g (tools/ntfs-eval/run.sh).
+#   windows: the same tests with the Windows program, and a volume on which Windows itself did known
+#            things: every one must be in $LogFile's events, and no recovered name may be made up.
+name: ntfs
+
+on:
+  pull_request:
+    # Everything but what these checks do not read; the last pattern that matches decides. The
+    # scope workflow lists what a change skips. On main everything runs.
+    paths:
+      - '**'
+      - '!crates/pounce/**'
+      - '!docs/**'
+      - '!README.md'
+      - '!eval/**'
+      - '!tools/applog-eval/**'
+      - '!tools/browser-eval/**'
+      - '!tools/collection/**'
+      - '!tools/disk-image/**'
+      - '!tools/etl-eval/**'
+      - '!tools/journal-eval/**'
+      - '!tools/linux-collector/**'
+      - '!tools/linux-eval/**'
+      - '!tools/linux-vm/**'
+      - '!tools/live-eval/**'
+      - '!tools/memory-eval/**'
+      - '!tools/task-bits-eval/**'
+      - '!tools/windb-eval/**'
+      - '!scripts/ci/scope*.py'
+      - '!.github/workflows/**'
+      - .github/workflows/ntfs.yml
+  push:
+    branches: [main, claude/project-thread-7s4mkt] # the second one only until the pull request opens
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer commit on a pull request replaces the run of the older one; every commit on main
+# is run in full (as in ci.yml).
+concurrency:
+  group: ntfs-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+  # dfir_ntfs 1.1.20 (GPL-3.0), a test reference only: fetched here, never shipped
+  DFIR_NTFS: ec3ae0884048ade106c91a68dab7c9fb3af393bf
+
+jobs:
+  linux:
+    name: NTFS leftovers, compared with dfir_ntfs and Sleuth Kit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # actions/checkout initialises a SHA-1 repository and cannot fetch from this
+      # SHA-256 repository, so check out with plain git instead.
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Unit tests and synthetic tests
+        run: |
+          cargo build --locked --release
+          cargo test --locked --release --lib ntfs::
+          cargo test --locked --release --test ntfs
+
+      - name: Public samples (exact counts, inputs unchanged)
+        run: |
+          bash scripts/fetch-samples.sh .samples-ntfs tests/fixtures/ntfs-samples.lock
+          FORENSICAT_NTFS_SAMPLES="$PWD/.samples-ntfs" cargo test --locked --release --test ntfs_samples -- --include-ignored
+
+      - name: Fetch dfir_ntfs (test reference only, pinned by commit)
+        run: |
+          git init -q "$RUNNER_TEMP/dfir_ntfs"
+          git -C "$RUNNER_TEMP/dfir_ntfs" fetch -q --depth 1 https://github.com/msuhanov/dfir_ntfs "$DFIR_NTFS"
+          git -C "$RUNNER_TEMP/dfir_ntfs" checkout -q FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/dfir_ntfs" rev-parse HEAD)" = "$DFIR_NTFS"
+
+      - name: Compare every name and change with dfir_ntfs and Sleuth Kit, and with a volume's known changes
+        run: |
+          bash scripts/ci/apt.sh sleuthkit ntfs-3g fuse3
+          # ntfs-3g mounts through FUSE, which needs root on the runner
+          sudo bash tools/ntfs-eval/run.sh target/release/forensicat .samples-ntfs "$RUNNER_TEMP/ntfs-eval" "$RUNNER_TEMP/dfir_ntfs"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/ntfs-eval"
+
+      - name: Read every event again, and check the exports
+        run: |
+          E="$RUNNER_TEMP/ntfs-eval"
+          ./target/release/forensicat timeline "$E/files" --out "$RUNNER_TEMP/out" --bodyfile || test $? = 3 # a record marked bad
+          python3 -I tools/verify_output.py "$RUNNER_TEMP/out" "$E/files"
+          python3 -I tools/verify_exports.py "$RUNNER_TEMP/out" --require l2tcsv,bodyfile
+          python3 -I tools/export-eval/mactime_check.py "$RUNNER_TEMP/out/timeline.body"
+
+  windows:
+    name: A volume written by Windows, with known changes
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out (SHA-256 object format)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global core.autocrlf false
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Unit tests and synthetic tests (native Windows)
+        run: |
+          cargo build --locked --release
+          cargo test --locked --release --lib ntfs::
+          cargo test --locked --release --test ntfs
+
+      - name: Public samples (exact counts, inputs unchanged)
+        run: |
+          bash scripts/fetch-samples.sh .samples-ntfs tests/fixtures/ntfs-samples.lock
+          export FORENSICAT_NTFS_SAMPLES="$(cygpath -w "$PWD/.samples-ntfs")"
+          cargo test --locked --release --test ntfs_samples -- --include-ignored
+
+      - name: Known changes on a fresh NTFS volume
+        shell: powershell
+        run: |
+          & tools/ntfs-eval/windows-volume.ps1 -Work "$env:RUNNER_TEMP\truth"
+          if (-not $?) { exit 1 }
+          [System.Environment]::OSVersion.VersionString
+
+      - name: Fetch dfir_ntfs (test reference only, pinned by commit)
+        run: |
+          git init -q "$RUNNER_TEMP/dfir_ntfs"
+          git -C "$RUNNER_TEMP/dfir_ntfs" fetch -q --depth 1 https://github.com/msuhanov/dfir_ntfs "$DFIR_NTFS"
+          git -C "$RUNNER_TEMP/dfir_ntfs" checkout -q FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/dfir_ntfs" rev-parse HEAD)" = "$DFIR_NTFS"
+
+      - name: Every change is in $LogFile's events, and no recovered name is made up
+        run: |
+          T="$RUNNER_TEMP/truth"; O="$RUNNER_TEMP/out-truth"
+          ./target/release/forensicat.exe timeline "$T/truth.vhd" --out "$O" --evidence-instance truth
+          rc=0
+          python -I tools/ntfs-eval/volume_truth.py check "$O" "$T/truth.json" --log --at-least 60 || rc=1
+          V="$(python -I -c 'import json, sys; print(next(f["relative_path"] for f in json.load(open(sys.argv[1], encoding="utf-8"))["files"] if f["artifact"] == "ntfs_log").split("/")[0])' "$O/manifest.json")"
+          at="$(tr -d '\r\n' < "$T/offset.txt")"
+          python -I tools/ntfs-eval/names_check.py "$RUNNER_TEMP/dfir_ntfs" "$O" "$T/truth.vhd" --offset "$at" || rc=1
+          python -I tools/ntfs-eval/extract.py "$RUNNER_TEMP/dfir_ntfs" "$T/truth.vhd" "$at" "$RUNNER_TEMP/files/$V"
+          python -I tools/ntfs-eval/logfile_check.py "$RUNNER_TEMP/dfir_ntfs" "$O" "$RUNNER_TEMP/files" || rc=1
+          exit $rc
+
+      - name: Keep the volume when a check failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ntfs-windows-volume
+          path: |
+            ${{ runner.temp }}/truth
+            ${{ runner.temp }}/out-truth/manifest.json
+          retention-days: 3

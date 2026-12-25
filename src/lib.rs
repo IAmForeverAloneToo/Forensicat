@@ -20,6 +20,7 @@ pub mod live;
 pub mod localtime;
 pub mod mft_source;
 pub mod model;
+pub mod ntfs;
 pub mod output;
 pub mod pivots;
 pub mod pst;

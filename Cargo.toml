@@ -36,6 +36,9 @@ jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 mft = { version = "=0.11.0", default-features = false }
 # USN change journal decoder (see docs/usn-decoder-evaluation.md). Exact version.
 sootmark-usn = "=0.1.0"
+# $LogFile decoder (see docs/ntfs-deep.md). Exact version; the library name is `ntfslog`.
+ntfslog = { package = "sootmark-ntfslog", version = "=0.1.0" }
+sootmark-common = "=0.3.7"
 # Prefetch, LNK / jump list and Recycle Bin decoders (see docs/shell-decoder-evaluation.md).
 # Exact versions; the library names are `prefetch`, `shell` and `recyclebin`.
 prefetch = { package = "sootmark-prefetch", version = "=0.1.1" }

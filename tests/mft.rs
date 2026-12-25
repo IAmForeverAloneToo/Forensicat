@@ -171,7 +171,7 @@ fn mft_tree_healthy_complete_damage_located() {
     let h = file(&m, "HOST1/C/$MFT");
     assert_eq!(h["disposition"], "parsed_with_events");
     assert_eq!(h["artifact"], "mft");
-    assert_eq!(h["events"], 2970);
+    assert_eq!(h["events"], 2975);
     assert_eq!(h["errors"], 0);
     assert_eq!(h["mft"]["records"], 405);
     assert_eq!(h["mft"]["record_size"], 1024);
@@ -535,7 +535,7 @@ fn mft_random_damage_never_panics() {
     let m = manifest(&out);
     assert_eq!(m["verification"]["readback"], "passed");
     assert_eq!(disposition_of(&m, "healthy/$MFT"), "parsed_with_events");
-    assert_eq!(file(&m, "healthy/$MFT")["events"], 2970);
+    assert_eq!(file(&m, "healthy/$MFT")["events"], 2975);
     for i in 0..24 {
         let f = file(&m, &format!("fuzz/{i:02}.mft"));
         assert!(f["events"].as_u64().unwrap() > 2000, "{f}");

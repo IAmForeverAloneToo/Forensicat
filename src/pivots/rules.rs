@@ -37,10 +37,12 @@ pub const PIVOT_NAMES: [&str; 6] = [
     "network",
 ];
 
-const ARTIFACTS: [&str; 34] = [
+const ARTIFACTS: [&str; 36] = [
     "evtx",
     "mft",
     "usn",
+    crate::ntfs::ARTIFACT_INDEX,
+    crate::ntfs::ARTIFACT_LOG,
     "registry_hive",
     "prefetch",
     "lnk",

@@ -115,6 +115,7 @@ def check(out, truth, log, at_least):
             print("  %s:" % kind, *what)
     seen, states, ops = collections.defaultdict(set), collections.Counter(), []
     dropped = set()
+    rolled_back = []
     with open(os.path.join(out, "timeline.jsonl"), encoding="utf-8") as f:
         for line in f:
             e = json.loads(line)
@@ -126,7 +127,11 @@ def check(out, truth, log, at_least):
             if art == "ntfs_log":
                 old = x.get("old_path", "").lstrip("\\").replace("\\", "/")
                 if (path + "/").startswith(ROOT + "/") or (old + "/").startswith(ROOT + "/"):
-                    ops.append((x["lsns"][0], x["operation"], path, old, e["time"]))
+                    if x.get("rolled_back"):
+                        # NTFS took the change back and made it again
+                        rolled_back.append((x["operation"], path))
+                    else:
+                        ops.append((x["lsns"][0], x["operation"], path, old, e["time"]))
                 continue
             if not path.startswith(ROOT) or x.get("namespace") == "DOS":
                 continue
@@ -182,6 +187,10 @@ def check(out, truth, log, at_least):
         print("%d of %d actions are in the log, from action %s on; %d of them without a time"
               % (len(used), len(t["acts"]), first, len(dropped)))
         made = {p for a in t["acts"] for p in (a["path"], a["new"])}
+        for op, path in rolled_back:
+            if path not in made:
+                report("rolled back by nobody", op, path)
+        print("  rolled back by NTFS:", rolled_back)
         for i, o in enumerate(ops):
             if o[1] == "index_entry_moved" and o[2] in made:
                 continue

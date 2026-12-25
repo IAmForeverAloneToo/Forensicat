@@ -1,5 +1,5 @@
-# pounce on Linux (docs/pounce-linux.md): the static programs for x64 and arm64,
-# each built and run on its own architecture.
+# pounce on Linux (docs/pounce-linux.md), and the forensicat that `pounce --parse` runs there: the
+# static programs for x64 and arm64, each built and run on its own architecture.
 #   live:     made-up evidence planted on the runner, collected as root, as an
 #             ordinary user, detached, without statx, and next to a mount that
 #             refuses root; checked against find, sha256sum, readlink and getcap.
@@ -10,6 +10,9 @@
 #   control:  pounce killed at every write of its status file, and out of disk space.
 #   parts:    the runner collected in parts, and in encrypted parts; what each part costs when
 #             it is missing or damaged, worked out with age, zstd and tarfile, against verify.
+#   parse:    pounce --parse with the real forensicat, on a made-up tree and on the runner: the
+#             timeline made here against one made of a copy of the collection, the parser and
+#             pounce killed, and the disk running full.
 #   distros:  the same checks in a container of each distribution in scope.
 # The comparison with the old shell script cannot run here: that script is in a
 # private repository. docs/pounce-linux.md has its result.
@@ -33,6 +36,7 @@ on:
       - '!tools/live-eval/**'
       - '!tools/memory-eval/**'
       - '!tools/task-bits-eval/**'
+      - '!tools/windb-eval/**'
       - '!scripts/ci/scope*.py'
       - '!.github/workflows/**'
       - .github/workflows/linux-collector.yml
@@ -87,16 +91,19 @@ jobs:
           bash scripts/ci/apt.sh musl-tools zstd xz-utils libcap2-bin strace bindfs lsof podman uidmap slirp4netns
           bash scripts/ci/age.sh
 
-      - name: Build the static pounce, and forensicat
+      - name: Build the static pounce and forensicat
         run: |
-          cargo build --locked --release -p pounce --target "$TARGET"
-          cargo build --locked -p forensicat
-          P="target/$TARGET/release/pounce"
-          ls -l "$P"; sha256sum "$P"; file "$P"
-          # static: no interpreter and no needed library
-          ! readelf -lW "$P" | grep -q INTERP
-          ! readelf -dW "$P" | grep -q NEEDED
-          bash scripts/ci/build-info.sh "$P" "cargo build --locked --release -p pounce --target $TARGET"
+          cargo build --locked --release -p pounce -p forensicat --target "$TARGET"
+          for p in pounce forensicat; do
+            # a folder each: BUILD-INFO.txt is written beside the program
+            mkdir -p "$RUNNER_TEMP/built/$p"
+            P="$RUNNER_TEMP/built/$p/$p"
+            cp "target/$TARGET/release/$p" "$P"
+            ls -l "$P"; sha256sum "$P"; file "$P"
+            # static: no interpreter and no needed library
+            if readelf -lW "$P" | grep INTERP || readelf -dW "$P" | grep NEEDED; then exit 1; fi
+            bash scripts/ci/build-info.sh "$P" "cargo build --locked --release -p pounce -p forensicat --target $TARGET"
+          done
 
       - name: Collector tests
         run: FCAT_REQUIRE_CLI=1 FCAT_REQUIRE_AGE=1 cargo test --locked -p forensicat-core -p pounce
@@ -156,7 +163,7 @@ jobs:
         run: |
           # not under /home/runner, which other users cannot enter
           sudo mkdir -p /var/lib/pounce-ci
-          sudo sh tools/linux-collector/live.sh "target/$TARGET/release/pounce" target/debug/forensicat /var/lib/pounce-ci
+          sudo sh tools/linux-collector/live.sh "target/$TARGET/release/pounce" "target/$TARGET/release/forensicat" /var/lib/pounce-ci
 
       - name: In parts and encrypted, with each part missing and damaged in turn
         if: "!cancelled()"
@@ -183,14 +190,41 @@ jobs:
           mkdir "$RUNNER_TEMP/rc"
           sudo python3 -I tools/linux-collector/run_control.py "target/$TARGET/release/pounce" "$RUNNER_TEMP/rc"
 
-      - name: The program tested above is the one BUILD-INFO.txt describes
+      # Everything else about the parser is checked in ci.yml, on a build with the system's C library.
+      - name: The static forensicat on the pinned samples, and the PC check from docs/release.md
+        if: "!cancelled()"
         run: |
-          grep -xF "pounce sha256: $(sha256sum "target/$TARGET/release/pounce" | cut -d' ' -f1)" "target/$TARGET/release/BUILD-INFO.txt"
+          F="target/$TARGET/release/forensicat"
+          bash scripts/fetch-samples.sh .samples
+          code=0; "$F" timeline .samples --out "$RUNNER_TEMP/samples-out" || code=$?
+          test $code -eq 3
+          python3 -I tools/verify_output.py "$RUNNER_TEMP/samples-out" .samples
+          mkdir "$RUNNER_TEMP/pc"
+          cp .samples/omerbenamram-evtx/security.evtx "$RUNNER_TEMP/pc/Security.evtx"
+          "$F" timeline "$RUNNER_TEMP/pc" --out "$RUNNER_TEMP/pc-out" --evidence-instance pc-check
+          for f in timeline.jsonl report.md; do grep -qF "$(sha256sum "$RUNNER_TEMP/pc-out/$f" | cut -d' ' -f1)" docs/release.md; done
+
+      - name: Collected and parsed in one run, against parsing a copy; and what goes wrong on the way
+        if: "!cancelled()"
+        run: |
+          mkdir "$RUNNER_TEMP/parse"
+          sudo python3 -I tools/collection/parse.py "target/$TARGET/release/pounce" "target/$TARGET/release/forensicat" \
+            "$RUNNER_TEMP/parse" --live
+
+      - name: The programs tested above are the ones BUILD-INFO.txt describes
+        run: |
+          for p in pounce forensicat; do
+            cmp "target/$TARGET/release/$p" "$RUNNER_TEMP/built/$p/$p"
+            grep -xF "$p sha256: $(sha256sum "target/$TARGET/release/$p" | cut -d' ' -f1)" "$RUNNER_TEMP/built/$p/BUILD-INFO.txt"
+          done
 
       # What release.yml packages.
       - uses: actions/upload-artifact@v4
         with:
           name: pounce-linux-${{ matrix.arch }}
-          path: |
-            target/${{ env.TARGET }}/release/pounce
-            target/${{ env.TARGET }}/release/BUILD-INFO.txt
+          path: ${{ runner.temp }}/built/pounce
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forensicat-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/built/forensicat

@@ -31,6 +31,9 @@ with `--encrypt-to` it and the manifest are encrypted:
 with `<name>.manifest.json`, or `<name>.manifest.json.age` when encrypted.
 Every command that takes a collection takes any one of its parts.
 
+With `--parse` there is a folder too, `<name>.timeline`, with what `forensicat
+timeline` made of the collection. It is not part of the collection.
+
 The collection, the manifest beside it and the manifest's SHA-256 (printed by
 pounce, kept in the status file and at the end of the log) are what to keep.
 
@@ -347,6 +350,20 @@ closed so far (so the part written before an interruption can still be
 checked), and at the end the manifest's
 SHA-256, the verify result and the exit code. `pounce status` reports a run
 whose state is still `running` but whose process is gone as interrupted.
+
+`parse` is there when the run was started with `--parse`. All of the above is
+final before the parser starts, and is about the collection alone; `parse` says
+what became of the timeline:
+
+| Field | Meaning |
+|---|---|
+| `state` | `waiting` (the collection is not finished), `running`, `complete`, `complete_with_problems` (the parser's exit status 3), `failed`, `interrupted` or `not_run` |
+| `parser`, `version`, `sha256` | The program that was run |
+| `pid`, `pid_start` | Its process, as for the collector's own |
+| `started_utc`, `finished_utc`, `exit_code` | When it ran, and its own exit status |
+| `output` | The folder it writes to; absent when there is none, or none any more |
+| `said` | The last line it printed; the log has the last ten |
+| `error` | Why there is no timeline |
 
 `made` lists what the run makes on the host and has to remove: a `snapshot`
 (`volume`, `id`, and in `before` the IDs of those that were there already) or a

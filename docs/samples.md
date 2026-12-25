@@ -547,3 +547,23 @@ As with the other sets, a code licence does not state terms for the sample files
 computer: each kind of log, and ScreenConnect's `User.xml`, `user.config` and `Session.db` (as SQL),
 for which no public sample was found. `tools/applog-eval/make_synthetic.py` lays them out as pounce
 collects them.
+
+## Windows database samples
+
+`tests/fixtures/windb-samples.lock` pins 89 files, fetched with `bash scripts/fetch-samples.sh
+.samples-windb tests/fixtures/windb-samples.lock`:
+
+| Source | Pinned commit | Code license | Files |
+|---|---|---|---|
+| [AndrewRathbun/DFIRArtifactMuseum](https://github.com/AndrewRathbun/DFIRArtifactMuseum) | `b26e860e0168a47870da9ce8e7681b87691c7ab7` | MIT | 16: the User Access Logging folders of a Windows Server 2012 R2, 2016 and 2019 computer, and four error reports |
+| [fox-it/dissect.target](https://github.com/fox-it/dissect.target) | `46c4a45c3548df9e6fa87cedf027a55222af6c2d` | AGPL-3.0 | 31: a pair of User Access Logging databases, `CapabilityAccessManager.db`, Notepad tabs and windows, two error reports and one `WERInternalMetadata.xml` |
+| [log2timeline/plaso](https://github.com/log2timeline/plaso) | `34d63daad1beee52006f93de75ff17934700e3af` | Apache-2.0 | 2: `EventTranscript.db`, a `SystemIdentity.mdb` |
+| [mkorman90/regipy](https://github.com/mkorman90/regipy) | `c6de929abc37d8315d1c31aba5e937db636f3303` | MIT | 1: an `NTUSER.DAT` with app permissions |
+| [ogmini/Notepad-State-Library](https://github.com/ogmini/Notepad-State-Library) | `ce53f9d66de4551fa78f3cb19df90d7820f08d94` | MIT | 39: Notepad tabs and windows of several versions |
+
+As with the other sets, a code licence does not state terms for the sample files, so none is committed.
+
+`tests/fixtures/windb/` holds two databases as SQL, made up for this repository: a Recall database with a
+write-ahead log, because no public one was found, and an app permission database with the tables the public
+one leaves empty. `tools/windb-eval/make_synthetic.py` makes both, and Notepad and error report files,
+and lays them out as pounce collects them.

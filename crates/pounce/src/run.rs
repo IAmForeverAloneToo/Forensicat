@@ -12,7 +12,7 @@ use forensicat_core::manifest::{
     Clock, Collector, Compression, Encryption, FileStatus, FreeSpace, Host, Manifest, Setting,
     TargetStatus, FORMAT, FORMAT_VERSION,
 };
-use forensicat_core::status::{State, Status, STATUS_FORMAT};
+use forensicat_core::status::{Parse, State, Status, STATUS_FORMAT};
 use forensicat_core::targets::List;
 use forensicat_core::writer::{
     is_stopped, sha256_bytes, sha256_file, Codec, CollectionWriter, Output, DEFAULT_SEGMENT_TARGET,
@@ -25,7 +25,7 @@ use crate::memory::Level;
 use crate::reserve::{self, Reserve};
 use crate::source::{NoFiles, Source};
 use crate::windows::{self, Opened};
-use crate::{cleanup, clock, config, os, stop};
+use crate::{cleanup, clock, config, os, parse, stop};
 use crate::{exe_dir, os_of, pace_name, selection, settle, usage_err, Opts, Os, VERSION};
 
 fn sanitise(s: &str) -> String {
@@ -58,6 +58,8 @@ struct Paths {
     status: PathBuf,
     log: PathBuf,
     work: PathBuf,
+    /// Where the parser writes, with --parse.
+    timeline: PathBuf,
 }
 
 fn paths(out: &Path, name: &str, codec: Codec, parts: bool, encrypted: bool) -> Paths {
@@ -75,6 +77,7 @@ fn paths(out: &Path, name: &str, codec: Codec, parts: bool, encrypted: bool) -> 
         status: out.join(format!("{name}.status.json")),
         log: out.join(format!("{name}.log")),
         work: out.join(format!("{name}.work")),
+        timeline: out.join(format!("{name}{}", cleanup::TIMELINE)),
     }
 }
 
@@ -189,6 +192,13 @@ pub fn cmd_collect(args: &[String]) -> i32 {
             return usage_err("--source for Linux is a folder: mount a disk image read-only and give its mount point");
         }
     }
+    let child = o.run_id.is_some();
+    // said now, not after hours of collecting
+    if o.parse && !child {
+        if let Some(e) = parse::refused(!o.encrypt_to.is_empty()) {
+            return usage_err(&e);
+        }
+    }
     #[cfg(target_os = "linux")]
     crate::linux::private_output();
     let out = o.out.clone().unwrap_or_else(exe_dir);
@@ -231,10 +241,9 @@ pub fn cmd_collect(args: &[String]) -> i32 {
         part_size(&o).is_some(),
         !o.encrypt_to.is_empty(),
     );
-    let child = o.run_id.is_some();
     if !child {
         let mut own = p.files();
-        own.extend([&p.manifest, &p.status, &p.log, &p.work].map(Clone::clone));
+        own.extend([&p.manifest, &p.status, &p.log, &p.work, &p.timeline].map(Clone::clone));
         for f in &own {
             if f.exists() {
                 eprintln!("pounce: {} already exists; not overwriting it", f.display());
@@ -418,6 +427,7 @@ fn collect(
     st.pid = Some(std::process::id());
     st.pid_start = os::pid_start(std::process::id());
     st.started_utc = started.clone();
+    st.parse = o.parse.then(Parse::default);
     if o.run_id.is_some() {
         if let Some(n) = std::env::var_os(DETACH_NOTE_ENV) {
             st.notes.push(n.to_string_lossy().into_owned());
@@ -916,6 +926,7 @@ fn collect(
         );
     }
     set("cleanup", json!(o.cleanup), "cleanup", "default");
+    set("parse", json!(o.parse), "parse", "default");
     set(
         "segment_target_bytes",
         json!(seg_target),
@@ -1053,6 +1064,7 @@ fn collect(
             st.state = State::Failed;
             st.error = Some(format!("finishing the collection failed: {e}"));
             st.exit_code = Some(1);
+            parse::never(&mut st);
             st.finished_utc = Some(now_utc());
             st.updated_utc = now_utc();
             let _ = write_status(&st, &p.status);
@@ -1156,6 +1168,9 @@ fn collect(
     st.updated_utc = now_utc();
     st.bytes_written = total;
     st.warnings = log.warnings;
+    if !good {
+        parse::never(&mut st);
+    }
     let _ = write_status(&st, &p.status);
     if o.foreground {
         let files = p.files();
@@ -1169,6 +1184,32 @@ fn collect(
         println!("manifest    {} (sha256 {msha})", p.manifest.display());
         println!("files       {complete} complete, {partial} partial, {failed} failed");
         println!("verify      {verdict}");
+    }
+    // the collection's own result is final and written down before this
+    let mut said = code;
+    if good && o.parse {
+        parse::Job {
+            collection: &p.first,
+            out: &p.timeline,
+            status: &p.status,
+            files: &manifest.files,
+            priority: sel.priority,
+            keep,
+        }
+        .run(&mut st, &mut log);
+        if parse::missing(&st) {
+            said = parse::NO_TIMELINE;
+        }
+        if let (true, Some(x)) = (o.foreground, &st.parse) {
+            match &x.error {
+                Some(e) => println!("timeline    NOT made: {e}"),
+                None => println!(
+                    "timeline    {} ({})",
+                    p.timeline.display(),
+                    x.said.as_deref().unwrap_or_default()
+                ),
+            }
+        }
     }
     if o.cleanup {
         if matches!(code, 0 | 3) {
@@ -1184,7 +1225,7 @@ fn collect(
             );
         }
     }
-    code
+    said
 }
 
 /// The most cores a priority run compresses with: more would mostly wait
@@ -1303,6 +1344,7 @@ fn end_early(st: &mut Status, p: &Paths, state: State, msg: &str) -> i32 {
     st.state = state;
     st.error = Some(msg.into());
     st.exit_code = Some(1);
+    parse::never(st);
     st.updated_utc = now_utc();
     st.finished_utc = Some(st.updated_utc.clone());
     // first, so that the status can be written when the disk was full

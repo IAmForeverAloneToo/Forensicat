@@ -66,6 +66,86 @@ pub fn bam(k: &KeyView, out: &mut Emitted) {
     }
 }
 
+// ------------------------------------------------- camera, microphone and so on
+
+pub const FIELD_CONSENT_START: &str = "ConsentStore LastUsedTimeStart";
+pub const FIELD_CONSENT_STOP: &str = "ConsentStore LastUsedTimeStop";
+const CONSENT_STORE: &str =
+    "microsoft\\windows\\currentversion\\capabilityaccessmanager\\consentstore\\";
+
+/// `...\CapabilityAccessManager\ConsentStore\<capability>\[NonPackaged\]<app>`
+/// (NTUSER for the user's own programs, SOFTWARE for services): when the
+/// program last started and stopped using the camera, the microphone, the
+/// location and so on. The key of a program that is not a package is its path
+/// with `#` for `\`.
+pub fn consent_store(k: &KeyView, out: &mut Emitted) {
+    let (p, _) = strip_software(k.lower);
+    let Some(rest) = p.strip_prefix(CONSENT_STORE) else {
+        return;
+    };
+    let packaged = match rest.split('\\').collect::<Vec<_>>()[..] {
+        [_, "nonpackaged", _] => false,
+        [_, app] => app != "nonpackaged",
+        _ => return,
+    };
+    let times = [
+        ("last_used_start", "LastUsedTimeStart", FIELD_CONSENT_START),
+        ("last_used_stop", "LastUsedTimeStop", FIELD_CONSENT_STOP),
+    ];
+    if times.iter().all(|t| k.value(t.1).is_none()) {
+        return;
+    }
+    let mut b = EntryBuilder::new("app_permission_use", k, k.file_offset);
+    // the capability's name in its original case
+    let parts: Vec<&str> = k.path.split('\\').collect();
+    b.set(
+        "capability",
+        parts[parts.len() - if packaged { 2 } else { 3 }],
+    );
+    b.set(
+        "app_type",
+        if packaged {
+            "packaged app"
+        } else {
+            "desktop program"
+        },
+    );
+    if packaged {
+        b.set("package_family_name", k.name);
+    } else {
+        b.set("path", k.name.replace('#', "\\"));
+    }
+    if let Some(v) = k.value("Value") {
+        b.set("consent", value_json(v));
+    }
+    for (name, value, field) in times {
+        let Some(v) = k.value(value) else { continue };
+        match u64_at(v.data, 0) {
+            Some(ft) if v.data.len() == 8 => b.time_of(name, filetime(ft, field), v),
+            _ => out.warn(
+                "registry.artifact_unparsed",
+                v.file_offset,
+                format!(
+                    "{value} of key {:?}: {} byte(s), not a FILETIME",
+                    k.path,
+                    v.data.len()
+                ),
+            ),
+        }
+    }
+    // a start without a stop: Windows writes 0 while the program still uses it
+    if let (Some(a), Some(z)) = (k.value(times[0].1), k.value(times[1].1)) {
+        if u64_at(a.data, 0).is_some_and(|t| t != 0) && u64_at(z.data, 0) == Some(0) {
+            b.set("in_use", true);
+        }
+    }
+    b.finish(
+        out,
+        FIELD_CONSENT_START,
+        "the key records no use of this permission",
+    );
+}
+
 // ---------------------------------------------------------------- UserAssist
 
 const USERASSIST: &str = "software\\microsoft\\windows\\currentversion\\explorer\\userassist\\";

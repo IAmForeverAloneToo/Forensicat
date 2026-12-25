@@ -13,6 +13,7 @@ mod log;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod memory;
 mod os;
+mod parse;
 #[cfg(any(windows, test))]
 mod pe_version;
 mod reserve;
@@ -97,8 +98,13 @@ COLLECT OPTIONS
   --min-free-space <size>          stop taking files when less than this is free where the
                                    collection goes (default 1GiB; 0 turns this off)
   --time-server <host[:port]>      ask this time server once how wrong the host's clock is
+  --parse                          when the collection is finished, have the forensicat beside
+                                   pounce make its timeline, in <name>.timeline. This needs far
+                                   more disk and time on the host than collecting does. What
+                                   becomes of it changes nothing about the collection
   --cleanup                        when the run has succeeded, delete pounce.toml, the memory
-                                   tool, the target list and pounce from pounce's folder
+                                   tool, the target list, with --parse the parser, and pounce
+                                   from pounce's folder
   --config <file>, --no-config     read this settings file, or none; by default pounce.toml
                                    beside pounce is read. An option wins over the file
   --targets <file.yaml>            add or replace targets (same keys as the built-in list)
@@ -127,7 +133,8 @@ Without --foreground, pounce starts a detached copy of itself, prints the run ID
 the status file, and exits. Exit codes: 0 complete, 3 complete with partial or failed
 files or targets (named in the manifest), 2 the collection does not verify, 1 the run stopped
 on an error or was stopped, 64 usage. verify: also 4, encrypted and only compared with the
-hashes in the status file, for want of --identity. status: 5 still running. cleanup: 0 nothing is
+hashes in the status file, for want of --identity. status: 5 still running. With --parse, a run and
+its status: 6, the collection is finished and good but there is no timeline. cleanup: 0 nothing is
 left, 3 something is, 5 a run is still going.";
 
 fn main() -> ExitCode {
@@ -212,6 +219,7 @@ struct Opts {
     min_free_space: Option<u64>,
     time_server: Option<String>,
     cleanup: bool,
+    parse: bool,
     config: Option<PathBuf>,
     no_config: bool,
     // of `pounce cleanup`
@@ -357,6 +365,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
                 o.time_server = Some(v);
             }
             "--cleanup" => o.cleanup = true,
+            "--parse" => o.parse = true,
             "--config" => o.config = Some(PathBuf::from(val(&mut i, a)?)),
             "--no-config" => o.no_config = true,
             "--output" => o.output = true,
@@ -684,13 +693,34 @@ fn cmd_status(args: &[String]) -> i32 {
     if let cleanup::Now::Gone(_) = now {
         st.state = State::Interrupted;
     }
+    if let cleanup::Now::Gone(why) | cleanup::Now::Unparsed(why) = &now {
+        parse::gone(&mut st, why);
+    }
     let mut text = serde_json::to_string_pretty(&st).unwrap_or_default();
     let code = match now {
         cleanup::Now::Finished => match st.state {
+            State::Complete | State::CompleteWithProblems if parse::missing(&st) => {
+                text.push_str(
+                    "\n\nthe collection is finished; its timeline was not made (see parse)",
+                );
+                parse::NO_TIMELINE
+            }
             State::Complete => 0,
             State::CompleteWithProblems => 3,
             _ => 1,
         },
+        cleanup::Now::Unparsed(why) => {
+            text.push_str(&format!(
+                "\n\nthe collection is finished; its timeline was not made: {why}"
+            ));
+            parse::NO_TIMELINE
+        }
+        cleanup::Now::Running if !matches!(st.state, State::Starting | State::Running) => {
+            text.push_str(
+                "\n\nthe collection is finished and can be fetched; its timeline is being made",
+            );
+            5
+        }
         cleanup::Now::Gone(why) => {
             text.push_str(&format!(
                 "\n\ninterrupted: {why}; the {} segment(s) listed above were written whole (pounce verify checks them)",

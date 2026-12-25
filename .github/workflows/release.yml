@@ -6,9 +6,9 @@ name: release
 #   request         the tag matches the version of all three crates, and is new
 #   checks          waits until every workflow that runs on main has passed on this commit
 #   package         takes the programs those runs built, adds licenses, docs and hashes
-#   smoke-linux     the packages on clean Linux machines: collect and verify
-#   smoke-windows   the packages on clean Windows machines: collect, verify and parse, and
-#                   parse what the Linux machines collected
+#   smoke-linux     the packages on clean Linux machines: collect, verify and parse, in one run
+#                   (pounce --parse) and one after the other
+#   smoke-windows   the same on clean Windows machines, and parse what the Linux machines collected
 #   publish         the tag, the pre-release, and the files read back
 #
 # Start it by merging a release request, release/<tag>.json, to main, or from the Actions tab
@@ -172,49 +172,51 @@ jobs:
       - name: Install the pinned Rust toolchain (for cargo metadata only)
         run: rustup show active-toolchain || rustup toolchain install
 
-      - name: Fetch the parser's package and the three pounce programs from their runs
+      - name: Fetch the parser's Windows package and the other programs from their runs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           get() { gh run download "$1" --repo "$GITHUB_REPOSITORY" --name "$2" --dir "$3"; }
           get "${{ needs.checks.outputs.ci }}" forensicat-windows-x64-release dist
-          get "${{ needs.checks.outputs.collector }}" pounce-windows-x64-release built/windows-x64
-          get "${{ needs.checks.outputs.linux_collector }}" pounce-linux-x86_64 built/linux-x86_64
-          get "${{ needs.checks.outputs.linux_collector }}" pounce-linux-aarch64 built/linux-aarch64
+          get "${{ needs.checks.outputs.collector }}" pounce-windows-x64-release built/pounce-windows-x64
+          for p in {pounce,forensicat}-linux-{x86_64,aarch64}; do
+            get "${{ needs.checks.outputs.linux_collector }}" $p built/$p
+          done
           find dist built -type f -exec ls -l {} +
 
-      - name: Build pounce's packages (reproducible from the same inputs)
+      - name: Build the other packages (reproducible from the same inputs)
         run: |
           ts=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)
           pack() {
-            cargo metadata --format-version 1 --locked --filter-platform "$2" --manifest-path crates/pounce/Cargo.toml > "$RUNNER_TEMP/metadata.json"
+            cargo metadata --format-version 1 --locked --filter-platform "$2" --manifest-path "$4" > "$RUNNER_TEMP/metadata.json"
             python3 -I tools/third_party_licenses.py "$RUNNER_TEMP/metadata.json" "$2" "$RUNNER_TEMP/licenses.txt"
             for d in dist "$RUNNER_TEMP/again"; do
-              python3 -I tools/package_release.py build --package "pounce-$1" --exe "built/$1/$3" \
+              python3 -I tools/package_release.py build --package "$1" --exe "built/$1/$3" \
                 --licenses "$RUNNER_TEMP/licenses.txt" --build-info "built/$1/BUILD-INFO.txt" --timestamp "$ts" --out-dir "$d"
             done
           }
-          pack windows-x64 x86_64-pc-windows-msvc pounce.exe
-          pack linux-x86_64 x86_64-unknown-linux-musl pounce
-          pack linux-aarch64 aarch64-unknown-linux-musl pounce
+          pack pounce-windows-x64 x86_64-pc-windows-msvc pounce.exe crates/pounce/Cargo.toml
+          for arch in x86_64 aarch64; do
+            pack pounce-linux-$arch $arch-unknown-linux-musl pounce crates/pounce/Cargo.toml
+            pack forensicat-linux-$arch $arch-unknown-linux-musl forensicat Cargo.toml
+          done
           for f in "$RUNNER_TEMP"/again/*; do cmp "$f" "dist/$(basename "$f")"; done
 
-      - name: Check all four, and that each program was built from what is released
+      - name: Check all six, and that each program was built from what is released
         run: |
           tree=$(git rev-parse 'HEAD^{tree}')
-          for p in "forensicat-$VERSION-windows-x64.zip" "pounce-$VERSION-windows-x64.zip" \
-              "pounce-$VERSION-linux-x86_64.tar.gz" "pounce-$VERSION-linux-aarch64.tar.gz"; do
+          for p in {forensicat,pounce}-"$VERSION"-{windows-x64.zip,linux-x86_64.tar.gz,linux-aarch64.tar.gz}; do
             python3 -I tools/package_release.py check "dist/$p" --extract "$RUNNER_TEMP/x"
             dir="$RUNNER_TEMP/x/${p%.zip}"; dir="${dir%.tar.gz}"
             info="$dir/BUILD-INFO.txt"
-            exe=$(find "$dir" -maxdepth 1 \( -name '*.exe' -o -name pounce \))
+            exe=$(find "$dir" -maxdepth 1 \( -name '*.exe' -o -name pounce -o -name forensicat \))
             grep -qx "$(basename "$exe") sha256: $(sha256sum "$exe" | cut -d' ' -f1)" "$info" || { echo "::error::$p: BUILD-INFO.txt is of another program"; exit 1; }
             grep -qx "tree: $tree" "$info" || { echo "::error::$p was not built from the tree $tree"; exit 1; }
             # a pull request's checks build its merge commit, which has the same tree and another name
             [ "$TRIAL" = true ] || grep -qx "commit: $GITHUB_SHA" "$info" || { echo "::error::$p was not built from $GITHUB_SHA"; exit 1; }
             echo "- \`$p\`: SHA-256 \`$(cut -d' ' -f1 "dist/$p.sha256")\`; \`$(basename "$exe")\` in it: \`$(sha256sum "$exe" | cut -d' ' -f1)\`" >> dist/files.md
           done
-          test "$(ls dist | wc -l)" = 9
+          test "$(ls dist | wc -l)" = 13
           cat dist/files.md
 
       - uses: actions/upload-artifact@v4
@@ -223,7 +225,7 @@ jobs:
           path: dist/
 
   smoke-linux:
-    name: Collect and verify with the package on ${{ matrix.os }}
+    name: Collect, verify and parse with the packages on ${{ matrix.os }}
     needs: [request, package]
     strategy:
       fail-fast: false
@@ -235,7 +237,8 @@ jobs:
     timeout-minutes: 30
     env:
       VERSION: ${{ needs.request.outputs.version }}
-      NAME: pounce-${{ needs.request.outputs.version }}-linux-${{ matrix.arch }}
+      POUNCE: pounce-${{ needs.request.outputs.version }}-linux-${{ matrix.arch }}
+      FORENSICAT: forensicat-${{ needs.request.outputs.version }}-linux-${{ matrix.arch }}
     steps:
       - name: Check out (SHA-256 object format)
         shell: bash
@@ -255,23 +258,31 @@ jobs:
           name: release-packages
           path: dist
 
-      - name: Unpack it as a user does
+      - name: Unpack both as a user does
         run: |
-          (cd dist && sha256sum -c "$NAME.tar.gz.sha256")
-          python3 -I tools/package_release.py check "dist/$NAME.tar.gz"
           mkdir "$RUNNER_TEMP/app"
-          tar -xzf "dist/$NAME.tar.gz" -C "$RUNNER_TEMP/app"
-          (cd "$RUNNER_TEMP/app/$NAME" && sha256sum -c --quiet SHA256SUMS.txt)
-          python3 -I tools/package_release.py check-dir "$RUNNER_TEMP/app/$NAME"
+          for n in "$POUNCE" "$FORENSICAT"; do
+            (cd dist && sha256sum -c "$n.tar.gz.sha256")
+            python3 -I tools/package_release.py check "dist/$n.tar.gz"
+            tar -xzf "dist/$n.tar.gz" -C "$RUNNER_TEMP/app"
+            (cd "$RUNNER_TEMP/app/$n" && sha256sum -c --quiet SHA256SUMS.txt)
+            python3 -I tools/package_release.py check-dir "$RUNNER_TEMP/app/$n"
+          done
+          # what docs/pounce.md says --parse needs
+          cp "$RUNNER_TEMP/app/$FORENSICAT/forensicat" "$RUNNER_TEMP/app/$POUNCE/"
 
-      - name: Collect this machine as root, and verify
-        run: sudo python3 -I tools/release_smoke.py collect "$RUNNER_TEMP/app/$NAME/pounce" "$VERSION" "$RUNNER_TEMP/machine"
+      - name: Collect this machine as root with its timeline, verify, and make the timeline again
+        run: |
+          sudo python3 -I tools/release_smoke.py collect "$RUNNER_TEMP/app/$POUNCE/pounce" "$VERSION" "$RUNNER_TEMP/machine" --parse
+          C=$(sudo find "$RUNNER_TEMP/machine" -name 'pounce_*.tar.zst')
+          sudo python3 -I tools/release_smoke.py parse "$RUNNER_TEMP/app/$FORENSICAT/forensicat" "$VERSION" "$C" "$RUNNER_TEMP/out-machine"
+          sudo python3 -I tools/compare_runs.py "$RUNNER_TEMP/out-machine" "${C%.tar.zst}.timeline"
 
       # What the machine's own collection holds stays here, as in collector.yml. The one that the
       # Windows machines read is of a container, which holds nothing of the runner.
       - name: Collect a new container, and verify
         run: |
-          sudo python3 -I tools/release_smoke.py collect "$RUNNER_TEMP/app/$NAME/pounce" "$VERSION" "$RUNNER_TEMP/container" \
+          sudo python3 -I tools/release_smoke.py collect "$RUNNER_TEMP/app/$POUNCE/pounce" "$VERSION" "$RUNNER_TEMP/container" \
             --container debian:13
           sudo chown -R "$(id -u)" "$RUNNER_TEMP/container"
 
@@ -336,13 +347,15 @@ jobs:
           }
           Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version, OSArchitecture
 
-      - name: Collect this machine, verify, and make its timeline
+      # One parse of a whole machine takes long here, so it is the one that pounce starts.
+      - name: Collect this machine with its timeline in one run, and check both
         run: |
           $app = 'C:\release-check\app'
-          python -I tools/release_smoke.py collect "$app\pounce-$env:VERSION-windows-x64\pounce.exe" $env:VERSION C:\release-check\machine
+          Copy-Item "$app\forensicat-$env:VERSION-windows-x64\forensicat.exe" "$app\pounce-$env:VERSION-windows-x64\"
+          python -I tools/release_smoke.py collect "$app\pounce-$env:VERSION-windows-x64\pounce.exe" $env:VERSION C:\release-check\machine --parse
           if ($LASTEXITCODE -ne 0) { throw "collect failed" }
           $c = (Get-ChildItem C:\release-check\machine\pounce_*.tar.zst).FullName
-          python -I tools/release_smoke.py parse "$app\forensicat-$env:VERSION-windows-x64\forensicat.exe" $env:VERSION $c C:\release-check\out-machine
+          python -I tools/release_smoke.py parse "$app\forensicat-$env:VERSION-windows-x64\forensicat.exe" $env:VERSION $c ($c -replace '\.tar\.zst$', '.timeline') --made
           if ($LASTEXITCODE -ne 0) { throw "parse failed" }
 
       - name: Verify what the Linux machines collected, and make the timelines
@@ -396,7 +409,7 @@ jobs:
         run: |
           mv dist/files.md "$RUNNER_TEMP/files.md"
           for s in dist/*.sha256; do (cd dist && sha256sum -c "$(basename "$s")"); done
-          test "$(ls dist | wc -l)" = 8
+          test "$(ls dist | wc -l)" = 12
           {
             cat "$NOTES"; echo
             echo "## Build"; echo

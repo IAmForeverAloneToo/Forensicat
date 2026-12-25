@@ -38,6 +38,7 @@ run normally ends with exit code 3, since some targets are partial or failed.
 | 3 | The collection is intact, but some files or targets are partial or failed; the manifest names each with its reason |
 | 2 | The collection does not verify |
 | 4 | `pounce verify` only: the collection is encrypted and no `--identity` was given, so only the hashes of its files were compared |
+| 6 | With `--parse`: the collection is finished and intact, but there is no timeline |
 | 1 | The run stopped on an error, or was stopped |
 | 64 | Wrong usage |
 
@@ -48,6 +49,7 @@ run normally ends with exit code 3, since some targets are partial or failed.
 | `--priority`, `--low-impact` | [Pace](pounce.md#pace); priority leaves out the walk of the whole disk and the package checks, unless `--include filesystem_walk` or `--include package_checks` is given |
 | `--memory none\|triage\|targeted\|full` | see [Memory](#memory). The default is the profile's: quick `triage`, standard `targeted`, full `full`. `--memory-tool` and `--lsass` are for Windows. |
 | `--sensitive include\|exclude` | see [Secrets](#secrets) |
+| `--parse` | [Collect and parse](pounce.md#collect-and-parse) needs `forensicat` beside pounce, from the Linux package for the same processor. It is one static program too |
 | `--source <dir> --os linux` | Read a copied tree, or a mounted disk, as a Linux system. Without `--os` pounce works out which system the folder holds. |
 | `--no-vss`, `--volume` | Windows only |
 
@@ -402,6 +404,8 @@ runs them on GitHub's x64 and arm64 Ubuntu runners:
 - `run_control.py`: pounce killed at every write of its status file, a disk
   that fills up, the priority, the clock check, and a stop and a kill while a
   program of the host runs, which must end with pounce
+  ([Checks](pounce.md#checks)).
+- `tools/collection/parse.py`: `pounce --parse` with the real parser
   ([Checks](pounce.md#checks)).
 - `live_data.py` plants processes (made-up arguments and environment, a
   deleted, a replaced and an in-memory program, a deleted library, a debugged

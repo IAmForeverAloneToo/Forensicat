@@ -199,6 +199,11 @@ with section("processes"):
     def gone(r, why):
         return why.startswith("the process ended") and born(r["pid"], r.get("start_utc")) not in stayed
 
+    def removed(r, f, why):
+        """An installer that ended and took its program file with it, as Defender's updates do."""
+        return (f == "image_sha256" and re.search(r"\(error [23]\)$", why) and r.get("image_path") and not os.path.exists(r["image_path"])
+                and born(r["pid"], r.get("start_utc")) not in {born(p["pid"], p["start"]) for p in after["processes"]})
+
     fails, more = [], collections.Counter()
     for p in before["processes"]:  # only this one has the owners
         r = by.get(born(p["pid"], p["start"]))
@@ -226,7 +231,9 @@ with section("processes"):
     for r in procs:  # everything that is not read has one of these reasons
         for f, why in r.get("unread", {}).items():
             token = f in ("user", "logon_id", "integrity", "elevated")
-            if not gone(r, why) and not (r["pid"] == 4 and token) and not (f == "command_line" and why.startswith("an isolated process")):
+            if removed(r, f, why):
+                print("  %s ended, and its program file is gone: %s" % (r["name"], r["image_path"]))
+            elif not gone(r, why) and not (r["pid"] == 4 and token) and not (f == "command_line" and why.startswith("an isolated process")):
                 fails.append("%s %s could not be read: %s" % (r["name"], f, why))
     report("processes", fails)
 

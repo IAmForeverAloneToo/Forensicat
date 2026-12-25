@@ -16,6 +16,7 @@ on:
       - '!docs/**'
       - '!README.md'
       - '!eval/**'
+      - '!fuzz/**'
       - '!tools/disk-image/**'
       - '!tools/ese-log-eval/**'
       - '!tools/etl-eval/**'

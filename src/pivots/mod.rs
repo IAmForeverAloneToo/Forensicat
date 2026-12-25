@@ -517,10 +517,6 @@ pub fn reconcile(out: &Path, pv: &Pivots, workers: usize) -> Vec<String> {
     problems
 }
 
-fn md(s: &str) -> String {
-    s.replace('|', "\\|").replace(['\n', '\r'], " ")
-}
-
 /// The report section (Markdown). No run metadata.
 pub fn report_section(pv: &Pivots) -> String {
     let mut o = String::new();
@@ -566,7 +562,7 @@ pub fn report_section(pv: &Pivots) -> String {
                 o,
                 "| `{}` | {} | {} | {} |",
                 rule.id,
-                md(&rule.title),
+                crate::report::text(&rule.title),
                 c.matches,
                 if c.candidates == 0 {
                     "0 (source not in timeline)".to_string()

@@ -116,6 +116,12 @@ pub fn services(
     Ok(t)
 }
 
+/// What `fuzz.rs` gives random bytes to.
+#[cfg(fuzzing)]
+pub fn fuzz(b: &[u8]) {
+    parse(&String::from_utf8_lossy(b));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

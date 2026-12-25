@@ -3,11 +3,8 @@
 use std::fmt::Write;
 
 use super::timezone::EvidenceTimeZone;
+use crate::report::{code, text};
 use crate::run::FileEntry;
-
-fn md(s: &str) -> String {
-    s.replace('|', "\\|").replace(['\n', '\r'], " ")
-}
 
 /// Events decoded from the values of well-known keys, per hive and type
 /// (docs/registry-artifacts.md).
@@ -44,7 +41,7 @@ fn values_table(o: &mut String, hives: &[&FileEntry]) {
         if w.artifact_events.is_empty() && w.artifact_warnings == 0 {
             continue;
         }
-        let _ = write!(o, "| `{}` |", md(&f.relative_path));
+        let _ = write!(o, "| {} |", code(&f.relative_path));
         for t in &types {
             let _ = write!(o, " {} |", w.artifact_events.get(t).copied().unwrap_or(0));
         }
@@ -79,11 +76,11 @@ pub fn section(files: &[FileEntry], tz: &EvidenceTimeZone) -> String {
                 let r = f.registry.as_ref().unwrap();
                 let _ = writeln!(
                     o,
-                    "| `{}` | {} | {} | {} | {} | {} | {} |",
-                    md(&f.relative_path),
+                    "| {} | {} | {} | {} | {} | {} | {} |",
+                    code(&f.relative_path),
                     match r.dirty {
                         Some(true) =>
-                            format!("yes ({})", md(r.dirty_reason.as_deref().unwrap_or(""))),
+                            format!("yes ({})", text(r.dirty_reason.as_deref().unwrap_or(""))),
                         Some(false) => "no".into(),
                         None => "-".into(),
                     },
@@ -104,10 +101,10 @@ pub fn section(files: &[FileEntry], tz: &EvidenceTimeZone) -> String {
             for f in &logs {
                 let _ = writeln!(
                     o,
-                    "| `{}` | {} | {} |",
-                    md(&f.relative_path),
+                    "| {} | {} | {} |",
+                    code(&f.relative_path),
                     f.disposition.as_str(),
-                    md(&f.reason)
+                    text(&f.reason)
                 );
             }
             let _ = writeln!(o);
@@ -115,18 +112,18 @@ pub fn section(files: &[FileEntry], tz: &EvidenceTimeZone) -> String {
     }
 
     let _ = writeln!(o, "## Evidence time zone\n");
-    let _ = writeln!(o, "- Evidence instance: `{}`", md(&tz.evidence_instance));
+    let _ = writeln!(o, "- Evidence instance: {}", code(&tz.evidence_instance));
     let _ = writeln!(o, "- Status: **{}**", tz.status);
-    let _ = writeln!(o, "- {}", tz.note);
+    let _ = writeln!(o, "- {}", text(tz.note));
     if let Some(s) = &tz.settings {
         let _ = writeln!(
             o,
-            "- Time zone: {} (standard name `{}`)",
+            "- Time zone: {} (standard name {})",
             s.time_zone_key_name
                 .as_deref()
-                .map(md)
+                .map(text)
                 .unwrap_or_else(|| "(no TimeZoneKeyName)".into()),
-            md(s.standard_name.as_deref().unwrap_or("-"))
+            code(s.standard_name.as_deref().unwrap_or("-"))
         );
         let _ = writeln!(
             o,
@@ -165,17 +162,18 @@ pub fn section(files: &[FileEntry], tz: &EvidenceTimeZone) -> String {
             let st = s.settings.as_ref();
             let _ = writeln!(
                 o,
-                "| `{}` | {} | {} | {} | {} | {} | {} |",
-                md(&s.relative_path),
+                "| {} | {} | {} | {} | {} | {} | {} |",
+                code(&s.relative_path),
                 s.status,
-                md(&format!(
+                text(&format!(
                     "{} ({})",
                     s.control_set.as_deref().unwrap_or("-"),
                     s.control_set_basis
                 )),
-                md(st
-                    .and_then(|x| x.time_zone_key_name.as_deref())
-                    .unwrap_or("-")),
+                text(
+                    st.and_then(|x| x.time_zone_key_name.as_deref())
+                        .unwrap_or("-")
+                ),
                 st.and_then(|x| x.utc_offset_standard.as_deref())
                     .unwrap_or("-"),
                 st.and_then(|x| x.utc_offset_daylight.as_deref())
@@ -186,13 +184,13 @@ pub fn section(files: &[FileEntry], tz: &EvidenceTimeZone) -> String {
                     .unwrap_or("-")
             );
             for n in &s.notes {
-                let _ = writeln!(o, "|  | note: {} | | | | | |", md(n));
+                let _ = writeln!(o, "|  | note: {} | | | | | |", text(n));
             }
             if !s.other_control_sets_differ.is_empty() {
                 let _ = writeln!(
                     o,
                     "|  | note: other control sets with different settings: {} | | | | | |",
-                    s.other_control_sets_differ.join(", ")
+                    text(&s.other_control_sets_differ.join(", "))
                 );
             }
         }

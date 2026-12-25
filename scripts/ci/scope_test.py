@@ -61,6 +61,7 @@ CASES = [
     (["tools/collection/parts.py"], ALL - {"collector", "linux-collector"}),
     (["tools/disk-image/a.py"], ALL - {"disk-image"}),
     (["tools/linux-vm/vm.py"], ALL),  # linux-vm.yml, which names what it reads, runs it
+    (["fuzz/run.sh"], ALL - {"ci"}),  # fuzz.yml runs it; a test of ci.yml reads readers.json
     # shared tools, and new ones nobody has named yet
     (["tools/verify_output.py"], WINDOWS),
     (["tools/export-eval/a.py"], WINDOWS),

@@ -61,7 +61,11 @@ fn record(path: &str, status: FileStatus) -> FileRecord {
         source: format!("C:\\{}", path.replace('/', "\\")),
         method: "api".into(),
         origin: "snapshot".into(),
-        target: "test".into(),
+        target: match path {
+            "04_Execution/notes.txt" => "persistence.hosts",
+            _ => "test",
+        }
+        .into(),
         status,
         ..FileRecord::default()
     }
@@ -289,6 +293,22 @@ fn collection_and_its_unpacked_directory_give_the_same_outputs() {
             m["input"]["sha256"],
             forensicat_core::writer::sha256_file(&coll).unwrap()
         );
+        // what no reader takes says why, by the target it came from
+        for (rel, why) in [
+            (
+                "04_Execution/notes.txt",
+                "not read: it is a setting, a script",
+            ),
+            ("x.txt", "not a recognised artifact ("),
+            (LOG_ENTRY, "pounce's log of the collection"),
+            (MANIFEST_ENTRY, "pounce's manifest of the collection"),
+        ] {
+            let mut files = m["files"].as_array().unwrap().iter();
+            let f = files.find(|f| f["relative_path"].as_str().unwrap().ends_with(rel));
+            let f = f.unwrap_or_else(|| panic!("no {rel}"));
+            assert_eq!(f["disposition"], "unsupported", "{f}");
+            assert!(f["reason"].as_str().unwrap().starts_with(why), "{f}");
+        }
         let report = fs::read_to_string(out.join("report.md")).unwrap();
         assert!(report.contains("## Collection\n"), "{report}");
         assert!(report.contains("- Verify: intact;"), "{report}");

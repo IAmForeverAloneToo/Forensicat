@@ -18,6 +18,7 @@ on:
       - '!docs/**'
       - '!README.md'
       - '!eval/**'
+      - '!fuzz/**'
       - '!vendor/**'
       - '!src/**'
       - src/artifacts/mod.rs

@@ -6,6 +6,8 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 
+use forensicat_core::private;
+
 pub fn now_utc() -> String {
     let ts = jiff::Timestamp::now();
     crate::source::iso_ticks(ts.as_second(), ts.subsec_nanosecond().max(0) as u32)
@@ -20,7 +22,7 @@ pub struct Log {
 
 impl Log {
     pub fn create(path: &Path) -> std::io::Result<Log> {
-        let file = File::options().create_new(true).append(true).open(path)?;
+        let file = private::log(path)?;
         Ok(Log {
             file: Some(file),
             text: Vec::new(),
@@ -34,7 +36,10 @@ impl Log {
         if std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
             return Err(std::io::Error::other("not an ordinary file"));
         }
-        let file = File::options().create(true).append(true).open(path)?;
+        let file = match File::options().append(true).open(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => private::log(path)?,
+            f => f?,
+        };
         Ok(Log {
             file: Some(file),
             text: Vec::new(),

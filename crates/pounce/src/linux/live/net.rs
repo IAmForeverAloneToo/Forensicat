@@ -310,6 +310,17 @@ pub fn owners(p: &Pass, s: &mut Sockets) {
     own!(&mut s.packet.rows, |x: &PacketSocket| Some(x.inode));
 }
 
+/// What `fuzz.rs` gives random bytes to.
+#[cfg(fuzzing)]
+pub fn fuzz(b: &[u8]) {
+    for l in b.split(|c| *c == b'\n') {
+        let t = String::from_utf8_lossy(l);
+        inet_line(&t, "tcp", "ipv6");
+        unix_line(l);
+        packet_line(&t, &BTreeMap::new());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

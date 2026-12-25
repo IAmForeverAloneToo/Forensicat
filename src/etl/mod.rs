@@ -763,7 +763,7 @@ pub fn process<S: Sink>(
             "ETL, Windows {} build {}, {}-bit, logger {:?}",
             h.os_version(),
             h.provider_version & 0xFFFF,
-            h.pointer_size * 8,
+            u64::from(h.pointer_size) * 8,
             h.logger_name
         ),
         None => "ETL (log file header not read)".into(),

@@ -5,10 +5,10 @@ Portable, offline command-line tools for incident responders, in two programs:
 - **`forensicat`**, the parser (this page). It reads a directory of already-collected Windows
   or Linux artifacts and produces one forensic timeline, structured errors and a coverage report. It never
   collects evidence and never reads live host logs, hives, profiles, disks or shadow copies. It is
-  one Windows x64 file, `forensicat.exe`: no installation, admin rights, Python, Docker or WSL.
+  one file, for Windows x64 or for Linux: no installation, admin rights, Python, Docker or WSL.
 - **`pounce`**, the collector, which copies a Windows or Linux host's artifacts into one hashed
   collection that `forensicat` reads ([docs/pounce.md](docs/pounce.md),
-  [Linux](docs/pounce-linux.md)).
+  [Linux](docs/pounce-linux.md)). With `--parse` it has the parser make the timeline in the same run.
 
 Forensicat was called Windows Log Parser (WLP), and the parser `wlp`, up to and including the
 v0.1.0 pre-release. Output written by `wlp` has the same content under the old names
@@ -94,11 +94,12 @@ file to unpack and run, with its SHA-256 beside it:
 | Package | Program | Runs on |
 |---|---|---|
 | `forensicat-<version>-windows-x64.zip` | `forensicat.exe`, the parser | Windows x64, and Windows 11 on ARM64 |
-| `pounce-<version>-windows-x64.zip` | `pounce.exe`, the collector | the same |
+| `forensicat-<version>-linux-x86_64.tar.gz`, `forensicat-<version>-linux-aarch64.tar.gz` | `forensicat`, the parser | Linux, no library needed |
+| `pounce-<version>-windows-x64.zip` | `pounce.exe`, the collector | Windows x64, and Windows 11 on ARM64 |
 | `pounce-<version>-linux-x86_64.tar.gz`, `pounce-<version>-linux-aarch64.tar.gz` | `pounce`, the collector | Linux, no library needed |
 
-There is no Linux package of the parser: `forensicat.exe` reads Linux collections on Windows. What the
-packages hold, how they are built and checked, what is not verified, and how to check one on your own
+Version 0.2.0 and earlier have no Linux package of the parser. Every parser reads Windows and Linux
+evidence alike. What the packages hold, how they are built and checked, what is not verified, and how to check one on your own
 PC: [docs/release.md](docs/release.md).
 
 ## Usage
@@ -127,7 +128,8 @@ Forensicat refuses (exit 64, nothing written) when the output directory is insid
 other way round, when the output directory is not empty, and when the input is a live system
 location: the Windows directory (`%SystemRoot%`, which holds the live logs and hives), a drive
 root, a shadow-copy or device path, or the user profile root. On Linux and macOS it refuses `/`,
-`/proc`, `/sys` and `/dev`. Symbolic links and other special files are recorded as `excluded` and
+`/proc`, `/sys` and `/dev`. A pounce collection is a copy and is read wherever it lies, but for a
+shadow copy. Symbolic links and other special files are recorded as `excluded` and
 never followed.
 
 ### Exit status

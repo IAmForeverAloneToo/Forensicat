@@ -1,28 +1,32 @@
 # Releases
 
-A release has four packages. Each holds one program that needs no installer and nothing else on the
+A release has six packages. Each holds one program that needs no installer and nothing else on the
 machine (no Visual C++ redistributable, Python, .NET, Docker, WSL or Linux library). Unpack it
 anywhere and run the program.
 
 | Package | Program |
 |---|---|
 | `forensicat-<version>-windows-x64.zip` | `forensicat.exe`, the parser. It needs no admin rights and never uses the network |
+| `forensicat-<version>-linux-x86_64.tar.gz` | `forensicat`, the same for Linux on x86_64 |
+| `forensicat-<version>-linux-aarch64.tar.gz` | the same for Linux on arm64 |
 | `pounce-<version>-windows-x64.zip` | `pounce.exe`, the collector for Windows ([pounce.md](pounce.md)) |
 | `pounce-<version>-linux-x86_64.tar.gz` | `pounce`, the collector for Linux on x86_64 ([pounce-linux.md](pounce-linux.md)) |
 | `pounce-<version>-linux-aarch64.tar.gz` | the same for Linux on arm64 |
 
 Beside each is its SHA-256 in `<package>.sha256`, in the `sha256sum` format. The two Windows programs
-also run on Windows 11 on ARM64, under its x64 emulation. There is no Linux package of the parser:
-`forensicat.exe` reads Linux collections on Windows.
+also run on Windows 11 on ARM64, under its x64 emulation. The parser reads the same input and writes
+the same output on every system: a Windows collection can be parsed on Linux and the other way round.
+For `pounce --parse` ([pounce.md](pounce.md#collect-and-parse)), put the program of the parser's
+package beside pounce.
 
 A package holds one folder, named like the package:
 
 | File | What it is |
 |---|---|
-| `forensicat.exe`, `pounce.exe` or `pounce` | the program; the only executable in the package |
+| `forensicat.exe`, `forensicat`, `pounce.exe` or `pounce` | the program; the only executable in the package |
 | `README.md`, `docs/*.md` | usage, output formats, verification and limits of both programs (this file is `docs/release.md`) |
 | `LICENSE` | Forensicat's own license, AGPL-3.0-only (see [licensing.md](licensing.md)) |
-| `THIRD-PARTY-LICENSES.txt` | license expression and license, notice and copyright files of every Rust crate linked into this program, the notices of the C code in it (SQLite, public domain, in `forensicat.exe`; musl, MIT, in `pounce` for Linux), and those of tables and paths taken from other projects |
+| `THIRD-PARTY-LICENSES.txt` | license expression and license, notice and copyright files of every Rust crate linked into this program, the notices of the C code in it (SQLite, public domain, in the parser; musl, MIT, in both programs for Linux), and those of tables and paths taken from other projects |
 | `BUILD-INFO.txt` | commit, workflow run, runner image, `rustc -vV`, and the SHA-256 of the program |
 | `SHA256SUMS.txt` | SHA-256 of every other file in the folder |
 
@@ -38,13 +42,18 @@ programs that the checks of its commit built and tested.
      `.cargo/config.toml`). Its import table must list only Windows system DLLs and no networking DLL
      (`tools/check_pe_imports.py --no-network`).
    - `pounce.exe` by `collector.yml`, the same way.
-   - `pounce` for Linux by `linux-collector.yml`, on an x86_64 and an arm64 machine, linked statically.
+   - `pounce` and `forensicat` for Linux by `linux-collector.yml`, on an x86_64 and an arm64 machine,
+     linked statically. There this `forensicat` reads the pinned EVTX and `$MFT` samples, checked by
+     `tools/verify_output.py`, and collections. The other sample checks, in `ci.yml`, run on x86_64
+     with a build that uses the system's C library.
+     It uses the memory allocator mimalloc, because with musl's own the parser took 2 to 3.6 times as
+     long on the pinned samples (four processors, 2026-12-24); the outputs were the same.
 2. **The packages.** `tools/third_party_licenses.py` writes `THIRD-PARTY-LICENSES.txt` from
    `cargo metadata` for the program and its platform; it fails on any license outside a permissive set,
    and on a crate with no license text. `tools/package_release.py` builds the package. Entries are
    sorted and carry the commit's time, so the same inputs give the same bytes; every package is built
    twice and compared. `ci.yml` packages the parser on every run, as the workflow artifact
-   **`forensicat-windows-x64-release`** (90 days); `release.yml` packages `pounce`.
+   **`forensicat-windows-x64-release`** (90 days); `release.yml` packages `pounce`, and the parser for Linux.
 3. **The release.** `.github/workflows/release.yml` publishes a GitHub pre-release of `main`'s latest
    commit. Start it by merging a release request, `release/<tag>.json`, to `main`, or from the Actions
    tab ("Run workflow" on `main`, with the tag). In this order, it
@@ -72,8 +81,8 @@ whole job:
 
 | Machine | What runs there |
 |---|---|
-| Ubuntu 24.04, x86_64 and arm64 | `pounce` collects the machine as root, and a new Debian 13 container, and verifies both |
-| Windows Server 2025 and 2022 (x64), Windows 11 (ARM64) | `pounce.exe` collects the machine through a snapshot and verifies it; `forensicat.exe` verifies that collection and the two of the Debian containers, and makes the timeline of each |
+| Ubuntu 24.04, x86_64 and arm64 | `pounce` collects the machine as root, and makes its timeline in the same run (`--parse`), and collects a new Debian 13 container; both are verified. `forensicat` makes the first one's timeline again, which must be the same |
+| Windows Server 2025 and 2022 (x64), Windows 11 (ARM64) | `pounce.exe` collects the machine through a snapshot, has `forensicat.exe` make the timeline in the same run, and verifies it; `forensicat.exe` verifies that collection and the two of the Debian containers, and makes the timelines of those |
 
 The collections use the quick profile. Each must be intact for both programs, name the very program
 that ran (by SHA-256) and hold what every such machine has; the snapshot must be gone; the timeline must

@@ -146,15 +146,25 @@ pub fn decide(t: &Target, sel: &Selection) -> Decision {
     Decision::Run
 }
 
-/// Whether a target is taken before the snapshot when the run takes memory:
-/// the lists that change by the second, then the memory itself. An image
-/// written while a snapshot exists would grow the snapshot by as much.
+/// Whether a target is taken before all others when the run takes memory: the
+/// lists that change by the second, then the memory itself. On Windows that is
+/// before the snapshot, which an image written later would grow by as much.
 pub fn before_snapshot(t: &Target) -> bool {
     t.phase == "memory"
+        // Linux: nothing is left of these but the running process
+        || t.kind == Kind::DeletedExe
         || t.live.is_some_and(|l| {
             matches!(
                 l,
-                List::Process | List::Module | List::Socket | List::NamedPipe
+                List::Process
+                    | List::Module
+                    | List::Socket
+                    | List::NamedPipe
+                    | List::OpenFile
+                    | List::UnixSocket
+                    | List::PacketSocket
+                    | List::KernelModule
+                    | List::BpfProgram
             )
         })
 }
@@ -269,10 +279,10 @@ pub struct Engine<'a> {
     /// Set on a live run.
     pub live: Option<Box<dyn LiveData>>,
     /// Set on a live run that takes memory.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     pub memory: Option<crate::memory::Run>,
     /// The run has normal priority already.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     pub priority: bool,
     /// The free space to leave.
     pub reserve: Reserve,

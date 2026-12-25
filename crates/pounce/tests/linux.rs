@@ -465,6 +465,9 @@ fn options_that_do_not_apply_are_refused() {
         &["--foreground", "--source", s, "--volume", "D:"],
         &["--foreground", "--os", "linux"],
         &["--foreground", "--source", s, "--os", "plan9"],
+        &["--foreground", "--source", s, "--memory", "targeted"],
+        &["--foreground", "--lsass"],
+        &["--foreground", "--memory-tool", "avml"],
     ] {
         let r = Command::new(BIN)
             .args(args)

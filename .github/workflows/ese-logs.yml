@@ -79,8 +79,10 @@ jobs:
 
       - name: Databases that a crash left, made with this Windows' ESE
         run: |
-          python -X utf8 -I tools/ese-log-eval/make_dirty.py "$RUNNER_TEMP/made" 120
-          ./target/release/examples/ese_replay.exe --write "$RUNNER_TEMP"/made/*
+          rc=0
+          python -X utf8 -I tools/ese-log-eval/make_dirty.py "$RUNNER_TEMP/made" 120 || rc=1
+          ./target/release/examples/ese_replay.exe --write "$RUNNER_TEMP"/made/* || rc=1
+          exit $rc
 
       - name: Windows finds no wrong checksum in what the replay wrote
         run: |
@@ -92,6 +94,7 @@ jobs:
           echo "$n databases"; test "$n" -ge 100
 
       - name: The databases this machine has in use, from a snapshot
+        if: ${{ !cancelled() }}
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File tools/ese-log-eval/live.ps1 -Work "$(cygpath -w "$RUNNER_TEMP/live")"
           ./target/release/examples/ese_replay.exe "$RUNNER_TEMP"/live/*

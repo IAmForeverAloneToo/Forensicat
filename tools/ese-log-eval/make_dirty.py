@@ -43,13 +43,15 @@ class RecPos(c.Structure):
 
 
 class JetError(Exception):
-    pass
+    def __init__(self, name, err):
+        super().__init__("%s: %d" % (name, err))
+        self.err = err
 
 
 def call(name, *args, ok=()):
     err = getattr(ESENT, name)(*args)
     if err < 0 and err not in ok:
-        raise JetError("%s: %d" % (name, err))
+        raise JetError(name, err)
     return err
 
 
@@ -66,7 +68,7 @@ class Table:
     ]
 
     def __init__(self, sesid, dbid, name, rng):
-        self.sesid, self.rng, self.name = sesid, rng, name
+        self.sesid, self.dbid, self.rng, self.name = sesid, dbid, rng, name
         self.id = PTR()
         call("JetCreateTableW", sesid, dbid, name, 1, rng.choice((60, 80, 100)), c.byref(self.id))
         self.col = {}
@@ -81,17 +83,23 @@ class Table:
         self.index("by_name", "+Name\0\0", 0)
         if rng.random() < 0.7:
             self.index("by_number", "-Number\0+Raw\0\0", 0)
+        # who creates a table has it alone until it is closed
+        call("JetCloseTable", sesid, self.id)
+        self.open()
 
     def index(self, name, key, flags):
         # a buffer of its own: a C string would end at the first zero
         buf = c.create_unicode_buffer(key, len(key))
         call("JetCreateIndexW", self.sesid, self.id, name, flags, buf, 2 * len(key), 80)
 
+    def open(self):
+        self.id = PTR()
+        call("JetOpenTableW", self.sesid, self.dbid, self.name, None, 0, 0, c.byref(self.id))
+
     def open_from(self, sesid, dbid):
         t = object.__new__(Table)
-        t.sesid, t.rng, t.name, t.col = sesid, self.rng, self.name, self.col
-        t.id = PTR()
-        call("JetOpenTableW", sesid, dbid, self.name, None, 0, 0, c.byref(t.id))
+        t.sesid, t.dbid, t.rng, t.name, t.col = sesid, dbid, self.rng, self.name, self.col
+        t.open()
         return t
 
     def set(self, column, data, flags=0, at=None):
@@ -138,12 +146,21 @@ class Table:
             return False
         return True
 
-    # -1601 record not found, -1603 no current record, -1102 write conflict
+    # -1601 record not found, -1603 no current record, -1017 record deleted, -1102 the other
+    # session has changed the record and its transaction is still open
     MISSED = (-1601, -1603, -1102, -1017)
 
     def update(self):
         if not self.go() or call("JetPrepareUpdate", self.sesid, self.id, 2, ok=self.MISSED) < 0:
             return
+        try:
+            self.change()
+        except JetError as e:
+            if e.err not in self.MISSED:
+                raise
+            call("JetPrepareUpdate", self.sesid, self.id, 3)  # give the update up
+
+    def change(self):
         if self.rng.random() < 0.3:
             how = self.rng.randrange(3)
             if how == 0:

@@ -147,6 +147,11 @@ fn main() {
         let dir = PathBuf::from(arg);
         println!("{}", dir.display());
         let dirty = dir.join("dirty");
+        if !dirty.is_dir() {
+            println!("  no database was left here");
+            ok = false;
+            continue;
+        }
         let logs: Vec<Sidecar> = files(&dirty)
             .into_iter()
             .filter(|p| is_log_name(&name(p)))

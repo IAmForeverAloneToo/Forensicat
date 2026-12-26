@@ -619,6 +619,16 @@ fn lastlog_time(l: Layout, b: &[u8]) -> (i64, usize) {
     }
 }
 
+/// The layout of a file whose records are all zeros, which only its length
+/// can tell: the first one whose records fill it to the end. Container images
+/// for ARM have such a `lastlog`.
+pub fn layout_of_zeros(len: Option<u64>, size: fn(Layout) -> usize) -> Layout {
+    LAYOUTS
+        .into_iter()
+        .find(|&l| len.is_some_and(|n| n % size(l) as u64 == 0))
+        .unwrap_or(LAYOUTS[0])
+}
+
 /// The layout of a lastlog: the one most of its first 64 used records fit.
 pub fn lastlog_layout(src: &Source) -> Option<Layout> {
     let mut score = [(0usize, 0usize); 4];
@@ -772,6 +782,25 @@ pub(crate) mod tests {
             assert_eq!(r.address, Some("10.0.0.5".parse().unwrap()));
             assert_eq!(r.user, "alice");
         }
+    }
+
+    #[test]
+    fn zeros_are_laid_out_as_their_length_says() {
+        // the lengths in the images centos:7 and ubuntu:22.04, x86-64 and ARM
+        for (len, wide) in [
+            (23_944, false),
+            (24_272, true),
+            (29_492, false),
+            (29_896, true),
+        ] {
+            let l = layout_of_zeros(Some(len), Layout::lastlog_size);
+            assert_eq!((l.wide, l.big_endian), (wide, false), "{len}");
+        }
+        assert!(layout_of_zeros(Some(800), Layout::record_size).wide);
+        assert!(!layout_of_zeros(Some(768), Layout::record_size).wide);
+        // no layout fits, or the length is not known
+        assert_eq!(layout_of_zeros(Some(7), Layout::record_size), LAYOUTS[0]);
+        assert_eq!(layout_of_zeros(None, Layout::record_size), LAYOUTS[0]);
     }
 
     #[test]

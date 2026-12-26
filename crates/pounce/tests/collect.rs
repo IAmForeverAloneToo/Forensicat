@@ -634,6 +634,43 @@ fn memory_files_are_taken_when_asked_for() {
 }
 
 #[test]
+fn an_absent_target_says_what_is_not_there() {
+    let base = tmp("absent");
+    let source = base.join("host");
+    put(&source, "Windows/System32/config/SYSTEM", b"regf");
+    for (n, why, user) in [
+        (
+            1,
+            "no Windows.old folder on this host",
+            "no Windows.old folder on this host",
+        ),
+        (
+            2,
+            "nothing at Windows/System32/config/{SYSTEM,SOFTWARE,SAM,SECURITY,DEFAULT} in Windows.old",
+            "no user's folder in Windows.old",
+        ),
+    ] {
+        let out = base.join(format!("out{n}"));
+        let ran = Command::new(BIN)
+            .args(["--foreground", "--no-config", "--source"])
+            .arg(&source)
+            .arg("--out")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        let (_, m, _) = manifest_of(&out);
+        for (id, why) in [("windows_old.hives", why), ("windows_old.user_hives", user)] {
+            let t = m.targets.iter().find(|t| t.id == id).unwrap();
+            assert_eq!(t.status, TargetStatus::Absent, "{id}");
+            assert_eq!(t.notes, [why], "{id}");
+        }
+        put(&source, "Windows.old/readme.txt", b"empty");
+    }
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
 fn directory_source_standard_profile() {
     let src = tmp("dir-src");
     windows_tree(&src);

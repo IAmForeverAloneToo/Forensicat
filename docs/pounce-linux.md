@@ -392,10 +392,12 @@ runs them on GitHub's x64 and arm64 Ubuntu runners:
   compares the collection with that: every file by SHA-256, every link, every
   name in the body file, every planted item, and that no made-up secret is in
   it.
-- `distro.sh` does this in a container, as root and as an ordinary user:
-  RHEL (UBI) 9, Rocky Linux 9, AlmaLinux 8 and 10, CentOS 7, Amazon Linux 2
-  and 2023, SLES 15 (BCI), Fedora, Debian 12 and 13, Ubuntu 22.04, 24.04 and
-  26.04, and Alpine 3.22. A container shares the runner's kernel, so this
+- `distro.sh` does this in a container, as root (the full profile, with the
+  timeline made there too by `--parse`) and as an ordinary user:
+  RHEL (UBI) 9 and 10, Rocky Linux 9, AlmaLinux 8 and 10, CentOS 7, Amazon Linux 2
+  and 2023, SLES 15 and 16 (BCI), Fedora, Debian 12 and 13, Ubuntu 22.04, 24.04 and
+  26.04, and Alpine 3.22. The timeline may have one error, of a planted file that
+  only calls itself a journal. A container shares the runner's kernel, so this
   tests each system's files, not its kernel.
 - `minimal.sh` runs pounce in a container that holds nothing else.
 - A live run on the runner itself: `getcap -r` against the capability list,
@@ -434,15 +436,19 @@ kernels, with their SELinux or AppArmor on:
 | Amazon Linux 2 | 5.10 | xfs, btrfs | |
 | Rocky Linux 8.10 | 4.18 | xfs | SELinux enforcing |
 | Rocky Linux 9.9 | 5.14 | xfs on LVM | SELinux enforcing |
+| AlmaLinux 10.3 | 6.12 | xfs, btrfs | SELinux enforcing |
 | Debian 12 | 6.1 | ext4, xfs, btrfs | AppArmor |
+| Debian 13 | 6.12 | ext4, xfs, btrfs | AppArmor |
+| Ubuntu 22.04 | 5.15 | ext4, xfs, btrfs | AppArmor |
 | Ubuntu 24.04 | 6.8 | ext4, xfs, btrfs | AppArmor |
+| Ubuntu 26.04 | 7.0 | ext4, xfs, btrfs | AppArmor |
 | Amazon Linux 2023 | 6.1 | xfs, btrfs | SELinux permissive |
 | openSUSE Leap 15.6 | 6.4 | xfs, btrfs | AppArmor |
 | openSUSE Leap 16.1 | 6.12 | xfs, btrfs | SELinux enforcing |
 | Fedora 45 | 7.2 | btrfs with subvolumes, xfs | SELinux enforcing |
 
-SLES itself needs a registration to download, so openSUSE Leap stands in for
-it. `images.json` pins every image by SHA-256 and says what the booted system
+SLES and RHEL themselves need a registration to download, so openSUSE Leap
+stands in for the one and AlmaLinux and Rocky Linux for the other. `images.json` pins every image by SHA-256 and says what the booted system
 must be; a machine with another kernel, root file system, SELinux or Secure Boot
 state fails the test. When a publisher has replaced a pinned image, its current one
 is used, checked against the publisher's own hash, and the output says so.
@@ -498,8 +504,7 @@ every read is recorded. Then:
 
 `python3 tools/linux-vm/vm.py run <images> <pounce> <forensicat> <results>`
 does all of it, without root. On GitHub's runner, which has `/dev/kvm`, a
-machine takes 45 to 100 seconds with four at once, and all ten take 3 to 4
-minutes. Without KVM a machine takes 5 to 10 minutes. The workflow
+machine takes 45 seconds to 5 minutes with four at once. Without KVM a machine takes 5 to 10 minutes. The workflow
 `linux-vm.yml` runs it on `main` when any crate changes and every week, on
 pull requests that change the Linux part of pounce or these tests, and by
 hand with `repeat` to boot each system several times.

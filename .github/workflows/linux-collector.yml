@@ -125,13 +125,14 @@ jobs:
           run() {
               n=$(printf %s "$1" | tr '/:' '__')
               if timeout 600 sh tools/linux-collector/distro.sh "$1" "target/$TARGET/release/pounce" \
-                  "$RUNNER_TEMP/distros" > "$RUNNER_TEMP/distros/$n.txt" 2>&1; then echo "passed  $1"
+                  "target/$TARGET/release/forensicat" "$RUNNER_TEMP/distros" > "$RUNNER_TEMP/distros/$n.txt" 2>&1; then echo "passed  $1"
               else echo "FAILED  $1"; cat "$RUNNER_TEMP/distros/$n"/*.txt; exit 1; fi
           }
           export -f run
           code=0
           xargs -P 4 -I{} bash -c 'run {}' <<'IMAGES' || code=$?
           redhat/ubi9:latest
+          redhat/ubi10:latest
           rockylinux:9
           almalinux:8
           almalinux:10
@@ -139,6 +140,7 @@ jobs:
           amazonlinux:2
           amazonlinux:2023
           registry.suse.com/bci/bci-base:15.7
+          registry.suse.com/bci/bci-base:16.1
           fedora:latest
           debian:12
           debian:13

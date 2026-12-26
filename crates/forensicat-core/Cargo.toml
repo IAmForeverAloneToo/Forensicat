@@ -1,6 +1,6 @@
 [package]
 name = "forensicat-core"
-version = "0.3.0"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.89"
 description = "The Forensicat collection format (segments, manifest, SHA-256), its verifier, the status file and the target list schema, shared by the collector (pounce) and the parser (forensicat)"

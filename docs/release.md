@@ -54,8 +54,8 @@ programs that the checks of its commit built and tested.
    sorted and carry the commit's time, so the same inputs give the same bytes; every package is built
    twice and compared. `ci.yml` packages the parser on every run, as the workflow artifact
    **`forensicat-windows-x64-release`** (90 days); `release.yml` packages `pounce`, and the parser for Linux.
-3. **The release.** `.github/workflows/release.yml` publishes a GitHub pre-release of `main`'s latest
-   commit. Start it by merging a release request, `release/<tag>.json`, to `main`, or from the Actions
+3. **The release.** `.github/workflows/release.yml` publishes a GitHub release of `main`'s latest
+   commit, marked as a pre-release when the version is below 1.0 or has a suffix. Start it by merging a release request, `release/<tag>.json`, to `main`, or from the Actions
    tab ("Run workflow" on `main`, with the tag). In this order, it
    - checks that the tag matches the version of every crate, that `release/<tag>.md` has the notes, and
      that neither the tag nor the release exists yet;
@@ -66,15 +66,17 @@ programs that the checks of its commit built and tested.
    - packages the programs those runs built, and compares the tree and the SHA-256 in each
      `BUILD-INFO.txt` with what is being released;
    - runs the packages on clean machines (below);
-   - creates the tag and the pre-release, with the notes, the SHA-256 of every package and program and
+   - creates the tag and the release, with the notes, the SHA-256 of every package and program and
      the table of checks, then downloads the files again and compares them.
 
    On another branch, or with `trial` ticked, it does all of this but publish. A by-hand check on a PC
-   is not required before a pre-release.
+   is not required before a release.
 
 4. **The quick starts.** They download a published version by its number, and `docs.yml` runs them on
-   every change. So change the number in `docs/quick-start-linux.md`, `docs/quick-start-windows.md` and
-   `README.md` after a release is out, not in the change that makes it.
+   every change. Change the number in `docs/quick-start-linux.md`, `docs/quick-start-windows.md`,
+   `README.md` and the PC check below in the change that makes the release, so that the packages
+   carry the right one. Until the release is out, `docs.yml` runs them with the version before it and
+   says so. Start `docs.yml` by hand afterwards: it then uses the new packages.
 
 ## How the release is checked
 
@@ -88,7 +90,7 @@ whole job:
 | Ubuntu 24.04, x86_64 and arm64 | `pounce` collects the machine as root, and makes its timeline in the same run (`--parse`), and collects a new Debian 13 container; both are verified. `forensicat` makes the first one's timeline again, which must be the same |
 | Windows Server 2025 and 2022 (x64), Windows 11 (ARM64) | `pounce.exe` collects the machine through a snapshot, has `forensicat.exe` make the timeline in the same run, and verifies it; `forensicat.exe` verifies that collection and the two of the Debian containers, and makes the timelines of those |
 
-The collections use the quick profile. Each must be intact for both programs, name the very program
+The collections use the full profile, without a program for the memory image. Each must be intact for both programs, name the very program
 that ran (by SHA-256) and hold what every such machine has; the snapshot must be gone; the timeline must
 have live processes and records from files, as many events as its manifest says.
 
@@ -118,14 +120,40 @@ On each:
 - **Windows 11 on x64.** GitHub has no Windows 10 or Windows 11 x64 runner image for this
   repository (its x64 Windows images are Windows Server; the Windows 11 Desktop image exists only
   for paid larger runners of organizations). Windows 11 is covered only on ARM64, with both programs
-  emulated. Windows 10 was checked by hand once (below); later builds are not re-checked there.
+  emulated.
+- **Windows 10** has no runner either. It is checked by hand (below).
+- **RHEL and SLES as whole machines**, and Linux kernels on arm64
+  ([pounce-linux.md](pounce-linux.md#virtual-machines)).
 - **Code signing.** The programs are not signed. Windows SmartScreen may warn when one is started from
   Explorer after a download; running it from a PowerShell or Command Prompt window is the
   expected use.
 
+## Every system it was run on
+
+"Whole job" is a collection with the full profile as administrator or root, its check by both programs, and
+the timeline of it.
+
+| System | Whole job | Where |
+|---|---|---|
+| Windows Server 2025 and 2022, x64 | yes | GitHub's machines, for each release |
+| Windows 11, ARM64 (x64 programs emulated) | yes | GitHub's machine, for each release |
+| Windows 10, x64 | yes | by hand, with 0.3.0. On Windows, 1.0.0 differs from it only in the wording of one note |
+| **Windows 11, x64** | **no** | nowhere |
+| Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, CentOS 7, Rocky Linux 8 and 9, AlmaLinux 10, Amazon Linux 2 and 2023, openSUSE Leap 15.6 and 16.1, Fedora 45, x86_64 | yes | virtual machines with the system's own kernel ([pounce-linux.md](pounce-linux.md#virtual-machines)) |
+| Ubuntu 24.04, arm64 | yes | GitHub's machine, for each release |
+| RHEL 9 and 10, SLES 15 and 16, AlmaLinux 8, Alpine 3.22, x86_64 and arm64 | yes, their files | containers, with another system's kernel |
+| **RHEL and SLES with their own kernel** | **no** | their images need a registration |
+
+The image of the physical memory is tested apart from this: on Windows Server 2025
+([pounce.md](pounce.md#checks)), and in those of the virtual machines that say so.
+
 ## Checked on a Windows 10 PC
 
-This run predates the rename to Forensicat: the program was still called `wlp`.
+In December 2026 version 0.3.0 collected a Windows 10 computer with the full profile and made its timeline in the same run
+(`--parse`, without a memory image). Both ended with exit status 0, no file or target was partial or failed, and both programs
+found the collection intact.
+
+An earlier run compared the output with that of the other systems. It predates the rename to Forensicat: the program was still called `wlp`.
 
 On 2026-12-10 the 0.1.0 zip from CI run
 [48477691125](https://github.com/IAmForeverAloneToo/Forensicat/actions/runs/48477691125)
@@ -142,22 +170,22 @@ Windows runners for that input. Pre-releases built later were not re-checked on 
 About five minutes, in PowerShell (no admin window needed). Step 4 needs the internet once, to
 fetch a public sample; everything after it can run with the network off.
 
-1. Download `forensicat-0.3.0-windows-x64.zip` and `forensicat-0.3.0-windows-x64.zip.sha256` from the
-   [v0.3.0 release](https://github.com/IAmForeverAloneToo/Forensicat/releases/tag/v0.3.0). For a newer
+1. Download `forensicat-1.0.0-windows-x64.zip` and `forensicat-1.0.0-windows-x64.zip.sha256` from the
+   [v1.0.0 release](https://github.com/IAmForeverAloneToo/Forensicat/releases/tag/v1.0.0). For a newer
    build, open a green CI run on `main` in the **Actions** tab and download
    **forensicat-windows-x64-release** under **Artifacts** (GitHub needs you signed in).
 2. In PowerShell, in that folder, check the zip:
    ```powershell
-   (Get-FileHash .\forensicat-0.3.0-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
-   Get-Content .\forensicat-0.3.0-windows-x64.zip.sha256
+   (Get-FileHash .\forensicat-1.0.0-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+   Get-Content .\forensicat-1.0.0-windows-x64.zip.sha256
    ```
    The two hashes must be the same.
 3. Unpack it and ask for the version:
    ```powershell
-   Expand-Archive .\forensicat-0.3.0-windows-x64.zip -DestinationPath $HOME\forensicat-check
-   & $HOME\forensicat-check\forensicat-0.3.0-windows-x64\forensicat.exe --version
+   Expand-Archive .\forensicat-1.0.0-windows-x64.zip -DestinationPath $HOME\forensicat-check
+   & $HOME\forensicat-check\forensicat-1.0.0-windows-x64\forensicat.exe --version
    ```
-   It prints a line that starts with `forensicat 0.3.0`.
+   It prints a line that starts with `forensicat 1.0.0`.
 4. Fetch one public sample log (pinned, the same file the tests use) and check it:
    ```powershell
    New-Item -ItemType Directory $HOME\forensicat-check\in | Out-Null
@@ -167,7 +195,7 @@ fetch a public sample; everything after it can run with the network off.
    Expected: `5f29a03cf8c1b4bfbd82c4074ccc81ecfe85d7ee15375afc352ed5025c9a4d8d`.
 5. Optionally turn the network off now. Then run Forensicat and look at the result:
    ```powershell
-   & $HOME\forensicat-check\forensicat-0.3.0-windows-x64\forensicat.exe timeline $HOME\forensicat-check\in --out $HOME\forensicat-check\out --evidence-instance pc-check
+   & $HOME\forensicat-check\forensicat-1.0.0-windows-x64\forensicat.exe timeline $HOME\forensicat-check\in --out $HOME\forensicat-check\out --evidence-instance pc-check
    "exit status: $LASTEXITCODE"
    (Get-FileHash $HOME\forensicat-check\out\timeline.jsonl).Hash.ToLower()
    (Get-FileHash $HOME\forensicat-check\out\report.md).Hash.ToLower()
@@ -175,7 +203,7 @@ fetch a public sample; everything after it can run with the network off.
    ```
    Expected: `forensicat: complete: 1 file(s), 2261 event(s), 0 error line(s), ...`, exit status `0`,
    timeline.jsonl `c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb`, and report.md
-   `331b2d5a3a4739ae9dc4d1e320c8bfcd890fa6bbe82cbbb4f95a9ef30db970b0` for v0.3.0, which
+   `1b120fec2e705e72e89f183a2522f714a7ba6583d20b525d017bc70cfe349e99` for v1.0.0, which
    CI checks for the newest build of `main`.
 
    Builds from before the rename to Forensicat (`wlp.exe`) give timeline.jsonl
@@ -204,6 +232,7 @@ fetch a public sample; everything after it can run with the network off.
    | with the folder indexes and the `$LogFile`, before the ESE logs | `6f680cec0b88caf2b5849d1f6805bf3babb4908876ee16b3db1da260550916ed` |
    | with the ESE logs, before version 0.3.0 | `4ff4f2ac06d12973dd02e48d09c6425f32b56dbad46bf831d3f7482e82a920cd` |
    | version 0.3.0 | `331b2d5a3a4739ae9dc4d1e320c8bfcd890fa6bbe82cbbb4f95a9ef30db970b0` |
+   | version 1.0.0 | `1b120fec2e705e72e89f183a2522f714a7ba6583d20b525d017bc70cfe349e99` |
 6. Send back the Windows edition, version and architecture from the last command, the exit
    status and the two hashes. Matching hashes mean the PC produced byte-for-byte the output that
    Linux and the CI Windows runners produce. Delete `$HOME\forensicat-check` afterwards.

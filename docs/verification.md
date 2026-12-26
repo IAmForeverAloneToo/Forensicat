@@ -115,15 +115,14 @@ check fails on any change in these counts, in either direction.
   - `forensicat.exe timeline C:\Windows\System32\winevt\Logs` was refused with exit 64 and wrote nothing.
 - **The 166 records no second decoder reads** are checked for location and header only.
 - **Very large inputs.** Memory was measured on 3 × 30 MB logs. Sorting spills to disk, so
-  memory should not grow with input size, but nothing over about 100 MB of input was run.
+  memory should not grow with input size. Since then whole computers were parsed, with 5 to 9 million
+  events each on GitHub's Windows machines, but memory was not measured there.
 - **Long paths and non-Unicode names on Windows.** Discovery records non-Unicode names with
   replacement characters (`path_not_unicode` in the manifest); this was not exercised on Windows.
 - **Windows 11 on x64.** No GitHub-hosted runner offers Windows 10 or 11 x64 for this repository.
-  The release packages are smoke-tested on Windows Server 2025 and 2022 (x64) and on Windows 11 ARM64,
-  where `forensicat.exe` and `pounce.exe` run under x64 emulation ([release.md](release.md#how-the-release-is-checked)).
-  The 0.1.0 zip was also run by hand on a Windows 10 Pro 22H2 x64 PC, with matching output
-  hashes ([release.md](release.md#checked-on-a-windows-10-pc)); Windows 11 on x64 hardware has not
-  been run.
+  The release packages collect and parse Windows Server 2025 and 2022 (x64) and Windows 11 ARM64,
+  where `forensicat.exe` and `pounce.exe` run under x64 emulation, and Windows 10 was checked by hand. Windows 11 on x64
+  hardware has not been run. [release.md](release.md#every-system-it-was-run-on) lists every system.
 - **Private or customer evidence.** None was used, by design.
 
 <a id="disk-full"></a>

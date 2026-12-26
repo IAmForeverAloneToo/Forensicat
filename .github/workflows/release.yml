@@ -1,7 +1,8 @@
 name: release
 
-# Publishes a GitHub pre-release of both programs from one commit on main. Nothing is built for
-# it: the programs are the ones that commit's own checks built and tested.
+# Publishes a GitHub release of both programs from one commit on main (a pre-release for a
+# version below 1.0). Nothing is built for it: the programs are the ones that commit's own checks
+# built and tested.
 #
 #   request         the tag matches the version of all three crates, and is new
 #   checks          waits until every workflow that runs on main has passed on this commit
@@ -9,7 +10,7 @@ name: release
 #   smoke-linux     the packages on clean Linux machines: collect, verify and parse, in one run
 #                   (pounce --parse) and one after the other
 #   smoke-windows   the same on clean Windows machines, and parse what the Linux machines collected
-#   publish         the tag, the pre-release, and the files read back
+#   publish         the tag, the release, and the files read back
 #
 # Start it by merging a release request, release/<tag>.json, to main, or from the Actions tab
 # (Run workflow on main, with the tag). On another branch, or with "trial", it does everything
@@ -234,7 +235,7 @@ jobs:
           - { os: ubuntu-24.04, arch: x86_64 }
           - { os: ubuntu-24.04-arm, arch: aarch64 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       VERSION: ${{ needs.request.outputs.version }}
       POUNCE: pounce-${{ needs.request.outputs.version }}-linux-${{ matrix.arch }}
@@ -301,7 +302,7 @@ jobs:
         # windows-11-arm: Windows 11 on ARM64, where both x64 programs run under emulation
         os: [windows-2025, windows-2022, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     defaults:
       run:
         shell: pwsh
@@ -352,9 +353,9 @@ jobs:
         run: |
           $app = 'C:\release-check\app'
           Copy-Item "$app\forensicat-$env:VERSION-windows-x64\forensicat.exe" "$app\pounce-$env:VERSION-windows-x64\"
-          python -I tools/release_smoke.py collect "$app\pounce-$env:VERSION-windows-x64\pounce.exe" $env:VERSION C:\release-check\machine --parse
+          python -I tools/release_smoke.py collect "$app\pounce-$env:VERSION-windows-x64\pounce.exe" $env:VERSION "$env:RUNNER_TEMP\machine" --parse
           if ($LASTEXITCODE -ne 0) { throw "collect failed" }
-          $c = (Get-ChildItem C:\release-check\machine\pounce_*.tar.zst).FullName
+          $c = (Get-ChildItem "$env:RUNNER_TEMP\machine\pounce_*.tar.zst").FullName
           python -I tools/release_smoke.py parse "$app\forensicat-$env:VERSION-windows-x64\forensicat.exe" $env:VERSION $c ($c -replace '\.tar\.zst$', '.timeline') --made
           if ($LASTEXITCODE -ne 0) { throw "parse failed" }
 
@@ -367,7 +368,7 @@ jobs:
           }
 
   publish:
-    name: Publish the pre-release
+    name: Publish the release
     needs: [request, checks, package, smoke-linux, smoke-windows]
     if: needs.request.outputs.trial == 'false'
     runs-on: ubuntu-24.04
@@ -403,7 +404,7 @@ jobs:
           name: release-checks
           path: checks
 
-      - name: Create the tag and the pre-release, then read the files back
+      - name: Create the tag and the release, then read the files back
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -418,8 +419,12 @@ jobs:
             cat checks/checks.md
           } > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
+          case "$TAG" in
+            v0.* | *-*) kind=--prerelease; title="Forensicat ${TAG#v} (pre-release)" ;;
+            *) kind=--latest; title="Forensicat ${TAG#v}" ;;
+          esac
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --prerelease --title "Forensicat ${TAG#v} (pre-release)" --notes-file "$RUNNER_TEMP/notes.md"
+            --target "$GITHUB_SHA" "$kind" --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
           mkdir -p "$RUNNER_TEMP/back"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/back"

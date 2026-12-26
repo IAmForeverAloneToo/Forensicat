@@ -17,14 +17,14 @@ The outputs below are from a GitHub test machine with Windows Server 2025.
 - **Do not share a collection that pounce 0.2.0 made** before you have looked into it. That version could store private keys that it should have left out;
   0.3.0 leaves them out.
 - The programs are not signed, so Windows may warn when you start one by double-click. Start them from PowerShell, and compare the hash, as shown below.
-- The programs were tried on Windows Server 2022 and 2025 and on Windows 11 on ARM. Nobody has checked them on Windows 11 on x64 yet.
+- The programs were tried on Windows 10, on Windows Server 2022 and 2025 and on Windows 11 on ARM. Nobody has checked them on Windows 11 on x64 yet.
 
 ## 1. Download
 
 The [releases page](https://github.com/IAmForeverAloneToo/Forensicat/releases) has `pounce`, the collector, and `forensicat`, the parser.
 
 ```powershell
-$version = "0.3.0"
+$version = "1.0.0"
 $packages = "https://github.com/IAmForeverAloneToo/Forensicat/releases/download/v$version"
 foreach ($program in "pounce", "forensicat") {
   $file = "$program-$version-windows-x64.zip"
@@ -36,8 +36,8 @@ foreach ($program in "pounce", "forensicat") {
 ```
 
 ```text
-pounce-0.3.0-windows-x64.zip: OK
-forensicat-0.3.0-windows-x64.zip: OK
+pounce-1.0.0-windows-x64.zip: OK
+forensicat-1.0.0-windows-x64.zip: OK
 ```
 
 Unpack them. Each is one program with its documents, and needs nothing installed.
@@ -162,7 +162,7 @@ Import-Csv out\programs\programs.csv -Encoding UTF8 | Where-Object last_run_utc 
 
 <!-- output: list -->
 ```text
-2026-12-25T22:26:01.9178987Z  \a\_temp\quick-start\pounce-0.3.0-windows-x64\pounce.exe  live_process
+2026-12-25T22:26:01.9178987Z  \a\_temp\quick-start\pounce-1.0.0-windows-x64\pounce.exe  live_process
 2026-12-25T22:25:57.2719296Z  \windows\system32\windowspowershell\v1.0\powershell.exe  live_process; security_4688; security_4688_parent; security_event; srum_app_resource_usage
 2026-12-25T22:25:57.0571185Z  \hostedtoolcache\windows\python\3.12.10\x64\python.exe  live_process; security_4688; security_4688_parent
 2026-12-25T22:25:57.0460415Z  \program files\git\usr\bin\bash.exe  live_process; security_4688; security_4688_parent; security_event
@@ -183,8 +183,8 @@ Get-Content out\live\processes.jsonl -Encoding UTF8 -Tail 5 | ForEach-Object {
 2026-12-25T22:25:57.0460415Z  1304  bash.exe  "C:\Program Files\Git\bin\..\usr\bin\bash.exe" --noprofile --norc -e -o pipefail D:\a\_temp\99ec6c2b-9abe-414b-b9ff-9aeabbd42aee.sh
 2026-12-25T22:25:57.0571185Z  5656  python.exe  C:\hostedtoolcache\windows\Python\3.12.10\x64\python.exe -I tools/docs-check/docs_check.py guide docs/quick-start-windows.md D:\a\_temp\quick-start
 2026-12-25T22:25:57.2719296Z  2832  powershell.exe  powershell -NoProfile -ExecutionPolicy Bypass -File D:\a\_temp\quick-start.ps1
-2026-12-25T22:26:01.8874000Z  6792  pounce.exe  "D:\a\_temp\quick-start\pounce-0.3.0-windows-x64\pounce.exe" --profile quick --case IR-123 --operator analyst1 --out evidence
-2026-12-25T22:26:01.9178987Z  6852  pounce.exe  "D:\a\_temp\quick-start\pounce-0.3.0-windows-x64\pounce.exe" --profile quick --case IR-123 --operator analyst1 --out evidence --run-id pounce_runnervm8z2it_20261225T222601Z
+2026-12-25T22:26:01.8874000Z  6792  pounce.exe  "D:\a\_temp\quick-start\pounce-1.0.0-windows-x64\pounce.exe" --profile quick --case IR-123 --operator analyst1 --out evidence
+2026-12-25T22:26:01.9178987Z  6852  pounce.exe  "D:\a\_temp\quick-start\pounce-1.0.0-windows-x64\pounce.exe" --profile quick --case IR-123 --operator analyst1 --out evidence --run-id pounce_runnervm8z2it_20261225T222601Z
 ```
 
 Every record of the event logs with a word in it, here the first few with `powershell.exe`. Without `,EVT,.*` it looks through all kinds of evidence. In a timeline of this size it takes a few minutes:
@@ -231,6 +231,6 @@ D:\a\_temp\quick-start\evidence\pounce_runnervm8z2it_20261225T222601Z.manifest.j
 D:\a\_temp\quick-start\evidence\pounce_runnervm8z2it_20261225T222601Z.log removed
 D:\a\_temp\quick-start\evidence\pounce_runnervm8z2it_20261225T222601Z.status.json removed
 nothing of the run is left but this line
-no run in D:\a\_temp\quick-start\pounce-0.3.0-windows-x64 left anything
-D:\a\_temp\quick-start\pounce-0.3.0-windows-x64\pounce.exe cannot delete itself while it runs: Windows deletes it when it next starts, or delete it by hand now
+no run in D:\a\_temp\quick-start\pounce-1.0.0-windows-x64 left anything
+D:\a\_temp\quick-start\pounce-1.0.0-windows-x64\pounce.exe cannot delete itself while it runs: Windows deletes it when it next starts, or delete it by hand now
 ```

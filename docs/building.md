@@ -90,4 +90,5 @@ python3 -I tools/docs-check/docs_check.py reference target/release .samples-docs
 - `reference` runs the commands of the other documents. `tools/docs-check/commands.yaml` has an entry for each, with what
   it needs, which other check runs it, or why nothing does.
 - `guide` goes through a quick start from download to clean-up. It collects the computer it runs on, so run it on
-  one that is made for that. A quick start names a published version: change it after a release, not before.
+  one that is made for that. A quick start names a version. While that one is not
+  published yet, the check runs with the one before it ([release.md](release.md#where-they-come-from)).

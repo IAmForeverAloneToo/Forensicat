@@ -11,7 +11,7 @@ install:
 On Linux, with both of them [downloaded](docs/quick-start-linux.md):
 
 ```sh
-version=0.3.0
+version=1.0.0
 sudo ./pounce-$version-linux-x86_64/pounce --profile quick --case IR-123 --operator analyst1 --out evidence
 ./forensicat-$version-linux-x86_64/forensicat timeline evidence/*.tar.zst --out out
 ```
@@ -59,7 +59,8 @@ Either parser reads both Windows and Linux collections. The programs are not sig
   and cloud tokens unless you ask for them. **pounce 0.2.0 could store private keys that it should have left out**, so look into a collection it made
   before you share it.
 - Sending a collection to Azure, Google or Amazon was tested only with stand-ins, not with the real services.
-- The programs were not checked on Windows 11 on x64. [What else was not checked](docs/verification.md#not-verified-or-verified-only-in-ci).
+- The programs were not checked on Windows 11 on x64. [Every system they were run on](docs/release.md#every-system-it-was-run-on);
+  [what else was not checked](docs/verification.md#not-verified-or-verified-only-in-ci).
 
 ## Documents
 

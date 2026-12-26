@@ -1029,7 +1029,18 @@ impl<'a> Engine<'a> {
             Scope::User if at.is_empty() => "nothing there under any user's folder".into(),
             Scope::WebRoot => "no web root on this host".into(),
             Scope::DockerRoot => "no Docker data folder on this host".into(),
+            Scope::WindowsOld | Scope::WindowsOldUser if at.is_empty() => {
+                if place.dir_exists("Windows.old") {
+                    "no user's folder in Windows.old".into()
+                } else {
+                    "no Windows.old folder on this host".into()
+                }
+            }
             Scope::User => format!("nothing at {at} under any user's folder"),
+            Scope::WindowsOld => format!("nothing at {at} in Windows.old"),
+            Scope::WindowsOldUser => {
+                format!("nothing at {at} under any user's folder in Windows.old")
+            }
             _ => format!("nothing at {at}"),
         }
     }

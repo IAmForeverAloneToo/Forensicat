@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Use the released programs the way a responder does, and check what they say.
 
-  release_smoke.py collect <pounce> <version> <out dir> [--parse] [--container IMAGE]
-      collects this machine (quick profile, in the foreground) and verifies the collection.
+  release_smoke.py collect <pounce> <version> <out dir> [--profile P] [--parse] [--container IMAGE]
+      collects this machine (full profile without the memory image, in the foreground) and
+      verifies the collection. No target may have failed.
       With --parse, forensicat lies beside pounce and makes the timeline in the same run.
       With --container, pounce runs in a new container of that Debian image instead (Linux).
   release_smoke.py parse <forensicat> <version> <collection> <out dir> [--made]
@@ -14,6 +15,7 @@ very program that was run (by SHA-256), and leave no snapshot behind; the timeli
 events, and reconcile with its manifest. Python standard library only.
 """
 import argparse
+import collections
 import hashlib
 import json
 import os
@@ -21,7 +23,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-# what the quick profile finds on any machine of the system
+# what every profile finds on any machine of the system
 NEEDED = {
     "windows": ["$MFT", "SYSTEM", "SOFTWARE", "Security.evtx", "live/processes.jsonl"],
     "linux": ["rootfs/etc/passwd", "live/processes.jsonl"],
@@ -53,7 +55,7 @@ def collect(a):
     out = Path(a.out).resolve()
     out.mkdir(parents=True)
     is_version(pounce, "pounce", a.version)
-    options = ["--foreground", *(["--parse"] if a.parse else []), "--profile", "quick", "--case", "release-check", "--operator", "ci", "--out"]
+    options = ["--foreground", *(["--parse"] if a.parse else []), "--profile", a.profile, "--memory", "targeted", "--case", "release-check", "--operator", "ci", "--out"]
     if a.container:
         # a new Debian container has no log with an entry in it; removing a package writes one
         run(["docker", "run", "--rm", "--network", "none", "-v", f"{pounce.parent}:/pkg:ro", "-v", f"{out}:/out", a.container,
@@ -80,6 +82,11 @@ def collect(a):
     print(f"{len(done)} files complete, {len(m['files']) - len(done)} partial or failed")
     for f in [f for f in m["files"] if f["status"] != "complete"][:20]:
         print("  ", f["status"], f["path"], f.get("error"))
+    targets = collections.Counter(t["status"] for t in m["targets"])
+    print("targets:", ", ".join(f"{k} {n}" for k, n in targets.most_common()))
+    for t in [t for t in m["targets"] if t["status"] in ("partial", "failed")]:
+        print("  ", t["status"], t["id"], str(t["notes"])[:600])
+    need("no target failed", targets["failed"] == 0)
     for n in NEEDED[system]:
         need(f"it holds {n}", any(f["path"] == n or f["path"].endswith("/" + n) for f in done))
     if system == "windows":
@@ -101,6 +108,9 @@ def parse(a):
     need("the collection is intact", m["input"]["verify"]["intact"] is True)
     need(f"pounce {a.version} made it, for this check", c["collector"] == f"pounce {a.version}" and c["case"] == "release-check")
     need("the run is complete", m["status"] == "complete")
+    print("files:", dict(collections.Counter(f["disposition"] for f in m["files"])))
+    problems = [json.loads(x) for x in (Path(a.out) / "errors.jsonl").read_text(encoding="utf-8").splitlines()]
+    print("problems:", dict(collections.Counter(f"{e['severity']} {e['code']}" for e in problems)))
     lines = 0
     kinds = {}
     with open(Path(a.out) / "timeline.jsonl", encoding="utf-8") as f:
@@ -123,6 +133,7 @@ def main():
     c.add_argument("pounce")
     c.add_argument("version")
     c.add_argument("out")
+    c.add_argument("--profile", default="full")
     c.add_argument("--parse", action="store_true")
     c.add_argument("--container")
     p = sub.add_parser("parse")

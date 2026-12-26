@@ -37,7 +37,10 @@ fn what_cannot_work_starts_nothing() {
     // another program under that name
     fs::copy(&k.exe, k.dir.join(NAME)).unwrap();
     let (c, t) = k.collect(&["--parse"]);
-    assert!(c == 64 && t.contains("pounce 0."), "{c} {t}");
+    assert!(
+        c == 64 && t.contains(concat!("pounce ", env!("CARGO_PKG_VERSION"))),
+        "{c} {t}"
+    );
     fs::write(k.dir.join(NAME), "no program").unwrap();
     let (c, t) = k.collect(&["--parse"]);
     assert!(c == 64 && t.contains("does not run"), "{c} {t}");

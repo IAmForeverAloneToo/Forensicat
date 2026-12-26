@@ -56,6 +56,9 @@ prepare)
     # timers that would install, index or rotate in the middle of the test
     for t in $(systemctl list-timers --all --no-legend 2>/dev/null | grep -o '[^ ]*\.timer'); do systemctl stop "$t" || :; done
     systemctl stop unattended-upgrades packagekit 2>/dev/null || :
+    # and cron, which would run the planted table of ann each minute: on the newest systems that starts
+    # the user's systemd, which reads the planted autostart entry and moves its access time
+    for s in crond cron atd; do systemctl stop "$s" 2>/dev/null || :; done
     mkdir -p /out /data /home/ann
     # strictatime: every read that is not asked to leave the access time alone shows
     mount -o strictatime LABEL=data /data

@@ -195,6 +195,8 @@ pub fn detect(rel: &str, path: &Path, cx: &Context) -> io::Result<Detection> {
             None => Detection::No,
         });
     }
+    // the length of the file as it was, when that is known without reading it
+    let len = src.sparse.as_ref().map(|s| s.logical_size).or(plain);
     if let Some(f) = login_name(&full) {
         if let Some(l) = utmp::layout_of(&head) {
             return Ok(Detection::Found(Kind::Utmp(f, l), src));
@@ -202,7 +204,8 @@ pub fn detect(rel: &str, path: &Path, cx: &Context) -> io::Result<Detection> {
         if !syslog::head_fits(&head) {
             return Ok(if head.iter().all(|&b| b == 0) {
                 // a blanked file still has its records to report
-                Detection::Found(Kind::Utmp(f, utmp::LAYOUTS[0]), src)
+                let l = utmp::layout_of_zeros(len, utmp::Layout::record_size);
+                Detection::Found(Kind::Utmp(f, l), src)
             } else {
                 Detection::Unsupported(format!(
                     "named like a login record file ({}) but its bytes fit no layout glibc writes (384- or 400-byte records); not decoded",
@@ -215,7 +218,8 @@ pub fn detect(rel: &str, path: &Path, cx: &Context) -> io::Result<Detection> {
         return Ok(match utmp::lastlog_layout(&src) {
             Some(l) => Detection::Found(Kind::Lastlog(l), src),
             None if head.iter().all(|&b| b == 0) => {
-                Detection::Found(Kind::Lastlog(utmp::LAYOUTS[0]), src)
+                let l = utmp::layout_of_zeros(len, utmp::Layout::lastlog_size);
+                Detection::Found(Kind::Lastlog(l), src)
             }
             None => Detection::Unsupported(
                 "named lastlog but its bytes fit no layout glibc writes (292- or 296-byte records); not decoded".into(),

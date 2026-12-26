@@ -3,7 +3,7 @@
 //! files, files anyone may write, files whose owner has no account, files
 //! with capabilities, and programs changed in the last 90 days.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{self, BufWriter, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -91,6 +91,142 @@ pub fn remote_mounts(mounts: &str) -> Vec<(PathBuf, String)> {
         .filter(|(_, kind)| REMOTE.contains(kind))
         .map(|(at, kind)| (at, kind.to_string()))
         .collect()
+}
+
+/// A line of `/proc/self/mountinfo`: the file system, the folder of it that
+/// is mounted, and where.
+#[derive(Debug, Clone, PartialEq)]
+struct Mount {
+    dev: String,
+    root: PathBuf,
+    at: PathBuf,
+}
+
+/// The mounts of `/proc/self/mountinfo` in its order, which is that of
+/// mounting, one for each place: of several at one place the last is the one
+/// seen there.
+fn mount_table(info: &str) -> Vec<Mount> {
+    let path = |s: &str| PathBuf::from(std::ffi::OsString::from_vec(unescape_mount(s)));
+    let mut last: BTreeMap<PathBuf, (usize, Mount)> = BTreeMap::new();
+    for (n, l) in info.lines().enumerate() {
+        let f: Vec<&str> = l.split(' ').take(5).collect();
+        if let [_, _, dev, root, at] = f[..] {
+            let m = Mount {
+                dev: dev.to_string(),
+                root: path(root),
+                at: path(at),
+            };
+            last.insert(m.at.clone(), (n, m));
+        }
+    }
+    let mut all: Vec<_> = last.into_values().collect();
+    all.sort_by_key(|(n, _)| *n);
+    all.into_iter().map(|(_, m)| m).collect()
+}
+
+/// Folders that show again what the walk meets elsewhere, because a disk or a
+/// part of it is mounted a second time.
+#[derive(Debug, Default, PartialEq)]
+struct Twice {
+    /// The second place, and the one the walk lists.
+    again: BTreeMap<PathBuf, PathBuf>,
+    /// Where the walk goes nevertheless: what another mount covers at the
+    /// first place can be seen at the second, and other file systems can be
+    /// mounted below it.
+    still: BTreeSet<PathBuf>,
+}
+
+/// Find them. `same` says whether two paths are one and the same folder: the
+/// table alone does not tell what a later mount covers.
+fn mounted_twice(
+    mounts: &[Mount],
+    pruned: &HashSet<PathBuf>,
+    same: &dyn Fn(&Path, &Path) -> bool,
+) -> Twice {
+    let out = |p: &Path| p.ancestors().any(|a| pruned.contains(a));
+    let mut todo: Vec<&Mount> = mounts.iter().filter(|m| !out(&m.at)).collect();
+    // the place to list is /, or else the one mounted first
+    todo.sort_by_key(|m| m.at != Path::new("/"));
+    let mut res = Twice::default();
+    let mut kept: Vec<&Mount> = Vec::new();
+    for m in todo {
+        // where `a` shows the folder that `b` is a mount of
+        let within = |a: &Mount, b: &Mount| {
+            if a.dev != b.dev {
+                return None;
+            }
+            let rest = b.root.strip_prefix(&a.root).ok()?;
+            let p = match rest.as_os_str().is_empty() {
+                true => a.at.clone(),
+                false => a.at.join(rest),
+            };
+            Some(p).filter(|p| !out(p))
+        };
+        // leaving out a place that others are listed at would lose them
+        let free = |res: &Twice, p: &Path| !res.again.values().any(|f| f.starts_with(p));
+        let first = kept.iter().find_map(|k| {
+            within(k, m).filter(|p| {
+                // a folder mounted on itself, or below itself, is no second one
+                !p.starts_with(&m.at)
+                    && !p.ancestors().any(|a| res.again.contains_key(a))
+                    && same(p, &m.at)
+            })
+        });
+        if let Some(p) = first.filter(|_| free(&res, &m.at)) {
+            res.again.insert(m.at.clone(), p);
+            continue;
+        }
+        // a btrfs disk mounted whole shows its subvolume that is / as well
+        for k in &kept {
+            if let Some(p) = within(m, k) {
+                if !k.at.starts_with(&p) && free(&res, &p) && same(&p, &k.at) {
+                    res.again.insert(p, k.at.clone());
+                }
+            }
+        }
+        kept.push(m);
+    }
+
+    let mounted: BTreeSet<&Path> = mounts.iter().map(|m| m.at.as_path()).collect();
+    for (again, first) in &res.again {
+        let covered = mounted
+            .iter()
+            .copied()
+            .chain(pruned.iter().map(PathBuf::as_path))
+            .filter_map(|q| q.strip_prefix(first).ok())
+            .filter(|rest| !rest.as_os_str().is_empty())
+            .map(|rest| again.join(rest))
+            // the second place has the same mount, or what is mounted is the
+            // folder itself (Docker does so): nothing is uncovered
+            .filter(|p| !mounted.contains(p.as_path()))
+            .filter(|p| !p.strip_prefix(again).is_ok_and(|r| same(p, &first.join(r))));
+        let below = mounted
+            .iter()
+            .filter(|q| q.starts_with(again) && **q != again)
+            .map(|q| q.to_path_buf());
+        res.still.extend(
+            covered
+                .chain(below)
+                .filter(|p| !out(p) && !res.again.contains_key(p)),
+        );
+    }
+    // the walk gets to these from the one above them
+    let all = res.still.clone();
+    res.still.retain(|p| {
+        !p.ancestors()
+            .skip(1)
+            .take_while(|a| !res.again.contains_key(*a))
+            .any(|a| all.contains(a))
+    });
+    res
+}
+
+/// Both are there, are folders, and are the same one.
+fn same_folder(a: &Path, b: &Path) -> bool {
+    match (lstat(a), lstat(b)) {
+        (Ok(a), Ok(b)) => a.file_type() == FileType::Directory && (a.dev, a.ino) == (b.dev, b.ino),
+        _ => false,
+    }
 }
 
 /// `drwxr-xr-x`, as `ls` and `find` write it.
@@ -295,6 +431,9 @@ pub struct Walked {
     /// Places where something would be mounted on first use, and is not. The
     /// walk stays out: going in would mount it.
     pub on_demand: Vec<String>,
+    /// Second places of a mounted disk, or part of one, left out because the
+    /// walk lists the first.
+    pub again: Vec<String>,
 }
 
 impl Walked {
@@ -334,6 +473,16 @@ pub fn walk(
             }
             pruned.insert(at);
         }
+        let info = std::fs::read("/proc/self/mountinfo")
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
+        let twice = mounted_twice(&mount_table(&info), &pruned, &same_folder);
+        for (at, first) in twice.again {
+            res.again
+                .push(format!("{} ({})", at.display(), first.display()));
+            pruned.insert(at);
+        }
+        starts.extend(twice.still);
         // the one part of /dev that holds ordinary files
         let shm = PathBuf::from("/dev/shm");
         if !pruned.contains(&shm) && lstat(&shm).is_ok_and(|s| s.file_type() == FileType::Directory)
@@ -486,7 +635,9 @@ pub fn walk(
 #[cfg(fuzzing)]
 pub fn fuzz(b: &[u8]) {
     capability(b);
-    remote_mounts(&String::from_utf8_lossy(b));
+    let text = String::from_utf8_lossy(b);
+    remote_mounts(&text);
+    mounted_twice(&mount_table(&text), &HashSet::new(), &|_, _| true);
     body_name(b, &mut Vec::new());
 }
 
@@ -511,6 +662,104 @@ mod tests {
         assert_eq!(mode_string(0o104755), "-rwsr-xr-x");
         assert_eq!(mode_string(0o041777), "drwxrwxrwt");
         assert_eq!(mode_string(0o102644), "-rw-r-Sr--");
+    }
+
+    /// The second places, and where the walk goes nevertheless, on a system
+    /// that has these mounts.
+    fn twice(info: &str) -> (Vec<(String, String)>, Vec<String>) {
+        let pruned = PRUNED.iter().map(PathBuf::from).collect();
+        let mounts = mount_table(info);
+        // the file system a path is on, and its place there
+        let on = |p: &Path| {
+            let under = mounts.iter().filter(|m| p.starts_with(&m.at));
+            let m = under.max_by_key(|m| m.at.components().count()).unwrap();
+            let rest = p.strip_prefix(&m.at).unwrap();
+            (
+                m.dev.clone(),
+                m.root
+                    .components()
+                    .chain(rest.components())
+                    .collect::<PathBuf>(),
+            )
+        };
+        let t = mounted_twice(&mounts, &pruned, &|a, b| on(a) == on(b));
+        let s = |p: PathBuf| p.display().to_string();
+        (
+            t.again.into_iter().map(|(a, b)| (s(a), s(b))).collect(),
+            t.still.into_iter().map(s).collect(),
+        )
+    }
+    fn pairs(p: &[(&str, &str)]) -> Vec<(String, String)> {
+        let own = |(a, b): &(&str, &str)| (a.to_string(), b.to_string());
+        p.iter().map(own).collect()
+    }
+
+    #[test]
+    fn a_disk_mounted_twice_is_walked_once() {
+        // as WSL does: its disk again at /mnt/wslg/distro
+        let wsl = "60 50 8:32 / / rw - ext4 /dev/sdc rw\n\
+                   61 60 0:20 / /mnt/wslg rw - tmpfs none rw\n\
+                   62 61 8:32 / /mnt/wslg/distro ro - ext4 /dev/sdc rw\n\
+                   63 60 0:21 / /proc rw - proc proc rw\n\
+                   64 60 0:22 / /tmp rw - tmpfs t rw\n\
+                   65 64 0:22 /a /tmp/a rw - tmpfs t rw\n\
+                   66 60 8:32 /var/lib/docker /var/lib/docker rw - ext4 /dev/sdc rw\n\
+                   67 66 0:23 / /var/lib/docker/x/merged rw - overlay o rw\n";
+        let (again, still) = twice(wsl);
+        assert_eq!(again, pairs(&[("/mnt/wslg/distro", "/")]));
+        // what lies under other mounts is seen there only
+        let at = |s: &str| format!("/mnt/wslg/distro/{s}");
+        let want = ["mnt/wslg", "proc", "tmp", "var/lib/docker/x/merged"].map(at);
+        assert_eq!(still, want);
+
+        // folders mounted on themselves are there once
+        assert!(
+            twice("1 0 8:1 / / rw - ext4 a rw\n2 1 8:1 /srv /srv rw - ext4 a rw\n")
+                .0
+                .is_empty()
+        );
+        // one place, or two of different disks
+        assert!(
+            twice("1 0 8:1 / / rw - ext4 a rw\n2 1 8:2 / /srv rw - ext4 b rw\n")
+                .0
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn parts_of_a_disk_mounted_twice() {
+        // a folder of the root disk, with another disk mounted below it
+        let bind = "1 0 8:1 / / rw - ext4 a rw\n\
+                    2 1 8:1 /home/my\\040data /srv rw - ext4 a rw\n\
+                    3 2 8:2 / /srv/disk rw - ext4 b rw\n";
+        assert_eq!(
+            twice(bind),
+            (
+                pairs(&[("/srv", "/home/my data")]),
+                vec!["/srv/disk".into()]
+            )
+        );
+        // btrfs: subvolumes are separate, the whole disk shows both again
+        let btrfs = "1 0 0:30 /@ / rw - btrfs a rw\n\
+                     2 1 0:30 /@home /home rw - btrfs a rw\n";
+        assert!(twice(btrfs).0.is_empty());
+        let top = format!("{btrfs}3 1 0:30 / /mnt/top rw - btrfs a rw\n");
+        assert_eq!(
+            twice(&top).0,
+            pairs(&[("/mnt/top/@", "/"), ("/mnt/top/@home", "/home")])
+        );
+        // Rocky Linux 9: systemd mounts the EFI partition at /efi on first
+        // use, and /etc/fstab has it at /boot/efi
+        let efi = "1 0 253:0 / / rw - xfs a rw\n\
+                   2 1 0:40 / /efi rw - autofs systemd-1 rw\n\
+                   3 1 252:2 / /boot/efi rw - vfat b rw\n\
+                   4 2 252:2 / /efi rw - vfat b rw\n";
+        assert_eq!(twice(efi).0, pairs(&[("/efi", "/boot/efi")]));
+        // the first place is one the walk does not enter
+        let run = "1 0 8:1 / / rw - ext4 a rw\n\
+                   2 1 8:2 / /run/media/usb rw - ext4 b rw\n\
+                   3 1 8:2 / /media/usb rw - ext4 b rw\n";
+        assert!(twice(run).0.is_empty());
     }
 
     #[test]

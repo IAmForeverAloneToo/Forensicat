@@ -6,6 +6,7 @@
 #   links  "<path>"             symbolic links under them
 #   names  "<path>"             every name on the local file systems
 #   real   "<path>" "<path>"    where a planted file is stored that is under a linked folder
+#   mountinfo  what is mounted, a line each
 #   packages   "<name>=<version>" of each installed package, a line each
 set -eu
 out="$1"
@@ -41,3 +42,5 @@ find / \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /var/ru
 for f in /var/lib/cloud/instance/user-data.txt; do
     [ ! -e "$f" ] || printf '%s\000%s\000' "$f" "$(readlink -f "$f")"
 done > "$out/real"
+# after find, which can make systemd mount something
+cat /proc/self/mountinfo > "$out/mountinfo"

@@ -1,7 +1,7 @@
 #!/bin/sh
 # live.sh <pounce> <forensicat> <results folder>: plant evidence on this very
-# system, collect it as root, as an ordinary user, detached, without statx and with
-# a mount that refuses root, and check all of them. For a CI runner or another machine that is thrown away afterwards.
+# system, collect it as root, as an ordinary user, detached, without statx, with a
+# mount that refuses root and with the disk mounted twice, and check all of them. For a CI runner or another machine that is thrown away afterwards.
 # Needs root, python3, GNU tar, zstd, getcap, setpriv, strace and bindfs.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -75,6 +75,48 @@ print("partial or failed:", bad)
 assert list(bad) == ["filesystem.home_listings"] and "/home/ann/mnt" in str(bad)
 assert any(f["path"] == "05_UserData/ann/home_listing.csv" and f["size"] > 1000 for f in m["files"])
 PY
+
+echo "== with its disk mounted a second time, as WSL has it, and nothing in Docker's folder"
+mkdir -p "$res/twice" /mnt/again/distro /srv/pounce-covered /srv/pounce-share /srv/pounce-self
+echo self > /srv/pounce-self/file
+echo under > /srv/pounce-covered/under
+unshare -m sh -s "$pounce" "$res" "$here" <<'SH' || { echo "exit $?"; exit 1; }
+set -eu
+mount --make-rprivate /
+# as Docker does with its folder
+mount --bind /srv/pounce-self /srv/pounce-self
+mount --bind / /mnt/again/distro
+mount -o remount,bind,ro /mnt/again/distro
+mount --bind /usr/share /srv/pounce-share
+mount -t tmpfs none /srv/pounce-covered
+echo over > /srv/pounce-covered/over
+# only in here: the runner's own Docker keeps its files
+mkdir -p /var/lib/docker
+mount -t tmpfs none /var/lib/docker
+mkdir /var/lib/docker/containers
+sh "$3/reference.sh" "$2/twice-reference"
+"$1" --foreground --out "$2/twice" --memory none --skip live_data --skip commands \
+    --skip package_checks > "$2/twice.txt" 2>&1
+sh "$3/reference.sh" "$2/twice-after"
+SH
+python3 "$here/check.py" "$res/twice" --reference "$res/twice-reference" --after "$res/twice-after" \
+    --again /mnt/again/distro=/ --again /srv/pounce-share=/usr/share --allow-change /etc/mtab \
+    --allow-change /var/log --allow-change /var/lib/waagent --allow-change "$res"
+python3 - "$(ls "$res"/twice/*.manifest.json)" <<'PY'
+import json, sys
+t = {t["id"]: t for t in json.load(open(sys.argv[1]))["targets"]}
+docker, walk = t["containers.docker_config"], t["filesystem.walk"]
+print(docker["status"], docker["notes"], walk["notes"])
+assert docker["status"] == "absent" and docker["notes"][0].endswith(" in /var/lib/docker")
+assert "/mnt/again/distro (/), /srv/pounce-share (/usr/share)" in "; ".join(walk["notes"])
+PY
+tar --zstd -xOf "$res"/twice/*.tar.zst 01_FileSystem/bodyfile.txt > "$res/twice-body.txt"
+grep -qF "|/mnt/again/distro/srv/pounce-covered/under|" "$res/twice-body.txt"
+grep -qF "|/srv/pounce-covered/over|" "$res/twice-body.txt"
+rmdir /mnt/again/distro /mnt/again /srv/pounce-share
+rm /srv/pounce-covered/under
+rm /srv/pounce-self/file
+rmdir /srv/pounce-covered /srv/pounce-self
 
 echo "== as an ordinary user"
 chmod 777 "$res/user"

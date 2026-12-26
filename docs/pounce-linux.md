@@ -92,6 +92,10 @@ Listings pounce writes itself are in numbered folders.
 - A disk that systemd mounts on first use, as `/efi` on Rocky Linux 9, is
   walked when it is mounted. When it is not, the walk stays out, because going
   in would mount it, and the manifest says so.
+- A disk, or a folder, that is mounted in two places is listed once: under `/`
+  if it is there, else where it was mounted first. WSL mounts its own disk a second
+  time, at `/mnt/wslg/distro`. The manifest names the places left out. What can be
+  seen only there, because another mount covers it at the first place, is listed.
 - A folder another user has mounted with FUSE refuses even root. It is named
   as not read, and the rest of the folder around it is taken.
 - pounce's own output is left out of what it collects.
@@ -378,6 +382,7 @@ collection or is explained below.
 | The body file writes `name -> target` for a link | As Sleuth Kit's `fls` does |
 | The body file and the lists include `/dev/shm` | The script leaves out all of `/dev`, though world-writable files are looked for there |
 | Files on some network mounts (rclone, s3fs) are not in the body file | The script does not know these types and walks them |
+| A folder mounted in a second place is in the body file and the lists once | `find` lists it in both, unless one of the two is inside the other |
 | "Unowned" means an ID that is not in `/etc/passwd` or `/etc/group` | The script's `find -nouser` also asks directory services |
 | Web scripts are taken up to 5 MiB | `find -size -5M` rounds up, so the script stops at 4 MiB |
 | Files written between the two runs differ | Both ran on a live system |
@@ -402,7 +407,8 @@ runs them on GitHub's x64 and arm64 Ubuntu runners:
 - `minimal.sh` runs pounce in a container that holds nothing else.
 - A live run on the runner itself: `getcap -r` against the capability list,
   a detached run, a run without statx (as on kernels before 4.11), a run next
-  to a mount that refuses root, and `forensicat` on the result. `joins.py` plants
+  to a mount that refuses root, a run with the disk mounted a second time, as WSL
+  has it, and with an empty Docker folder, and `forensicat` on the result. `joins.py` plants
   a process whose ID an earlier one had, and only its own log lines may be
   joined to it ([live-data.md](live-data.md#verification)).
 - `run_control.py`: pounce killed at every write of its status file, a disk

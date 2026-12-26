@@ -342,7 +342,7 @@ anything as that user.
 | `state` | `running`, `paused`, `restarting`, `created`, `exited`, `dead`, or `not_running`. Podman writes how a container ended only into its database, which is in the collection |
 | `pid` | Its first process, on the host |
 | `exit_code` | Docker |
-| `created_utc`, `started_utc`, `finished_utc` | The last two are Docker's |
+| `created_utc`, `started_utc`, `finished_utc` | The last two are Docker's. Podman's first is when its storage was made, a moment after the time `podman inspect` gives |
 | `command` | What it runs |
 | `privileged` | It may do on the host all that root may |
 | `capabilities_added` | Capabilities beyond those the engine gives every container |

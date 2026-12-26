@@ -654,6 +654,9 @@ def compare(live, before, after, planted, h, a):
         if engine == "podman" and ref["state"] == "exited":
             # only Podman's database, which is collected, knows how it ended
             ref.update(state="not_running", exit=0)
+        if engine == "podman" and 0 <= when(r["created_utc"]) - when(d["Created"]) < 10:
+            # Podman notes the time, then has its storage library make the container, which notes its own
+            ref["created"] = got["created"]
         fails += [f"{engine} {ref['name']} {k}: {got[k]!r}, inspect {ref[k]!r}" for k in ref if got[k] != ref[k]]
         if ref["pid"] and by.get(ref["pid"], {}).get("container_id") != i:
             fails.append(f"{engine} {ref['name']}: its process has container_id {by.get(ref['pid'], {}).get('container_id')}")

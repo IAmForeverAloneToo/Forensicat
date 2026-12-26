@@ -1009,7 +1009,9 @@ impl<'a> Engine<'a> {
     /// Why a target that matched nothing is absent.
     fn nothing_there(&self, t: &Target) -> String {
         let place = self.place();
-        let base = place.bases(t.scope).into_iter().next();
+        let bases = place.bases(t.scope);
+        let roots: Vec<String> = bases.iter().map(|(b, _)| self.src.host_path(b)).collect();
+        let base = bases.into_iter().next();
         let mut at: Vec<String> = base
             .map(|(b, u)| place.patterns(t, &b, u.as_ref()))
             .unwrap_or_default()
@@ -1027,8 +1029,11 @@ impl<'a> Engine<'a> {
                 "no user profiles".into()
             }
             Scope::User if at.is_empty() => "nothing there under any user's folder".into(),
-            Scope::WebRoot => "no web root on this host".into(),
-            Scope::DockerRoot => "no Docker data folder on this host".into(),
+            Scope::WebRoot if roots.is_empty() => "no web root on this host".into(),
+            Scope::DockerRoot if roots.is_empty() => "no Docker data folder on this host".into(),
+            Scope::WebRoot | Scope::DockerRoot => {
+                format!("nothing at {at} in {}", roots.join(", "))
+            }
             Scope::WindowsOld | Scope::WindowsOldUser if at.is_empty() => {
                 if place.dir_exists("Windows.old") {
                     "no user's folder in Windows.old".into()

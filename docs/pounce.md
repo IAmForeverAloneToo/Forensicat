@@ -781,7 +781,7 @@ The same was done once by hand on a computer with Windows 10, without
 `--lsass`: the marker was found, the driver was gone afterwards, and the page
 file matched the disk. The rule for programs whose file is gone is not tested
 there, because Windows 10 refuses to delete the file of a running program in
-the way the test does it. Windows 11 has not been tried.
+the way the test does it. No memory image was taken on Windows 11.
 
 Run control is tested by killing it. `crates/pounce/tests/control.rs` covers
 the settings file, the pace, the reserve, a killed run and cleanup on both
@@ -817,7 +817,7 @@ the file being read (`file`) and moves `bytes_read` every two seconds or so.
 
 Two things in the design could only be settled on real systems. The first,
 under Falcon RTR, has not been run. The second has passed on one desktop
-Windows machine; Windows 11 has not been tested.
+Windows machine; this test has not been run on Windows 11.
 
 ### 1. Detached run under Falcon RTR
 

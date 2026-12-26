@@ -139,7 +139,10 @@ if a.reference:
         for second, first in pairs:
             at_first = lambda x: (first.rstrip("/") + x[len(second):]) or "/"
             below = lambda names: {x for x in names if (x + "/").startswith(second + "/")}
-            mounts = [l.split()[4] + "/" for l in (a.reference / "mountinfo").read_text().splitlines()]
+            # a folder mounted on itself covers nothing
+            table = [l.split()[2:5] for l in (a.reference / "mountinfo").read_text().splitlines()]
+            itself = [[dev, "/"] for dev, root, at in table if at == "/" and root == "/"]
+            mounts = [at + "/" for dev, root, at in table if at == "/" or root != at or [dev, "/"] not in itself]
             out = ["/proc/", "/sys/", "/dev/", "/run/", "/var/run/", "/var/lock/"] + [
                 m for m in mounts if m.startswith(first.rstrip("/") + "/") and m.strip("/") != first.strip("/")]
             again = below(body)

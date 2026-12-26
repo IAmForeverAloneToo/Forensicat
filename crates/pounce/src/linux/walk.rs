@@ -196,8 +196,10 @@ fn mounted_twice(
             .filter_map(|q| q.strip_prefix(first).ok())
             .filter(|rest| !rest.as_os_str().is_empty())
             .map(|rest| again.join(rest))
-            // the second place has the same mount: nothing is uncovered
-            .filter(|p| !mounted.contains(p.as_path()));
+            // the second place has the same mount, or what is mounted is the
+            // folder itself (Docker does so): nothing is uncovered
+            .filter(|p| !mounted.contains(p.as_path()))
+            .filter(|p| !p.strip_prefix(again).is_ok_and(|r| same(p, &first.join(r))));
         let below = mounted
             .iter()
             .filter(|q| q.starts_with(again) && **q != again)
@@ -662,11 +664,25 @@ mod tests {
         assert_eq!(mode_string(0o102644), "-rw-r-Sr--");
     }
 
-    /// The second places, and where the walk goes nevertheless. `same` holds
-    /// for every two places the table gives.
+    /// The second places, and where the walk goes nevertheless, on a system
+    /// that has these mounts.
     fn twice(info: &str) -> (Vec<(String, String)>, Vec<String>) {
         let pruned = PRUNED.iter().map(PathBuf::from).collect();
-        let t = mounted_twice(&mount_table(info), &pruned, &|_, _| true);
+        let mounts = mount_table(info);
+        // the file system a path is on, and its place there
+        let on = |p: &Path| {
+            let under = mounts.iter().filter(|m| p.starts_with(&m.at));
+            let m = under.max_by_key(|m| m.at.components().count()).unwrap();
+            let rest = p.strip_prefix(&m.at).unwrap();
+            (
+                m.dev.clone(),
+                m.root
+                    .components()
+                    .chain(rest.components())
+                    .collect::<PathBuf>(),
+            )
+        };
+        let t = mounted_twice(&mounts, &pruned, &|a, b| on(a) == on(b));
         let s = |p: PathBuf| p.display().to_string();
         (
             t.again.into_iter().map(|(a, b)| (s(a), s(b))).collect(),
@@ -686,14 +702,15 @@ mod tests {
                    62 61 8:32 / /mnt/wslg/distro ro - ext4 /dev/sdc rw\n\
                    63 60 0:21 / /proc rw - proc proc rw\n\
                    64 60 0:22 / /tmp rw - tmpfs t rw\n\
-                   65 64 0:22 /a /tmp/a rw - tmpfs t rw\n";
+                   65 64 0:22 /a /tmp/a rw - tmpfs t rw\n\
+                   66 60 8:32 /var/lib/docker /var/lib/docker rw - ext4 /dev/sdc rw\n\
+                   67 66 0:23 / /var/lib/docker/x/merged rw - overlay o rw\n";
         let (again, still) = twice(wsl);
         assert_eq!(again, pairs(&[("/mnt/wslg/distro", "/")]));
         // what lies under other mounts is seen there only
         let at = |s: &str| format!("/mnt/wslg/distro/{s}");
-        let want = ["dev", "mnt/wslg", "proc", "run", "sys", "tmp"].map(at);
-        assert!(want.iter().all(|w| still.contains(w)), "{still:?}");
-        assert!(!still.contains(&at("tmp/a")), "{still:?}");
+        let want = ["mnt/wslg", "proc", "tmp", "var/lib/docker/x/merged"].map(at);
+        assert_eq!(still, want);
 
         // folders mounted on themselves are there once
         assert!(

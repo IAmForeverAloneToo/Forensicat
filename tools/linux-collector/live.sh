@@ -77,11 +77,14 @@ assert any(f["path"] == "05_UserData/ann/home_listing.csv" and f["size"] > 1000 
 PY
 
 echo "== with its disk mounted a second time, as WSL has it, and nothing in Docker's folder"
-mkdir -p "$res/twice" /mnt/again/distro /srv/pounce-covered /srv/pounce-share
+mkdir -p "$res/twice" /mnt/again/distro /srv/pounce-covered /srv/pounce-share /srv/pounce-self
+echo self > /srv/pounce-self/file
 echo under > /srv/pounce-covered/under
 unshare -m sh -s "$pounce" "$res" "$here" <<'SH' || { echo "exit $?"; exit 1; }
 set -eu
 mount --make-rprivate /
+# as Docker does with its folder
+mount --bind /srv/pounce-self /srv/pounce-self
 mount --bind / /mnt/again/distro
 mount -o remount,bind,ro /mnt/again/distro
 mount --bind /usr/share /srv/pounce-share
@@ -112,7 +115,8 @@ grep -qF "|/mnt/again/distro/srv/pounce-covered/under|" "$res/twice-body.txt"
 grep -qF "|/srv/pounce-covered/over|" "$res/twice-body.txt"
 rmdir /mnt/again/distro /mnt/again /srv/pounce-share
 rm /srv/pounce-covered/under
-rmdir /srv/pounce-covered
+rm /srv/pounce-self/file
+rmdir /srv/pounce-covered /srv/pounce-self
 
 echo "== as an ordinary user"
 chmod 777 "$res/user"

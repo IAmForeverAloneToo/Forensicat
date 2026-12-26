@@ -92,7 +92,6 @@ mkdir -p /var/lib/docker
 mount -t tmpfs none /var/lib/docker
 mkdir /var/lib/docker/containers
 sh "$3/reference.sh" "$2/twice-reference"
-cat /proc/self/mountinfo > "$2/twice-reference/mountinfo"
 "$1" --foreground --out "$2/twice" --memory none --skip live_data --skip commands \
     --skip package_checks > "$2/twice.txt" 2>&1
 sh "$3/reference.sh" "$2/twice-after"

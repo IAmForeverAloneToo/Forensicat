@@ -93,7 +93,7 @@ Listings pounce writes itself are in numbered folders.
   walked when it is mounted. When it is not, the walk stays out, because going
   in would mount it, and the manifest says so.
 - A disk, or a folder, that is mounted in two places is listed once: under `/`
-  if it is there, else under the shorter name. WSL mounts its own disk a second
+  if it is there, else where it was mounted first. WSL mounts its own disk a second
   time, at `/mnt/wslg/distro`. The manifest names the places left out. What can be
   seen only there, because another mount covers it at the first place, is listed.
 - A folder another user has mounted with FUSE refuses even root. It is named

@@ -102,12 +102,13 @@ struct Mount {
     at: PathBuf,
 }
 
-/// The mounts of `/proc/self/mountinfo`, one for each place: of several at
-/// one place the last is the one seen there.
+/// The mounts of `/proc/self/mountinfo` in its order, which is that of
+/// mounting, one for each place: of several at one place the last is the one
+/// seen there.
 fn mount_table(info: &str) -> Vec<Mount> {
     let path = |s: &str| PathBuf::from(std::ffi::OsString::from_vec(unescape_mount(s)));
-    let mut last: BTreeMap<PathBuf, Mount> = BTreeMap::new();
-    for l in info.lines() {
+    let mut last: BTreeMap<PathBuf, (usize, Mount)> = BTreeMap::new();
+    for (n, l) in info.lines().enumerate() {
         let f: Vec<&str> = l.split(' ').take(5).collect();
         if let [_, _, dev, root, at] = f[..] {
             let m = Mount {
@@ -115,10 +116,12 @@ fn mount_table(info: &str) -> Vec<Mount> {
                 root: path(root),
                 at: path(at),
             };
-            last.insert(m.at.clone(), m);
+            last.insert(m.at.clone(), (n, m));
         }
     }
-    last.into_values().collect()
+    let mut all: Vec<_> = last.into_values().collect();
+    all.sort_by_key(|(n, _)| *n);
+    all.into_iter().map(|(_, m)| m).collect()
 }
 
 /// Folders that show again what the walk meets elsewhere, because a disk or a
@@ -142,9 +145,8 @@ fn mounted_twice(
 ) -> Twice {
     let out = |p: &Path| p.ancestors().any(|a| pruned.contains(a));
     let mut todo: Vec<&Mount> = mounts.iter().filter(|m| !out(&m.at)).collect();
-    // the shorter name is the one to list: / first, /home before
-    // /mnt/disk/@home
-    todo.sort_by_key(|m| (m.at.components().count(), m.root.components().count()));
+    // the place to list is /, or else the one mounted first
+    todo.sort_by_key(|m| m.at != Path::new("/"));
     let mut res = Twice::default();
     let mut kept: Vec<&Mount> = Vec::new();
     for m in todo {
@@ -729,6 +731,13 @@ mod tests {
             twice(&top).0,
             pairs(&[("/mnt/top/@", "/"), ("/mnt/top/@home", "/home")])
         );
+        // Rocky Linux 9: systemd mounts the EFI partition at /efi on first
+        // use, and /etc/fstab has it at /boot/efi
+        let efi = "1 0 253:0 / / rw - xfs a rw\n\
+                   2 1 0:40 / /efi rw - autofs systemd-1 rw\n\
+                   3 1 252:2 / /boot/efi rw - vfat b rw\n\
+                   4 2 252:2 / /efi rw - vfat b rw\n";
+        assert_eq!(twice(efi).0, pairs(&[("/efi", "/boot/efi")]));
         // the first place is one the walk does not enter
         let run = "1 0 8:1 / / rw - ext4 a rw\n\
                    2 1 8:2 / /run/media/usb rw - ext4 b rw\n\

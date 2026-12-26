@@ -133,15 +133,21 @@ if a.reference:
         then = {shown(r) for r in recs("names", a.after)} if a.after else want
         skip = tuple(["/tmp/", "/out", "/dev/shm", "/var/tmp/"] + a.allow_change)
         # find does not go into a second mount of a folder it is in, and goes into others
-        for second, first in (x.split("=") for x in a.again):
+        said = "".join(n.split(": ", 1)[1] for n in walk["notes"] if n.startswith("mounted a second time"))
+        pairs = re.findall(r"(/.*?) \((/.*?)\)(?:, |$| and )", said)
+        bad += [f"not named as mounted a second time: {x}" for x in a.again if tuple(x.split("=")) not in pairs]
+        for second, first in pairs:
             at_first = lambda x: (first.rstrip("/") + x[len(second):]) or "/"
             below = lambda names: {x for x in names if (x + "/").startswith(second + "/")}
             mounts = [l.split()[4] + "/" for l in (a.reference / "mountinfo").read_text().splitlines()]
-            out = ["/proc/", "/sys/", "/dev/", "/run/", "/var/run/", "/var/lock/"] + [m for m in mounts if m != "//"]
+            out = ["/proc/", "/sys/", "/dev/", "/run/", "/var/run/", "/var/lock/"] + [
+                m for m in mounts if m.startswith(first.rstrip("/") + "/") and m.strip("/") != first.strip("/")]
             again = below(body)
             twice = sorted(x for x in again if not any((at_first(x) + "/").startswith(m) for m in out))
             print(f"{second}: find lists {len(below(want))} names in it, pounce {len(again)}, {len(twice)} of them at {first} too")
             bad += [f"listed twice: {x}" for x in twice[:10]]
+            lost = sorted(x for x in below(want & then) - body if at_first(x) not in body and not x.startswith(skip))
+            bad += [f"neither at {second} nor at {first}: {x}" for x in lost[:10]]
             want, then, body = want - below(want), then - below(then), body - again
         miss = sorted(x for x in (want & then) - body if not x.startswith(skip))
         more = sorted(x for x in body - want - then if not x.startswith(skip))

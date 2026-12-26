@@ -862,7 +862,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "forensicat"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "age",
  "evtx",
@@ -905,7 +905,7 @@ dependencies = [
 
 [[package]]
 name = "forensicat-core"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "age",
  "jiff",
@@ -1928,7 +1928,7 @@ dependencies = [
 
 [[package]]
 name = "pounce"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "age",
  "avml",

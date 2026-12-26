@@ -230,7 +230,7 @@
   windows: {}
 - doc: docs/release.md
   starts: Expand-Archive .\forensicat
-  windows: {prints: "forensicat 0.3.0"}
+  windows: {prints: "forensicat 1.0.0"}
 - doc: docs/release.md
   starts: 'New-Item -ItemType Directory $HOME\forensicat-check\in'
   windows: {prints: 5f29a03cf8c1b4bfbd82c4074ccc81ecfe85d7ee15375afc352ed5025c9a4d8d}

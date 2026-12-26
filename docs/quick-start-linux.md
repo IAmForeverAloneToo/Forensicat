@@ -22,7 +22,7 @@ The [releases page](https://github.com/IAmForeverAloneToo/Forensicat/releases) h
 ARM processor take the packages with `aarch64` in place of `x86_64`.
 
 ```sh
-version=0.3.0
+version=1.0.0
 packages=https://github.com/IAmForeverAloneToo/Forensicat/releases/download/v$version
 for program in pounce forensicat; do
   curl -fsSLO "$packages/$program-$version-linux-x86_64.tar.gz"
@@ -32,8 +32,8 @@ sha256sum -c *.sha256
 ```
 
 ```text
-forensicat-0.3.0-linux-x86_64.tar.gz: OK
-pounce-0.3.0-linux-x86_64.tar.gz: OK
+forensicat-1.0.0-linux-x86_64.tar.gz: OK
+pounce-1.0.0-linux-x86_64.tar.gz: OK
 ```
 
 Unpack them. Each is one program with its documents, and needs nothing installed.
@@ -184,9 +184,9 @@ jq -r 'select(.live_data.kind? == "process_started") | .time.value as $time | .l
 <!-- output: list -->
 ```text
 2026-12-25T20:55:39.1900000Z  1  bash /t.sh
-2026-12-25T20:55:40.7300000Z  16  sudo ./pounce-0.3.0-linux-x86_64/pounce --profile quick --case IR-123 --oper
-2026-12-25T20:55:40.7400000Z  17  ./pounce-0.3.0-linux-x86_64/pounce --profile quick --case IR-123 --operator
-2026-12-25T20:55:40.7500000Z  18  /home/analyst/pounce-0.3.0-linux-x86_64/pounce --profile quick --case IR-123
+2026-12-25T20:55:40.7300000Z  16  sudo ./pounce-1.0.0-linux-x86_64/pounce --profile quick --case IR-123 --oper
+2026-12-25T20:55:40.7400000Z  17  ./pounce-1.0.0-linux-x86_64/pounce --profile quick --case IR-123 --operator
+2026-12-25T20:55:40.7500000Z  18  /home/analyst/pounce-1.0.0-linux-x86_64/pounce --profile quick --case IR-123
 ```
 
 The last events, whatever they come from. The CSV has a short text for each; in the JSON, events without a time come last, so they are not in the way
@@ -229,8 +229,8 @@ evidence/pounce_web01_20261225T205540Z.manifest.json removed
 evidence/pounce_web01_20261225T205540Z.log removed
 evidence/pounce_web01_20261225T205540Z.status.json removed
 nothing of the run is left but this line
-no run in /home/analyst/pounce-0.3.0-linux-x86_64 left anything
-/home/analyst/pounce-0.3.0-linux-x86_64/pounce removed
+no run in /home/analyst/pounce-1.0.0-linux-x86_64 left anything
+/home/analyst/pounce-1.0.0-linux-x86_64/pounce removed
 ```
 
 The folder `evidence` belongs to root until you change that (step 3). If it still does, name the status file in full, because your shell

@@ -134,6 +134,17 @@ impl Engine<'_> {
                 w.on_demand.join(", ")
             ));
         }
+        if !w.again.is_empty() {
+            // a Kubernetes node can have thousands
+            let more = match w.again.len().saturating_sub(20) {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            acc.notes.push(format!(
+                "mounted a second time, and listed only under the name in brackets: {}{more}",
+                w.again[..w.again.len().min(20)].join(", ")
+            ));
+        }
         Ok(())
     }
 

@@ -479,3 +479,37 @@ fn options_that_do_not_apply_are_refused() {
     }
     fs::remove_dir_all(&src).unwrap();
 }
+
+/// Docker and a web server that have nothing in their folders yet: the folder
+/// is there, and the run must not say that it is not.
+#[test]
+fn empty_roots_are_not_missing() {
+    let note = |r: &Run, id: &str| {
+        let t = r.m.targets.iter().find(|t| t.id == id).unwrap();
+        assert_eq!(t.status, TargetStatus::Absent, "{id}");
+        t.notes.join("; ")
+    };
+    let src = tmp("empty_roots");
+    put(&src, "etc/passwd", b"root:x:0:0::/root:/bin/sh\n");
+    let r = run(&src, "empty_roots_none", &[]);
+    for id in ["containers.docker_config", "containers.docker_logs"] {
+        assert_eq!(note(&r, id), "no Docker data folder on this host");
+    }
+    assert_eq!(note(&r, "web.scripts"), "no web root on this host");
+
+    std::fs::create_dir_all(src.join("var/lib/docker/containers")).unwrap();
+    std::fs::create_dir_all(src.join("var/www")).unwrap();
+    std::fs::create_dir_all(src.join("srv/www")).unwrap();
+    let r = run(&src, "empty_roots_empty", &[]);
+    assert_eq!(
+        note(&r, "containers.docker_logs"),
+        "nothing at containers/*/*-json.log*, containers/*/local-logs/container.log* in /var/lib/docker"
+    );
+    let n = note(&r, "containers.docker_config");
+    assert!(
+        n.starts_with("nothing at containers/*/") && n.ends_with(" in /var/lib/docker"),
+        "{n}"
+    );
+    let n = note(&r, "web.scripts");
+    assert!(n.ends_with(" in /var/www, /srv/www"), "{n}");
+}

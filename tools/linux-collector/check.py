@@ -18,6 +18,8 @@ ap.add_argument("--not-planted", action="append", default=[], help="a planted fi
 ap.add_argument("--partial-ok", action="store_true", help="failures are expected (not root)")
 ap.add_argument("--allow-change", action="append", default=[], help="path prefix that may change between the two")
 ap.add_argument("--getcap", type=pathlib.Path, help="what getcap -r /usr /opt /home /root printed on the host")
+ap.add_argument("--again", action="append", default=[], metavar="SECOND=FIRST",
+                help="a folder that is mounted at both: its names must be listed under FIRST only")
 a = ap.parse_args()
 bad = []
 
@@ -130,6 +132,17 @@ if a.reference:
         want = {shown(r) for r in recs("names")}
         then = {shown(r) for r in recs("names", a.after)} if a.after else want
         skip = tuple(["/tmp/", "/out", "/dev/shm", "/var/tmp/"] + a.allow_change)
+        # find does not go into a second mount of a folder it is in, and goes into others
+        for second, first in (x.split("=") for x in a.again):
+            at_first = lambda x: (first.rstrip("/") + x[len(second):]) or "/"
+            below = lambda names: {x for x in names if (x + "/").startswith(second + "/")}
+            mounts = [l.split()[4] + "/" for l in (a.reference / "mountinfo").read_text().splitlines()]
+            out = ["/proc/", "/sys/", "/dev/", "/run/", "/var/run/", "/var/lock/"] + [m for m in mounts if m != "//"]
+            again = below(body)
+            twice = sorted(x for x in again if not any((at_first(x) + "/").startswith(m) for m in out))
+            print(f"{second}: find lists {len(below(want))} names in it, pounce {len(again)}, {len(twice)} of them at {first} too")
+            bad += [f"listed twice: {x}" for x in twice[:10]]
+            want, then, body = want - below(want), then - below(then), body - again
         miss = sorted(x for x in (want & then) - body if not x.startswith(skip))
         more = sorted(x for x in body - want - then if not x.startswith(skip))
         print(f"body file: {len(body)} names, find has {len(want)}; {len(miss)} missing, {len(more)} more")

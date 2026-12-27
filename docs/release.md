@@ -75,8 +75,8 @@ programs that the checks of its commit built and tested.
 4. **The quick starts.** They download a published version by its number, and `docs.yml` runs them on
    every change. Change the number in `docs/quick-start-linux.md`, `docs/quick-start-windows.md`,
    `README.md` and the PC check below in the change that makes the release, so that the packages
-   carry the right one. Until the release is out, `docs.yml` runs them with the version before it and
-   says so. Start `docs.yml` by hand afterwards: it then uses the new packages.
+   carry the right one. Until the release is out, `docs.yml` runs them with packages it makes of the
+   same commit, and says so. Start `docs.yml` by hand afterwards: it then uses the published ones.
 
 ## How the release is checked
 
@@ -137,7 +137,7 @@ the timeline of it.
 |---|---|---|
 | Windows Server 2025 and 2022, x64 | yes | GitHub's machines, for each release |
 | Windows 11, ARM64 (x64 programs emulated) | yes | GitHub's machine, for each release |
-| Windows 10, x64 | yes | by hand, with 0.3.0. On Windows, 1.0.0 differs from it only in the wording of one note |
+| Windows 10, x64 | yes | by hand, with 0.3.0. On Windows, 1.0.1 differs from it only in the wording of a few notes |
 | **Windows 11, x64** | **no** | nowhere |
 | Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, CentOS 7, Rocky Linux 8 and 9, AlmaLinux 10, Amazon Linux 2 and 2023, openSUSE Leap 15.6 and 16.1, Fedora 45, x86_64 | yes | virtual machines with the system's own kernel ([pounce-linux.md](pounce-linux.md#virtual-machines)) |
 | Ubuntu 24.04, arm64 | yes | GitHub's machine, for each release |
@@ -156,8 +156,8 @@ found the collection intact.
 An earlier run compared the output with that of the other systems. It predates the rename to Forensicat: the program was still called `wlp`.
 
 On 2026-12-10 the 0.1.0 zip from CI run
-[48477691125](https://github.com/IAmForeverAloneToo/Forensicat/actions/runs/48477691125)
-(zip SHA-256 `4e4d4a65cc8ba75a02000b94a4a9a06007996aabd07373f5eee08269a8ecb433`, built from commit
+48477691125 (its log is no longer kept;
+zip SHA-256 `4e4d4a65cc8ba75a02000b94a4a9a06007996aabd07373f5eee08269a8ecb433`, built from commit
 `c1365b7`) was run by hand with the steps below on a Windows 10 Pro x64 PC, version 10.0.19045
 (22H2), as the signed-in user from a normal PowerShell window: the zip hash matched,
 `wlp.exe --version` ran, and the PC check exited 0 with `wlp: complete: 1 file(s), 2261
@@ -170,22 +170,22 @@ Windows runners for that input. Pre-releases built later were not re-checked on 
 About five minutes, in PowerShell (no admin window needed). Step 4 needs the internet once, to
 fetch a public sample; everything after it can run with the network off.
 
-1. Download `forensicat-1.0.0-windows-x64.zip` and `forensicat-1.0.0-windows-x64.zip.sha256` from the
-   [v1.0.0 release](https://github.com/IAmForeverAloneToo/Forensicat/releases/tag/v1.0.0). For a newer
+1. Download `forensicat-1.0.1-windows-x64.zip` and `forensicat-1.0.1-windows-x64.zip.sha256` from the
+   [v1.0.1 release](https://github.com/IAmForeverAloneToo/Forensicat/releases/tag/v1.0.1). For a newer
    build, open a green CI run on `main` in the **Actions** tab and download
    **forensicat-windows-x64-release** under **Artifacts** (GitHub needs you signed in).
 2. In PowerShell, in that folder, check the zip:
    ```powershell
-   (Get-FileHash .\forensicat-1.0.0-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
-   Get-Content .\forensicat-1.0.0-windows-x64.zip.sha256
+   (Get-FileHash .\forensicat-1.0.1-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+   Get-Content .\forensicat-1.0.1-windows-x64.zip.sha256
    ```
    The two hashes must be the same.
 3. Unpack it and ask for the version:
    ```powershell
-   Expand-Archive .\forensicat-1.0.0-windows-x64.zip -DestinationPath $HOME\forensicat-check
-   & $HOME\forensicat-check\forensicat-1.0.0-windows-x64\forensicat.exe --version
+   Expand-Archive .\forensicat-1.0.1-windows-x64.zip -DestinationPath $HOME\forensicat-check
+   & $HOME\forensicat-check\forensicat-1.0.1-windows-x64\forensicat.exe --version
    ```
-   It prints a line that starts with `forensicat 1.0.0`.
+   It prints a line that starts with `forensicat 1.0.1`.
 4. Fetch one public sample log (pinned, the same file the tests use) and check it:
    ```powershell
    New-Item -ItemType Directory $HOME\forensicat-check\in | Out-Null
@@ -195,7 +195,7 @@ fetch a public sample; everything after it can run with the network off.
    Expected: `5f29a03cf8c1b4bfbd82c4074ccc81ecfe85d7ee15375afc352ed5025c9a4d8d`.
 5. Optionally turn the network off now. Then run Forensicat and look at the result:
    ```powershell
-   & $HOME\forensicat-check\forensicat-1.0.0-windows-x64\forensicat.exe timeline $HOME\forensicat-check\in --out $HOME\forensicat-check\out --evidence-instance pc-check
+   & $HOME\forensicat-check\forensicat-1.0.1-windows-x64\forensicat.exe timeline $HOME\forensicat-check\in --out $HOME\forensicat-check\out --evidence-instance pc-check
    "exit status: $LASTEXITCODE"
    (Get-FileHash $HOME\forensicat-check\out\timeline.jsonl).Hash.ToLower()
    (Get-FileHash $HOME\forensicat-check\out\report.md).Hash.ToLower()
@@ -203,7 +203,7 @@ fetch a public sample; everything after it can run with the network off.
    ```
    Expected: `forensicat: complete: 1 file(s), 2261 event(s), 0 error line(s), ...`, exit status `0`,
    timeline.jsonl `c9c7248822b302dc0b819d6abedb330146126ca93380d31a1941763b0f5fb6cb`, and report.md
-   `1b120fec2e705e72e89f183a2522f714a7ba6583d20b525d017bc70cfe349e99` for v1.0.0, which
+   `3a8d47274b9a6a7bd3883a0ddac499b4e17f785bb4c61a7cc48c88ae38cea9af` for v1.0.1, which
    CI checks for the newest build of `main`.
 
    Builds from before the rename to Forensicat (`wlp.exe`) give timeline.jsonl
@@ -233,6 +233,7 @@ fetch a public sample; everything after it can run with the network off.
    | with the ESE logs, before version 0.3.0 | `4ff4f2ac06d12973dd02e48d09c6425f32b56dbad46bf831d3f7482e82a920cd` |
    | version 0.3.0 | `331b2d5a3a4739ae9dc4d1e320c8bfcd890fa6bbe82cbbb4f95a9ef30db970b0` |
    | version 1.0.0 | `1b120fec2e705e72e89f183a2522f714a7ba6583d20b525d017bc70cfe349e99` |
+   | version 1.0.1 | `3a8d47274b9a6a7bd3883a0ddac499b4e17f785bb4c61a7cc48c88ae38cea9af` |
 6. Send back the Windows edition, version and architecture from the last command, the exit
    status and the two hashes. Matching hashes mean the PC produced byte-for-byte the output that
    Linux and the CI Windows runners produce. Delete `$HOME\forensicat-check` afterwards.

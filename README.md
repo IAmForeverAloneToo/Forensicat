@@ -11,7 +11,7 @@ install:
 On Linux, with both of them [downloaded](docs/quick-start-linux.md):
 
 ```sh
-version=1.0.0
+version=1.0.1
 sudo ./pounce-$version-linux-x86_64/pounce --profile quick --case IR-123 --operator analyst1 --out evidence
 ./forensicat-$version-linux-x86_64/forensicat timeline evidence/*.tar.zst --out out
 ```
@@ -91,7 +91,7 @@ Either parser reads both Windows and Linux collections. The programs are not sig
 **Working on it:** [building and testing](docs/building.md), [releases](docs/release.md)
 
 Up to version 0.1.0 Forensicat was called Windows Log Parser, and `forensicat` was `wlp`. The
-[notes of 0.2.0](https://github.com/IAmForeverAloneToo/Forensicat/releases/tag/v0.2.0) list every name that changed.
+[notes of 0.2.0](https://github.com/IAmForeverAloneToo/Forensicat/blob/main/release/v0.2.0.md) list every name that changed.
 
 ## License
 

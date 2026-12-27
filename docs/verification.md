@@ -102,7 +102,7 @@ check fails on any change in these counts, in either direction.
 ## Not verified, or verified only in CI
 
 - **Windows execution: verified in CI, not on a real incident machine.** CI run
-  [48255410966](https://github.com/IAmForeverAloneToo/Forensicat/actions/runs/48255410966)
+  48255410966 (the logs of the runs named here by number are no longer kept)
   ran natively on GitHub's `windows-2025` image (Rust 1.97.0, x86_64-pc-windows-msvc):
   - 14 unit, 5 CLI and 2 sample tests passed. The 3 Unix-only tests (symbolic links and the two
     `ulimit` write-failure tests) do not run on Windows. Write failures on Windows are now covered
@@ -159,7 +159,7 @@ cannot pass by skipping one.
 
 Run on Linux during development (64 MiB tmpfs): 26 runs; every phase above reached, all checks
 passed. Natively on Windows (GitHub `windows-2025`, 64 MiB NTFS VHDX, 4 KiB clusters), run
-[48465072904](https://github.com/IAmForeverAloneToo/Forensicat/actions/runs/48465072904):
+48465072904:
 25 runs; every phase reached, each failure reported as `There is not enough space on the disk.
 (os error 112)`, all checks passed. CI runs it in the `linux-tests` job (tmpfs) and in the `windows-tests` job
 (NTFS volume `W:`).
@@ -257,7 +257,7 @@ resolver, whose sequence rule Forensicat adopts.
 
 - **4 KiB records**: no public sample and no generator; untested.
 - **Native Windows: verified in CI only.** CI run
-  [48265249756](https://github.com/IAmForeverAloneToo/Forensicat/actions/runs/48265249756)
+  48265249756
   on `windows-2025` passed 4 of the 5 `$MFT` tests (the `ulimit` write-failure test is Unix-only)
   and both sample tests. `forensicat.exe` on all 68 pinned files gave 166,444 events, and
   `verify_output.py` passed, reading the raw `$MFT` bytes. `timeline.jsonl`, `errors.jsonl`,

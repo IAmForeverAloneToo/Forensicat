@@ -7,30 +7,35 @@
   docs_check.py examples <forensicat> <samples folder> <new work folder> [--update] [--only <page>]
       fetches the public samples (scripts/fetch-samples.sh), makes the timelines the pages of
       docs/artifacts read from, runs each page's command and compares what it prints.
-  docs_check.py guide <document> <new work folder> [--update] [--with "<command>"]
+  docs_check.py guide <document> <new work folder> [--packages <folder>] [--update] [--with "<command>"]
       runs every command of a guide in order in one shell: `sh` with bash, `powershell` with
       Windows PowerShell. What the guide shows must be what comes out, but for what differs from
-      one computer and one day to the next (see `shape`). Until the version that it names is
-      published, it runs with the one before (see `unpublished`). --with names another way to run the
-      script, such as in a container.
+      one computer and one day to the next (see `shape`). While the version that it names is not
+      published, it downloads the packages of --packages, which packages.sh makes of this commit.
+      --with names another way to run the script, such as in a container.
   docs_check.py reference <folder with forensicat and pounce> <samples folder> <new work folder>
                           [--host] [--only <start of a block>]
       runs the commands of the other documents as commands.yaml says, and compares the options the
       programs name in their help with those the documents have.
   docs_check.py reference-windows <work folder>
       the same for those that need Windows, with the packages that lie in the folder.
+  docs_check.py published
+      exit status 0 when the version in Cargo.toml has a release, else 1.
 
 --update writes the tables and the outputs into the documents in place of comparing them.
 Needs PyYAML; examples also needs jq. Nothing here is a stand-in for the programs.
 """
 import argparse
 import concurrent.futures
+import functools
+import http.server
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -443,21 +448,29 @@ def examples(a):
 # ---------------------------------------------------------------- the quick starts
 
 
-def unpublished():
-    """(this version, the one before) while this version has no release yet, else None. The change
-    that makes a release names it in the guides, so until it is out they run with the one before."""
+DOWNLOADS = "https://github.com/IAmForeverAloneToo/Forensicat/releases/download/v"
+
+
+def published():
+    """Whether the version in Cargo.toml has a release. The change that makes a release names it in
+    the guides, so until it is out they run with packages of that very commit."""
     this = re.search(r'^version = "(.+)"$', (REPO / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
     try:
-        url = f"https://github.com/IAmForeverAloneToo/Forensicat/releases/download/v{this}/pounce-{this}-linux-x86_64.tar.gz.sha256"
-        urllib.request.urlopen(url, timeout=60).close()
-        return None
+        urllib.request.urlopen(f"{DOWNLOADS}{this}/pounce-{this}-linux-x86_64.tar.gz.sha256", timeout=60).close()
+        return True
     except urllib.error.HTTPError as e:
         if e.code != 404:
             raise
-    number = lambda v: tuple(map(int, v.split(".")))
-    before = max((p.stem[1:] for p in (REPO / "release").glob("v*.json") if number(p.stem[1:]) < number(this)), key=number)
-    print(f"NOTE: {this} is not published yet. The commands run with {before} in its place.", flush=True)
-    return this, before
+    print(f"NOTE: {this} is not published yet. The commands need packages of this commit.", flush=True)
+    return False
+
+
+def serve(folder):
+    """The address of a web server on this computer that has the folder's files."""
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(folder))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_port}"
 
 
 def shape(line):
@@ -504,11 +517,16 @@ def guide_script(todo, powershell):
 def guide(a):
     doc = REPO / a.document
     text = doc.read_text(encoding="utf-8")
-    if swap := unpublished():
+    run_as = text
+    if not published():
         if a.update:
             raise SystemExit("docs_check: outputs are taken from a published version")
-        text = text.replace(*swap)
-    all_blocks = blocks(text)
+        if not a.packages:
+            raise SystemExit("docs_check: --packages is needed, see packages.sh")
+        if DOWNLOADS + "$version" not in text:
+            raise SystemExit(f"docs_check: {a.document} downloads nothing from {DOWNLOADS}$version")
+        run_as = text.replace(DOWNLOADS + "$version", serve(Path(a.packages).resolve()))
+    all_blocks = blocks(run_as)
     todo = [b for b in all_blocks if b.lang in ("sh", "powershell")]
     powershell = todo[0].lang == "powershell"
     if len({b.lang for b in todo}) != 1:
@@ -672,9 +690,8 @@ def reference_windows(a):
     work = Path(a.work).resolve()
     out = ["$ErrorActionPreference = 'Stop'", "$ProgressPreference = 'SilentlyContinue'"]
     todo = list(entries("windows"))
-    swap = unpublished() or ("", "")
     for i, (e, b) in enumerate(todo):
-        out += [f"Write-Output '@@begin {i}'", e["windows"].get("setup", ""), b.text.replace(*swap), f"Write-Output '@@end {i}'"]
+        out += [f"Write-Output '@@begin {i}'", e["windows"].get("setup", ""), b.text, f"Write-Output '@@end {i}'"]
     script = work.parent / "reference.ps1"
     script.write_text("\n".join(out) + "\n", encoding="utf-8-sig", newline="\n")
     p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)], cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -684,7 +701,7 @@ def reference_windows(a):
         m = re.search(rf"@@begin {i}\n(.*?)@@end {i}\n", got, re.S)
         if not m:
             problem(e["doc"], f"line {b.first + 1}: did not run to its end")
-        elif e["windows"].get("prints", "").replace(*swap) not in m[1]:
+        elif e["windows"].get("prints", "") not in m[1]:
             problem(e["doc"], f"line {b.first + 1}: does not print {e['windows']['prints']}")
     print(f"{len(todo)} blocks run")
 
@@ -708,6 +725,7 @@ def main():
     s.add_argument("document")
     s.add_argument("work")
     s.add_argument("--with")
+    s.add_argument("--packages")
     s.add_argument("--update", action="store_true")
     s.set_defaults(go=guide)
     s = sub.add_parser("reference")
@@ -720,6 +738,8 @@ def main():
     s = sub.add_parser("reference-windows")
     s.add_argument("work")
     s.set_defaults(go=reference_windows)
+    s = sub.add_parser("published")
+    s.set_defaults(go=lambda a: sys.exit(not published()))
     a = ap.parse_args()
     a.go(a)
     if PROBLEMS:

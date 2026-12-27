@@ -3,7 +3,9 @@
 #   linux:   links and tables, the example of each page of docs/artifacts on public samples, the
 #            commands of the other documents, and the Linux quick start from download to clean-up.
 #   windows: the Windows quick start in Windows PowerShell, and the PC check of docs/release.md.
-# The quick starts use the published packages, as a reader does. The rest uses this commit's programs.
+# The quick starts download the published packages, as a reader does. While the version they name is not
+# published yet, they download packages of this commit from the same machine, and the log says so. The
+# rest uses this commit's programs.
 name: docs
 
 on:
@@ -91,14 +93,18 @@ jobs:
         if: "!cancelled()"
         run: python3 -I tools/docs-check/docs_check.py reference target/release "$RUNNER_TEMP/samples" "$RUNNER_TEMP/reference" --host
 
-      - name: The Linux quick start, with the published packages
+      - name: Packages for the quick start, while the version is not published
         if: "!cancelled()"
-        run: python3 -I tools/docs-check/docs_check.py guide docs/quick-start-linux.md "$RUNNER_TEMP/quick-start"
+        run: bash tools/docs-check/packages.sh "$RUNNER_TEMP/packages"
+
+      - name: The Linux quick start
+        if: "!cancelled()"
+        run: python3 -I tools/docs-check/docs_check.py guide docs/quick-start-linux.md "$RUNNER_TEMP/quick-start" --packages "$RUNNER_TEMP/packages"
 
   windows:
     name: Every command of the documents, on Windows
     runs-on: windows-2025
-    timeout-minutes: 75
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -118,8 +124,13 @@ jobs:
       - name: Install what the check needs
         run: python -m pip install -q --require-hashes -r tools/docs-check/requirements.txt && jq --version
 
-      - name: The Windows quick start, with the published packages
-        run: python -I tools/docs-check/docs_check.py guide docs/quick-start-windows.md "$(cygpath -w "$RUNNER_TEMP/quick-start")"
+      - name: Packages for the quick start, while the version is not published
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          bash tools/docs-check/packages.sh "$(cygpath -m "$RUNNER_TEMP/packages")"
+
+      - name: The Windows quick start
+        run: python -I tools/docs-check/docs_check.py guide docs/quick-start-windows.md "$(cygpath -w "$RUNNER_TEMP/quick-start")" --packages "$(cygpath -w "$RUNNER_TEMP/packages")"
 
       - name: The commands of the other documents that need Windows
         if: "!cancelled()"
